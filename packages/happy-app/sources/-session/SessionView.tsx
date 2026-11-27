@@ -1,6 +1,8 @@
 import { AgentContentView } from '@/components/AgentContentView';
 import { layout } from '@/components/layout';
 import { AgentInput } from '@/components/AgentInput';
+import { AskUserQuestionDock } from '@/components/AskUserQuestionPanel';
+import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
 import { Avatar } from '@/components/Avatar';
 import { MultiTextInputHandle } from '@/components/MultiTextInput';
 import { getSuggestions } from '@/components/autocomplete/suggestions';
@@ -1595,7 +1597,10 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     }, [images, removeImage]);
 
     const rememberedModelMode = useRememberedModelMode(sessionId, sessionAgentChoice);
+    // A pending AskUserQuestion is answered in a panel docked over the composer, not in the list.
+    const pendingQuestion = usePendingAskUserQuestion(messages);
     const input = canEdit ? (
+        <AskUserQuestionDock sessionId={sessionId} tool={pendingQuestion}>
         <AgentInput
             ref={inputRef}
             rememberedModelMode={rememberedModelMode}
@@ -1641,6 +1646,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             onRemoveFile={fileAttachments.removeFile}
             onRetryFile={fileAttachments.retryFile}
         />
+        </AskUserQuestionDock>
     ) : session.metadata?.lifecycleState === 'archived' ? (
         <ArchivedSessionBanner session={session} glass={useFloatingComposer} />
     ) : null;
