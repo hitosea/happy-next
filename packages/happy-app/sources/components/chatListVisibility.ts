@@ -1,5 +1,6 @@
 import { isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MinimapMessage } from '@/sync/typesMessage';
 import { isTitleChangeEvent } from '@/sync/reducer/messageToEvent';
+import { getSendFileSharedFiles, isSendFileToolName } from 'happy-wire';
 
 const LOCAL_COMMAND_STDOUT_PATTERN = /^<local-command-stdout>[\s\S]*<\/local-command-stdout>$/;
 
@@ -92,6 +93,17 @@ export function isAgentEventRow(message: Message): boolean {
 }
 
 /**
+ * A `send_file` call that handed files over. The chat draws it as the files themselves, part of the
+ * agent's reply rather than a step of its working-out, so a fold keeps it like an HTML preview. A call
+ * that shared nothing shows as an ordinary tool row and folds with the rest.
+ */
+export function isSentFilesRow(message: Message): boolean {
+    return message.kind === 'tool-call'
+        && isSendFileToolName(message.tool.name)
+        && getSendFileSharedFiles(message.tool.input).length > 0;
+}
+
+/**
  * A row nothing that hides rows may take: a landmark the rail marks, a request still waiting on the
  * reader, or a notice the CLI wrote.
  *
@@ -103,7 +115,7 @@ export function isAgentEventRow(message: Message): boolean {
  * is kept by the last half alone and never marks the rail.
  */
 export function foldMustKeepMessage(message: Message): boolean {
-    return isMinimapLandmarkRow(message) || isPendingPermissionRow(message) || isAgentEventRow(message);
+    return isMinimapLandmarkRow(message) || isSentFilesRow(message) || isPendingPermissionRow(message) || isAgentEventRow(message);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentLandmark, foldMustKeepMessage, isAgentEventRow, isMinimapLandmarkRow, isPendingPermissionRow, railLandmarkRows, shouldHideMessageInMinimap, shouldHideMessageInChatList, LandmarkRow } from './chatListVisibility';
+import { currentLandmark, foldMustKeepMessage, isAgentEventRow, isMinimapLandmarkRow, isPendingPermissionRow, isSentFilesRow, railLandmarkRows, shouldHideMessageInMinimap, shouldHideMessageInChatList, LandmarkRow } from './chatListVisibility';
 import { AgentTextMessage, Message, MinimapMessage, ToolCallMessage, UserTextMessage } from '@/sync/typesMessage';
 
 function toolCall(name: string): ToolCallMessage {
@@ -266,6 +266,16 @@ describe('foldMustKeepMessage', () => {
     it('keeps a landmark, which the rail has a mark for', () => {
         expect(foldMustKeepMessage(toolCall('AskUserQuestion'))).toBe(true);
         expect(foldMustKeepMessage(toolCall('mcp__happy__preview_html'))).toBe(true);
+    });
+
+    it('keeps a send_file call that handed files over, which reads as part of the reply', () => {
+        const file = { path: '/tmp/report.pdf', name: 'report.pdf', size: 10, mimeType: 'application/pdf', version: 'v1' };
+        const sent = { ...toolCall('mcp__happy__send_file'), tool: { ...toolCall('mcp__happy__send_file').tool, input: { files: [{ path: file.path }], _files: [file] } } };
+        expect(isSentFilesRow(sent)).toBe(true);
+        expect(foldMustKeepMessage(sent)).toBe(true);
+        expect(isMinimapLandmarkRow(sent)).toBe(false);
+        // Nothing granted: the call shows as an ordinary tool row and folds with the rest
+        expect(foldMustKeepMessage(toolCall('mcp__happy__send_file'))).toBe(false);
     });
 
     it('keeps a call still waiting on a permission, which is not a landmark', () => {
