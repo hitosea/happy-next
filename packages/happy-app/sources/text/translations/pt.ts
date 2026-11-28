@@ -1539,6 +1539,9 @@ export const pt: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `Salvar ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "Esta chamada não tem uma imagem registrada. Chamadas antigas podem não permitir a prévia.",

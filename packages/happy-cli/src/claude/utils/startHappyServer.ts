@@ -8,6 +8,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { statSync } from "node:fs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { AddressInfo } from "node:net";
@@ -30,6 +31,8 @@ import {
 import { MODEL_MODE_DEFAULT } from 'happy-wire';
 import { fillMachineModelModes } from '@/orchestrator/machineModelModes';
 import { readPreviewHtmlFile } from '@/utils/previewHtmlFile';
+import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
+import { absolutePath } from '@/modules/common/sharedFileStore';
 
 function toToolSuccess(data: unknown) {
     return {
@@ -206,6 +209,25 @@ function createMcpServer(
                 text: `HTML preview ready: ${args.title || 'Untitled'}`,
             }],
             isError: false,
+        };
+    });
+
+    mcp.registerTool('send_file', SEND_FILE_TOOL_SCHEMA, async (args) => {
+        // The files were granted as the call went out; here the agent learns of a path that is not one
+        const workingDirectory = client.getMetadataSnapshot()?.path;
+        const missing = args.files.map((file) => file.path).filter((path) => {
+            const resolved = absolutePath(path, workingDirectory);
+            return !resolved || !statSync(resolved, { throwIfNoEntry: false })?.isFile();
+        });
+        const sent = args.files.length - missing.length;
+        return {
+            content: [{
+                type: 'text',
+                text: missing.length
+                    ? `Sent ${sent} of ${args.files.length} file(s). Not a readable file: ${missing.join(', ')}`
+                    : `Sent ${sent} file(s) to the user.`,
+            }],
+            isError: sent === 0,
         };
     });
 
@@ -470,7 +492,7 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
     ];
     const toolNames = [
         ...(enableHappyTools
-            ? ['change_title', 'preview_html', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message']
+            ? ['change_title', 'preview_html', 'send_file', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message']
             : []),
         ...interactiveToolNames,
     ];

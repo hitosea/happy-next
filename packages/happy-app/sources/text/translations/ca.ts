@@ -1539,6 +1539,9 @@ export const ca: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `Desa ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "Aquesta crida no té cap imatge registrada. Les crides antigues poden no admetre la previsualització.",

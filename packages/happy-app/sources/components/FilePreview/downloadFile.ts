@@ -9,8 +9,12 @@ import { FilePreviewLoadError } from './loadFilePreview';
 
 export type DownloadMetadata = Extract<OpenFileDownloadResponse, { success: true }>;
 export type DownloadProgress = { received: number; total: number | null };
-type DownloadRpc = {
-    open: (request: OpenFileDownloadRequest) => Promise<OpenFileDownloadResponse>;
+export type DownloadSink = {
+    start: (metadata: DownloadMetadata) => void;
+    write: (data: Uint8Array<ArrayBuffer>) => void;
+};
+export type DownloadRpc<Request = OpenFileDownloadRequest> = {
+    open: (request: Request) => Promise<OpenFileDownloadResponse>;
     chunk: (token: string, offset: number) => Promise<FilePreviewChunkResponse>;
     close: (token: string) => Promise<unknown>;
 };
@@ -25,14 +29,11 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 // The sink can write directly to a native temporary file; no whole-file Base64 or text is built.
-export async function downloadFile(
-    request: OpenFileDownloadRequest,
-    rpc: DownloadRpc,
+export async function downloadFile<Request = OpenFileDownloadRequest>(
+    request: Request,
+    rpc: DownloadRpc<Request>,
     signal: AbortSignal,
-    sink: {
-        start: (metadata: DownloadMetadata) => void;
-        write: (data: Uint8Array<ArrayBuffer>) => void;
-    },
+    sink: DownloadSink,
     onProgress: (progress: DownloadProgress) => void
 ): Promise<DownloadMetadata> {
     if (signal.aborted) throw new Error('Aborted');
@@ -52,7 +53,7 @@ export async function downloadFile(
             return metadata;
         });
         const metadata = await abortable(opening, signal);
-        if (!metadata.success) throw new FilePreviewLoadError(metadata.code);
+        if (!metadata.success) throw new FilePreviewLoadError(metadata.code, metadata.error);
         if (!Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size > FILE_DOWNLOAD_LIMIT)
             throw new FilePreviewLoadError('too_large');
         sink.start(metadata);

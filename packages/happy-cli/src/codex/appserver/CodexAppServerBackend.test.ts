@@ -1031,7 +1031,7 @@ describe('buildThreadParams', () => {
     const servers = params.config?.mcp_servers as Record<string, any>;
     expect(servers.happy.default_tools_approval_mode).toBe('prompt');
     expect(Object.keys(servers.happy.tools).sort()).toEqual([
-      'change_title', 'orchestrator_get_context', 'orchestrator_list', 'orchestrator_pend', 'preview_html',
+      'change_title', 'orchestrator_get_context', 'orchestrator_list', 'orchestrator_pend', 'preview_html', 'send_file',
     ]);
     for (const tool of Object.values(servers.happy.tools)) {
       expect(tool).toEqual({ approval_mode: 'approve' });

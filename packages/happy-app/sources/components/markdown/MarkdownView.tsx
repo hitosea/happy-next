@@ -22,6 +22,8 @@ import { MermaidRenderer } from './MermaidRenderer';
 import { ImageViewer } from '@/components/ImageViewer';
 import { t } from '@/text';
 import { LongPressCopy } from '@/components/LongPressCopy';
+import { SharedImage as SharedImageView, SharedFileCard, showsAsImage } from '@/components/sharedFiles/SharedFiles';
+import { localImagePathFromMarkdownUrl, type SharedImage } from 'happy-wire';
 
 // Option type for callback
 export type Option = {
@@ -45,8 +47,14 @@ export const MarkdownView = React.memo((props: {
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
     hideOptions?: boolean;
+    /** Local images the reply embeds, as the CLI granted them; drawn from the session's machine. */
+    sharedImages?: SharedImage[];
 }) => {
     const blocks = React.useMemo(() => parseMarkdown(props.markdown), [props.markdown]);
+    const sharedImages = React.useMemo(() => ({
+        sessionId: props.sessionId,
+        bySrc: new Map((props.sharedImages ?? []).map((image) => [image.src, image])),
+    }), [props.sessionId, props.sharedImages]);
 
     const allImageUrls = React.useMemo(() => {
         const urls: string[] = [];
@@ -59,7 +67,8 @@ export const MarkdownView = React.memo((props: {
                 }
             }
         }
-        return urls;
+        // A shared image opens its own original, fetched from the machine
+        return urls.filter((url) => !localImagePathFromMarkdownUrl(url));
     }, [blocks]);
 
     const [viewerVisible, setViewerVisible] = React.useState(false);
@@ -135,10 +144,12 @@ export const MarkdownView = React.memo((props: {
         return (
             <MarkdownLinkContext.Provider value={linkContext}>
                 <MarkdownImageContext.Provider value={onImagePress}>
-                    {renderContent()}
-                    {viewerImages.length > 0 && (
-                        <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
-                    )}
+                    <SharedImagesContext.Provider value={sharedImages}>
+                        {renderContent()}
+                        {viewerImages.length > 0 && (
+                            <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
+                        )}
+                    </SharedImagesContext.Provider>
                 </MarkdownImageContext.Provider>
             </MarkdownLinkContext.Provider>
         );
@@ -191,12 +202,14 @@ export const MarkdownView = React.memo((props: {
     return (
         <MarkdownLinkContext.Provider value={linkContext}>
             <MarkdownImageContext.Provider value={onImagePress}>
-                <View style={{ width: '100%' }}>
-                    {elements}
-                </View>
-                {viewerImages.length > 0 && (
-                    <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
-                )}
+                <SharedImagesContext.Provider value={sharedImages}>
+                    <View style={{ width: '100%' }}>
+                        {elements}
+                    </View>
+                    {viewerImages.length > 0 && (
+                        <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
+                    )}
+                </SharedImagesContext.Provider>
             </MarkdownImageContext.Provider>
         </MarkdownLinkContext.Provider>
     );
@@ -209,6 +222,21 @@ const MarkdownLinkContext = React.createContext<{
 }>({});
 
 const MarkdownImageContext = React.createContext<(url: string) => void>(() => {});
+const SharedImagesContext = React.createContext<{ sessionId?: string; bySrc: Map<string, SharedImage> }>({ bySrc: new Map() });
+
+/** A local image the CLI shared, drawn from the machine; null for any other image URL. */
+function useSharedMarkdownImage(url: string) {
+    const { sessionId, bySrc } = React.useContext(SharedImagesContext);
+    const path = localImagePathFromMarkdownUrl(url);
+    const image = path ? bySrc.get(path) : undefined;
+    return sessionId && image ? { sessionId, image } : null;
+}
+
+function RenderSharedImage(props: { sessionId: string; image: SharedImage; alt: string }) {
+    return showsAsImage(props.image)
+        ? <SharedImageView sessionId={props.sessionId} file={props.image} alt={props.alt} />
+        : <SharedFileCard sessionId={props.sessionId} file={props.image} />;
+}
 
 function RenderTextBlock(props: { spans: MarkdownSpan[], first: boolean, last: boolean, selectable: boolean }) {
     const hasImage = props.spans.some((s) => s.imageUrl);
@@ -600,6 +628,8 @@ function getBlockquoteItemStyle(depth: number) {
 function RenderImageBlock(props: { url: string; alt: string }) {
     const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
     const onImagePress = React.useContext(MarkdownImageContext);
+    const shared = useSharedMarkdownImage(props.url);
+    if (shared) return <RenderSharedImage {...shared} alt={props.alt} />;
     return (
         <Pressable style={style.imageBlock} onPress={() => onImagePress(props.url)}>
             <Image
@@ -619,6 +649,8 @@ function RenderImageBlock(props: { url: string; alt: string }) {
 function RenderInlineImage(props: { url: string; alt: string }) {
     const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
     const onImagePress = React.useContext(MarkdownImageContext);
+    const shared = useSharedMarkdownImage(props.url);
+    if (shared) return <RenderSharedImage {...shared} alt={props.alt} />;
     return (
         <Pressable style={style.inlineImage} onPress={() => onImagePress(props.url)}>
             <Image

@@ -1549,6 +1549,9 @@ export const pl: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `Zapisz ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "To wywołanie nie ma zarejestrowanego obrazu. Starsze wywołania mogą nie obsługiwać podglądu.",

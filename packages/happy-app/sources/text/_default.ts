@@ -1553,6 +1553,9 @@ export const en = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `Save ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "This call has no registered image. Older calls may not support preview.",

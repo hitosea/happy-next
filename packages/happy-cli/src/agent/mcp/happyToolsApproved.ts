@@ -4,6 +4,7 @@
  * - change_title / preview_html: the app's title and a document for the app to render. The
  *   app issues them and renders change_title as an event, not a tool row, so a pending
  *   permission for it has no footer to approve it from and the turn would hang.
+ * - send_file: shows the user a file the agent can already read; it changes nothing.
  * - orchestrator_get_context / _list / _pend: read the providers, machines and task state.
  *   They start, change and run nothing.
  *
@@ -16,6 +17,7 @@
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING: readonly string[] = [
     'change_title',
     'preview_html',
+    'send_file',
     'orchestrator_get_context',
     'orchestrator_list',
     'orchestrator_pend',

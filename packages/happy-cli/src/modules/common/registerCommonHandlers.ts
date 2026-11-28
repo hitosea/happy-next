@@ -12,6 +12,8 @@ import { getDiffDetail } from './diffStore';
 import { getToolOutputRecord } from './toolOutputStore';
 import { createFilePreviewHandlers, createFileDownloadHandlers } from './filePreview';
 import { createToolImagePreviewHandlers } from './toolImagePreview';
+import { createSharedFileHandlers } from './sharedFileHandlers';
+import { loadSharp } from './sharedFileThumbnail';
 import { createFileUploadHandlers } from './fileUpload';
 import type { QoderBuild } from '@/qoder/constants';
 
@@ -182,6 +184,13 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
     rpcHandlerManager.registerHandler('openToolImagePreview', toolImages.open);
     rpcHandlerManager.registerHandler('readToolImagePreviewChunk', toolImages.chunk);
     rpcHandlerManager.registerHandler('closeToolImagePreview', toolImages.close);
+    // A session serves its own shared files; the daemon serves every session's, offline ones included
+    const sharedFiles = createSharedFileHandlers(sessionId);
+    rpcHandlerManager.registerHandler('openSharedFile', sharedFiles.open);
+    rpcHandlerManager.registerHandler('readSharedFileChunk', sharedFiles.chunk);
+    rpcHandlerManager.registerHandler('closeSharedFile', sharedFiles.close);
+    // Load sharp now so the first message already knows whether thumbnails can be made
+    void loadSharp();
     const previews = createFilePreviewHandlers(workingDirectory);
     rpcHandlerManager.registerHandler('openFilePreview', previews.open);
     rpcHandlerManager.registerHandler('readFilePreviewChunk', previews.chunk);

@@ -15,6 +15,8 @@ import { Message, UserTextMessage, AgentTextMessage, ToolCallMessage, ToolCall }
 import { Metadata } from "@/sync/storageTypes";
 import { layout } from "./layout";
 import { ToolView } from "./tools/ToolView";
+import { SharedFileList } from "./sharedFiles/SharedFiles";
+import { getSendFileSharedFiles, isSendFileToolName } from "happy-wire";
 import { AgentEvent } from "@/sync/typesRaw";
 import { limitNoticeTimeStart, requestScheduleAtLimit } from "@/sync/usageLimitNotice";
 import { Typography } from '@/constants/Typography';
@@ -698,6 +700,7 @@ function AgentTextBlock(props: {
         optionsLoadingState={props.readOnly ? undefined : optionsLoadingState}
         hideOptions={props.readOnly}
         getSelectionMarkdown={resolveText}
+        sharedImages={props.message.meta?.sharedImages}
       />}
       {props.showActionBar !== false && !props.message.isThinking && (
         <MessageActionBar
@@ -839,13 +842,27 @@ function ToolCallBlock(props: {
   sessionId: string;
   getMessageById?: (id: string) => Message | null;
 }) {
-  if (!props.message.tool) {
+  const tool = props.message.tool;
+  // Files the agent sent read as part of its reply, not as a tool call; a call the CLI granted
+  // nothing for (a bad path, or a CLI too old to share) keeps its tool row
+  const sentFiles = React.useMemo(
+    () => tool && isSendFileToolName(tool.name) ? getSendFileSharedFiles(tool.input) : [],
+    [tool],
+  );
+  if (!tool) {
     return null;
+  }
+  if (sentFiles.length > 0) {
+    return (
+      <View style={styles.sentFilesContainer}>
+        <SharedFileList sessionId={props.sessionId} files={sentFiles} />
+      </View>
+    );
   }
   return (
     <View style={styles.toolContainer}>
       <ToolView
-        tool={props.message.tool}
+        tool={tool}
         metadata={props.metadata}
         messages={props.message.children}
         sessionId={props.sessionId}
@@ -999,6 +1016,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   toolContainer: {
     marginHorizontal: 16,
+  },
+  sentFilesContainer: {
+    marginHorizontal: 16,
+    marginVertical: 4,
   },
   // The header stands where the block's own inset would have put it: the two
   // blocks that used to render it are inset 16px (one by padding, one by

@@ -74,6 +74,7 @@ export class CodexTransport implements TransportHandler {
   return [
     this.createTool('change_title'),
     this.createTool('preview_html'),
+    this.createTool('send_file'),
 
     ...orchestratorTools.map(name => this.createTool(name)),
 

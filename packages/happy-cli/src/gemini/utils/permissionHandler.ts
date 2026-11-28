@@ -63,7 +63,7 @@ export class GeminiPermissionHandler extends BasePermissionHandler {
         // - think: Thinking/saving memories is safe
         // - save_memory: Saving memories is safe
         const alwaysAutoApproveNames = [...HAPPY_TOOLS_APPROVED_WITHOUT_ASKING, 'GeminiReasoning', 'CodexReasoning', 'think', 'save_memory'];
-        const alwaysAutoApproveIds = ['change_title', 'preview_html', 'save_memory'];
+        const alwaysAutoApproveIds = ['change_title', 'preview_html', 'send_file', 'save_memory'];
         
         // Check by tool name
         if (alwaysAutoApproveNames.some(name => toolName.toLowerCase().includes(name.toLowerCase()))) {

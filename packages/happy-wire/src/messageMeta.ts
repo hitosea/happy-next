@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { PermissionModeSchema } from './permissionModes';
 import { messageAttachmentSchema } from './fileUpload';
+import { sharedImageSchema } from './sharedFile';
 
 export const MessageMetaSchema = z.object({
   sentFrom: z.string().optional(),
@@ -15,5 +16,7 @@ export const MessageMetaSchema = z.object({
   disallowedTools: z.array(z.string()).nullable().optional(),
   displayText: z.string().optional(),
   attachments: z.array(messageAttachmentSchema).optional(),
+  /** Local images an agent message embeds in Markdown, described by the CLI that granted them. */
+  sharedImages: z.array(sharedImageSchema).optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMetaSchema>;

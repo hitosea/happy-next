@@ -18,9 +18,10 @@ import { registerCommonHandlers } from '../modules/common/registerCommonHandlers
 import { appendAttachmentsToPrompt } from '../modules/common/fileUpload';
 import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
+import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
-import { extractSearchableMessage, isThinkingOnly, messageKind, messageLandmark, PENDING_STEER_HANDSHAKE_FLAG, PendingSteerRequestSchema, type MessageKind, type MessageLandmark, type MessageSearchRole, type PendingSteerAck } from 'happy-wire';
+import { extractSearchableMessage, isSendFileToolName, isThinkingOnly, messageKind, messageLandmark, PENDING_STEER_HANDSHAKE_FLAG, PendingSteerRequestSchema, type MessageKind, type MessageLandmark, type MessageSearchRole, type SharedImage, type PendingSteerAck } from 'happy-wire';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
 import type { MessageQueueItemHooks } from '@/utils/MessageQueue2';
 import type { OrchestratorProvider } from '@/orchestrator/common';
@@ -880,10 +881,22 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private buildMessageContent(body: RawJSONLines): MessageContent {
+        const sharedImages: SharedImage[] = [];
         // Track tool_use_id → tool name from assistant messages, and trim Edit/Write/MultiEdit inputs
         if (body.type === 'assistant' && body.message?.content && Array.isArray(body.message.content)) {
+            // Files the reply shows the user are granted now, while their paths are the agent's own;
+            // the copy leaves Claude's record of the message untouched
+            const content = body.message.content.map((block: any) => {
+                if (block?.type === 'text' && typeof block.text === 'string') {
+                    sharedImages.push(...shareMarkdownImages(this.sessionId, this.metadata?.path, block.text));
+                }
+                return block?.type === 'tool_use' && isSendFileToolName(block.name)
+                    ? { ...block, input: shareSendFileInput(this.sessionId, this.metadata?.path, block.input) }
+                    : block;
+            });
+            body = { ...body, message: { ...body.message, content } };
             let needsInputTrim = false;
-            for (const block of body.message.content) {
+            for (const block of content) {
                 if (block.type === 'tool_use' && block.id && block.name) {
                     this.rememberToolName(block.id, block.name);
                     // Claude tool calls never pass through sendAgentMessage — register here so the
@@ -999,7 +1012,8 @@ export class ApiSessionClient extends EventEmitter {
                 data: body  // This wraps the entire Claude message
             },
             meta: {
-                sentFrom: 'cli'
+                sentFrom: 'cli',
+                ...(sharedImages.length ? { sharedImages } : {})
             }
         };
     }
@@ -1325,7 +1339,11 @@ export class ApiSessionClient extends EventEmitter {
             if (INPUT_TRIMMABLE_TOOLS.has(body.name)) {
                 body = { ...body, input: trimToolUseInput({ type: 'tool_use', id: body.callId, name: body.name, input: body.input }, this.sessionId).input };
             }
+            if (isSendFileToolName(body.name)) {
+                body = { ...body, input: shareSendFileInput(this.sessionId, this.metadata?.path, body.input) };
+            }
         }
+        const sharedImages = body.type === 'message' ? shareMarkdownImages(this.sessionId, this.metadata?.path, body.message) : [];
         if (body.type === 'token_count' && typeof body.model === 'string') {
             this.updateModelMetadata(body.model);
         }
@@ -1340,7 +1358,8 @@ export class ApiSessionClient extends EventEmitter {
             },
             meta: {
                 sentFrom: 'cli',
-                turn: this.turn
+                turn: this.turn,
+                ...(sharedImages.length ? { sharedImages } : {})
             }
         };
 

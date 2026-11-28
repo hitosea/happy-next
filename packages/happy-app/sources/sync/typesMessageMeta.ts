@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { messageAttachmentSchema } from 'happy-wire';
+import { messageAttachmentSchema, sharedImageSchema } from 'happy-wire';
 
 // Shared message metadata schema
 export const MessageMetaSchema = z.object({
@@ -15,6 +15,7 @@ export const MessageMetaSchema = z.object({
     disallowedTools: z.array(z.string()).nullable().optional(), // Disallowed tools for this message (null = reset)
     displayText: z.string().optional(), // Optional text to display in UI instead of actual message text
     attachments: z.array(messageAttachmentSchema).optional(), // Files attached to a user message, already on the session's machine
+    sharedImages: z.array(sharedImageSchema).optional().catch(undefined), // Local images an agent's reply embeds, granted by the CLI and fetched from the machine
     isCompactSummary: z.boolean().optional(), // Claude Code's post-compaction summary record; the list shows it, the minimap leaves it off the rail
     suppressThinking: z.boolean().optional(), // Tells the CLI to keep this turn's thinking off the server; absent = upload it
     turn: z.string().optional() // The Claude turn an agent message went out under; a new one with no prompt is Claude resuming on its own

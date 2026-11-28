@@ -1540,6 +1540,9 @@ export const zhHant: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `儲存 ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "此呼叫沒有圖片讀取記錄，舊呼叫可能不支援預覽。",

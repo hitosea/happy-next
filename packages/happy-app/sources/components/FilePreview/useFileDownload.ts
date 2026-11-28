@@ -6,10 +6,28 @@ import type { OpenFileDownloadRequest } from 'happy-wire';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { sessionOpenFileDownload, sessionReadFileDownloadChunk, sessionCloseFileDownload } from '@/sync/ops';
-import { downloadFile, downloadFileName, type DownloadProgress } from './downloadFile';
+import { downloadFile, downloadFileName, type DownloadMetadata, type DownloadProgress, type DownloadSink } from './downloadFile';
 import { FilePreviewLoadError, type LoadedFilePreview } from './loadFilePreview';
 
 export function useFileDownload(sessionId: string, request: OpenFileDownloadRequest, cached?: LoadedFilePreview | null) {
+    const download = React.useCallback((signal: AbortSignal, sink: DownloadSink, onProgress: (progress: DownloadProgress) => void) => downloadFile(request, {
+        open: (input) => sessionOpenFileDownload(sessionId, input),
+        chunk: (token, offset) => sessionReadFileDownloadChunk(sessionId, token, offset),
+        close: (token) => sessionCloseFileDownload(sessionId, token),
+    }, signal, sink, onProgress), [sessionId, request]);
+    const resetKey = [sessionId, request.path, request.repoPath, request.version, request.revision, request.compare].join('\0');
+    return useDownloadAndShare(resetKey, download, cached);
+}
+
+/**
+ * Download a file into a temporary file and open the share sheet for it (a browser download on
+ * web). `download` streams the file into the sink; `cached` bytes, when given, are shared as is.
+ */
+export function useDownloadAndShare(
+    resetKey: string,
+    download: (signal: AbortSignal, sink: DownloadSink, onProgress: (progress: DownloadProgress) => void) => Promise<DownloadMetadata>,
+    cached?: LoadedFilePreview | null,
+) {
     const [progress, setProgress] = React.useState<DownloadProgress | null>(null);
     const active = React.useRef<AbortController | null>(null);
     React.useEffect(() => {
@@ -18,7 +36,7 @@ export function useFileDownload(sessionId: string, request: OpenFileDownloadRequ
             active.current?.abort();
             active.current = null;
         };
-    }, [sessionId, request.path, request.repoPath, request.version, request.revision, request.compare]);
+    }, [resetKey]);
 
     const cancel = React.useCallback(() => {
         active.current?.abort();
@@ -63,11 +81,7 @@ export function useFileDownload(sessionId: string, request: OpenFileDownloadRequ
                 sink.write(new Uint8Array(cached.data));
                 setProgress({ received: metadata.size, total: metadata.size });
             } else {
-                metadata = await downloadFile(request, {
-                    open: (input) => sessionOpenFileDownload(sessionId, input),
-                    chunk: (token, offset) => sessionReadFileDownloadChunk(sessionId, token, offset),
-                    close: (token) => sessionCloseFileDownload(sessionId, token),
-                }, controller.signal, sink, (value) => {
+                metadata = await download(controller.signal, sink, (value) => {
                     if (!controller.signal.aborted) setProgress(value);
                 });
             }
@@ -106,7 +120,7 @@ export function useFileDownload(sessionId: string, request: OpenFileDownloadRequ
                 setProgress(null);
             }
         }
-    }, [sessionId, request, cached]);
+    }, [download, cached]);
 
     return { start, cancel, progress, downloading: progress !== null };
 }

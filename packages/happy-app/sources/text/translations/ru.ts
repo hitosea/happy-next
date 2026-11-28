@@ -1549,6 +1549,9 @@ export const ru: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `Сохранить ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "Для этого вызова изображение не зарегистрировано. Старые вызовы могут не поддерживать предпросмотр.",

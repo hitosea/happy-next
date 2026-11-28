@@ -91,6 +91,10 @@ const GEMINI_TOOL_PATTERNS: ExtendedToolPattern[] = [
     name: 'preview_html',
     inputFields: ['html', 'filePath'],
   }),
+  createTool({
+    name: 'send_file',
+    inputFields: ['files'],
+  }),
 
   // Happy Orchestrator MCP
   ...ORCHESTRATOR_TOOLS.map(name => createTool({ name })),

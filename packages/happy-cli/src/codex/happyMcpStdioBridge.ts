@@ -2,7 +2,7 @@
  * Happy MCP STDIO Bridge
  *
  * Minimal STDIO MCP server exposing Happy tools
- * (`change_title`, `preview_html`, `orchestrator_*`) for controller sessions.
+ * (`change_title`, `preview_html`, `send_file`, `orchestrator_*`) for controller sessions.
  * Orchestrator worker sessions expose no Happy tools to avoid recursive orchestration or UI side effects.
  * On invocation it forwards tool calls to an existing Happy HTTP MCP server
  * using the StreamableHTTPClientTransport.
@@ -29,6 +29,7 @@ import {
   ORCHESTRATOR_SEND_MESSAGE_TOOL_SCHEMA,
   ORCHESTRATOR_SUBMIT_TOOL_SCHEMA,
 } from '@/orchestrator/mcpToolSchemas';
+import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -116,6 +117,8 @@ async function main() {
         title: z.string().optional().describe('Display title for the preview'),
       },
     });
+
+    registerForwardedTool('send_file', SEND_FILE_TOOL_SCHEMA);
 
     registerForwardedTool('orchestrator_get_context', ORCHESTRATOR_GET_CONTEXT_TOOL_SCHEMA);
     registerForwardedTool('orchestrator_submit', ORCHESTRATOR_SUBMIT_TOOL_SCHEMA);

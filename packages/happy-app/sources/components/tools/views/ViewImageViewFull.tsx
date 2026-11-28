@@ -6,26 +6,18 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { ImageViewer } from '@/components/ImageViewer';
 import { CopyableText } from '@/components/LongPressCopy';
 import { t } from '@/text';
-import { FilePreviewLoadError } from '@/components/FilePreview/loadFilePreview';
+import { useSharedImage, type SharedImageFailure } from '@/hooks/useSharedImage';
 import { ToolError } from '../ToolError';
 import { getToolImagePath, getToolImageDisplayPath } from '@/utils/toolImagePath';
-import { loadToolImagePreview, ToolImagePreviewError } from '../loadToolImagePreview';
 import type { ToolViewProps } from './_all';
 
-function errorText(error: unknown): string {
-    if (error instanceof ToolImagePreviewError) {
-        switch (error.message) {
-            case 'image_missing': return t('files.preview.imageMissing');
-            case 'image_changed': return t('files.preview.imageChanged');
-            case 'image_unsupported': return t('files.preview.unsupported');
-        }
+function failureText(failure: SharedImageFailure): string {
+    switch (failure.reason) {
+        case 'file_missing': return t('files.preview.imageMissing');
+        case 'file_changed': return t('files.preview.imageChanged');
+        case 'not_an_image': return t('files.preview.unsupported');
     }
-    if (error instanceof FilePreviewLoadError) {
-        if (error.code === 'too_large') return t('files.preview.tooLarge');
-        if (error.code === 'denied') return t('files.preview.denied');
-        if (error.code === 'expired') return t('files.preview.expired');
-    }
-    return t('files.preview.unavailable');
+    return failure.code === 'too_large' ? t('files.preview.tooLarge') : t('files.preview.denied');
 }
 
 export const ViewImageViewFull = React.memo(({ tool, sessionId, metadata, onUnavailable }: ToolViewProps) => {
@@ -34,41 +26,30 @@ export const ViewImageViewFull = React.memo(({ tool, sessionId, metadata, onUnav
     const path = getToolImagePath(tool.name, tool.input);
     const displayPath = getToolImageDisplayPath(tool.name, tool.input, metadata?.homeDir);
     const label = displayPath ?? t('tools.names.viewImage');
-    const [attempt, setAttempt] = React.useState(0);
-    const [uri, setUri] = React.useState<string | null>(null);
-    const [error, setError] = React.useState<string | null>(null);
-    const [loading, setLoading] = React.useState(true);
+    const shareable = tool.state === 'completed' && !!sessionId && !!tool.callId && !!path;
+    const ref = React.useMemo(() => shareable ? { callId: tool.callId! } : null, [shareable, tool.callId]);
+    const image = useSharedImage(sessionId ?? '', ref, 'original');
+    const [renderFailed, setRenderFailed] = React.useState(false);
     const [fullscreen, setFullscreen] = React.useState(false);
     // A call with no registered image predates the preview — the page shows the ordinary tool body
-    // for it, the way it did before this view existed. Only a missing page keeps the retryable error.
-    const noImage = React.useCallback(() => {
-        if (onUnavailable) onUnavailable();
-        else setError(t('files.preview.imageNotRegistered'));
-    }, [onUnavailable]);
-
+    // for it, the way it did before this view existed. Only a missing page keeps the error.
+    const notRegistered = tool.state === 'completed' && (!shareable || image.failure?.reason === 'file_not_shared');
     React.useEffect(() => {
-        const controller = new AbortController();
-        setUri(null);
-        setError(null);
+        if (notRegistered) onUnavailable?.();
+    }, [notRegistered, onUnavailable]);
+    React.useEffect(() => {
+        setRenderFailed(false);
         setFullscreen(false);
-        setLoading(false);
-        if (tool.state !== 'completed') return () => controller.abort();
-        if (!sessionId || !tool.callId || !path) {
-            noImage();
-            return () => controller.abort();
-        }
-        setLoading(true);
-        void loadToolImagePreview(sessionId, tool.callId, controller.signal).then((imageUri) => {
-            if (!controller.signal.aborted) setUri(imageUri);
-        }).catch((cause) => {
-            if (controller.signal.aborted) return;
-            if (cause instanceof ToolImagePreviewError && cause.message === 'image_not_registered') noImage();
-            else setError(errorText(cause));
-        }).finally(() => {
-            if (!controller.signal.aborted) setLoading(false);
-        });
-        return () => controller.abort();
-    }, [sessionId, tool.callId, tool.state, path, attempt, noImage]);
+    }, [image.uri]);
+
+    const error = notRegistered ? t('files.preview.imageNotRegistered')
+        : image.failure ? failureText(image.failure)
+        : renderFailed ? t('files.preview.renderError')
+        : null;
+    const retry = () => {
+        setRenderFailed(false);
+        image.retry();
+    };
 
     const toolError = tool.state === 'error'
         ? typeof tool.result === 'string' ? tool.result : JSON.stringify(tool.result ?? t('common.error'))
@@ -79,9 +60,7 @@ export const ViewImageViewFull = React.memo(({ tool, sessionId, metadata, onUnav
             {displayPath && <CopyableText style={styles.path}>{displayPath}</CopyableText>}
             {toolError ? <ToolError message={toolError} /> : (
                 <View style={[styles.preview, { height: Math.max(240, Math.min(640, height - 220)) }]}>
-                    {loading || tool.state === 'running' ? (
-                        <ActivityIndicator accessibilityLabel={t('files.preview.loading')} color={theme.colors.textSecondary} />
-                    ) : error ? (
+                    {error ? (
                         <View style={styles.failure}>
                             <Ionicons name="image-outline" size={28} color={theme.colors.textSecondary} />
                             <Text style={styles.error} accessibilityRole="alert">{error}</Text>
@@ -89,26 +68,28 @@ export const ViewImageViewFull = React.memo(({ tool, sessionId, metadata, onUnav
                                 style={styles.retry}
                                 accessibilityRole="button"
                                 accessibilityLabel={t('common.retry')}
-                                onPress={() => setAttempt((value) => value + 1)}
+                                onPress={retry}
                             >
                                 <Ionicons name="reload" size={18} color={theme.colors.text} />
                                 <Text style={styles.retryText}>{t('common.retry')}</Text>
                             </Pressable>
                         </View>
-                    ) : uri ? (
+                    ) : image.uri ? (
                         <Pressable style={styles.image} onPress={() => setFullscreen(true)} accessibilityRole="button" accessibilityLabel={t('files.preview.fullscreen')}>
                             <Image
-                                source={{ uri }}
+                                source={{ uri: image.uri }}
                                 style={{ width: '100%', height: '100%' }}
                                 contentFit="contain"
                                 accessibilityLabel={label}
-                                onError={() => setError(t('files.preview.renderError'))}
+                                onError={() => setRenderFailed(true)}
                             />
                         </Pressable>
-                    ) : null}
+                    ) : (
+                        <ActivityIndicator accessibilityLabel={t('files.preview.loading')} color={theme.colors.textSecondary} />
+                    )}
                 </View>
             )}
-            {uri && !error && <ImageViewer images={[{ uri }]} visible={fullscreen} onClose={() => setFullscreen(false)} />}
+            {image.uri && !error && <ImageViewer images={[{ uri: image.uri }]} visible={fullscreen} onClose={() => setFullscreen(false)} />}
         </View>
     );
 });

@@ -1541,6 +1541,9 @@ export const ja: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `${name} を保存`,
+    },
     files: {
         preview: {
             imageNotRegistered: "この呼び出しには画像の登録がありません。古い呼び出しはプレビューに対応していない場合があります。",

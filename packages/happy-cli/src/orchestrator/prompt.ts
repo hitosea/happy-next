@@ -7,6 +7,12 @@ export const CHAT_TITLE_INSTRUCTION = trimIdent(`
   On your first response, call "change_title" to set a descriptive title based on the user's message. Update the title whenever the conversation's main focus shifts to a different topic or task.
 `);
 
+export const FILE_SHARING_INSTRUCTION = trimIdent(`
+  # Showing images and files
+
+  The user cannot open paths on this machine. To show an image, save it (PNG, JPEG, GIF or WebP) and embed it as ![description](</absolute/path.png>); to give the user any other file, call "send_file". Never just paste a path.
+`);
+
 export const ORCHESTRATOR_TOOLS_INSTRUCTION = trimIdent(`
   # Orchestrator
 
@@ -61,8 +67,9 @@ export function getBaseSystemPrompt(
   // claude/codex discover the orchestrator via the synced skill, so their system prompt stays lean
   // (chat title only). Gemini has no skill sync, and Qoder's skill is only synced when ~/.qoder exists,
   // so both opt in to keep orchestrator guidance here.
+  const base = `${CHAT_TITLE_INSTRUCTION}\n\n${FILE_SHARING_INSTRUCTION}`;
   if (!options.includeOrchestrator) {
-    return CHAT_TITLE_INSTRUCTION;
+    return base;
   }
-  return buildFirstTurnToolingInstruction(CHAT_TITLE_INSTRUCTION, env);
+  return buildFirstTurnToolingInstruction(base, env);
 }

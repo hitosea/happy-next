@@ -49,7 +49,7 @@ export class CodexPermissionHandler extends BasePermissionHandler {
         }
 
         const alwaysAutoApproveNames = [...HAPPY_TOOLS_APPROVED_WITHOUT_ASKING, 'CodexReasoning', 'think', 'save_memory'];
-        const alwaysAutoApproveIds = ['change_title', 'preview_html', 'save_memory'];
+        const alwaysAutoApproveIds = ['change_title', 'preview_html', 'send_file', 'save_memory'];
 
         if (alwaysAutoApproveNames.some(name => toolName.toLowerCase().includes(name.toLowerCase()))) {
             return true;

@@ -1541,6 +1541,9 @@ export const zhHans: TranslationStructure = {
         }
     },
 
+    sharedFiles: {
+        save: ({ name }: { name: string }) => `保存 ${name}`,
+    },
     files: {
         preview: {
             imageNotRegistered: "此调用没有图片读取记录，旧调用可能不支持预览。",

@@ -3,14 +3,14 @@ import {
     FILE_PREVIEW_TEXT_LIMIT,
     FILE_PREVIEW_CHUNK_SIZE,
     type OpenFilePreviewRequest,
-    type OpenToolImagePreviewRequest,
+    type OpenSharedFileRequest,
     type OpenFilePreviewResponse,
     type FilePreviewChunkResponse,
     type FilePreviewErrorCode,
 } from 'happy-wire';
 
 export class FilePreviewLoadError extends Error {
-    constructor(public code: FilePreviewErrorCode) {
+    constructor(public code: FilePreviewErrorCode, public reason?: string) {
         super(code);
     }
 }
@@ -21,13 +21,13 @@ type Rpc<Request> = {
     close: (token: string) => Promise<unknown>;
 };
 
-export async function loadFilePreview<Request extends OpenFilePreviewRequest | OpenToolImagePreviewRequest = OpenFilePreviewRequest>(
+export async function loadFilePreview<Request extends OpenFilePreviewRequest | OpenSharedFileRequest = OpenFilePreviewRequest>(
     request: Request,
     rpc: Rpc<Request>,
     signal: AbortSignal
 ) {
     const metadata = await rpc.open(request);
-    if (!metadata.success) throw new FilePreviewLoadError(metadata.code);
+    if (!metadata.success) throw new FilePreviewLoadError(metadata.code, metadata.error);
     try {
         const limit =
             metadata.kind === 'pdf' || metadata.kind === 'image'
