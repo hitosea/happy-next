@@ -125,3 +125,37 @@ export function firstUnanswered(
 ): number {
     return questions.findIndex((q, i) => !skipped.has(i) && answerFor(q, selections.get(i), otherTexts.get(i)) === null);
 }
+
+function answersOf(value: unknown): Record<string, string> | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const answers = (value as { answers?: unknown }).answers;
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return null;
+    const entries = Object.entries(answers).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
+    return Object.fromEntries(entries);
+}
+
+function answersOfJson(text: unknown): Record<string, string> | null {
+    if (typeof text !== 'string' || !text.trim().startsWith('{')) return null;
+    try {
+        return answersOf(JSON.parse(text));
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The answers an `AskUserQuestion` result carries. Claude's result is `{ answers }`; agents that
+ * reach the question through Happy's MCP tool (DeepSeek, Qoder, …) get the same object back as
+ * JSON text, so their result is an MCP `{ content: [{ type: 'text', text }] }` (or that text alone).
+ */
+export function answersFromResult(result: unknown): Record<string, string> | null {
+    const direct = answersOf(result) ?? answersOfJson(result);
+    if (direct) return direct;
+    const content = Array.isArray(result) ? result : (result as { content?: unknown } | null)?.content;
+    if (!Array.isArray(content)) return answersOfJson(content);
+    for (const item of content) {
+        const found = answersOfJson((item as { text?: unknown } | null)?.text);
+        if (found) return found;
+    }
+    return null;
+}

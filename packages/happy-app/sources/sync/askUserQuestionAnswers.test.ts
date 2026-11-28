@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAnswers, firstUnanswered, parseAskQuestions, splitRecommended, type AskQuestion } from './askUserQuestionAnswers';
+import { answersFromResult, buildAnswers, firstUnanswered, parseAskQuestions, splitRecommended, type AskQuestion } from './askUserQuestionAnswers';
 import { findPendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
 import type { Message, ToolCall } from './typesMessage';
 
@@ -56,5 +56,21 @@ describe('skipped questions', () => {
         expect(buildAnswers([single, multi], selections, new Map(), new Set([0, 1]))).toEqual({ 'Which?': 'A' });
         expect(buildAnswers([single, multi], new Map(), new Map(), new Set([0, 1]))).toEqual({});
         expect(firstUnanswered([single, multi, free], selections, new Map(), new Set([1]))).toBe(2);
+    });
+});
+
+describe('answersFromResult', () => {
+    const answers = { 'Which?': 'B' };
+    it('reads Claude results and MCP text results', () => {
+        expect(answersFromResult({ answers })).toEqual(answers);
+        expect(answersFromResult({ content: [{ type: 'text', text: JSON.stringify({ answers }, null, 2) }] })).toEqual(answers);
+        expect(answersFromResult([{ type: 'text', text: JSON.stringify({ answers }) }])).toEqual(answers);
+        expect(answersFromResult(JSON.stringify({ answers }))).toEqual(answers);
+    });
+
+    it('returns null when there are no answers', () => {
+        expect(answersFromResult(undefined)).toBeNull();
+        expect(answersFromResult({ content: [{ type: 'text', text: 'The user cancelled or dismissed the question' }] })).toBeNull();
+        expect(answersFromResult('{not json')).toBeNull();
     });
 });

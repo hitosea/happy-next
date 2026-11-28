@@ -4,13 +4,9 @@ import { StyleSheet } from 'react-native-unistyles';
 import { ToolViewProps } from './_all';
 import { ToolSectionView } from '../ToolSectionView';
 import { askUserQuestionDraftKey } from '@/sync/askUserQuestionDraft';
-import { parseAskQuestions, type AskQuestion } from '@/sync/askUserQuestionAnswers';
+import { answersFromResult, parseAskQuestions, type AskQuestion } from '@/sync/askUserQuestionAnswers';
 import { storage } from '@/sync/storage';
 import { t } from '@/text';
-
-interface AskUserQuestionResult {
-    answers?: Record<string, string>;
-}
 
 const getAnswerForQuestion = (answers: Record<string, string> | undefined, question: AskQuestion): string | undefined => {
     if (!answers) {
@@ -51,10 +47,9 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId 
         );
     }
 
-    // Some historical/completed payloads store answers only in `result.answers`, not in
+    // Some historical/completed payloads store answers only in the result, not in
     // `permission.answers`, so read both sources.
-    const result = tool.result as AskUserQuestionResult | undefined;
-    const persistedAnswers = tool.permission?.answers || result?.answers;
+    const persistedAnswers = tool.permission?.answers || answersFromResult(tool.result) || undefined;
     const hasAnyAnswer = questions.some((q) => !!getAnswerForQuestion(persistedAnswers, q));
 
     if (!hasAnyAnswer) {
