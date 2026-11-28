@@ -1093,6 +1093,10 @@ export const es: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "Información de la sesión",
+        browseCode: "Explorar código",
+        commitHistory: "Historial de commits",
+        resources: "Recursos de la sesión",
         title: 'Detalles de la sesión',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: 'Terminar sesión',
@@ -1168,6 +1172,9 @@ export const es: TranslationStructure = {
         processId: 'ID del proceso',
         happyHome: 'Directorio de Happy Next',
         copyMetadata: 'Copiar metadatos',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `Copiar ${name}`,
+        copyAllSessionIds: 'Copiar todo',
         agentState: 'Estado del agente',
         controlledByUser: 'Controlado por el usuario',
         pendingRequests: 'Solicitudes pendientes',
@@ -1541,6 +1548,22 @@ export const es: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Guardar ${name}`,
+    },
+    sessionResources: {
+        none: "Nada todavía",
+        title: "Recursos de la sesión",
+        images: "Imágenes",
+        files: "Archivos",
+        pages: "Páginas web",
+        aiRead: "Leído por la IA",
+        empty: "Esta sesión aún no tiene imágenes, archivos ni páginas web.",
+        partial: "Aún se está buscando el historial más antiguo; el resto aparecerá la próxima vez que abras esta página.",
+        locate: "Ver en el chat",
+        share: "Compartir / Guardar",
+        today: "Hoy",
+        yesterday: "Ayer",
+        untitledPage: "Página sin título",
+        loading: "Buscando en el historial…",
     },
     files: {
         preview: {

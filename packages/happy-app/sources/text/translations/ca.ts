@@ -1093,6 +1093,10 @@ export const ca: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "Informació de la sessió",
+        browseCode: "Explora el codi",
+        commitHistory: "Historial de commits",
+        resources: "Recursos de la sessió",
         title: 'Detalls de la sessió',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: 'Finalitza la sessió',
@@ -1168,6 +1172,9 @@ export const ca: TranslationStructure = {
         processId: 'ID del procés',
         happyHome: 'Directori de Happy Next',
         copyMetadata: 'Copia les metadades',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `Copia ${name}`,
+        copyAllSessionIds: 'Copia-ho tot',
         agentState: 'Estat de l\'agent',
         controlledByUser: 'Controlat per l\'usuari',
         pendingRequests: 'Sol·licituds pendents',
@@ -1541,6 +1548,22 @@ export const ca: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Desa ${name}`,
+    },
+    sessionResources: {
+        none: "Encara res",
+        title: "Recursos de la sessió",
+        images: "Imatges",
+        files: "Fitxers",
+        pages: "Pàgines web",
+        aiRead: "Llegit per la IA",
+        empty: "Aquesta sessió encara no té imatges, fitxers ni pàgines web.",
+        partial: "Encara s'està cercant l'historial més antic; la resta es mostrarà la propera vegada que obris aquesta pàgina.",
+        locate: "Mostra al xat",
+        share: "Comparteix / Desa",
+        today: "Avui",
+        yesterday: "Ahir",
+        untitledPage: "Pàgina sense títol",
+        loading: "Cercant a l'historial…",
     },
     files: {
         preview: {

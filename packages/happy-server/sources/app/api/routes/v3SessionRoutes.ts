@@ -3,7 +3,7 @@ import {
     buildPendingMessageUpsertEphemeral,
     eventRouter,
 } from "@/app/events/eventRouter";
-import { canSendMessages, canViewSession } from "@/app/share/accessControl";
+import { canSendMessages, canViewSession, checkSessionAccess, requireAccessLevel } from "@/app/share/accessControl";
 import { isSessionBusy, markDispatched } from "@/app/presence/sessionTurnRuntime";
 import {
     deletePendingMessage,
@@ -21,6 +21,7 @@ import {
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
 import { steerPendingMessage } from "@/app/session/pendingMessageSteer";
 import { dispatchSessionMessage, sessionMessageKinds } from "@/app/session/sessionMessageDispatch";
+import { sessionResourceMarksAdd } from "@/app/session/sessionResourceMarksAdd";
 import { db } from "@/storage/db";
 import { messageLandmarks } from "happy-wire";
 import { Prisma } from "@prisma/client";
@@ -308,6 +309,52 @@ export function v3SessionRoutes(app: Fastify) {
             ...(kind ? { kind } : {}),
             ...(landmark ? { landmark } : {}),
         });
+    });
+
+    // The seq range whose resources are marked, so a reader lists it by landmarks alone
+    app.get("/v3/sessions/:sessionId/resource-marks", {
+        preHandler: app.authenticate,
+        schema: { params: z.object({ sessionId: z.string() }) },
+    }, async (request, reply) => {
+        if (!await canViewSession(request.userId, request.params.sessionId)) {
+            return reply.code(404).send({ error: "Session not found" });
+        }
+        const session = await db.session.findUnique({
+            where: { id: request.params.sessionId },
+            select: { resourceMarksFromSeq: true, resourceMarksToSeq: true },
+        });
+        const marked = session?.resourceMarksFromSeq != null && session.resourceMarksToSeq != null;
+        return reply.send({
+            fromSeq: marked ? session.resourceMarksFromSeq : null,
+            toSeq: marked ? session.resourceMarksToSeq : null,
+        });
+    });
+
+    // A client that read a seq range reports the records in it that carry resources. Only the
+    // owner and admins write the index everyone sharing the session reads
+    app.post("/v3/sessions/:sessionId/resource-marks", {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({ sessionId: z.string() }),
+            body: z.object({
+                fromSeq: z.number().int().min(0),
+                toSeq: z.number().int().min(0),
+                seqs: z.array(z.number().int().min(0)).max(1000),
+            }).refine((body) => body.fromSeq <= body.toSeq, { message: "fromSeq must not exceed toSeq" }),
+        },
+    }, async (request, reply) => {
+        const access = await checkSessionAccess(request.userId, request.params.sessionId);
+        if (!access) {
+            return reply.code(404).send({ error: "Session not found" });
+        }
+        if (!requireAccessLevel(access, "admin")) {
+            return reply.code(403).send({ error: "Forbidden" });
+        }
+        const { fromSeq, toSeq, seqs } = request.body;
+        if (!await sessionResourceMarksAdd(request.params.sessionId, fromSeq, toSeq, seqs)) {
+            return reply.code(409).send({ error: "Range does not touch the marked range" });
+        }
+        return reply.send({ ok: true });
     });
 
     app.post("/v3/sessions/:sessionId/messages", {

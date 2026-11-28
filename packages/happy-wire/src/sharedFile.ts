@@ -54,6 +54,14 @@ export const openSharedFileRequestSchema = z.object({
 });
 export type OpenSharedFileRequest = z.infer<typeof openSharedFileRequestSchema>;
 
+/**
+ * Whether the app shows a shared file as a picture: an image the CLI can thumbnail, or one small
+ * enough to load whole. A large image without a thumbnail is offered as a file instead.
+ */
+export function showsAsImage(file: SharedFile): boolean {
+    return !!file.image && (!!file.thumbnail || file.size <= SHARED_IMAGE_INLINE_LIMIT);
+}
+
 /** Matches `send_file` in every spelling agents produce (bare, `mcp__happy__…`, `mcp:happy:…`). */
 export function isSendFileToolName(toolName: unknown): boolean {
     if (typeof toolName !== 'string') return false;

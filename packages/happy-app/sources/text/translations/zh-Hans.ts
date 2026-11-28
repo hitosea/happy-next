@@ -1095,6 +1095,10 @@ export const zhHans: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "会话信息",
+        browseCode: "浏览代码",
+        commitHistory: "提交记录",
+        resources: "会话资源",
         title: '会话详情',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: '终止会话',
@@ -1170,6 +1174,9 @@ export const zhHans: TranslationStructure = {
         processId: '进程 ID',
         happyHome: 'Happy Next 主目录',
         copyMetadata: '复制元数据',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `复制 ${name}`,
+        copyAllSessionIds: '全部复制',
         agentState: 'Agent 状态',
         controlledByUser: '用户控制',
         pendingRequests: '待处理请求',
@@ -1543,6 +1550,22 @@ export const zhHans: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `保存 ${name}`,
+    },
+    sessionResources: {
+        none: "暂无资源",
+        title: "会话资源",
+        images: "图片",
+        files: "文件",
+        pages: "网页",
+        aiRead: "AI 读取",
+        empty: "这个会话还没有图片、文件或网页。",
+        partial: "较早的历史还在查找中，下次打开此页面时会继续列出。",
+        locate: "在对话中定位",
+        share: "分享 / 保存",
+        today: "今天",
+        yesterday: "昨天",
+        untitledPage: "未命名网页",
+        loading: "正在查找历史…",
     },
     files: {
         preview: {

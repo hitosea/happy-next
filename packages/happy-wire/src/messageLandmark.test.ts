@@ -22,6 +22,18 @@ describe('messageLandmark', () => {
         expect(messageLandmark(result('call-2'), names)).toBe('preview-answer');
     });
 
+    it('marks records that carry a resource the session page lists', () => {
+        const withInput = (name: string, input: unknown) => output({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r', name, input }] } });
+        expect(messageLandmark(withInput('mcp__happy__send_file', { files: [{ path: '/tmp/a.pdf' }] }))).toBe('resource');
+        expect(messageLandmark(withInput('Read', { file_path: '/tmp/shot.png' }))).toBe('resource');
+        expect(messageLandmark(withInput('Read', { file_path: '/tmp/notes.txt' }))).toBeNull();
+        expect(messageLandmark({ ...output({ type: 'assistant', message: { content: [{ type: 'text', text: '![](</tmp/a.png>)' }] } }), meta: { sharedImages: [{ src: '/tmp/a.png' }] } })).toBe('resource');
+        expect(messageLandmark({ role: 'user', content: { type: 'mixed', text: '', images: [{ url: 'x' }] } })).toBe('resource');
+        expect(messageLandmark({ role: 'user', content: { type: 'text', text: '' }, meta: { attachments: [{ path: '/a' }] } })).toBe('resource');
+        expect(messageLandmark({ role: 'agent', content: { type: 'codex', data: { type: 'tool-call', callId: 'c', name: 'view_image', input: { path: '/tmp/x.jpg' } } } })).toBe('resource');
+        expect(messageLandmark({ role: 'session', content: { type: 'session', data: { role: 'agent', ev: { t: 'tool-call-start', call: 'c', name: 'send_file', args: { files: [] } } } } })).toBe('resource');
+    });
+
     it('marks nothing for other calls, unknown results and subagents', () => {
         const names = new Map<string, string>([['call-1', 'Bash']]);
         expect(messageLandmark(call('Bash'), names)).toBeNull();

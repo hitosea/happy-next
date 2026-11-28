@@ -1095,6 +1095,10 @@ export const ja: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "セッション情報",
+        browseCode: "コードを閲覧",
+        commitHistory: "コミット履歴",
+        resources: "セッションリソース",
         title: 'セッションの詳細',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: 'セッションを終了',
@@ -1170,6 +1174,9 @@ export const ja: TranslationStructure = {
         processId: 'プロセスID',
         happyHome: 'Happy Next Home',
         copyMetadata: 'メタデータをコピー',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `${name}をコピー`,
+        copyAllSessionIds: 'すべてコピー',
         agentState: 'エージェント状態',
         controlledByUser: 'ユーザーによる制御',
         pendingRequests: '保留中のリクエスト',
@@ -1543,6 +1550,22 @@ export const ja: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `${name} を保存`,
+    },
+    sessionResources: {
+        none: "まだありません",
+        title: "セッションリソース",
+        images: "画像",
+        files: "ファイル",
+        pages: "Webページ",
+        aiRead: "AI読み込み",
+        empty: "このセッションにはまだ画像、ファイル、Webページがありません。",
+        partial: "古い履歴はまだ検索中です。残りは次回このページを開いたときに表示されます。",
+        locate: "チャットで表示",
+        share: "共有 / 保存",
+        today: "今日",
+        yesterday: "昨日",
+        untitledPage: "無題のページ",
+        loading: "履歴を検索中…",
     },
     files: {
         preview: {

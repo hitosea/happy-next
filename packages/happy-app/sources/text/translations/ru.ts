@@ -872,6 +872,10 @@ export const ru: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "Сведения о сессии",
+        browseCode: "Просмотр кода",
+        commitHistory: "История коммитов",
+        resources: "Ресурсы сессии",
         title: 'Сведения о сессии',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: 'Завершить сессию',
@@ -947,6 +951,9 @@ export const ru: TranslationStructure = {
         processId: 'ID процесса',
         happyHome: 'Домашний каталог Happy Next',
         copyMetadata: 'Копировать метаданные',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `Копировать: ${name}`,
+        copyAllSessionIds: 'Копировать всё',
         agentState: 'Состояние агента',
         controlledByUser: 'Управляется пользователем',
         pendingRequests: 'Ожидающие запросы',
@@ -1551,6 +1558,22 @@ export const ru: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Сохранить ${name}`,
+    },
+    sessionResources: {
+        none: "Пока ничего нет",
+        title: "Ресурсы сессии",
+        images: "Изображения",
+        files: "Файлы",
+        pages: "Веб-страницы",
+        aiRead: "Прочитано ИИ",
+        empty: "В этой сессии пока нет изображений, файлов или веб-страниц.",
+        partial: "Более старая история ещё просматривается; остальное появится при следующем открытии этой страницы.",
+        locate: "Показать в чате",
+        share: "Поделиться / Сохранить",
+        today: "Сегодня",
+        yesterday: "Вчера",
+        untitledPage: "Страница без названия",
+        loading: "Поиск в истории…",
     },
     files: {
         preview: {

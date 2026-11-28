@@ -133,6 +133,14 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="session/[id]/resources"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('sessionResources.title'),
+                }}
+            />
+            <Stack.Screen
                 name="session/[id]/files"
                 options={{
                     ...softHeaderOptions,

@@ -22,6 +22,7 @@ export interface ItemProps {
     subtitleLines?: number; // set 0 or undefined for auto/multiline
     subtitleEllipsizeMode?: 'head' | 'middle' | 'tail' | 'clip'; // where a cut-off subtitle is elided
     detail?: string;
+    detailEllipsizeMode?: 'head' | 'middle' | 'tail' | 'clip'; // where a cut-off detail is elided, e.g. 'middle' for paths
     icon?: React.ReactNode;
     leftElement?: React.ReactNode;
     rightElement?: React.ReactNode;
@@ -134,6 +135,7 @@ export const Item = React.memo<ItemProps>((props) => {
         subtitleLines,
         subtitleEllipsizeMode,
         detail,
+        detailEllipsizeMode,
         icon,
         leftElement,
         rightElement,
@@ -261,6 +263,7 @@ export const Item = React.memo<ItemProps>((props) => {
                                 detailStyle
                             ]}
                             numberOfLines={1}
+                            ellipsizeMode={detailEllipsizeMode}
                         >
                             {detail}
                         </Text>

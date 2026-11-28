@@ -134,6 +134,11 @@ model Session {
   /// The session this one continues (a restart, resume or copy of it, named by its CLI). While
   /// that session is offline, this one takes the orchestrator callbacks owed to it
   predecessorSessionId String?
+  /// The seq range whose records have their resource landmarks: a client that holds the key read
+  /// every record in it and marked those carrying an image, file or preview, so a reader lists the
+  /// range by its landmarks alone. Null until some client has read any of it
+  resourceMarksFromSeq Int?
+  resourceMarksToSeq   Int?
 
   @@unique([accountId, tag])
   @@index([accountId, updatedAt(sort: Desc)])
@@ -323,8 +328,8 @@ model SessionMessage {
   /// user or the agent wrote, "other" for the rest (tool calls, thinking, events); null when unsaid
   kind          String?
   /// What the conversation rail marks this record as, in the clear: "prompt", "question",
-  /// "question-answer", "preview", "preview-answer"; null for the rest and for rows sent before
-  /// the field existed
+  /// "question-answer", "preview", "preview-answer", "resource"; null for the rest and for rows sent
+  /// before the field existed
   landmark      String?
   deliveryIssue SessionMessageDeliveryIssue?
   createdAt     DateTime                     @default(now())

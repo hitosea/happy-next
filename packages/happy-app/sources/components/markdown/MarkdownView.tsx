@@ -22,7 +22,8 @@ import { MermaidRenderer } from './MermaidRenderer';
 import { ImageViewer } from '@/components/ImageViewer';
 import { t } from '@/text';
 import { LongPressCopy } from '@/components/LongPressCopy';
-import { SharedImage as SharedImageView, SharedFileCard, showsAsImage } from '@/components/sharedFiles/SharedFiles';
+import { SharedImage as SharedImageView, SharedFileCard } from '@/components/sharedFiles/SharedFiles';
+import { showsAsImage } from 'happy-wire';
 import { localImagePathFromMarkdownUrl, type SharedImage } from 'happy-wire';
 
 // Option type for callback

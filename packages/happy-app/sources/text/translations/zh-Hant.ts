@@ -1094,6 +1094,10 @@ export const zhHant: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "會話資訊",
+        browseCode: "瀏覽代碼",
+        commitHistory: "提交記錄",
+        resources: "會話資源",
         title: '會話詳情',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: '終止工作階段',
@@ -1169,6 +1173,9 @@ export const zhHant: TranslationStructure = {
         processId: '處理程序 ID',
         happyHome: 'Happy Next 主目錄',
         copyMetadata: '複製中繼資料',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `複製 ${name}`,
+        copyAllSessionIds: '全部複製',
         agentState: 'Agent 狀態',
         controlledByUser: '使用者控制',
         pendingRequests: '待處理請求',
@@ -1542,6 +1549,22 @@ export const zhHant: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `儲存 ${name}`,
+    },
+    sessionResources: {
+        none: "暫無資源",
+        title: "會話資源",
+        images: "圖片",
+        files: "檔案",
+        pages: "網頁",
+        aiRead: "AI 讀取",
+        empty: "這個會話還沒有圖片、檔案或網頁。",
+        partial: "較早的歷史還在搜尋中，下次開啟此頁面時會繼續列出。",
+        locate: "在對話中定位",
+        share: "分享 / 儲存",
+        today: "今天",
+        yesterday: "昨天",
+        untitledPage: "未命名網頁",
+        loading: "正在搜尋歷史…",
     },
     files: {
         preview: {

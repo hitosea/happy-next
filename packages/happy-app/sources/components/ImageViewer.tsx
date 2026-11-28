@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Modal, View, Pressable, useWindowDimensions, Platform, FlatList } from "react-native";
+import { Modal, View, Pressable, useWindowDimensions, Platform, FlatList, ActivityIndicator } from "react-native";
 import { Image } from "expo-image";
 import { StyleSheet } from "react-native-unistyles";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,7 +17,8 @@ import Animated, {
 import { clampImageViewerIndex } from "./imageViewerPosition";
 
 export type ImageViewerImage = {
-  uri: string;
+  /** Null while the picture is still loading; a spinner holds its page. */
+  uri: string | null;
 };
 
 type Props = {
@@ -25,6 +26,10 @@ type Props = {
   visible: boolean;
   initialIndex?: number;
   onClose: () => void;
+  /** Told the page the user swiped to, e.g. to load the picture there. */
+  onIndexChange?: (index: number) => void;
+  /** Drawn along the bottom for the current page, in place of the page dots. */
+  footer?: (index: number) => React.ReactNode;
 };
 
 const MIN_SCALE = 1;
@@ -32,13 +37,17 @@ const MAX_SCALE = 5;
 const DISMISS_THRESHOLD = 150;
 const IS_WEB = Platform.OS === "web";
 
-export function ImageViewer({ images, visible, initialIndex = 0, onClose }: Props) {
+export function ImageViewer({ images, visible, initialIndex = 0, onClose, onIndexChange, footer }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
   const flatListRef = React.useRef<FlatList>(null);
   const [iosModalVisible, setIosModalVisible] = React.useState(false);
   const modalVisible = Platform.OS === "ios" ? iosModalVisible : visible;
+
+  React.useEffect(() => {
+    if (visible) onIndexChange?.(currentIndex);
+  }, [visible, currentIndex, onIndexChange]);
 
   // Shared value for background opacity (controlled by child)
   const dismissProgress = useSharedValue(0);
@@ -198,7 +207,11 @@ export function ImageViewer({ images, visible, initialIndex = 0, onClose }: Prop
           )}
 
           {/* Pagination dots */}
-          {images.length > 1 && (
+          {footer ? (
+            <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]} pointerEvents="box-none">
+              {footer(currentIndex)}
+            </View>
+          ) : images.length > 1 && (
             <View
               style={[styles.pagination, { bottom: insets.bottom + 24 }]}
               pointerEvents="box-none"
@@ -223,7 +236,7 @@ export function ImageViewer({ images, visible, initialIndex = 0, onClose }: Prop
 }
 
 type ZoomableImageProps = {
-  uri: string;
+  uri: string | null;
   width: number;
   height: number;
   onClose: () => void;
@@ -488,11 +501,17 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
         onPointerLeave={handlePointerUp}
       >
         <Animated.View style={animatedStyle}>
-          <Image
-            source={{ uri }}
-            style={{ width, height: imageHeight }}
-            contentFit="contain"
-          />
+          {uri ? (
+            <Image
+              source={{ uri }}
+              style={{ width, height: imageHeight }}
+              contentFit="contain"
+            />
+          ) : (
+            <View style={{ width, height: imageHeight, alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator color="white" />
+            </View>
+          )}
         </Animated.View>
       </Animated.View>
     </GestureDetector>
@@ -538,6 +557,12 @@ const styles = StyleSheet.create({
   imageContainer: {
     justifyContent: "center",
     alignItems: "center",
+  },
+  footer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   pagination: {
     position: "absolute",

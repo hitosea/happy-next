@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { View, Text, Pressable, Platform } from 'react-native';
+import { View, Text, Pressable, Platform, ActivityIndicator } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { Ionicons, AntDesign, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
@@ -8,7 +8,7 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Avatar } from '@/components/Avatar';
-import { useSession, useIsDataReady, useMachine, useOrchestratorHasRuns, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, storage } from '@/sync/storage';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, getSessionAvatarId, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
 import { promptRenameSession } from '@/utils/sessionRename';
@@ -30,6 +30,7 @@ import { sync } from '@/sync/sync';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
 import { useSessionUpgrade } from '@/hooks/useSessionUpgrade';
+import { useSessionResources } from '@/hooks/useSessionResources';
 import { useUnistyles } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
@@ -53,9 +54,13 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const hasOrchestratorRuns = useOrchestratorHasRuns(session.id);
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
+    const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
+    const sessionResources = useSessionResources(session.id);
+    const resourceCount = sessionResources.resources.length;
+    const gitStatus = useSessionGitStatus(session.id);
     const isSharedSession = !isOwner;
     const localModelDisplay = React.useMemo(() => resolveLocalModelDisplay(session.modelMode), [session.modelMode]);
-    const modelSubtitle = React.useMemo(() => {
+    const modelDisplay = React.useMemo(() => {
         const cliModel = session.metadata?.model;
         const cliEffort = session.metadata?.reasoningEffort;
         const cliLabel = formatModelDisplay(agentModelName(session.metadata, cliModel), cliEffort);
@@ -71,8 +76,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         if (!text) return null;
 
         const fast = session.fastMode === true || isModelFast(cliModel) || isModelFast(localModelDisplay.model);
-        if (!fast) return text;
-        return <>{text} <MaterialCommunityIcons name="lightning-bolt" size={14} color={FAST_MODE_ICON_COLOR} /></>;
+        return { text, fast };
     }, [localModelDisplay.model, localModelDisplay.reasoningEffort, session.metadata?.model, session.metadata?.reasoningEffort, session.metadata?.models, session.fastMode]);
     const geminiSessionId = session.metadata?.flavor === 'gemini' ? session.id : undefined;
     
@@ -105,16 +109,6 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         router.push(`/orchestrator?controllerSessionId=${encodeURIComponent(session.id)}`);
     }, [router, session.id]);
 
-    const handleCopySessionId = useCallback(async () => {
-        if (!session) return;
-        try {
-            await Clipboard.setStringAsync(session.id);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopySessionId'));
-        }
-    }, [session]);
-
     const handleCopyMetadata = useCallback(async () => {
         if (!session?.metadata) return;
         try {
@@ -125,70 +119,47 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         }
     }, [session]);
 
-    const handleCopyClaudeSessionId = useCallback(async () => {
-        const claudeSessionId = session.metadata?.claudeSessionId;
-        if (!claudeSessionId) return;
-        try {
-            await Clipboard.setStringAsync(claudeSessionId);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyClaudeCodeSessionId'));
-        }
-    }, [session.metadata?.claudeSessionId]);
+    // Every id the session goes by, Happy Next's first; a tap copies one, a long press offers them all
+    const sessionIds = React.useMemo(() => {
+        const metadata = session.metadata;
+        const ids: { label: string; value: string; failed: string; color: string }[] = [
+            { label: t('sessionInfo.happySessionId'), value: session.id, failed: t('sessionInfo.failedToCopySessionId'), color: '#007AFF' },
+        ];
+        const add = (value: string | null | undefined, label: string, failed: string, color = '#9C27B0') => {
+            if (value) ids.push({ label, value, failed, color });
+        };
+        add(metadata?.claudeSessionId, t('sessionInfo.claudeCodeSessionId'), t('sessionInfo.failedToCopyClaudeCodeSessionId'));
+        add(metadata?.codexSessionId, t('sessionInfo.codexSessionId'), t('sessionInfo.failedToCopyCodexSessionId'));
+        add(geminiSessionId, t('sessionInfo.geminiSessionId'), t('sessionInfo.failedToCopyGeminiSessionId'));
+        add(metadata?.qoderSessionId, t('sessionInfo.qoderSessionId'), t('sessionInfo.failedToCopyQoderSessionId'));
+        add(metadata?.antigravitySessionId, t('sessionInfo.antigravitySessionId'), t('sessionInfo.failedToCopyAntigravitySessionId'));
+        add(metadata?.deepseekSessionId, t('sessionInfo.deepseekSessionId'), t('sessionInfo.failedToCopyDeepSeekSessionId'), '#4D6BFE');
+        return ids;
+    }, [session.id, session.metadata, geminiSessionId]);
 
-    const handleCopyCodexSessionId = useCallback(async () => {
-        const codexSessionId = session.metadata?.codexSessionId;
-        if (!codexSessionId) return;
+    const copySessionIdText = useCallback(async (text: string, failed: string) => {
         try {
-            await Clipboard.setStringAsync(codexSessionId);
+            await Clipboard.setStringAsync(text);
             hapticsLight(); showCopiedToast();
         } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyCodexSessionId'));
+            Modal.alert(t('common.error'), failed);
         }
-    }, [session.metadata?.codexSessionId]);
+    }, []);
 
-    const handleCopyGeminiSessionId = useCallback(async () => {
-        if (!geminiSessionId) return;
-        try {
-            await Clipboard.setStringAsync(geminiSessionId);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyGeminiSessionId'));
-        }
-    }, [geminiSessionId]);
-
-    const handleCopyQoderSessionId = useCallback(async () => {
-        const qoderSessionId = session.metadata?.qoderSessionId;
-        if (!qoderSessionId) return;
-        try {
-            await Clipboard.setStringAsync(qoderSessionId);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyQoderSessionId'));
-        }
-    }, [session.metadata?.qoderSessionId]);
-
-    const handleCopyAntigravitySessionId = useCallback(async () => {
-        const antigravitySessionId = session.metadata?.antigravitySessionId;
-        if (!antigravitySessionId) return;
-        try {
-            await Clipboard.setStringAsync(antigravitySessionId);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyAntigravitySessionId'));
-        }
-    }, [session.metadata?.antigravitySessionId]);
-
-    const handleCopyDeepSeekSessionId = useCallback(async () => {
-        const deepseekSessionId = session.metadata?.deepseekSessionId;
-        if (!deepseekSessionId) return;
-        try {
-            await Clipboard.setStringAsync(deepseekSessionId);
-            hapticsLight(); showCopiedToast();
-        } catch (error) {
-            Modal.alert(t('common.error'), t('sessionInfo.failedToCopyDeepSeekSessionId'));
-        }
-    }, [session.metadata?.deepseekSessionId]);
+    const [sessionIdMenuVisible, setSessionIdMenuVisible] = React.useState(false);
+    const sessionIdMenuItems = React.useMemo<ActionMenuItem[]>(() => [
+        ...sessionIds.map((id) => ({
+            label: t('sessionInfo.copyNamed', { name: id.label }),
+            onPress: () => { setSessionIdMenuVisible(false); copySessionIdText(id.value, id.failed); },
+        })),
+        ...(sessionIds.length > 1 ? [{
+            label: t('sessionInfo.copyAllSessionIds'),
+            onPress: () => {
+                setSessionIdMenuVisible(false);
+                copySessionIdText(sessionIds.map((id) => `${id.label}: ${id.value}`).join('\n'), t('sessionInfo.failedToCopySessionId'));
+            },
+        }] : []),
+    ], [sessionIds, copySessionIdText]);
 
     // Worktree state: unified multi-repo + legacy single-repo support
     const workspaceRepos = getWorkspaceRepos(session.metadata);
@@ -397,8 +368,13 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         }
     }, [session, forkingSession, router, dismissToHome]);
 
-    const formatDate = useCallback((timestamp: number) => {
-        return new Date(timestamp).toLocaleString();
+    // Short enough to sit at the right of a row: today's time alone, else the date and time
+    const formatShortDate = useCallback((timestamp: number) => {
+        const date = new Date(timestamp);
+        const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+        if (date.toDateString() === new Date().toDateString()) return time;
+        const sameYear = date.getFullYear() === new Date().getFullYear();
+        return `${date.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) })} ${time}`;
     }, []);
 
     const handleRenameSession = useCallback(() => promptRenameSession(session), [session]);
@@ -744,116 +720,34 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     </ItemGroup>
                 )}
 
-                {/* Repository */}
-                {isAdmin && session.metadata?.path && sessionStatus.isConnected && (
-                    <ItemGroup>
+                {/* Code, commits and the session's resources */}
+                <ItemGroup>
+                    {showRepository && (
                         <Item
-                            title={t('repository.code')}
+                            title={t('sessionInfo.browseCode')}
                             icon={<Ionicons name="code-slash-outline" size={29} color="#007AFF" />}
                             onPress={() => router.push(`/session/${session.id}/browser`)}
                         />
+                    )}
+                    {showRepository && (
                         <Item
-                            title={t('repository.commits')}
+                            title={t('sessionInfo.commitHistory')}
+                            detail={gitStatus?.branch ?? undefined}
                             icon={<Ionicons name="git-commit-outline" size={29} color="#007AFF" />}
                             onPress={() => router.push(`/session/${session.id}/commits`)}
                         />
-                    </ItemGroup>
-                )}
-
-                {/* Session Details */}
-                <ItemGroup>
-                    <Item
-                        title={t('sessionInfo.happySessionId')}
-                        subtitle={`${session.id.substring(0, 8)}...${session.id.substring(session.id.length - 8)}`}
-                        icon={<Ionicons name="finger-print-outline" size={29} color="#007AFF" />}
-                        onPress={handleCopySessionId}
-                    />
-                    {session.metadata?.claudeSessionId && (
-                        <Item
-                            title={t('sessionInfo.claudeCodeSessionId')}
-                            subtitle={`${session.metadata.claudeSessionId.substring(0, 8)}...${session.metadata.claudeSessionId.substring(session.metadata.claudeSessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#9C27B0" />}
-                            onPress={handleCopyClaudeSessionId}
-                        />
-                    )}
-                    {session.metadata?.codexSessionId && (
-                        <Item
-                            title={t('sessionInfo.codexSessionId')}
-                            subtitle={`${session.metadata.codexSessionId.substring(0, 8)}...${session.metadata.codexSessionId.substring(session.metadata.codexSessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#9C27B0" />}
-                            onPress={handleCopyCodexSessionId}
-                        />
-                    )}
-                    {geminiSessionId && (
-                        <Item
-                            title={t('sessionInfo.geminiSessionId')}
-                            subtitle={`${geminiSessionId.substring(0, 8)}...${geminiSessionId.substring(geminiSessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#9C27B0" />}
-                            onPress={handleCopyGeminiSessionId}
-                        />
-                    )}
-                    {session.metadata?.qoderSessionId && (
-                        <Item
-                            title={t('sessionInfo.qoderSessionId')}
-                            subtitle={`${session.metadata.qoderSessionId.substring(0, 8)}...${session.metadata.qoderSessionId.substring(session.metadata.qoderSessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#9C27B0" />}
-                            onPress={handleCopyQoderSessionId}
-                        />
-                    )}
-                    {session.metadata?.antigravitySessionId && (
-                        <Item
-                            title={t('sessionInfo.antigravitySessionId')}
-                            subtitle={`${session.metadata.antigravitySessionId.substring(0, 8)}...${session.metadata.antigravitySessionId.substring(session.metadata.antigravitySessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#9C27B0" />}
-                            onPress={handleCopyAntigravitySessionId}
-                        />
-                    )}
-                    {session.metadata?.deepseekSessionId && (
-                        <Item
-                            title={t('sessionInfo.deepseekSessionId')}
-                            subtitle={`${session.metadata.deepseekSessionId.substring(0, 8)}...${session.metadata.deepseekSessionId.substring(session.metadata.deepseekSessionId.length - 8)}`}
-                            icon={<Ionicons name="code-outline" size={29} color="#4D6BFE" />}
-                            onPress={handleCopyDeepSeekSessionId}
-                        />
                     )}
                     <Item
-                        title={t('sessionInfo.connectionStatus')}
-                        detail={sessionStatus.isConnected ? t('status.online') : t('status.offline')}
-                        icon={<Ionicons name="pulse-outline" size={29} color={sessionStatus.isConnected ? "#34C759" : "#8E8E93"} />}
-                        showChevron={false}
-                    />
-                    <Item
-                        title={t('sessionInfo.created')}
-                        subtitle={formatDate(session.createdAt)}
-                        icon={<Ionicons name="calendar-outline" size={29} color="#007AFF" />}
-                        showChevron={false}
-                    />
-                    <Item
-                        title={t('sessionInfo.lastUpdated')}
-                        subtitle={formatDate(session.updatedAt)}
-                        icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
-                        showChevron={false}
-                    />
-                    <Item
-                        title={t('sessionInfo.sequence')}
-                        detail={session.seq.toString()}
-                        icon={<Ionicons name="git-commit-outline" size={29} color="#007AFF" />}
-                        showChevron={false}
+                        title={t('sessionInfo.resources')}
+                        detail={resourceCount > 0 ? String(resourceCount) : sessionResources.loading ? undefined : t('sessionResources.none')}
+                        // Not `loading`: that would disable the row while history is still being searched
+                        rightElement={resourceCount === 0 && sessionResources.loading ? <ActivityIndicator size="small" color={theme.colors.textSecondary} style={{ marginRight: 6 }} /> : undefined}
+                        icon={<Ionicons name="attach-outline" size={29} color="#007AFF" />}
+                        onPress={() => router.push(`/session/${session.id}/resources`)}
                     />
                 </ItemGroup>
 
-                {/* Related DooTask task - show when session is linked to a task */}
-                {session.metadata?.externalContext?.source === 'dootask' && (
-                    <ItemGroup title={t('sessionInfo.relatedTask')}>
-                        <Item
-                            title={session.metadata.externalContext.title || `#${session.metadata.externalContext.resourceId}`}
-                            subtitle={(session.metadata.externalContext.extra as Record<string, unknown> | undefined)?.projectName as string | undefined}
-                            icon={<Image source={require('@/assets/images/icon-dootask-outline.png')} style={{ width: 29, height: 29 }} contentFit="contain" />}
-                            onPress={() => router.navigate(`/dootask/${session.metadata!.externalContext!.resourceId}`)}
-                        />
-                    </ItemGroup>
-                )}
-
+                {/* Quick actions sit right under the content: they're used far more than the details below */}
                 <ItemGroup title={t('sessionInfo.quickActions')}>
                     {isOwner && (
                         <Item
@@ -1031,19 +925,58 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     </ItemGroup>
                 )}
 
+                {/* Related DooTask task - show when session is linked to a task */}
+                {session.metadata?.externalContext?.source === 'dootask' && (
+                    <ItemGroup title={t('sessionInfo.relatedTask')}>
+                        <Item
+                            title={session.metadata.externalContext.title || `#${session.metadata.externalContext.resourceId}`}
+                            subtitle={(session.metadata.externalContext.extra as Record<string, unknown> | undefined)?.projectName as string | undefined}
+                            icon={<Image source={require('@/assets/images/icon-dootask-outline.png')} style={{ width: 29, height: 29 }} contentFit="contain" />}
+                            onPress={() => router.navigate(`/dootask/${session.metadata!.externalContext!.resourceId}`)}
+                        />
+                    </ItemGroup>
+                )}
+
+                {/* Session Details */}
+                <ItemGroup title={t('sessionInfo.sessionDetails')}>
+                    {sessionIds.map((id, index) => (
+                        <Item
+                            key={id.label}
+                            title={id.label}
+                            subtitle={`${id.value.substring(0, 8)}...${id.value.substring(id.value.length - 8)}`}
+                            icon={<Ionicons name={index === 0 ? 'finger-print-outline' : 'code-outline'} size={29} color={id.color} />}
+                            onPress={() => copySessionIdText(id.value, id.failed)}
+                            onLongPress={() => { hapticsLight(); setSessionIdMenuVisible(true); }}
+                        />
+                    ))}
+                    <Item
+                        title={t('sessionInfo.created')}
+                        detail={formatShortDate(session.createdAt)}
+                        icon={<Ionicons name="calendar-outline" size={29} color="#007AFF" />}
+                        showChevron={false}
+                    />
+                    <Item
+                        title={t('sessionInfo.lastUpdated')}
+                        detail={formatShortDate(session.updatedAt)}
+                        icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
+                        showChevron={false}
+                    />
+                </ItemGroup>
+
                 {/* Metadata */}
                 {session.metadata && (
                     <ItemGroup title={t('sessionInfo.metadata')}>
                         <Item
                             title={t('sessionInfo.host')}
-                            subtitle={session.metadata.host}
+                            detail={session.metadata.host}
                             icon={<Ionicons name="desktop-outline" size={29} color="#5856D6" />}
                             showChevron={false}
                             onPress={() => session.metadata?.host && copyValue(session.metadata.host)}
                         />
                         <Item
                             title={t('sessionInfo.path')}
-                            subtitle={formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
+                            detail={formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
+                            detailEllipsizeMode="middle"
                             icon={<Ionicons name="folder-outline" size={29} color="#5856D6" />}
                             showChevron={false}
                             onPress={() => session.metadata?.path && copyValue(session.metadata.path)}
@@ -1051,7 +984,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         {session.metadata.version && (
                             <Item
                                 title={t('sessionInfo.cliVersion')}
-                                subtitle={session.metadata.version}
+                                detail={session.metadata.version}
                                 icon={<Ionicons name="information-circle-outline" size={29} color="#5856D6" />}
                                 showChevron={false}
                                 onPress={() => session.metadata?.version && copyValue(session.metadata.version)}
@@ -1060,7 +993,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         {session.metadata.os && (
                             <Item
                                 title={t('sessionInfo.operatingSystem')}
-                                subtitle={formatOSPlatform(session.metadata.os)}
+                                detail={formatOSPlatform(session.metadata.os)}
                                 icon={<Ionicons name="hardware-chip-outline" size={29} color="#5856D6" />}
                                 showChevron={false}
                                 onPress={() => session.metadata?.os && copyValue(session.metadata.os)}
@@ -1068,15 +1001,21 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         )}
                         <Item
                             title={t('sessionInfo.aiProvider')}
-                            subtitle={agentDisplayName(session.metadata.flavor, session.metadata.qoderBuild)}
+                            detail={agentDisplayName(session.metadata.flavor, session.metadata.qoderBuild)}
                             icon={<Ionicons name="sparkles-outline" size={29} color="#5856D6" />}
                             showChevron={false}
                             onPress={() => session.metadata?.flavor && copyValue(session.metadata.flavor)}
                         />
-                        {modelSubtitle && (
+                        {modelDisplay && (
                             <Item
                                 title={t('sessionInfo.model')}
-                                subtitle={modelSubtitle}
+                                detail={modelDisplay.text}
+                                // `detail` is hidden once there is a right element, so a fast model draws both itself
+                                rightElement={modelDisplay.fast ? (
+                                    <Text style={{ ...Typography.default(), fontSize: 17, color: theme.colors.textSecondary, flexShrink: 1 }} numberOfLines={1}>
+                                        {modelDisplay.text} <MaterialCommunityIcons name="lightning-bolt" size={14} color={FAST_MODE_ICON_COLOR} />
+                                    </Text>
+                                ) : undefined}
                                 icon={<Ionicons name="options-outline" size={29} color="#5856D6" />}
                                 showChevron={false}
                                 onPress={() => session.metadata?.model && copyValue(session.metadata.model)}
@@ -1085,21 +1024,18 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         {session.metadata.hostPid && (
                             <Item
                                 title={t('sessionInfo.processId')}
-                                subtitle={session.metadata.hostPid.toString()}
+                                detail={session.metadata.hostPid.toString()}
                                 icon={<Ionicons name="terminal-outline" size={29} color="#5856D6" />}
                                 showChevron={false}
                                 onPress={() => session.metadata?.hostPid && copyValue(session.metadata.hostPid.toString())}
                             />
                         )}
-                        {session.metadata.happyHomeDir && (
-                            <Item
-                                title={t('sessionInfo.happyHome')}
-                                subtitle={formatPathRelativeToHome(session.metadata.happyHomeDir, session.metadata.homeDir)}
-                                icon={<Ionicons name="home-outline" size={29} color="#5856D6" />}
-                                showChevron={false}
-                                onPress={() => session.metadata?.happyHomeDir && copyValue(session.metadata.happyHomeDir)}
-                            />
-                        )}
+                        <Item
+                            title={t('sessionInfo.sequence')}
+                            detail={session.seq.toString()}
+                            icon={<Ionicons name="git-commit-outline" size={29} color="#5856D6" />}
+                            showChevron={false}
+                        />
                         <Item
                             title={t('sessionInfo.copyMetadata')}
                             icon={<Ionicons name="copy-outline" size={29} color="#007AFF" />}
@@ -1139,7 +1075,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     {session.thinking && (
                         <Item
                             title={t('sessionInfo.thinkingSince')}
-                            subtitle={formatDate(session.thinkingAt)}
+                            detail={formatShortDate(session.thinkingAt)}
                             icon={<Ionicons name="timer-outline" size={29} color="#FFCC00" />}
                             showChevron={false}
                         />
@@ -1243,6 +1179,11 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 title={t('sessionInfo.worktree.reviewSelectAgentMessage')}
                 items={reviewMenuItems}
                 onClose={() => setReviewMenuVisible(false)}
+            />
+            <ActionMenuModal
+                visible={sessionIdMenuVisible}
+                items={sessionIdMenuItems}
+                onClose={() => setSessionIdMenuVisible(false)}
             />
         </>
     );

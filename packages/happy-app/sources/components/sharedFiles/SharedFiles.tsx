@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { SHARED_IMAGE_INLINE_LIMIT, type SharedFile } from 'happy-wire';
+import { showsAsImage, type SharedFile } from 'happy-wire';
 import { Typography } from '@/constants/Typography';
 import { FileIcon } from '@/components/FileIcon';
 import { formatFileSize } from '@/components/FileAttachments';
@@ -16,14 +16,6 @@ import { t } from '@/text';
 
 /** Tallest a shared image is drawn in the chat; a taller one is scaled down to fit. */
 const MAX_IMAGE_HEIGHT = 360;
-
-/**
- * Whether the chat shows a shared file as a picture: an image the CLI can thumbnail, or one small
- * enough to load whole. A large image without a thumbnail is offered as a file instead.
- */
-export function showsAsImage(file: SharedFile): boolean {
-    return !!file.image && (!!file.thumbnail || file.size <= SHARED_IMAGE_INLINE_LIMIT);
-}
 
 /**
  * A shared image in the chat. Its box takes the image's proportions before anything loads, so the

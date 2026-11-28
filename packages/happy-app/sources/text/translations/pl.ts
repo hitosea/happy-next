@@ -1104,6 +1104,10 @@ export const pl: TranslationStructure = {
     },
 
     sessionInfo: {
+        sessionDetails: "Informacje o sesji",
+        browseCode: "Przeglądaj kod",
+        commitHistory: "Historia commitów",
+        resources: "Zasoby sesji",
         title: 'Szczegóły sesji',
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         killSession: 'Zakończ sesję',
@@ -1179,6 +1183,9 @@ export const pl: TranslationStructure = {
         processId: 'ID procesu',
         happyHome: 'Katalog domowy Happy Next',
         copyMetadata: 'Kopiuj metadane',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `Kopiuj: ${name}`,
+        copyAllSessionIds: 'Kopiuj wszystkie',
         agentState: 'Stan agenta',
         controlledByUser: 'Kontrolowany przez użytkownika',
         pendingRequests: 'Oczekujące żądania',
@@ -1551,6 +1558,22 @@ export const pl: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Zapisz ${name}`,
+    },
+    sessionResources: {
+        none: "Na razie brak",
+        title: "Zasoby sesji",
+        images: "Obrazy",
+        files: "Pliki",
+        pages: "Strony",
+        aiRead: "Odczytane przez AI",
+        empty: "W tej sesji nie ma jeszcze obrazów, plików ani stron.",
+        partial: "Starsza historia jest jeszcze przeszukiwana; reszta pojawi się przy następnym otwarciu tej strony.",
+        locate: "Pokaż w czacie",
+        share: "Udostępnij / Zapisz",
+        today: "Dzisiaj",
+        yesterday: "Wczoraj",
+        untitledPage: "Strona bez tytułu",
+        loading: "Przeszukiwanie historii…",
     },
     files: {
         preview: {

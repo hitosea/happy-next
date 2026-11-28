@@ -1104,6 +1104,10 @@ export const en = {
     },
 
     sessionInfo: {
+        sessionDetails: "Session Info",
+        browseCode: "Browse Code",
+        commitHistory: "Commit History",
+        resources: "Session Resources",
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
         title: 'Session Details',
         killSession: 'Kill Session',
@@ -1179,6 +1183,9 @@ export const en = {
         processId: 'Process ID',
         happyHome: 'Happy Next Home',
         copyMetadata: 'Copy Metadata',
+        // A session-id menu row; name is the id's label, e.g. 'Codex Session ID'
+        copyNamed: ({ name }: { name: string }) => `Copy ${name}`,
+        copyAllSessionIds: 'Copy All',
         agentState: 'Agent State',
         controlledByUser: 'Controlled by User',
         pendingRequests: 'Pending Requests',
@@ -1555,6 +1562,22 @@ export const en = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Save ${name}`,
+    },
+    sessionResources: {
+        none: "Nothing yet",
+        title: "Session Resources",
+        images: "Images",
+        files: "Files",
+        pages: "Web Pages",
+        aiRead: "AI Read",
+        empty: "No images, files or web pages in this session yet.",
+        partial: "Older history is still being searched; the rest is listed the next time you open this page.",
+        locate: "Show in Chat",
+        share: "Share / Save",
+        today: "Today",
+        yesterday: "Yesterday",
+        untitledPage: "Untitled page",
+        loading: "Searching history…",
     },
     files: {
         preview: {

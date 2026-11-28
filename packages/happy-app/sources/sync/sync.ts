@@ -87,6 +87,7 @@ import {
     type SessionMarkerColor,
 } from './sessionAppearance';
 import { messageRepository } from './messagesStore/messageRepository';
+import type { ResourcePageRow, ResourcePageSource } from './sessionResources';
 import {
     buildCoverageStatePatch,
     canServeCachedOlderPage,
@@ -3490,6 +3491,63 @@ class Sync {
         this.minimapMessagesCache.set(sessionId, { signature, messages, nextBeforeSeq });
         return messages;
     }
+
+    /**
+     * History pages for the session resources scan (see sessionResources.ts), read from the server
+     * with the range it has marked. Like the minimap scan this never touches the message list's
+     * dedup state.
+     */
+    readonly resourcePages: ResourcePageSource = (() => {
+        const readPage = async (sessionId: string, params: URLSearchParams) => {
+            const encryption = this.encryption.getSessionEncryption(sessionId);
+            if (!encryption || !this.credentials) {
+                throw new Error(`Session encryption not ready for ${sessionId}`);
+            }
+            params.set('limit', String(MINIMAP_REMOTE_PAGE));
+            const data = await this.fetchSessionMessages(
+                `${getServerUrl()}/v3/sessions/${sessionId}/messages?${params.toString()}`,
+                new AbortController(),
+                'Failed to fetch session resources',
+            );
+            const apiRows = data.messages ?? [];
+            const decrypted = await encryption.decryptMessages(apiRows);
+            const rows: ResourcePageRow[] = [];
+            decrypted.forEach((item, index) => {
+                if (!item?.content) return;
+                const message = this.normalizeMessageCached(item.id, item.localId ?? null, item.createdAt, item.content);
+                if (message) rows.push({ message, seq: apiRows[index].seq });
+            });
+            // Undecryptable rows still count as read, so the range they lie in is not read again
+            const seqs = apiRows.map((row) => row.seq);
+            return { rows, seqs, hasMore: !!data.hasMore };
+        };
+        const marksUrl = (sessionId: string) => `${getServerUrl()}/v3/sessions/${sessionId}/resource-marks`;
+        return {
+            readMarkedRange: async (sessionId) => {
+                const response = await fetch(marksUrl(sessionId), {
+                    headers: { 'Authorization': `Bearer ${this.credentials.token}` },
+                });
+                if (!response.ok) throw new Error(`Failed to fetch resource marks: ${response.status}`);
+                const data = await response.json() as { fromSeq: number | null; toSeq: number | null };
+                return data.fromSeq !== null && data.toSeq !== null ? { fromSeq: data.fromSeq, toSeq: data.toSeq } : null;
+            },
+            readOlder: (sessionId, beforeSeq, marked) => {
+                const params = new URLSearchParams();
+                if (beforeSeq !== null) params.set('before_seq', String(beforeSeq));
+                if (marked) params.set('landmark', 'any');
+                return readPage(sessionId, params);
+            },
+            readNewer: (sessionId, afterSeq) => readPage(sessionId, new URLSearchParams({ after_seq: String(afterSeq) })),
+            writeMarks: async (sessionId, range, seqs) => {
+                const response = await fetch(marksUrl(sessionId), {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${this.credentials.token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...range, seqs }),
+                });
+                if (!response.ok) throw new Error(`Failed to write resource marks: ${response.status}`);
+            },
+        };
+    })();
 
     /**
      * The minimap beyond the local cache: walk the server's older landmark rows and return the local
