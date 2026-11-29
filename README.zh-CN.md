@@ -373,6 +373,10 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 会话悬浮卡在标题旁淡淡盖上 agent 标记，提交详情、会话信息和设置页直接铺在页面上，不再套白卡片
 - 第五组头像配色改为石板底冰白，43 个细线图标在小尺寸下不再发虚
 - Antigravity、DeepSeek、Qoder 和 Gemini 的文件编辑折叠为与 Claude 一致的单行文件行（点开查看 diff），ACP 工具在折叠行保留步骤说明，未识别工具（含 Claude 的 NotebookEdit）在所有 Agent 下折叠为单行
+- 会话详情新增「会话资源」一行，列出会话里的每张图片、每个文件、HTML 预览和失败的工具结果，并显示数量；历史保持端到端加密，App 只读取一次，服务端为资源所在的行打上标记，之后只读取这些行和更新的内容
+- 会话详情页把短值（主机、版本、模型、路径、时间）放在右侧，长按任一会话 ID 可打开菜单，复制 Happy ID、Agent ID，或带标签复制两者
+- Agent 可以在聊天中展示图片、发送文件——图片从缩略图点开全屏，查看器可翻到仍在加载的图片，文件以一行出现，可打开或下载，并保留供离线使用
+- 待回答的 AskUserQuestion 以面板形式停在输入框上方，可收成一颗药丸，Web 端支持键盘作答（数字选选项、方向键移动与翻页、回车继续或提交）；使用 Happy MCP 工具的 Agent 的答案也能正确显示，`send_file` 行不再混入折叠的工具步骤
 
 ### CLI
 - `happy update` 自更新、`happy --version` 显示所有 Agent 版本
@@ -422,6 +426,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - Happy CLI v0.21.0 把 Qoder 和 Qoder CN 拆成两个 Agent，编排任务可运行在 Qoder CN 上，Claude 会话切换到 bypass 权限会真正生效；新 Codex 会话使用 Codex v0.171.0
 - Happy CLI v0.22.0 新增 Antigravity 作为第五个 Agent，所有 Agent 的模型从各自的 CLI 获取，agent CLI 随它一起更新，并使用机器上的 Codex 而不是固定版本；Qoder 后台任务发起的回合会送达 App
 - Happy CLI v0.23.0 通过 ACP 新增 DeepSeek Harness（`dsh`）作为第六个 Agent，新增 Antigravity 的 Auto 权限模式，统一所有 Agent 排序，并精简 ACP Agent 的 Edit/Write 输入以便点开查看 diff
+- Happy CLI v0.24.0 让 Agent 在聊天中展示图片、发送文件，提供共享文件存储与缩略图，并为会话资源页标记资源记录
 
 ### Bug 修复和稳定性
 - 255+ Bug 修复：消息发送可靠性、会话生命周期、Markdown 渲染、导航、语音、DooTask、共享

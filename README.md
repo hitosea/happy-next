@@ -371,6 +371,10 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - The session hover card stamps the agent's mark faintly beside the title, and commit details, session info and Settings open directly on the page instead of white cards
 - The fifth avatar pair is ice-white on a slate disc, and 43 thin-line icons no longer fade at small sizes
 - Antigravity, DeepSeek, Qoder and Gemini file edits fold into one-line file rows (tap to open the diff), ACP tool rows keep their step descriptions on folded lines, and unrecognized tools (plus Claude's NotebookEdit) fold to one line across every agent
+- Session info carries a "Session resources" row listing every image, file, HTML preview and failed tool result in the session, with a count; the history stays end-to-end encrypted, the app reads it once, and the server tags resource rows so later visits read only the tagged rows plus anything newer
+- The session info page puts short values (host, versions, model, path, times) on the right, and a long press on either session ID opens a menu to copy the Happy ID, the agent ID, or both with labels
+- Agents can show images and send files in the chat — an image opens full screen from its thumbnail, the viewer pages through pictures still loading, and a file arrives as a row you can open or download, kept for offline use
+- A pending AskUserQuestion opens in a panel docked over the composer, collapsible to a pill above it, with keyboard answering on web (digits pick options, arrows move and page, Enter advances or submits); answers from agents using Happy's MCP tool show up correctly, and `send_file` rows stay out of folded tool runs
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -420,6 +424,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.21.0 separates Qoder and Qoder CN into two agents, lets an orchestrator task run on Qoder CN, and makes a Claude session's switch to bypass permissions take effect; new Codex sessions start on Codex v0.171.0
 - Happy CLI v0.22.0 adds Antigravity as a fifth agent, lists every agent's models from its own CLI, updates agent CLIs alongside itself, and runs the machine's own Codex instead of a pinned version; turns a Qoder background task starts reach the app
 - Happy CLI v0.23.0 adds DeepSeek Harness (`dsh`) as a sixth agent over ACP, adds Antigravity's Auto permission mode, orders every agent list consistently, and trims ACP agents' Edit and Write inputs so diffs open on tap
+- Happy CLI v0.24.0 lets agents show images and send files in the chat, with shared-file storage and thumbnails, and tags resource records for the session resources page
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing

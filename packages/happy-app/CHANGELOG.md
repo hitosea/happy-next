@@ -1,5 +1,16 @@
 # Changelog
 
+## Version 44 - 2026-11-29
+
+Happy Next v2.31.0 adds a session resources page, lets agents show images and send files in chat, and answers AskUserQuestion in a panel docked over the composer.
+
+- Session resources: the session info page has a "Session resources" row listing every image, file, HTML preview and failed tool result in the session, with a count; the app reads the history once and the server tags the rows holding resources, so later visits read only the tagged rows plus anything newer
+- Session info: short values (host, versions, model, path, times) sit on the right, and long-pressing either session ID opens a menu to copy the Happy ID, the agent ID, or both with labels
+- Chat: agents can show images and send files — an image opens full screen from its thumbnail, the viewer pages through pictures still loading, and a file arrives as a row you can open or download, kept for offline use
+- Chat: a pending AskUserQuestion opens in a panel docked over the composer (collapsible to a pill) with keyboard answering on web — digits pick options, arrows move and page, Enter advances or submits — and answers from agents using Happy's MCP tool show up correctly
+- Chat: `send_file` rows stay out of folded tool runs
+- CLI: Happy CLI v0.24.0
+
 ## Version 43 - 2026-11-26
 
 Happy Next v2.30.0 adds DeepSeek Harness (`dsh`) as a sixth agent, brings Antigravity's Auto permission mode, orders every multi-agent list consistently, and folds ACP edits and unknown tools cleanly into one line.

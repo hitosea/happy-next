@@ -452,6 +452,10 @@ Happy Next 添加了一等自托管路径。
 - **厂商标记水印**：会话悬浮卡在标题旁淡淡盖上 agent 的标记，并被卡片圆角裁切
 - **提交详情直接铺在页面上**：提交详情页把提交信息、行数汇总和变更文件直接铺在页面上，文件按行排列，与提交列表一致
 - **ACP 编辑与未知工具折叠**：Antigravity、DeepSeek、Qoder 和 Gemini 的文件编辑折叠为与 Claude 一致的单行文件行（点开查看 diff），ACP 工具在折叠行保留步骤说明，未识别工具（含 Claude 的 NotebookEdit）在所有 Agent 下折叠为单行
+- **会话资源页**：会话详情新增「会话资源」一行，列出会话里的每张图片、每个文件、HTML 预览和失败的工具结果，并显示数量；历史保持端到端加密，App 只读取一次，服务端用 `resource` 地标标记资源所在的行并记录已读范围，之后只读取这些行和更新的内容
+- **更清爽的会话详情**：短值（主机、版本、模型、路径、时间）放在右侧，Happy 主目录一行移除，长按任一会话 ID 可打开菜单，复制 Happy ID、Agent ID，或带标签复制两者
+- **Agent 收发图片与文件**：Agent 可以在聊天中展示图片、发送文件——共享图片在加载前就按比例占位，列表不会跳动，点开全屏，查看器可翻到仍在加载的图片；共享文件以一行出现，可打开或下载，并保留供离线使用
+- **输入框上方的 AskUserQuestion**：待回答的问题以面板形式停在输入框上方，从输入框底边长出，可收成顶部的一颗药丸以便阅读对话或输入消息；Web 端数字 1–9 选中带编号的选项，方向键移动光标与翻页，空格选中等高亮行，回车继续或提交；请求失败时面板带着已勾选的答案回来，使用 Happy MCP 工具的 Agent 的答案也能正确显示，`send_file` 行不再混入折叠的工具步骤
 
 ## CLI 改进
 
@@ -526,6 +530,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **Happy CLI v0.21.0**：把 Qoder 和 Qoder CN 拆成两个 Agent，编排任务可运行在 Qoder CN 上，Claude 会话切换到 bypass 权限会真正生效；新 Codex 会话使用 Codex v0.171.0
 - **Happy CLI v0.22.0**：新增 Antigravity 作为第五个 Agent，所有 Agent 的模型从各自的 CLI 获取，agent CLI 随它一起更新，并使用机器上的 Codex 而不是固定版本；Qoder 后台任务发起的回合会送达 App
 - **Happy CLI v0.23.0**：通过 ACP 新增 DeepSeek Harness（`dsh`）作为第六个 Agent，新增 Antigravity 的 Auto 权限模式，统一所有 Agent 排序，并精简 ACP Agent 的 Edit/Write 输入以便点开查看 diff
+- **Happy CLI v0.24.0**：让 Agent 在聊天中展示图片、发送文件——Claude、Codex 和 Gemini 都可用的 `send_file` 工具与图片预览——提供共享文件存储与缩略图，并在发送时给资源记录打上 `resource` 地标
 
 ## 服务端
 
@@ -540,6 +545,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **会话待发队列 API**：服务端消息队列，支持自动分发
 - **会话创建端点**：HTTP 端点用于外部会话创建
 - **最后消息时间**：服务端记录每个会话的最后消息时间，用于排序和命令面板
+- **会话资源标记**：GET/POST `/v3/sessions/:id/resource-marks` 用 `resource` 地标标记存放图片、文件、HTML 预览和失败工具结果的行，并为每个会话记录已读范围（`resourceMarksFromSeq` / `resourceMarksToSeq`），使 App 只需读取一次端到端加密的历史
 
 ## UI 和打磨
 

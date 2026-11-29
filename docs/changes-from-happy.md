@@ -452,6 +452,10 @@ Extensive improvements to the chat and session management experience.
 - **Vendor watermark**: the session hover card stamps the agent's mark faintly beside the title, cropped by the card's corner
 - **Commit details on the page**: the commit detail page lays the message, totals and changed files directly on the surface, as rows matching the commit list
 - **Folded ACP edits and unknown tools**: Antigravity, DeepSeek, Qoder and Gemini file edits fold into the same one-line file row as Claude's Edit/Write (tap to open the diff), ACP tool rows keep their step descriptions on folded lines, and unrecognized tools (plus Claude's NotebookEdit) fold to one line across every agent
+- **Session resources page**: the session info page carries a "Session resources" row listing every image, file, HTML preview and failed tool result in the session, with a count; the history stays end-to-end encrypted, so the app reads it once, the server tags the rows holding resources with a `resource` landmark and keeps the read range, and later visits read only the tagged rows plus anything newer
+- **Tidier session info**: short values (host, versions, model, path, times) sit on the right, the Happy home directory row is gone, and a long press on either session ID opens a menu to copy the Happy ID, the agent ID, or both with labels
+- **Images and files from agents**: agents can show images and send files in the chat — a shared image takes its proportions before loading so the list does not jump, a tap opens it full screen and the viewer pages through pictures still loading, and a shared file arrives as a row you can open or download, kept for offline use
+- **AskUserQuestion over the composer**: a pending question opens in a panel docked over the composer, which grows from the composer's bottom edge and collapses to a pill above it to read the conversation or type a message; on web, digits 1-9 pick the numbered option, arrows move and page, Space picks the row under the cursor and Enter advances or submits; a failed request brings the panel back with its answers still ticked, answers from agents using Happy's MCP tool show up correctly, and `send_file` rows stay out of folded tool runs
 
 ## CLI Improvements
 
@@ -526,6 +530,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.21.0**: separates Qoder and Qoder CN into two agents, lets an orchestrator task run on Qoder CN, and makes a Claude session's switch to bypass permissions take effect; new Codex sessions start on Codex v0.171.0
 - **Happy CLI v0.22.0**: adds Antigravity as a fifth agent, lists every agent's models from its own CLI, updates agent CLIs alongside itself, and runs the machine's own Codex instead of a pinned version; turns a Qoder background task starts reach the app
 - **Happy CLI v0.23.0**: adds DeepSeek Harness (`dsh`) as a sixth agent over ACP, adds Antigravity's Auto permission mode, orders every agent list consistently, and trims ACP agents' Edit and Write inputs so diffs open on tap
+- **Happy CLI v0.24.0**: lets agents show images and send files in the chat — a `send_file` tool and image previews across Claude, Codex and Gemini — with shared-file storage and thumbnails, and tags resource records with the `resource` landmark as it sends them
 
 ## Server
 
@@ -540,6 +545,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Session pending queue API**: server-side message queue with auto-dispatch
 - **Session spawning endpoint**: HTTP endpoint for external session creation
 - **Last message time**: the server tracks each session's last message time for sorting and the command palette
+- **Session resource marks**: GET/POST `/v3/sessions/:id/resource-marks` tags the rows holding images, files, HTML previews and failed tool results with a `resource` landmark, and keeps each session's read range (`resourceMarksFromSeq` / `resourceMarksToSeq`) so the app reads the end-to-end-encrypted history only once
 
 ## UI & Polish
 
