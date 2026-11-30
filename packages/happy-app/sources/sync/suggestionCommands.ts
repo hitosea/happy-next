@@ -6,7 +6,7 @@
 import { getSession, storage } from './storage';
 import type { SessionCapabilities } from './storageTypes';
 import { getRecentSuggestions } from './recentSuggestions';
-import { rankSuggestions } from './suggestionRanking';
+import { rankSuggestions, scopeOrder } from './suggestionRanking';
 
 export type CommandScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 export type CommandKind = 'command' | 'skill';
@@ -15,7 +15,8 @@ export interface CommandItem {
     command: string;        // The command without slash (e.g., "compact")
     description?: string;   // Optional description of what the command does
     scope?: CommandScope;   // Where the command/skill came from
-    kind?: CommandKind;     // Whether this is a plain slash command or a Claude skill
+    kind?: CommandKind;     // Whether this is a plain slash command or a skill
+    source?: string;        // Optional plugin/marketplace source name
 }
 
 interface SearchOptions {
@@ -112,6 +113,7 @@ function mergeCommand(commands: CommandItem[], item: CommandItem): void {
     existing.description = existing.description || item.description;
     existing.scope = existing.scope || item.scope;
     existing.kind = existing.kind || item.kind;
+    existing.source = existing.source || item.source;
 }
 
 // Get commands from session metadata
@@ -150,6 +152,7 @@ function getCommandsFromSession(sessionId: string): CommandItem[] {
                 description: cmd.description,
                 scope: cmd.scope,
                 kind: cmd.kind,
+                source: cmd.source,
             });
         }
     }
@@ -218,6 +221,7 @@ export function getCapabilityCommands(capabilities: SessionCapabilities): Comman
             description: cmd.description,
             scope: cmd.scope,
             kind: cmd.kind,
+            source: cmd.source,
         });
     }
     return commands;
@@ -227,7 +231,7 @@ function rankCommands(commands: CommandItem[], query: string, agent: string, opt
     return rankSuggestions(commands, query, {
         name: (item) => item.command,
         recentKey: (item) => `/${item.command}`,
-        otherText: (item) => [item.description],
+        otherText: (item) => [item.description, item.source],
         fuzzyKeys: [
             { name: 'command', weight: 0.7 },
             { name: 'description', weight: 0.3 }
@@ -235,6 +239,7 @@ function rankCommands(commands: CommandItem[], query: string, agent: string, opt
         recent: getRecentSuggestions(agent),
         threshold: options.threshold ?? 0.3,
         limit: options.limit,
+        groupOrder: (item) => scopeOrder(item.scope),
     });
 }
 

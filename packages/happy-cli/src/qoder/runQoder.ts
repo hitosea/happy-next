@@ -36,6 +36,7 @@ import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend, AcpElicitationRequest, AcpElicitationResponse } from '@/agent/acp/AcpBackend';
 import type { AgentMessage } from '@/agent';
@@ -488,7 +489,13 @@ export async function runQoder(opts: {
           displayedModel = appliedModel ?? displayedModel;
           messageBuffer.addMessage(`[MODEL:${displayedModel}]`, 'system');
         }
-        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session))) {
+        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
+          enrichCommands: (commands) => enrichAcpCommands(commands, {
+            agent: 'qoder',
+            cwd: process.cwd(),
+            qoderBuild: metadata.qoderBuild,
+          }),
+        })) {
           break;
         }
         if (msg.name === 'thinking') {

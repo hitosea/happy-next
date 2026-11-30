@@ -1,9 +1,10 @@
 import { getSession, storage } from './storage';
 import type { SessionCapabilities } from './storageTypes';
 import { getRecentSuggestions } from './recentSuggestions';
-import { rankSuggestions } from './suggestionRanking';
+import { rankSuggestions, scopeOrder } from './suggestionRanking';
 
-export type SkillScope = 'REPO' | 'USER' | 'ADMIN' | 'SYSTEM';
+export type SkillScope = 'REPO' | 'USER' | 'PLUGIN' | 'ADMIN' | 'SYSTEM';
+export type ResolvedSkillScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 
 export interface SkillItem {
     name: string;
@@ -12,6 +13,22 @@ export interface SkillItem {
     path: string;
     displayName?: string;
     shortDescription?: string;
+    plugin?: string;
+    source?: string;
+}
+
+export function resolveSkillScope(skill: Pick<SkillItem, 'scope' | 'plugin'>): ResolvedSkillScope {
+    if (skill.plugin || skill.scope === 'PLUGIN') {
+        return 'PLUGIN';
+    }
+    if (skill.scope === 'ADMIN') {
+        return 'SYSTEM';
+    }
+    return skill.scope;
+}
+
+export function resolveSkillSource(skill: Pick<SkillItem, 'source' | 'plugin'>): string | undefined {
+    return skill.source || skill.plugin;
 }
 
 interface SearchOptions {
@@ -60,7 +77,7 @@ function searchSkillItems(
     return rankSuggestions(skills, query, {
         name: (skill) => skill.name,
         recentKey: (skill) => `$${skill.name}`,
-        otherText: (skill) => [skill.displayName, skill.description, skill.shortDescription],
+        otherText: (skill) => [skill.displayName, skill.description, skill.shortDescription, resolveSkillSource(skill)],
         fuzzyKeys: [
             { name: 'name', weight: 0.45 },
             { name: 'displayName', weight: 0.25 },
@@ -70,5 +87,6 @@ function searchSkillItems(
         recent: getRecentSuggestions(agent),
         threshold: options.threshold ?? 0.35,
         limit: options.limit,
+        groupOrder: (skill) => scopeOrder(resolveSkillScope(skill)),
     });
 }

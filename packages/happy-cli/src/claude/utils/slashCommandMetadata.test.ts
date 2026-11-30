@@ -149,7 +149,21 @@ describe('discoverClaudeSlashCommandMetadata', () => {
         expect(discoverClaudeSlashCommandMetadata(cwd, homeDir)).toEqual([
             { name: 'release', description: 'Cut a release', kind: 'skill', scope: 'REPO' },
             { name: 'ship', description: 'Ship it', kind: 'command', scope: 'USER' },
-            { name: 'tools:lint', description: 'Lint the code', kind: 'skill', scope: 'PLUGIN' },
+            { name: 'tools:lint', description: 'Lint the code', kind: 'skill', scope: 'PLUGIN', source: 'tools' },
+        ]);
+    });
+
+    it('discovers repo skills under .agents/skills and marks Happy-synced user assets as SYSTEM', async () => {
+        const { PREVIEW_HTML_COMMAND_MD } = await import('@/commands/builtinCommands');
+        const cwd = createTempDir();
+        const homeDir = createTempDir();
+        writeSkill(join(cwd, '.agents', 'skills'), 'shared-skill', 'Shared repo skill');
+        mkdirSync(join(homeDir, '.claude', 'commands'), { recursive: true });
+        writeFileSync(join(homeDir, '.claude', 'commands', 'preview-html.md'), PREVIEW_HTML_COMMAND_MD, 'utf8');
+
+        expect(discoverClaudeSlashCommandMetadata(cwd, homeDir)).toEqual([
+            { name: 'shared-skill', description: 'Shared repo skill', kind: 'skill', scope: 'REPO' },
+            expect.objectContaining({ name: 'preview-html', kind: 'command', scope: 'SYSTEM' }),
         ]);
     });
 

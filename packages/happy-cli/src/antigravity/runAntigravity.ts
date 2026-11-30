@@ -32,6 +32,7 @@ import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
 import type { AgentMessage } from '@/agent';
@@ -399,7 +400,9 @@ export async function runAntigravity(opts: {
         if (msg.name === 'current_mode_update') {
           appliedMode = extractCurrentModeIdFromPayload(msg.payload) ?? appliedMode;
         }
-        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session))) {
+        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
+          enrichCommands: (commands) => enrichAcpCommands(commands, { agent: 'antigravity', cwd: process.cwd() }),
+        })) {
           break;
         }
         if (msg.name === 'thinking') {

@@ -7,21 +7,45 @@ import { t } from '@/text';
 
 type SuggestionScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 
-function getScopeLabel(scope: SuggestionScope): string {
-    return scope === 'REPO' ? t('agentInput.suggestion.skillScopeRepo')
+function getScopeLabel(scope: SuggestionScope, source?: string): string {
+    const base = scope === 'REPO' ? t('agentInput.suggestion.skillScopeRepo')
         : scope === 'USER' ? t('agentInput.suggestion.skillScopePersonal')
         : scope === 'PLUGIN' ? t('agentInput.suggestion.skillScopePlugin')
         : t('agentInput.suggestion.skillScopeSystem');
+    if (scope === 'PLUGIN' && source) {
+        return `${base} · ${source}`;
+    }
+    return base;
 }
+
+const ScopeBadge = React.memo(({ scope, source }: { scope: SuggestionScope; source?: string }) => {
+    const badgeBg = scope === 'REPO' ? styles.badgeRepo
+        : scope === 'USER' ? styles.badgeUser
+        : scope === 'PLUGIN' ? styles.badgePlugin
+        : styles.badgeSystem;
+    const badgeText = scope === 'REPO' ? styles.badgeRepoText
+        : scope === 'USER' ? styles.badgeUserText
+        : scope === 'PLUGIN' ? styles.badgePluginText
+        : styles.badgeSystemText;
+
+    return (
+        <View style={[styles.scopeBadge, badgeBg]}>
+            <Text style={[styles.scopeBadgeText, badgeText]} numberOfLines={1}>
+                {getScopeLabel(scope, source)}
+            </Text>
+        </View>
+    );
+});
 
 interface CommandSuggestionProps {
     command: string;
     description?: string;
     scope?: SuggestionScope;
     kind?: 'command' | 'skill';
+    source?: string;
 }
 
-export const CommandSuggestion = React.memo(({ command, description, scope, kind }: CommandSuggestionProps) => {
+export const CommandSuggestion = React.memo(({ command, description, scope, kind, source }: CommandSuggestionProps) => {
     return (
         <View style={styles.suggestionContainer}>
             <View style={styles.iconContainer}>
@@ -47,11 +71,7 @@ export const CommandSuggestion = React.memo(({ command, description, scope, kind
             ) : scope ? (
                 <View style={styles.descriptionSpacer} />
             ) : null}
-            {scope && (
-                <Text style={styles.labelText}>
-                    {getScopeLabel(scope)}
-                </Text>
-            )}
+            {scope && <ScopeBadge scope={scope} source={source} />}
         </View>
     );
 });
@@ -59,14 +79,13 @@ export const CommandSuggestion = React.memo(({ command, description, scope, kind
 interface SkillSuggestionProps {
     name: string;
     description?: string;
-    scope: 'REPO' | 'USER' | 'ADMIN' | 'SYSTEM';
+    scope: 'REPO' | 'USER' | 'PLUGIN' | 'ADMIN' | 'SYSTEM';
+    source?: string;
     displayName?: string;
-    showSkillCategory?: boolean;
 }
 
-export const SkillSuggestion = React.memo(({ name, description, scope, displayName, showSkillCategory }: SkillSuggestionProps) => {
-    const scopeLabel = getScopeLabel(scope === 'ADMIN' ? 'SYSTEM' : scope);
-    const label = showSkillCategory ? t('agentInput.suggestion.skillLabel') : scopeLabel;
+export const SkillSuggestion = React.memo(({ name, description, scope, source, displayName }: SkillSuggestionProps) => {
+    const normalizedScope: SuggestionScope = scope === 'ADMIN' ? 'SYSTEM' : scope;
     const title = displayName || name;
 
     return (
@@ -94,9 +113,7 @@ export const SkillSuggestion = React.memo(({ name, description, scope, displayNa
             ) : (
                 <View style={styles.descriptionSpacer} />
             )}
-            <Text style={styles.labelText}>
-                {label}
-            </Text>
+            <ScopeBadge scope={normalizedScope} source={source} />
         </View>
     );
 });
@@ -180,5 +197,50 @@ const styles = StyleSheet.create((theme, runtime) => ({
         color: theme.colors.textSecondary,
         marginLeft: 8,
         ...Typography.default(),
+    },
+    scopeBadge: {
+        flexShrink: 0,
+        maxWidth: 132,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        borderRadius: 6,
+        marginLeft: 8,
+    },
+    scopeBadgeText: {
+        fontSize: 11,
+        fontWeight: '600',
+        ...Typography.default('semiBold'),
+    },
+    badgeRepo: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(10, 132, 255, 0.22)'
+            : 'rgba(0, 122, 255, 0.12)',
+    },
+    badgeRepoText: {
+        color: runtime.themeName === 'dark' ? '#64B5FF' : '#0066D6',
+    },
+    badgeUser: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(48, 209, 88, 0.20)'
+            : 'rgba(52, 199, 89, 0.14)',
+    },
+    badgeUserText: {
+        color: runtime.themeName === 'dark' ? '#5CE07B' : '#1E8E3E',
+    },
+    badgePlugin: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(192, 132, 252, 0.20)'
+            : 'rgba(147, 51, 234, 0.12)',
+    },
+    badgePluginText: {
+        color: runtime.themeName === 'dark' ? '#D8B4FE' : '#7E22CE',
+    },
+    badgeSystem: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(255, 255, 255, 0.08)'
+            : 'rgba(0, 0, 0, 0.06)',
+    },
+    badgeSystemText: {
+        color: theme.colors.textSecondary,
     },
 }));

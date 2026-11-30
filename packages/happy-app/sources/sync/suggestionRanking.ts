@@ -7,6 +7,23 @@ const RECENT_SHOWN_FIRST = 3;
 const startsWithSymbol = (name: string) => /^[^\p{L}\p{N}]/u.test(name);
 
 /**
+ * Default display priority for scopes when no search query has been typed:
+ * project -> personal -> plugin -> agent built-in.
+ */
+export function scopeOrder(scope?: string): number {
+    switch (scope) {
+        case 'REPO':
+            return 0;
+        case 'USER':
+            return 1;
+        case 'PLUGIN':
+            return 2;
+        default:
+            return 3;
+    }
+}
+
+/**
  * How a name matches the query, best first: the exact name, a name that starts with it, a word
  * in the name that starts with it (`creator` → `skill-creator`), a name that contains it, then
  * other text (descriptions) that contains it. Null when none of these hold.
@@ -43,15 +60,19 @@ export function rankSuggestions<T>(
         recent: string[];
         threshold: number;
         limit?: number;
+        /** Optional tie-breaking group priority applied when the query is empty (lower comes first). */
+        groupOrder?: (item: T) => number;
     },
 ): T[] {
-    const { name, recentKey, otherText, fuzzyKeys, recent, threshold, limit } = options;
+    const { name, recentKey, otherText, fuzzyKeys, recent, threshold, limit, groupOrder } = options;
     const recency = (item: T) => {
         const index = recent.indexOf(recentKey(item));
         return index === -1 ? recent.length : index;
     };
     const alphabetical = (a: T, b: T) =>
         Number(startsWithSymbol(name(a))) - Number(startsWithSymbol(name(b))) || name(a).localeCompare(name(b));
+    const emptyQueryOrder = (a: T, b: T) =>
+        (groupOrder ? groupOrder(a) - groupOrder(b) : 0) || alphabetical(a, b);
     const normalized = query.trim().toLowerCase();
 
     let ranked: T[];
@@ -60,7 +81,7 @@ export function rankSuggestions<T>(
             .filter((item) => recency(item) < recent.length)
             .sort((a, b) => recency(a) - recency(b))
             .slice(0, RECENT_SHOWN_FIRST);
-        ranked = [...first, ...items.filter((item) => !first.includes(item)).sort(alphabetical)];
+        ranked = [...first, ...items.filter((item) => !first.includes(item)).sort(emptyQueryOrder)];
     } else {
         const tiers = new Map(items.map((item) => [item, matchTier(name(item), otherText(item), normalized)]));
         const direct = items

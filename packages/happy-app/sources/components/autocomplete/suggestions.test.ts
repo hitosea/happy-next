@@ -16,7 +16,13 @@ vi.mock('@/components/AgentInputSuggestionView', () => ({
 }));
 
 vi.mock('@/sync/suggestionCommands', () => ({ searchCommands, getAllCommands, getCapabilityCommands }));
-vi.mock('@/sync/suggestionSkills', () => ({ searchSkills, searchCapabilitySkills, getSkillsFromSession }));
+vi.mock('@/sync/suggestionSkills', () => ({
+    searchSkills,
+    searchCapabilitySkills,
+    getSkillsFromSession,
+    resolveSkillScope: (skill: { scope: string; plugin?: string }) => (skill.plugin || skill.scope === 'PLUGIN' ? 'PLUGIN' : skill.scope === 'ADMIN' ? 'SYSTEM' : skill.scope),
+    resolveSkillSource: (skill: { source?: string; plugin?: string }) => skill.source || skill.plugin,
+}));
 vi.mock('@/sync/recentSuggestions', () => ({ getRecentSuggestions: () => [] }));
 vi.mock('@/sync/suggestionFile', () => ({ searchFiles: vi.fn() }));
 vi.mock('@/sync/sync', () => ({
@@ -45,43 +51,48 @@ describe('getSuggestions', () => {
         getSkillsFromSession.mockReset().mockReturnValue([]);
     });
 
-    it('includes commands and skills when completing a slash query', async () => {
+    it('includes commands and skills with their real scope labels when completing a slash query', async () => {
         getAllCommands.mockReturnValue([
-            { command: 'compact', description: 'Compact conversation' },
+            { command: 'compact', description: 'Compact conversation', scope: 'SYSTEM', kind: 'command' },
         ]);
         getSkillsFromSession.mockReturnValue([
             {
-                name: 'imagegen',
-                description: 'Generate images',
-                scope: 'SYSTEM',
-                path: '/skills/imagegen/SKILL.md',
+                name: 'dootask:create-plugin',
+                description: 'Create plugin',
+                scope: 'USER',
+                plugin: 'dootask',
+                source: 'dootask',
+                path: '/skills/dootask/SKILL.md',
             },
         ]);
 
         const suggestions = await getSuggestions('session', '/');
 
         expect(suggestions.map((suggestion) => suggestion.text)).toEqual([
+            '$dootask:create-plugin',
             '/compact',
-            '$imagegen',
         ]);
 
-        const skillElement = (suggestions[1].component as unknown as () => { props: Record<string, unknown> })();
-        expect(skillElement.props.showSkillCategory).toBe(true);
+        const skillElement = (suggestions[0].component as unknown as () => { props: Record<string, unknown> })();
+        expect(skillElement.props.scope).toBe('PLUGIN');
+        expect(skillElement.props.source).toBe('dootask');
     });
 
-    it('ranks slash commands and skills together as one list', async () => {
+    it('ranks slash commands and skills by scope priority when empty and by match relevance when typing', async () => {
         getAllCommands.mockReturnValue([
-            { command: 'review', description: 'Review changes' },
-            { command: 'clear', description: 'Clear the conversation' },
+            { command: 'review', description: 'Review changes', scope: 'SYSTEM' },
+            { command: 'clear', description: 'Clear the conversation', scope: 'SYSTEM' },
         ]);
         getSkillsFromSession.mockReturnValue([
             { name: 'imagegen', description: 'Generate images', scope: 'SYSTEM', path: '/skills/imagegen/SKILL.md' },
             { name: 'debug-helper', description: 'Review crashes', scope: 'USER', path: '/skills/debug-helper/SKILL.md' },
+            { name: 'happy-ota', description: 'Publish OTA', scope: 'REPO', path: '/repo/.agents/skills/happy-ota/SKILL.md' },
         ]);
 
         expect((await getSuggestions('session', '/')).map((suggestion) => suggestion.text)).toEqual([
-            '/clear',
+            '$happy-ota',
             '$debug-helper',
+            '/clear',
             '$imagegen',
             '/review',
         ]);
@@ -138,7 +149,7 @@ describe('getSuggestions', () => {
         expect(searchCommands).not.toHaveBeenCalled();
 
         const skillElement = (suggestions[0].component as unknown as () => { props: Record<string, unknown> })();
-        expect(skillElement.props.showSkillCategory).toBeUndefined();
+        expect(skillElement.props.scope).toBe('SYSTEM');
     });
 });
 
@@ -162,7 +173,7 @@ describe('getNewSessionSuggestions', () => {
 
     it('ranks discovered commands and skills together for a slash query', () => {
         expect(getNewSessionSuggestions(capabilities, 'codex', '/').map((suggestion) => suggestion.text))
-            .toEqual(['$imagegen', '/orchestrator:codex', '/release']);
+            .toEqual(['/release', '$imagegen', '/orchestrator:codex']);
         expect(getNewSessionSuggestions(capabilities, 'codex', '/rel').map((suggestion) => suggestion.text))
             .toEqual(['/release']);
         expect(getCapabilityCommands).toHaveBeenCalledWith(capabilities);

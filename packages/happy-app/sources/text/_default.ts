@@ -1437,7 +1437,7 @@ export const en = {
             skillScopeRepo: 'REPO',
             skillScopePersonal: 'USER',
             skillScopePlugin: 'PLUGIN',
-            skillScopeSystem: 'SYSTEM',
+            skillScopeSystem: 'BUILT-IN',
         },
         noMachinesAvailable: 'No machines',
     },

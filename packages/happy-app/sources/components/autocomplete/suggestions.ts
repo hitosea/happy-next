@@ -2,9 +2,16 @@ import { CommandSuggestion, FileMentionSuggestion, SkillSuggestion } from '@/com
 import * as React from 'react';
 import { searchFiles, FileItem } from '@/sync/suggestionFile';
 import { searchCommands, getAllCommands, getCapabilityCommands, CommandItem } from '@/sync/suggestionCommands';
-import { searchSkills, searchCapabilitySkills, getSkillsFromSession, SkillItem } from '@/sync/suggestionSkills';
+import {
+    searchSkills,
+    searchCapabilitySkills,
+    getSkillsFromSession,
+    resolveSkillScope,
+    resolveSkillSource,
+    SkillItem,
+} from '@/sync/suggestionSkills';
 import { getRecentSuggestions } from '@/sync/recentSuggestions';
-import { rankSuggestions } from '@/sync/suggestionRanking';
+import { rankSuggestions, scopeOrder } from '@/sync/suggestionRanking';
 import type { SessionCapabilities } from '@/sync/storageTypes';
 import { sync } from '@/sync/sync';
 import { getSession, storage } from '@/sync/storage';
@@ -48,28 +55,34 @@ function toCommandSuggestions(commands: CommandItem[]): Suggestion[] {
             command: cmd.command,
             description: cmd.description,
             scope: cmd.scope,
-            kind: cmd.kind
+            kind: cmd.kind,
+            source: cmd.source,
         })
     }));
 }
 
-function toSkillSuggestions(skills: SkillItem[], options: { showSkillCategory?: boolean }): Suggestion[] {
-    return skills.map((skill) => ({
-        key: `skill-${skill.scope}-${skill.path}`,
-        text: `$${skill.name}`,
-        component: () => React.createElement(SkillSuggestion, {
-            name: skill.name,
-            description: skill.shortDescription || skill.description,
-            scope: skill.scope,
-            displayName: skill.displayName,
-            showSkillCategory: options.showSkillCategory,
-        })
-    }));
+function toSkillSuggestions(skills: SkillItem[]): Suggestion[] {
+    return skills.map((skill) => {
+        const scope = resolveSkillScope(skill);
+        const source = resolveSkillSource(skill);
+        return {
+            key: `skill-${scope}-${skill.path}`,
+            text: `$${skill.name}`,
+            component: () => React.createElement(SkillSuggestion, {
+                name: skill.name,
+                description: skill.shortDescription || skill.description,
+                scope,
+                source,
+                displayName: skill.displayName,
+            })
+        };
+    });
 }
 
 type SlashEntry = {
     name: string;
     recentKey: string;
+    scope?: string;
     otherText: (string | undefined)[];
     suggestion: Suggestion;
 };
@@ -80,18 +93,20 @@ type SlashEntry = {
  */
 function rankSlashSuggestions(commands: CommandItem[], skills: SkillItem[], agent: string, searchTerm: string): Suggestion[] {
     const commandSuggestions = toCommandSuggestions(commands);
-    const skillSuggestions = toSkillSuggestions(skills, { showSkillCategory: true });
+    const skillSuggestions = toSkillSuggestions(skills);
     const entries: SlashEntry[] = [
         ...commands.map((cmd, i) => ({
             name: cmd.command,
             recentKey: `/${cmd.command}`,
-            otherText: [cmd.description],
+            scope: cmd.scope,
+            otherText: [cmd.description, cmd.source],
             suggestion: commandSuggestions[i],
         })),
         ...skills.map((skill, i) => ({
             name: skill.name,
             recentKey: `$${skill.name}`,
-            otherText: [skill.displayName, skill.shortDescription, skill.description],
+            scope: resolveSkillScope(skill),
+            otherText: [skill.displayName, skill.shortDescription, skill.description, resolveSkillSource(skill)],
             suggestion: skillSuggestions[i],
         })),
     ];
@@ -105,6 +120,7 @@ function rankSlashSuggestions(commands: CommandItem[], skills: SkillItem[], agen
         ],
         recent: getRecentSuggestions(agent),
         threshold: 0.3,
+        groupOrder: (entry) => scopeOrder(entry.scope),
     }).map((entry) => entry.suggestion);
 }
 
@@ -127,7 +143,6 @@ export async function getCommandSuggestions(sessionId: string, query: string): P
 export async function getSkillSuggestions(
     sessionId: string,
     query: string,
-    options: { showSkillCategory?: boolean } = {},
 ): Promise<{
     key: string;
     text: string;
@@ -137,7 +152,7 @@ export async function getSkillSuggestions(
 
     try {
         await ensureSessionCapabilities(sessionId);
-        return toSkillSuggestions(searchSkills(sessionId, searchTerm), options);
+        return toSkillSuggestions(searchSkills(sessionId, searchTerm));
     } catch (error) {
         console.error('Error fetching skill suggestions:', error);
         return [];
@@ -223,7 +238,7 @@ export function getNewSessionSuggestions(capabilities: SessionCapabilities, agen
     }
 
     if (query.startsWith('$')) {
-        return toSkillSuggestions(searchCapabilitySkills(capabilities, agent, searchTerm), {});
+        return toSkillSuggestions(searchCapabilitySkills(capabilities, agent, searchTerm));
     }
 
     return [];

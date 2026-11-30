@@ -50,6 +50,8 @@ describe('discoverCodexSkills', () => {
         expect(skills).toContainEqual(expect.objectContaining({
             name: 'dootask:create-plugin',
             scope: 'USER',
+            plugin: 'dootask',
+            source: 'dootask',
             path: join(pluginDir, 'skills', 'create-plugin', 'SKILL.md'),
         }));
     });

@@ -3,9 +3,10 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isYamlRecord, parseMarkdownFrontmatter, parseYamlRecord, readYamlString } from '@/utils/yaml';
+import { isHappySyncedAsset } from '@/commands/acpCommandMetadata';
 import { getCodexHomeDir } from './codexHome';
 
-export type CodexSkillScope = 'REPO' | 'USER' | 'ADMIN' | 'SYSTEM';
+export type CodexSkillScope = 'REPO' | 'USER' | 'PLUGIN' | 'ADMIN' | 'SYSTEM';
 
 export interface CodexSkillMetadata {
     name: string;
@@ -14,6 +15,8 @@ export interface CodexSkillMetadata {
     path: string;
     displayName?: string;
     shortDescription?: string;
+    plugin?: string;
+    source?: string;
 }
 
 export function getCodexSkillsSignature(skills: CodexSkillMetadata[]): string {
@@ -26,6 +29,8 @@ export function getCodexSkillsSignature(skills: CodexSkillMetadata[]): string {
                 path: normalizePath(skill.path),
                 displayName: skill.displayName ?? null,
                 shortDescription: skill.shortDescription ?? null,
+                plugin: skill.plugin ?? null,
+                source: skill.source ?? null,
             }))
             .sort((a, b) => {
                 const scopeCompare = a.scope.localeCompare(b.scope);
@@ -94,11 +99,14 @@ function readSkill(skillDir: string, scope: CodexSkillScope): CodexSkillMetadata
         const description = readYamlString(frontmatter?.description, true);
         if (!name || !description) return null;
 
+        const resolvedScope: CodexSkillScope = scope === 'USER' && isHappySyncedAsset(markdown)
+            ? 'SYSTEM'
+            : scope;
         const uiMetadata = parseOpenAiYaml(skillDir);
         return {
             name,
             description,
-            scope,
+            scope: resolvedScope,
             path: skillPath,
             ...uiMetadata,
         };
@@ -234,12 +242,14 @@ function discoverPluginSkills(codexHomeDir: string): CodexSkillMetadata[] {
             if (typeof manifest.skills !== 'string') continue;
 
             const skillRoot = resolve(pluginDir, manifest.skills);
-            // Keep plugin skills in the USER scope for compatibility with Happy clients
-            // released before plugin discovery was added. Their skill schema does not accept
-            // PLUGIN even though slash-command metadata does.
+            // Keep `scope: 'USER'` for compatibility with older Happy mobile builds whose
+            // Zod schema rejects `PLUGIN` on `skills[]`, and attach `plugin` / `source` so
+            // updated clients render these under the PLUGIN scope with the plugin name.
             for (const skill of scanSkillRoot(skillRoot, 'USER')) {
                 skills.push({
                     ...skill,
+                    plugin: plugin.name,
+                    source: plugin.name,
                     name: skill.name.startsWith(`${plugin.name}:`)
                         ? skill.name
                         : `${plugin.name}:${skill.name}`,

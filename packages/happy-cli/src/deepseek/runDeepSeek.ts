@@ -36,7 +36,8 @@ import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
-import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { addBuiltinSlashCommands, BUILTIN_SLASH_COMMANDS, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
 import type { AgentMessage } from '@/agent';
@@ -215,7 +216,7 @@ export async function runDeepSeek(opts: {
             ...withBuiltins,
             slashCommandMetadata: [
               ...existing,
-              { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const },
+              { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
             ],
           };
     });
@@ -627,7 +628,10 @@ export async function runDeepSeek(opts: {
           handleConfigMetadataEvent(msg.name, { configOptions: normalized }, session.updateMetadata.bind(session), session.updateCapabilities.bind(session));
           break;
         }
-        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session))) {
+        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
+          enrichCommands: (commands) => enrichAcpCommands(commands, { agent: 'deepseek', cwd: process.cwd() }),
+          preservedCommandNames: [...BUILTIN_SLASH_COMMANDS, 'plan'],
+        })) {
           break;
         }
         if (msg.name === 'thinking') {

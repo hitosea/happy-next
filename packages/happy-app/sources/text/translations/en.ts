@@ -1439,7 +1439,7 @@ export const en: TranslationStructure = {
             skillScopeRepo: 'REPO',
             skillScopePersonal: 'USER',
             skillScopePlugin: 'PLUGIN',
-            skillScopeSystem: 'SYSTEM',
+            skillScopeSystem: 'BUILT-IN',
         },
         noMachinesAvailable: 'No machines',
     },

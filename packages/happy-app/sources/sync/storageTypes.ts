@@ -54,14 +54,17 @@ export const MetadataSchema = z.object({
         description: z.string().optional(),
         kind: z.enum(['command', 'skill']),
         scope: z.enum(['REPO', 'USER', 'PLUGIN', 'SYSTEM']).optional(),
+        source: z.string().optional(),
     })).optional(),
     skills: z.array(z.object({
         name: z.string(),
         description: z.string(),
-        scope: z.enum(['REPO', 'USER', 'ADMIN', 'SYSTEM']),
+        scope: z.enum(['REPO', 'USER', 'PLUGIN', 'ADMIN', 'SYSTEM']),
         path: z.string(),
         displayName: z.string().optional(),
         shortDescription: z.string().optional(),
+        plugin: z.string().optional(),
+        source: z.string().optional(),
     })).optional(),
     homeDir: z.string().optional(), // User's home directory on the machine
     happyHomeDir: z.string().optional(), // Happy configuration directory 
@@ -138,14 +141,17 @@ export const SessionCapabilitiesSchema = z.object({
         description: z.string().optional(),
         kind: z.enum(['command', 'skill']),
         scope: z.enum(['REPO', 'USER', 'PLUGIN', 'SYSTEM']).optional(),
+        source: z.string().optional(),
     })).optional(),
     skills: z.array(z.object({
         name: z.string(),
         description: z.string(),
-        scope: z.enum(['REPO', 'USER', 'ADMIN', 'SYSTEM']),
+        scope: z.enum(['REPO', 'USER', 'PLUGIN', 'ADMIN', 'SYSTEM']),
         path: z.string(),
         displayName: z.string().optional(),
         shortDescription: z.string().optional(),
+        plugin: z.string().optional(),
+        source: z.string().optional(),
     })).optional(),
     /** The agent can take a queued message into the running turn without interrupting it ("插话") */
     canSteer: z.boolean().optional(),

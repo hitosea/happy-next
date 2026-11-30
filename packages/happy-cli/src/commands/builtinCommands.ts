@@ -45,7 +45,7 @@ resources — and call the \`preview_html\` tool so it renders in the client app
 Call \`preview_html\` with the finished document; do not just print the HTML back as text.`;
 }
 
-const PREVIEW_HTML_COMMAND_MD = `---
+export const PREVIEW_HTML_COMMAND_MD = `---
 description: ${PREVIEW_HTML_DESCRIPTION}
 argument-hint: [description or path to an .html file]
 ---

@@ -77,4 +77,25 @@ describe('suggestion ranking', () => {
         expect(skillNames('codex', 'image')).toEqual(['image-edit', 'imagegen']);
         expect(names('codex', '')[0]).toBe('batch');
     });
+
+    it('orders skills by scope priority (repo -> user -> plugin -> built-in) when no query is typed', () => {
+        const scopedCapabilities = {
+            skills: [
+                { name: 'z-system', description: 'Built-in', scope: 'SYSTEM' as const, path: '/sys/z' },
+                { name: 'a-plugin', description: 'Plugin', scope: 'USER' as const, plugin: 'dootask', source: 'dootask', path: '/plug/a' },
+                { name: 'm-user', description: 'User', scope: 'USER' as const, path: '/user/m' },
+                { name: 'z-repo', description: 'Repo', scope: 'REPO' as const, path: '/repo/z' },
+            ],
+        };
+        expect(searchCapabilitySkills(scopedCapabilities, 'fresh', '').map((s) => s.name)).toEqual([
+            'z-repo',
+            'm-user',
+            'a-plugin',
+            'z-system',
+        ]);
+        // Searching by plugin source name finds the plugin skill
+        expect(searchCapabilitySkills(scopedCapabilities, 'fresh', 'dootask').map((s) => s.name)).toEqual([
+            'a-plugin',
+        ]);
+    });
 });

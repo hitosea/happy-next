@@ -11,6 +11,7 @@ import type { SessionCapabilities } from '@/api/types';
 import { discoverClaudeSlashCommandMetadata } from '@/claude/utils/slashCommandMetadata';
 import { discoverCodexSkills } from '@/codex/utils/skillDiscovery';
 import { addBuiltinSlashCommands } from '@/commands/builtinCommands';
+import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { addOrchestratorSlashCommands } from '@/orchestrator/slashCommands';
 import type { QoderBuild } from '@/qoder/constants';
 import { listQoderCommands } from '@/qoder/sessions';
@@ -40,7 +41,12 @@ export async function discoverCapabilities(
                 return [];
             });
             return addBuiltinSlashCommands({
-                slashCommandMetadata: commands.map(({ name, description }) => ({ name, description, kind: 'command' as const })),
+                slashCommandMetadata: enrichAcpCommands(commands, {
+                    agent: 'qoder',
+                    cwd: directory,
+                    homeDir,
+                    qoderBuild,
+                }),
             });
         },
         antigravity: async () => {
@@ -49,12 +55,16 @@ export async function discoverCapabilities(
                 return [];
             });
             return addBuiltinSlashCommands({
-                slashCommandMetadata: commands.map(({ name, description }) => ({ name, description, kind: 'command' as const })),
+                slashCommandMetadata: enrichAcpCommands(commands, {
+                    agent: 'antigravity',
+                    cwd: directory,
+                    homeDir,
+                }),
             });
         },
         deepseek: () => addBuiltinSlashCommands({
             slashCommandMetadata: [
-                { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const },
+                { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
             ],
         }),
     };

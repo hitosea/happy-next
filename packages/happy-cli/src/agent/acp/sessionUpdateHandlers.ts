@@ -582,6 +582,30 @@ export function handleThinkingUpdate(
   return { handled: true };
 }
 
+export interface HandleConfigMetadataOptions {
+    /** Enriches ACP `available_commands_update` entries with kind, scope, and plugin source. */
+    enrichCommands?: (commands: { name: string; description?: string }[]) => Array<{
+        name: string;
+        description?: string;
+        kind: 'command' | 'skill';
+        scope?: 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
+        source?: string;
+    }>;
+    /** Happy-managed command names that should be preserved across ACP command list replacements. */
+    preservedCommandNames?: readonly string[];
+}
+
+const DEFAULT_PRESERVED_COMMAND_NAMES = new Set<string>([
+    'preview-html',
+    'orchestrator:claude',
+    'orchestrator:codex',
+    'orchestrator:gemini',
+    'orchestrator:antigravity',
+    'orchestrator:deepseek',
+    'orchestrator:qoder',
+    'orchestrator:qodercn',
+]);
+
 /**
  * Handle ACP config metadata events (config_options_update, modes_update,
  * models_update, current_mode_update, available_commands).
@@ -594,6 +618,7 @@ export function handleConfigMetadataEvent(
     payload: unknown,
     updateMetadata: (handler: (metadata: any) => any) => void,
     updateCapabilities?: (handler: (capabilities: any) => any) => void,
+    options?: HandleConfigMetadataOptions,
 ): boolean {
     if (eventName === 'config_options_update') {
         const configOptions = extractConfigOptionsFromPayload(payload);
@@ -628,14 +653,26 @@ export function handleConfigMetadataEvent(
         if (Array.isArray(commands)) {
             const slashCommands = commands.map(c => c.name);
             if (updateCapabilities) {
-                // ACP doesn't say where a command comes from, so these carry no scope. Entries with a
-                // scope are Happy's own built-ins, which stay; the agent's previous list is replaced.
+                const enriched = options?.enrichCommands
+                    ? options.enrichCommands(commands)
+                    : commands.map(({ name, description }) => ({
+                        name,
+                        ...(description ? { description } : {}),
+                        kind: 'command' as const,
+                        scope: 'SYSTEM' as const,
+                    }));
+                const incomingNames = new Set(enriched.map((command) => command.name));
+                const preservedSet = options?.preservedCommandNames
+                    ? new Set(options.preservedCommandNames)
+                    : DEFAULT_PRESERVED_COMMAND_NAMES;
                 updateCapabilities((c) => ({
                     ...c,
                     slashCommands,
                     slashCommandMetadata: [
-                        ...(c.slashCommandMetadata ?? []).filter((command: { scope?: string }) => command.scope),
-                        ...commands.map(({ name, description }) => ({ name, description, kind: 'command' as const })),
+                        ...(c.slashCommandMetadata ?? []).filter(
+                            (command: { name: string }) => preservedSet.has(command.name) && !incomingNames.has(command.name),
+                        ),
+                        ...enriched,
                     ],
                 }));
             } else {

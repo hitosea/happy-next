@@ -1424,7 +1424,7 @@ export const zhHant: TranslationStructure = {
             skillScopeRepo: '專案',
             skillScopePersonal: '個人',
             skillScopePlugin: '外掛',
-            skillScopeSystem: '系統',
+            skillScopeSystem: '內建',
         },
         noMachinesAvailable: '無裝置',
     },

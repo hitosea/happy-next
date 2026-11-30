@@ -32,6 +32,7 @@ import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 
 import { createGeminiBackend } from '@/agent/factories/gemini';
 import type { AgentBackend, AgentMessage } from '@/agent';
@@ -1016,7 +1017,9 @@ export async function runGemini(opts: {
 
       case 'event':
         // Handle ACP config metadata events (mode, model, thought level switching)
-        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session))) {
+        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
+          enrichCommands: (commands) => enrichAcpCommands(commands, { agent: 'gemini', cwd: process.cwd() }),
+        })) {
           break;
         }
         // Handle thinking events - process through ReasoningProcessor like Codex

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseMarkdownFrontmatter, readYamlString } from '@/utils/yaml';
+import { isHappySyncedAsset } from '@/commands/acpCommandMetadata';
 import type { SDKCommandInfo } from '@/claude/sdk/types';
 
 export type ClaudeSlashCommandKind = 'command' | 'skill';
@@ -19,6 +20,7 @@ export interface ClaudeSlashCommandMetadata {
     description?: string;
     kind: ClaudeSlashCommandKind;
     scope: ClaudeSlashCommandScope;
+    source?: string;
 }
 
 export interface ClaudeInitCapabilities {
@@ -71,9 +73,10 @@ function collectAncestors(from: string, until: string): string[] {
     return result;
 }
 
-function readFrontmatter(filePath: string): Record<string, unknown> | null {
+function readFileAndFrontmatter(filePath: string): { content: string; frontmatter: Record<string, unknown> | null } | null {
     try {
-        return parseMarkdownFrontmatter(readFileSync(filePath, 'utf8'));
+        const content = readFileSync(filePath, 'utf8');
+        return { content, frontmatter: parseMarkdownFrontmatter(content) };
     } catch {
         return null;
     }
@@ -94,23 +97,35 @@ function scanSkillRoot(
     scope: ClaudeSlashCommandScope,
     sink: CommandSink,
     pluginName?: string,
+    visitedRoots?: Set<string>,
 ): void {
+    if (visitedRoots) {
+        if (!existsSync(root)) return;
+        const canonical = normalizePath(root);
+        if (visitedRoots.has(canonical)) return;
+        visitedRoots.add(canonical);
+    }
     try {
         for (const entry of readdirSync(root, { withFileTypes: true })) {
             if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
             const skillDir = join(root, entry.name);
             const skillPath = join(skillDir, 'SKILL.md');
-            const frontmatter = readFrontmatter(skillPath);
-            if (!frontmatter && !existsSync(skillPath)) continue;
+            const parsed = readFileAndFrontmatter(skillPath);
+            if (!parsed && !existsSync(skillPath)) continue;
 
+            const frontmatter = parsed?.frontmatter ?? null;
             const skillName = readYamlString(frontmatter?.name) || entry.name;
             const description = readYamlString(frontmatter?.description, true);
             const name = pluginName ? `${pluginName}:${skillName}` : skillName;
+            const resolvedScope: ClaudeSlashCommandScope = scope === 'USER' && parsed && isHappySyncedAsset(parsed.content)
+                ? 'SYSTEM'
+                : scope;
 
             sink(name, [skillName, name], {
                 kind: 'skill',
-                scope,
+                scope: resolvedScope,
                 ...(description ? { description } : {}),
+                ...(pluginName && resolvedScope === 'PLUGIN' ? { source: pluginName } : {}),
             });
         }
     } catch {
@@ -147,12 +162,16 @@ function scanCommandRoot(
             if (pluginName) {
                 aliases.push(...aliases.map(alias => `${pluginName}:${alias}`));
             }
-            const frontmatter = readFrontmatter(fullPath);
-            const description = readYamlString(frontmatter?.description, true);
+            const parsed = readFileAndFrontmatter(fullPath);
+            const description = readYamlString(parsed?.frontmatter?.description, true);
+            const resolvedScope: ClaudeSlashCommandScope = scope === 'USER' && parsed && isHappySyncedAsset(parsed.content)
+                ? 'SYSTEM'
+                : scope;
             sink(pluginName ? `${pluginName}:${commandName}` : commandName, aliases, {
                 kind: 'command',
-                scope,
+                scope: resolvedScope,
                 ...(description ? { description } : {}),
+                ...(pluginName && resolvedScope === 'PLUGIN' ? { source: pluginName } : {}),
             });
         }
     }
@@ -174,21 +193,23 @@ function scanClaudeCommands(
     sink: CommandSink,
 ): void {
     const repoRoot = findGitRoot(cwd);
+    const visitedSkillRoots = new Set<string>();
 
     for (const ancestor of collectAncestors(cwd, repoRoot)) {
-        scanSkillRoot(join(ancestor, '.claude', 'skills'), 'REPO', sink);
+        scanSkillRoot(join(ancestor, '.claude', 'skills'), 'REPO', sink, undefined, visitedSkillRoots);
+        scanSkillRoot(join(ancestor, '.agents', 'skills'), 'REPO', sink, undefined, visitedSkillRoots);
         scanCommandRoot(join(ancestor, '.claude', 'commands'), 'REPO', sink);
     }
 
-    scanSkillRoot(join(homeDir, '.claude', 'skills'), 'USER', sink);
+    scanSkillRoot(join(homeDir, '.claude', 'skills'), 'USER', sink, undefined, visitedSkillRoots);
     scanCommandRoot(join(homeDir, '.claude', 'commands'), 'USER', sink);
 
     for (const plugin of plugins) {
         if (!plugin.path) continue;
         const pluginRoot = normalizePath(plugin.path);
         const pluginName = getPluginName(plugin);
-        scanSkillRoot(join(pluginRoot, 'skills'), 'PLUGIN', sink, pluginName);
-        scanSkillRoot(join(pluginRoot, '.claude', 'skills'), 'PLUGIN', sink, pluginName);
+        scanSkillRoot(join(pluginRoot, 'skills'), 'PLUGIN', sink, pluginName, visitedSkillRoots);
+        scanSkillRoot(join(pluginRoot, '.claude', 'skills'), 'PLUGIN', sink, pluginName, visitedSkillRoots);
         scanCommandRoot(join(pluginRoot, 'commands'), 'PLUGIN', sink, pluginName);
         scanCommandRoot(join(pluginRoot, '.claude', 'commands'), 'PLUGIN', sink, pluginName);
     }

@@ -1425,7 +1425,7 @@ export const zhHans: TranslationStructure = {
             skillScopeRepo: '项目',
             skillScopePersonal: '个人',
             skillScopePlugin: '插件',
-            skillScopeSystem: '系统',
+            skillScopeSystem: '内置',
         },
         noMachinesAvailable: '无设备',
     },
