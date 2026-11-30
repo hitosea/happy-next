@@ -134,7 +134,7 @@ export const MarkdownView = React.memo((props: {
 
     const renderContent = () => {
         return (
-            <View style={{ width: '100%' }}>
+            <View style={{ width: '100%', alignSelf: 'stretch' }}>
                 {blocks.map((block, index) => renderBlockContent(block, index))}
             </View>
         );
@@ -184,10 +184,10 @@ export const MarkdownView = React.memo((props: {
     };
 
     blocks.forEach((block, index) => {
-        if (block.type === 'options' || block.type === 'code-block') {
+        if (block.type === 'options' || block.type === 'code-block' || block.type === 'mermaid') {
             if (block.type === 'options' && props.hideOptions) return;
-            // Code blocks select their own source and carry their language, rather than
-            // opening the full Markdown message through the parent long-press gesture.
+            // Options, code blocks, and Mermaid diagrams handle their own touch/tap gestures
+            // rather than opening the full Markdown message through the parent long-press gesture.
             flushNonOptionsGroup();
             // Render the block outside the parent GestureDetector
             elements.push(renderBlockContent(block, index));
@@ -204,7 +204,7 @@ export const MarkdownView = React.memo((props: {
         <MarkdownLinkContext.Provider value={linkContext}>
             <MarkdownImageContext.Provider value={onImagePress}>
                 <SharedImagesContext.Provider value={sharedImages}>
-                    <View style={{ width: '100%' }}>
+                    <View style={{ width: '100%', alignSelf: 'stretch' }}>
                         {elements}
                     </View>
                     {viewerImages.length > 0 && (

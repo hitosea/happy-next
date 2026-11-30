@@ -2,8 +2,9 @@ const { getDefaultConfig } = require("expo/metro-config");
 const path = require("path");
 const fs = require("fs");
 
-// Bundle the offline PDF reader for both web and native builds before Metro resolves it.
+// Bundle the offline PDF reader and Mermaid renderer for native/web builds before Metro resolves them.
 require('./sources/scripts/buildFilePreview.cjs')();
+require('./sources/scripts/buildMermaidRenderer.cjs')();
 
 const config = getDefaultConfig(__dirname, {
   // Enable CSS support for web

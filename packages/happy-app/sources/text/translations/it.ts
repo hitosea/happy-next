@@ -2371,6 +2371,11 @@ export const it: TranslationStructure = {
         copyFailed: 'Copia non riuscita',
         mermaidRenderFailed: 'Impossibile renderizzare il diagramma mermaid',
         mermaidSyntaxError: 'Errore di sintassi del diagramma mermaid',
+        mermaidViewSource: 'Visualizza sorgente',
+        mermaidViewDiagram: 'Visualizza diagramma',
+        mermaidResetZoom: 'Reimposta vista',
+        mermaidTapToExpand: 'Tocca per visualizzare a schermo intero',
+        mermaidClose: 'Chiudi',
     },
 
     friends: {

@@ -644,6 +644,10 @@ function AgentTextBlock(props: {
   }, [props.onFillInput]);
 
   const hasOptions = props.message.text.includes('<options>');
+  const hasMermaid = React.useMemo(
+    () => props.message.text.includes('```') && /```+\s*mermaid\b/i.test(props.message.text),
+    [props.message.text]
+  );
   const { hovered, handlers: hoverHandlers } = useMessageHover();
   const messageText = props.message.text;
   // Copy, read aloud and long-press take this row with the run of texts right above it, looked up
@@ -678,7 +682,7 @@ function AgentTextBlock(props: {
         // The turn header carries a rule under it, so the row that opens a turn
         // has to fill the column — a short first line would otherwise leave the
         // rule stopping in the middle of it.
-        (hasOptions || props.isTurnStart) && styles.agentMessageContainerStretch,
+        (hasOptions || hasMermaid || props.isTurnStart) && styles.agentMessageContainerStretch,
       ]}
       {...hoverHandlers}
     >

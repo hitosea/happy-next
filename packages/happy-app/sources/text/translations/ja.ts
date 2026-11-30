@@ -2374,6 +2374,11 @@ export const ja: TranslationStructure = {
         copyFailed: 'コピーに失敗しました',
         mermaidRenderFailed: 'Mermaidダイアグラムのレンダリングに失敗しました',
         mermaidSyntaxError: 'Mermaidダイアグラムの構文エラー',
+        mermaidViewSource: 'ソースを表示',
+        mermaidViewDiagram: '図を表示',
+        mermaidResetZoom: '表示をリセット',
+        mermaidTapToExpand: 'タップして全画面表示',
+        mermaidClose: '閉じる',
     },
 
     friends: {

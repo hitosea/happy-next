@@ -2374,6 +2374,11 @@ export const zhHans: TranslationStructure = {
         copyFailed: '复制失败',
         mermaidRenderFailed: '渲染 mermaid 图表失败',
         mermaidSyntaxError: 'Mermaid 图表语法错误',
+        mermaidViewSource: '查看源码',
+        mermaidViewDiagram: '查看图表',
+        mermaidResetZoom: '重置视图',
+        mermaidTapToExpand: '点击全屏查看',
+        mermaidClose: '关闭',
     },
 
     friends: {

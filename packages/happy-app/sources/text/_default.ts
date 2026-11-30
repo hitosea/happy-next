@@ -2388,6 +2388,11 @@ export const en = {
         copyFailed: 'Copy failed',
         mermaidRenderFailed: 'Failed to render mermaid diagram',
         mermaidSyntaxError: 'Mermaid diagram syntax error',
+        mermaidViewSource: 'View source',
+        mermaidViewDiagram: 'View diagram',
+        mermaidResetZoom: 'Reset view',
+        mermaidTapToExpand: 'Tap to view full screen',
+        mermaidClose: 'Close',
     },
 
     friends: {

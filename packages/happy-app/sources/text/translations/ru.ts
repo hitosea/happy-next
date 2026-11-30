@@ -2382,6 +2382,11 @@ export const ru: TranslationStructure = {
         copyFailed: 'Ошибка копирования',
         mermaidRenderFailed: 'Не удалось отобразить диаграмму mermaid',
         mermaidSyntaxError: 'Синтаксическая ошибка диаграммы mermaid',
+        mermaidViewSource: 'Показать исходный код',
+        mermaidViewDiagram: 'Показать диаграмму',
+        mermaidResetZoom: 'Сбросить масштаб',
+        mermaidTapToExpand: 'Нажмите для полноэкранного просмотра',
+        mermaidClose: 'Закрыть',
     },
 
     friends: {

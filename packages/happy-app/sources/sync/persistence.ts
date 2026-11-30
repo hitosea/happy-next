@@ -39,6 +39,10 @@ export function dootaskTasksCacheStorage(): PersistedCacheStorage {
     return mmkvCacheStorage('dootask-tasks-cache-v1');
 }
 
+export function mermaidSizeCacheStorage(): PersistedCacheStorage {
+    return mmkvCacheStorage('mermaid-size-cache-v1');
+}
+
 export type NewSessionAgentType = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
 export type NewSessionSessionType = 'simple' | 'worktree';
 

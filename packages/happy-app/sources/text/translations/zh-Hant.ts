@@ -2373,6 +2373,11 @@ export const zhHant: TranslationStructure = {
         copyFailed: '複製失敗',
         mermaidRenderFailed: '渲染 mermaid 圖表失敗',
         mermaidSyntaxError: 'Mermaid 圖表語法錯誤',
+        mermaidViewSource: '查看原始碼',
+        mermaidViewDiagram: '查看圖表',
+        mermaidResetZoom: '重設檢視',
+        mermaidTapToExpand: '點擊全螢幕檢視',
+        mermaidClose: '關閉',
     },
 
     friends: {
