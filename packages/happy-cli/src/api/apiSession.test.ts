@@ -777,6 +777,22 @@ describe('ApiSessionClient keepAlive', () => {
         expect(resumedEnd).toBe(resumed);
         expect(next).not.toBe(resumed);
     });
+
+    it('sends compact summaries as CLI-originated user records marked isCompactSummary', () => {
+        client.sendCompactSummary('# Summary\n\nKept key state.');
+        expect(pushOutbox).toHaveBeenCalledTimes(1);
+        expect(pushOutbox).toHaveBeenCalledWith({
+            role: 'user',
+            content: {
+                type: 'text',
+                text: '# Summary\n\nKept key state.',
+            },
+            meta: {
+                sentFrom: 'cli',
+                isCompactSummary: true,
+            },
+        });
+    });
 });
 
 describe('ApiSessionClient orchestrator callbacks', () => {

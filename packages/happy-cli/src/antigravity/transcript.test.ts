@@ -2,7 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { antigravityPreviewMessages, antigravityUsageAfter, readAntigravityTranscript } from './transcript';
+import {
+  antigravityCheckpointsAfter,
+  antigravityPreviewMessages,
+  antigravityUsageAfter,
+  formatAntigravityCompactSummary,
+  readAntigravityCompactSummary,
+  readAntigravityTranscript,
+} from './transcript';
 
 const SESSION_ID = '91335d83-371e-4cb6-b491-4033ebc4cd32';
 
@@ -48,5 +55,55 @@ describe('Antigravity transcript', () => {
     });
     expect(antigravityUsageAfter(steps, 1).tokens.total).toBe(2292 + 11469 + 36);
     expect(antigravityUsageAfter(steps, 3)).toEqual({ lastStep: 3, tokens: { total: 0, input: 0, output: 0, cache_creation: 0, cache_read: 0 } });
+  });
+
+  it('finds compaction checkpoints after a step and detects whether a planner response followed', () => {
+    const standalone = [
+      { step_index: 4, type: 'USER_INPUT', content: '/compact' },
+      { step_index: 5, type: 'CHECKPOINT', content: 'summary' },
+    ];
+    expect(antigravityCheckpointsAfter(standalone, 3)).toEqual({
+      checkpoints: [standalone[1]],
+      hasPlannerResponseAfterLastCheckpoint: false,
+    });
+    expect(antigravityCheckpointsAfter(standalone, 5)).toEqual({
+      checkpoints: [],
+      hasPlannerResponseAfterLastCheckpoint: false,
+    });
+
+    const autoCompacted = [
+      ...standalone,
+      { step_index: 6, type: 'PLANNER_RESPONSE', content: 'done' },
+    ];
+    expect(antigravityCheckpointsAfter(autoCompacted, 3)).toEqual({
+      checkpoints: [standalone[1]],
+      hasPlannerResponseAfterLastCheckpoint: true,
+    });
+  });
+
+  it('strips embedded Happy session instructions when formatting a compact summary', () => {
+    const raw = [
+      '# Resuming from a compaction',
+      '',
+      '1. Fix bug',
+      '',
+      '<happy-session-instructions>',
+      '# Options',
+      'long guidance',
+      '</happy-session-instructions>',
+      '',
+      '2. Next request',
+    ].join('\n');
+    expect(formatAntigravityCompactSummary(raw)).toBe('# Resuming from a compaction\n\n1. Fix bug\n\n2. Next request');
+  });
+
+  it('prefers untruncated checkpoint content from transcript_full.jsonl and falls back to compact content', async () => {
+    const dir = join(home, '.gemini', 'antigravity-cli', 'brain', SESSION_ID, '.system_generated', 'logs');
+    const fullContent = '# Resuming\n\n<happy-session-instructions>hidden</happy-session-instructions>\n\nFull summary body';
+    writeFileSync(join(dir, 'transcript_full.jsonl'), `${JSON.stringify({ step_index: 9, type: 'CHECKPOINT', content: fullContent })}\n`);
+
+    expect(await readAntigravityCompactSummary(SESSION_ID, 9, 'truncated', home)).toBe('# Resuming\n\nFull summary body');
+    expect(await readAntigravityCompactSummary(SESSION_ID, 10, 'fallback summary', home)).toBe('fallback summary');
+    expect(await readAntigravityCompactSummary('missing', 10, undefined, home)).toBeNull();
   });
 });

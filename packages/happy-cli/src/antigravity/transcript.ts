@@ -26,9 +26,8 @@ export interface AntigravityTranscriptStep {
   output_tokens?: number;
 }
 
-/** Steps of an Antigravity conversation in the order agy took them; none when agy has not written the log. */
-export async function readAntigravityTranscript(sessionId: string, home: string = homedir()): Promise<AntigravityTranscriptStep[]> {
-  const path = join(home, '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+async function readAntigravityLog(sessionId: string, filename: string, home: string = homedir()): Promise<AntigravityTranscriptStep[]> {
+  const path = join(home, '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs', filename);
   const text = await readFile(path, 'utf8').catch(() => '');
   return text.split('\n').flatMap((line): AntigravityTranscriptStep[] => {
     try {
@@ -38,6 +37,61 @@ export async function readAntigravityTranscript(sessionId: string, home: string 
       return [];
     }
   });
+}
+
+/** Steps of an Antigravity conversation in the order agy took them; none when agy has not written the log. */
+export async function readAntigravityTranscript(sessionId: string, home: string = homedir()): Promise<AntigravityTranscriptStep[]> {
+  return readAntigravityLog(sessionId, 'transcript.jsonl', home);
+}
+
+const EMBEDDED_SESSION_INSTRUCTIONS = /\s*<happy-session-instructions>[\s\S]*?<\/happy-session-instructions>\s*/g;
+
+/** Cleans agy's compaction checkpoint text for display by stripping injected Happy session instructions. */
+export function formatAntigravityCompactSummary(content: string): string {
+  return content.replace(EMBEDDED_SESSION_INSTRUCTIONS, '\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Compaction checkpoints added after `afterStep`, and whether a model reply ran after the latest one.
+ * When no `PLANNER_RESPONSE` follows the checkpoint (e.g. a manual `/compact`), agy's last
+ * `usage_update` reflects the pre-compaction context used to generate the summary.
+ */
+export function antigravityCheckpointsAfter(
+  steps: AntigravityTranscriptStep[],
+  afterStep: number,
+): { checkpoints: AntigravityTranscriptStep[]; hasPlannerResponseAfterLastCheckpoint: boolean } {
+  const checkpoints: AntigravityTranscriptStep[] = [];
+  for (const step of steps) {
+    if (step.step_index > afterStep && step.type === 'CHECKPOINT') {
+      checkpoints.push(step);
+    }
+  }
+  if (checkpoints.length === 0) {
+    return { checkpoints, hasPlannerResponseAfterLastCheckpoint: false };
+  }
+  const lastCheckpointStep = checkpoints[checkpoints.length - 1]!.step_index;
+  const hasPlannerResponseAfterLastCheckpoint = steps.some(
+    (step) => step.step_index > lastCheckpointStep && step.type === 'PLANNER_RESPONSE',
+  );
+  return { checkpoints, hasPlannerResponseAfterLastCheckpoint };
+}
+
+/**
+ * Reads the full (untruncated) compaction summary for `stepIndex` from `transcript_full.jsonl`,
+ * falling back to `fallbackContent` from the compact transcript when unavailable.
+ */
+export async function readAntigravityCompactSummary(
+  sessionId: string,
+  stepIndex: number,
+  fallbackContent?: string,
+  home: string = homedir(),
+): Promise<string | null> {
+  const fullSteps = await readAntigravityLog(sessionId, 'transcript_full.jsonl', home);
+  const fullContent = fullSteps.find((step) => step.step_index === stepIndex && step.type === 'CHECKPOINT')?.content;
+  const raw = fullContent ?? fallbackContent;
+  if (!raw) return null;
+  const formatted = formatAntigravityCompactSummary(raw);
+  return formatted.length > 0 ? formatted : null;
 }
 
 /** agy wraps what the user sent in <USER_REQUEST> and appends context of its own after it. */

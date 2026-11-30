@@ -30,7 +30,7 @@ import { stopCaffeinate } from '@/utils/caffeinate';
 import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { parseClear } from '@/parsers/specialCommands';
+import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
@@ -42,7 +42,12 @@ import {
   extractModeStateFromPayload,
 } from '@/agent/acp/sessionConfigMetadata';
 import { ANTIGRAVITY_ACP_MODES, createAntigravityBackend, resolveAntigravityAcpMode } from '@/agent/factories/antigravity';
-import { antigravityUsageAfter, readAntigravityTranscript } from '@/antigravity/transcript';
+import {
+  antigravityCheckpointsAfter,
+  antigravityUsageAfter,
+  readAntigravityCompactSummary,
+  readAntigravityTranscript,
+} from '@/antigravity/transcript';
 import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
 import { formatMessageForGemini } from '@/utils/formatImageMessage';
@@ -167,11 +172,14 @@ export async function runAntigravity(opts: {
 
     const originalUserMessage = message.content.text;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
+    const isSpecialCommand = parseClear(originalUserMessage).isClear || parseCompact(originalUserMessage).isCompact;
     const userMessage = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
-    const prompt = isFirstMessage
+    const prompt = isFirstMessage && !isSpecialCommand
       ? buildAcpFirstTurnPrompt({ appendSystemPrompt: message.meta?.appendSystemPrompt, firstTurnInstruction, userMessage })
       : userMessage;
-    isFirstMessage = false;
+    if (!isSpecialCommand) {
+      isFirstMessage = false;
+    }
 
     messageQueue.push(prompt, {
       permissionMode: desiredPermissionMode,
@@ -273,13 +281,6 @@ export async function runAntigravity(opts: {
     // The app reads <options> from the message text itself.
     session.sendAgentMessage('antigravity', { type: 'message', message: options.length > 0 ? text + rawOptionsXml : text });
     accumulatedResponse = '';
-  };
-
-  /** Reports the tokens of the steps agy logged since the last report. */
-  const reportUsage = async (sessionId: string) => {
-    const { lastStep, tokens } = antigravityUsageAfter(await readAntigravityTranscript(sessionId), usageReportedThrough);
-    usageReportedThrough = lastStep;
-    if (tokens.total > 0) session.sendUsageReport({ key: 'antigravity-session', tokens, cost: { total: 0 } });
   };
 
   const sendContextUsage = () => {
@@ -599,6 +600,11 @@ export async function runAntigravity(opts: {
       }
 
       messageBuffer.addMessage(batch.mode.originalUserMessage, 'user');
+      const isCompactCommand = parseCompact(batch.mode.originalUserMessage).isCompact;
+      if (isCompactCommand) {
+        messageBuffer.addMessage('Compaction started', 'status');
+        session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+      }
       isProcessingMessage = true;
       abortRequested = false;
       abortFeedbackSent = false;
@@ -633,15 +639,56 @@ export async function runAntigravity(opts: {
         flushResponse();
         if (!abortRequested) sendAgentText(describeError(error));
       } finally {
-        flushResponse();
         permissionHandler.reset();
-        sendContextUsage();
         const usageSessionId = antigravityBackend?.getSessionId();
-        if (usageSessionId) reportUsage(usageSessionId).catch((error) => logger.debug('[Antigravity] Cannot report usage', error));
+        let shouldResetContextUsage = false;
+        let compactionFailed = false;
+        if (usageSessionId) {
+          const steps = await readAntigravityTranscript(usageSessionId).catch((error) => {
+            logger.debug('[Antigravity] Cannot read transcript', error);
+            return [];
+          });
+          const previousStep = usageReportedThrough;
+          const { lastStep, tokens } = antigravityUsageAfter(steps, previousStep);
+          usageReportedThrough = lastStep;
+          if (tokens.total > 0) session.sendUsageReport({ key: 'antigravity-session', tokens, cost: { total: 0 } });
+
+          const { checkpoints, hasPlannerResponseAfterLastCheckpoint } = antigravityCheckpointsAfter(steps, previousStep);
+          if (checkpoints.length > 0) {
+            for (const checkpoint of checkpoints) {
+              const summary = await readAntigravityCompactSummary(usageSessionId, checkpoint.step_index, checkpoint.content);
+              session.sendCompactSummary(summary ?? 'Context compacted.');
+            }
+            messageBuffer.addMessage('Compaction completed', 'status');
+            if (!hasPlannerResponseAfterLastCheckpoint) {
+              // agy's usage_update for a standalone /compact reports the pre-compaction context
+              // used to generate the checkpoint summary, not the compacted window size.
+              contextUsage = null;
+              shouldResetContextUsage = true;
+            }
+          } else if (isCompactCommand && !abortRequested) {
+            compactionFailed = true;
+          }
+        } else if (isCompactCommand && !abortRequested) {
+          compactionFailed = true;
+        }
+
+        flushResponse();
+        if (!shouldResetContextUsage) {
+          sendContextUsage();
+        }
         if (abortRequested) {
           sendAbortFeedback();
         } else {
           session.sendAgentMessage('antigravity', { type: 'task_complete', id: randomUUID() });
+        }
+        if (shouldResetContextUsage) {
+          await session.flush();
+          session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
+        } else if (compactionFailed) {
+          await session.flush();
+          messageBuffer.addMessage('Compaction failed', 'status');
+          session.sendSessionEvent({ type: 'message', message: 'Compaction failed' });
         }
         setThinking(false);
         if (!shouldExit && messageQueue.size() === 0) sendReady();

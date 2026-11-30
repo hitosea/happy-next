@@ -1375,6 +1375,26 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     /**
+     * Send a post-compaction summary message so the app renders the collapsible
+     * compaction summary row without indexing it in search or placing it on the minimap.
+     */
+    sendCompactSummary(summary: string) {
+        const content = {
+            role: 'user',
+            content: {
+                type: 'text',
+                text: summary,
+            },
+            meta: {
+                sentFrom: 'cli',
+                isCompactSummary: true,
+            },
+        };
+        logger.debug('[SOCKET] Sending compact summary', { chars: summary.length });
+        this.enqueueMessage(content);
+    }
+
+    /**
      * Send a batch of pre-built message content objects for backfill (session resume/copy).
      * Each item.content should be a complete message object (role + content) ready to encrypt.
      * Works for any agent type (Codex, Gemini, etc.) — caller builds the message format.
