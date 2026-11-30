@@ -65,8 +65,19 @@ describe('parseLineAndColumn', () => {
     it('parses line:column format', () => {
         expect(parseLineAndColumn('42:10')).toEqual({ line: 42, column: 10 });
     });
+    it('parses L-format line ranges', () => {
+        expect(parseLineAndColumn('L10-L20')).toEqual({ line: 10 });
+        expect(parseLineAndColumn('L10-20')).toEqual({ line: 10 });
+        expect(parseLineAndColumn('L10C5-L20C8')).toEqual({ line: 10, column: 5 });
+        expect(parseLineAndColumn('L10:5-L20:8')).toEqual({ line: 10, column: 5 });
+    });
+    it('parses numeric line ranges', () => {
+        expect(parseLineAndColumn('10-20')).toEqual({ line: 10 });
+        expect(parseLineAndColumn('10:5-20:8')).toEqual({ line: 10, column: 5 });
+    });
     it('returns empty for unrecognized format', () => {
         expect(parseLineAndColumn('foo')).toEqual({});
+        expect(parseLineAndColumn('L10-foo')).toEqual({});
     });
     it('trims whitespace', () => {
         expect(parseLineAndColumn('  L5  ')).toEqual({ line: 5 });
@@ -125,6 +136,25 @@ describe('parseLocalFileReference', () => {
     it('strips file:// prefix', () => {
         expect(parseLocalFileReference('file:///home/user/file.ts:42')).toEqual({
             filePath: '/home/user/file.ts',
+            line: 42,
+            column: undefined,
+        });
+    });
+    it('strips file://localhost prefix and parses line range hash', () => {
+        expect(parseLocalFileReference('file://localhost/home/user/file.ts#L10-L20')).toEqual({
+            filePath: '/home/user/file.ts',
+            line: 10,
+            column: undefined,
+        });
+    });
+    it('parses Windows file:// URLs including encoded drive colon', () => {
+        expect(parseLocalFileReference('file:///C:/Users/dev/file.ts#L12C3-L20C1')).toEqual({
+            filePath: 'C:/Users/dev/file.ts',
+            line: 12,
+            column: 3,
+        });
+        expect(parseLocalFileReference('file:///c%3A/Users/dev/file.ts:42')).toEqual({
+            filePath: 'c:/Users/dev/file.ts',
             line: 42,
             column: undefined,
         });
@@ -366,6 +396,47 @@ describe('resolveMarkdownLink', () => {
     it('resolves absolute path inside home directory', () => {
         const result = resolveMarkdownLink({ rawUrl: '/home/coder/.config/settings.json', ...ctx });
         expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+    });
+
+    it('resolves file:// URL inside working directory to file route', () => {
+        const result = resolveMarkdownLink({
+            rawUrl: 'file:///home/coder/project/src/index.ts#L10-L20',
+            ...ctx,
+        });
+        expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+        expect(result.href).toContain('view=file');
+        expect(result.href).toContain('line=10');
+        expect(result.target).toBeUndefined();
+    });
+
+    it('resolves file://localhost URL and percent-encoded paths', () => {
+        const result = resolveMarkdownLink({
+            rawUrl: 'file://localhost/home/coder/project/my%20file.ts#L5C2-L9C4',
+            ...ctx,
+        });
+        expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+        expect(result.href).toContain('line=5');
+        expect(result.href).toContain('column=2');
+        expect(result.target).toBeUndefined();
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1].split('&')[0]);
+        expect(atob(encodedPath)).toBe('/home/coder/project/my file.ts');
+    });
+
+    it('resolves Windows file:// URL inside Windows working directory', () => {
+        const result = resolveMarkdownLink({
+            rawUrl: 'file:///C:/Users/coder/project/src/index.ts#L8-L15',
+            sessionId: 'session-win',
+            sessionWorkingDirectory: 'C:\\Users\\coder\\project',
+            sessionHomeDirectory: 'C:\\Users\\coder',
+        });
+        expect(result.href).toMatch(/^\/session\/session-win\/file\?/);
+        expect(result.href).toContain('line=8');
+        expect(result.target).toBeUndefined();
+    });
+
+    it('does not resolve file:// URL outside known directories', () => {
+        const result = resolveMarkdownLink({ rawUrl: 'file:///etc/hosts', ...ctx });
+        expect(result).toEqual({ href: 'file:///etc/hosts' });
     });
 
     it('does not resolve absolute path outside known directories', () => {

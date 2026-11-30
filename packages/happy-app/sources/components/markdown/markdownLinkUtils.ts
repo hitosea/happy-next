@@ -17,17 +17,24 @@ export function parsePositiveInt(value?: string): number | undefined {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+const FILE_URL_PREFIX = /^file:\/\//i;
+
+function normalizeSlashes(path: string): string {
+    return path.replace(/\\/g, '/');
+}
+
 export function parseLineAndColumn(source?: string): { line?: number; column?: number } {
     if (!source) return {};
     const trimmed = source.trim();
-    const lMatch = /^L(\d+)(?:C(\d+))?$/i.exec(trimmed);
+    const lMatch = /^L(\d+)(?:(?:C|:)(\d+))?(?:-L?\d+(?:(?:C|:)\d+)?)?$/i.exec(trimmed);
     if (lMatch) {
         return {
             line: parsePositiveInt(lMatch[1]),
             column: parsePositiveInt(lMatch[2]),
         };
     }
-    const simpleMatch = /^(\d+)(?::(\d+))?$/.exec(trimmed);
+    const simpleMatch = /^(\d+)(?::(\d+))?(?:-\d+(?::\d+)?)?$/.exec(trimmed);
     if (simpleMatch) {
         return {
             line: parsePositiveInt(simpleMatch[1]),
@@ -39,9 +46,13 @@ export function parseLineAndColumn(source?: string): { line?: number; column?: n
 
 export function parseLocalFileReference(rawUrl: string): { filePath: string; line?: number; column?: number } {
     let url = rawUrl.trim();
+    const isFileUrl = FILE_URL_PREFIX.test(url);
 
-    if (url.toLowerCase().startsWith('file://')) {
+    if (isFileUrl) {
         url = url.slice('file://'.length);
+        if (/^localhost(?=\/)/i.test(url)) {
+            url = url.slice('localhost'.length);
+        }
     }
 
     let hash = '';
@@ -74,6 +85,11 @@ export function parseLocalFileReference(rawUrl: string): { filePath: string; lin
         // Keep raw path when decode fails.
     }
 
+    // Windows file URLs carry a leading slash before the drive letter (e.g. file:///C:/...)
+    if (isFileUrl && /^\/[A-Za-z]:[\\/]/.test(filePath)) {
+        filePath = filePath.slice(1);
+    }
+
     return { filePath, line, column };
 }
 
@@ -87,6 +103,12 @@ export function isLikelyRelativeFilePath(path: string): boolean {
 export function normalizeDirectoryPath(path?: string | null): string | null {
     if (!path) return null;
     const trimmed = path.trim();
+    if (WINDOWS_DRIVE_PATH.test(trimmed)) {
+        const normalized = normalizeSlashes(trimmed);
+        const drive = normalized.slice(0, 2).toUpperCase();
+        const rest = normalized.slice(2).replace(/\/+$/, '');
+        return rest ? `${drive}${rest}` : `${drive}/`;
+    }
     if (!trimmed.startsWith('/')) return null;
     if (trimmed === '/') return '/';
     return trimmed.replace(/\/+$/, '');
@@ -95,6 +117,13 @@ export function normalizeDirectoryPath(path?: string | null): string | null {
 export function isPathInsideDirectory(path: string, directory?: string | null): boolean {
     const normalizedDir = normalizeDirectoryPath(directory);
     if (!normalizedDir) return false;
+    if (WINDOWS_DRIVE_PATH.test(normalizedDir)) {
+        if (!WINDOWS_DRIVE_PATH.test(path)) return false;
+        const normalizedPath = normalizeSlashes(path);
+        const target = `${normalizedPath.slice(0, 2).toUpperCase()}${normalizedPath.slice(2)}`;
+        if (normalizedDir.endsWith('/')) return target.startsWith(normalizedDir);
+        return target === normalizedDir || target.startsWith(`${normalizedDir}/`);
+    }
     if (normalizedDir === '/') return path.startsWith('/');
     return path === normalizedDir || path.startsWith(`${normalizedDir}/`);
 }
@@ -103,8 +132,9 @@ export function isLikelyAbsoluteFilePath(path: string, context: {
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
 }): boolean {
-    if (!path.startsWith('/')) return false;
-    if (path.startsWith('//')) return false;
+    const isPosixAbsolute = path.startsWith('/') && !path.startsWith('//');
+    const isWindowsAbsolute = WINDOWS_DRIVE_PATH.test(path);
+    if (!isPosixAbsolute && !isWindowsAbsolute) return false;
     if (isPathInsideDirectory(path, context.sessionWorkingDirectory)) return true;
     if (isPathInsideDirectory(path, context.sessionHomeDirectory)) return true;
     return false;
@@ -158,7 +188,7 @@ export function resolveMarkdownLink(args: {
         return { href: trimmed, target: '_blank' };
     }
 
-    if (trimmed.startsWith('/')) {
+    if (FILE_URL_PREFIX.test(trimmed) || trimmed.startsWith('/')) {
         if (args.sessionId) {
             const parsed = parseLocalFileReference(trimmed);
             if (isLikelyAbsoluteFilePath(parsed.filePath, {
