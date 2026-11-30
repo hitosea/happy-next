@@ -5,6 +5,7 @@ import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { storage, useDisconnectedSessions, useLocalSettingMutable, useSetting, type SessionListViewItem } from '@/sync/storage';
 import type { Session } from '@/sync/storageTypes';
+import { isMachineOnline } from '@/utils/machineUtils';
 import { useIsTablet } from '@/utils/responsive';
 import { useArchivingSessionIds } from '@/sync/archiveSessionFromApp';
 import { useVisibleSessionListViewData, useSharedSessionListViewData, useSharedByMeSessionListViewData } from '@/hooks/useVisibleSessionListViewData';
@@ -38,6 +39,8 @@ export type SessionListScope = {
     disconnectedSessions: Session[];
     // Each machine's sessions: the active ones, then the disconnected ones.
     groups: SessionMachineGroup[];
+    // Whether any synced machine is online — unaffected by hideIdleMachines filtering `groups`.
+    hasOnlineMachine: boolean;
     sharedSessions: Session[];
     sharedByMeSessions: Session[];
     hasShared: boolean;
@@ -84,6 +87,10 @@ export function useSessionListScope(): SessionListScope {
         }),
         [machineSessions, machines, nameCache, machineOrder, hideIdleMachines, persisted],
     );
+    const hasOnlineMachine = React.useMemo(
+        () => Object.values(machines).some(isMachineOnline),
+        [machines],
+    );
     const sharedSessions = React.useMemo(() => collectListSessions(sharedData), [sharedData]);
     const sharedByMeSessions = React.useMemo(() => collectListSessions(sharedByMeData), [sharedByMeData]);
     const hasShared = sharedSessions.length > 0;
@@ -116,6 +123,7 @@ export function useSessionListScope(): SessionListScope {
         activeSessions,
         disconnectedSessions,
         groups,
+        hasOnlineMachine,
         sharedSessions,
         sharedByMeSessions,
         hasShared,

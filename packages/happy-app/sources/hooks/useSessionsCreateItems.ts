@@ -12,7 +12,7 @@ export function useSessionsCreateItems(scope: SessionListScope, onAddMachine: ()
     const router = useRouter();
     const socketStatus = useSocketStatus();
     const connected = socketStatus.status !== 'disconnected' && socketStatus.status !== 'error';
-    const anyOnline = scope.groups.some(group => !group.unknown && group.online);
+    const anyOnline = scope.hasOnlineMachine;
     const selectedMachine = scope.groups.find(group => group.id === scope.selection && !group.unknown);
     const machineId = selectedMachine?.online ? selectedMachine.id : undefined;
 

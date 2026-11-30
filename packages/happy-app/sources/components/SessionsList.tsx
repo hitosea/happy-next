@@ -1166,7 +1166,7 @@ export function SessionsList() {
     }, [isTablet, selectedSessionId, dataWithSelected, compactSessionView, registerSessionRowRef, collapsedMachineSections, toggleMachineSection, projectsByMachine]);
 
     const isDisconnected = socketStatus.status === 'disconnected' || socketStatus.status === 'error';
-    const canStartAnywhere = !isDisconnected && machineGroups.some(group => group.online);
+    const canStartAnywhere = !isDisconnected && scope.hasOnlineMachine;
     const EmptyComponent = React.useCallback(() => {
         const machine = selectedGroup;
         const canStart = !isDisconnected && (machine ? machine.online : canStartAnywhere);
