@@ -24,7 +24,7 @@ import { inlinePreviewHtmlFileArgs } from '@/utils/previewHtmlFile';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
 import { discoverCodexSkills, getCodexSkillsSignature } from './utils/skillDiscovery';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
-import { addOrchestratorSlashCommands, expandOrchestratorSlashCommand } from '@/orchestrator/slashCommands';
+import { expandOrchestratorSlashCommand } from '@/orchestrator/slashCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
 import { parseCodexSlashCommand, type CodexSlashCommand } from './slashCommands';
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
@@ -292,11 +292,11 @@ export async function runCodex(opts: {
         onSessionSwap: (newSession) => {
             session = newSession;
             const currentSkills = skills;
-            session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands(addOrchestratorSlashCommands({
+            session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
                 ...currentCapabilities,
                 canSteer: true,
                 skills: currentSkills,
-            })));
+            }));
             if (permissionHandler) {
                 permissionHandler.updateSession(newSession);
             }
@@ -305,11 +305,11 @@ export async function runCodex(opts: {
     session = initialSession;
 
     const initialSkills = skills;
-    session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands(addOrchestratorSlashCommands({
+    session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
         ...currentCapabilities,
         canSteer: true,
         skills: initialSkills,
-    })));
+    }));
 
     let lastSkillsSignature = getCodexSkillsSignature(skills);
     const skillRefreshInterval = setInterval(() => {
@@ -322,11 +322,11 @@ export async function runCodex(opts: {
 
             skills = nextSkills;
             lastSkillsSignature = nextSignature;
-            session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands(addOrchestratorSlashCommands({
+            session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
                 ...currentCapabilities,
                 canSteer: true,
                 skills: nextSkills,
-            })));
+            }));
         } catch (error) {
             logger.debug('[codex] Failed to refresh skills capabilities:', error);
         }
@@ -1462,7 +1462,7 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
             const expandedBuiltinCommand = expandedOrchestratorCommand ? null : expandBuiltinSlashCommand(message.message);
             const promptText = expandedOrchestratorCommand?.prompt ?? expandedBuiltinCommand?.prompt ?? message.message;
             if (expandedOrchestratorCommand) {
-                logger.debug(`[Codex] Expanded /orchestrator:${expandedOrchestratorCommand.provider} command`);
+                logger.debug(`[Codex] Expanded /${expandedOrchestratorCommand.name} command`);
             } else if (expandedBuiltinCommand) {
                 logger.debug(`[Codex] Expanded /${expandedBuiltinCommand.name} command`);
             }

@@ -26,15 +26,15 @@ export async function discoverCapabilities(
     homeDir = os.homedir(),
     qoderBuild?: QoderBuild,
 ): Promise<SessionCapabilities> {
-    // Claude picks up the built-in and orchestrator commands from ~/.claude/commands, which the
-    // disk scan already covers; Codex, Gemini and Qoder get them registered by their runners instead.
-    // Qoder's and Antigravity's own commands are only reported over ACP, so the CLI is asked for them.
+    // Claude, Codex, Qoder and Antigravity pick up the synced `orchestrator` skill from disk
+    // (Codex via discoverCodexSkills; Claude/Qoder/Antigravity natively or over ACP).
+    // Gemini and DeepSeek have no synced skill layout, so Happy registers `/orchestrator` directly.
     const discoverers: Record<DiscoverCapabilitiesAgent, () => SessionCapabilities | Promise<SessionCapabilities>> = {
         claude: () => ({ slashCommandMetadata: discoverClaudeSlashCommandMetadata(directory, homeDir) }),
-        codex: () => addBuiltinSlashCommands(addOrchestratorSlashCommands({
+        codex: () => addBuiltinSlashCommands({
             skills: discoverCodexSkills(directory, homeDir),
-        })),
-        gemini: () => addBuiltinSlashCommands({}),
+        }),
+        gemini: () => addOrchestratorSlashCommands(addBuiltinSlashCommands({})),
         qoder: async () => {
             const commands = await listQoderCommands(directory, qoderBuild).catch((error) => {
                 logger.debug('[Qoder] Could not list commands', error);
@@ -62,11 +62,11 @@ export async function discoverCapabilities(
                 }),
             });
         },
-        deepseek: () => addBuiltinSlashCommands({
+        deepseek: () => addOrchestratorSlashCommands(addBuiltinSlashCommands({
             slashCommandMetadata: [
                 { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
             ],
-        }),
+        })),
     };
     return discoverers[agent]();
 }

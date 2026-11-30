@@ -37,6 +37,7 @@ import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, BUILTIN_SLASH_COMMANDS, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { addOrchestratorSlashCommands, expandOrchestratorSlashCommand, ORCHESTRATOR_SLASH_COMMANDS } from '@/orchestrator/slashCommands';
 import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
@@ -207,7 +208,7 @@ export async function runDeepSeek(opts: {
     session = next;
     permissionHandler?.updateSession(next);
     next.updateCapabilities((capabilities) => {
-      const withBuiltins = addBuiltinSlashCommands(capabilities);
+      const withBuiltins = addOrchestratorSlashCommands(addBuiltinSlashCommands(capabilities));
       const existing = withBuiltins.slashCommandMetadata ?? [];
       const hasPlan = existing.some((cmd) => cmd.name === 'plan');
       return hasPlan
@@ -305,7 +306,9 @@ export async function runDeepSeek(opts: {
 
     const effectiveRawText = planCommand?.prompt ?? originalUserMessage;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
-    const userMessage = expandBuiltinSlashCommand(effectiveRawText)?.prompt ?? effectiveRawText;
+    const userMessage = expandOrchestratorSlashCommand(effectiveRawText)?.prompt
+      ?? expandBuiltinSlashCommand(effectiveRawText)?.prompt
+      ?? effectiveRawText;
     const prompt = isFirstMessage
       ? buildAcpFirstTurnPrompt({ appendSystemPrompt: message.meta?.appendSystemPrompt, firstTurnInstruction, userMessage })
       : userMessage;
@@ -630,7 +633,7 @@ export async function runDeepSeek(opts: {
         }
         if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
           enrichCommands: (commands) => enrichAcpCommands(commands, { agent: 'deepseek', cwd: process.cwd() }),
-          preservedCommandNames: [...BUILTIN_SLASH_COMMANDS, 'plan'],
+          preservedCommandNames: [...BUILTIN_SLASH_COMMANDS, ...ORCHESTRATOR_SLASH_COMMANDS, 'plan'],
         })) {
           break;
         }

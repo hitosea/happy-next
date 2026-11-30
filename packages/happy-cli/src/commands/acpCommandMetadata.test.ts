@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enrichAcpCommands } from './acpCommandMetadata';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
-import { ORCHESTRATOR_COMMAND_CLAUDE, ORCHESTRATOR_SKILL_MD } from '@/orchestrator/skillAssets';
+import { ORCHESTRATOR_SKILL_MD } from '@/orchestrator/skillAssets';
 
 const createdDirs: string[] = [];
 
@@ -76,11 +76,9 @@ describe('enrichAcpCommands', () => {
     writeSkill(join(cwd, '.agents', 'skills'), 'happy-ios-build', 'happy-ios-build', 'Build iOS');
     // Personal user skill
     writeSkill(join(qoderDir, 'skills'), 'custom-notes', 'custom-notes', 'Custom notes');
-    // Happy-synced orchestrator skill & command under ~/.qoder -> classified as SYSTEM
+    // Happy-synced orchestrator skill under ~/.qoder -> classified as SYSTEM
     mkdirSync(join(qoderDir, 'skills', 'orchestrator'), { recursive: true });
     writeFileSync(join(qoderDir, 'skills', 'orchestrator', 'SKILL.md'), ORCHESTRATOR_SKILL_MD, 'utf8');
-    mkdirSync(join(qoderDir, 'commands', 'orchestrator'), { recursive: true });
-    writeFileSync(join(qoderDir, 'commands', 'orchestrator', 'claude.md'), ORCHESTRATOR_COMMAND_CLAUDE, 'utf8');
     // Plugin skill in Qoder plugin cache
     const pluginCacheDir = join(qoderDir, 'plugins', 'cache', 'qoder-plugins', 'dootask', '1.0.0');
     writeSkill(join(pluginCacheDir, 'skills'), 'sync-tasks', 'sync-tasks', 'Sync tasks');
@@ -91,7 +89,6 @@ describe('enrichAcpCommands', () => {
         { name: 'happy-ios-build', description: 'Build iOS' },
         { name: 'custom-notes', description: 'Custom notes' },
         { name: 'orchestrator', description: 'Delegate work' },
-        { name: 'orchestrator:claude', description: 'Delegate to claude' },
         { name: 'dootask:sync-tasks', description: 'Sync tasks' },
       ],
       { agent: 'qoder', cwd, homeDir, qoderBuild: 'intl', env: {} },
@@ -102,7 +99,6 @@ describe('enrichAcpCommands', () => {
       { name: 'happy-ios-build', description: 'Build iOS', kind: 'skill', scope: 'REPO' },
       { name: 'custom-notes', description: 'Custom notes', kind: 'skill', scope: 'USER' },
       { name: 'orchestrator', description: 'Delegate work', kind: 'skill', scope: 'SYSTEM' },
-      { name: 'orchestrator:claude', description: 'Delegate to claude', kind: 'command', scope: 'SYSTEM' },
       { name: 'dootask:sync-tasks', description: 'Sync tasks', kind: 'skill', scope: 'PLUGIN', source: 'dootask' },
     ]);
   });

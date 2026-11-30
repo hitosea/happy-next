@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   addOrchestratorSlashCommands,
   expandOrchestratorSlashCommand,
   ORCHESTRATOR_SLASH_COMMANDS,
 } from './slashCommands';
 
+afterEach(() => {
+  delete process.env.HAPPY_ORCH_ONESHOT;
+  delete process.env.HAPPY_ORCH_EXECUTION_ID;
+});
+
 describe('orchestrator slash commands', () => {
-  it('adds synthetic orchestrator slash commands without dropping existing capabilities', () => {
+  it('adds the single unified /orchestrator entry without dropping existing capabilities', () => {
     const capabilities = addOrchestratorSlashCommands({
       tools: ['Bash'],
       slashCommands: ['clear'],
@@ -15,29 +20,32 @@ describe('orchestrator slash commands', () => {
 
     expect(capabilities.tools).toEqual(['Bash']);
     expect(capabilities.slashCommands).toEqual(['clear', ...ORCHESTRATOR_SLASH_COMMANDS]);
-    expect(capabilities.slashCommandMetadata?.map((command) => command.name)).toEqual([
-      'clear',
-      'orchestrator:claude',
-      'orchestrator:codex',
-      'orchestrator:gemini',
-      'orchestrator:antigravity',
-      'orchestrator:deepseek',
-      'orchestrator:qoder',
-      'orchestrator:qodercn',
+    expect(capabilities.slashCommandMetadata).toEqual([
+      { name: 'clear', kind: 'command', scope: 'SYSTEM' },
+      expect.objectContaining({ name: 'orchestrator', kind: 'skill', scope: 'SYSTEM' }),
     ]);
   });
 
-  it('expands /orchestrator provider commands into delegation prompts', () => {
-    const expanded = expandOrchestratorSlashCommand('/orchestrator:codex fix the failing test');
-
-    expect(expanded?.provider).toBe('codex');
-    expect(expanded?.prompt).toContain('delegate work with **codex** as the primary provider');
-    expect(expanded?.prompt).toContain('fix the failing test');
-    expect(expanded?.prompt).toContain('orchestrator_*');
+  it('does not add /orchestrator in worker sessions', () => {
+    process.env.HAPPY_ORCH_ONESHOT = '1';
+    const capabilities = addOrchestratorSlashCommands({ slashCommands: ['clear'] });
+    expect(capabilities.slashCommands).toEqual(['clear']);
+    expect(capabilities.slashCommandMetadata).toBeUndefined();
   });
 
-  it('ignores non-orchestrator slash commands', () => {
+  it('expands /orchestrator with or without a task into delegation prompts', () => {
+    const withTask = expandOrchestratorSlashCommand('/orchestrator fix the failing test');
+    expect(withTask?.name).toBe('orchestrator');
+    expect(withTask?.prompt).toContain('fix the failing test');
+    expect(withTask?.prompt).toContain('orchestrator_*');
+
+    const bare = expandOrchestratorSlashCommand('/orchestrator');
+    expect(bare?.name).toBe('orchestrator');
+    expect(bare?.prompt).toContain('ask the user what to delegate');
+  });
+
+  it('ignores non-orchestrator and legacy per-provider slash commands', () => {
     expect(expandOrchestratorSlashCommand('/clear')).toBeNull();
-    expect(expandOrchestratorSlashCommand('/orchestrator:unknown task')).toBeNull();
+    expect(expandOrchestratorSlashCommand('/orchestrator:codex fix the failing test')).toBeNull();
   });
 });

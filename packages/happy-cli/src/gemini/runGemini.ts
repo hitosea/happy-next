@@ -32,6 +32,7 @@ import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { addOrchestratorSlashCommands, expandOrchestratorSlashCommand } from '@/orchestrator/slashCommands';
 import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 
 import { createGeminiBackend } from '@/agent/factories/gemini';
@@ -157,9 +158,11 @@ export async function runGemini(opts: {
   // (assigned later after Happy server setup)
   let permissionHandler: GeminiPermissionHandler;
 
-  // Register built-in slash commands (e.g. /preview-html) on a session; re-applied after swaps.
+  // Register built-in and orchestrator slash commands on a session; re-applied after swaps.
   const registerBuiltinSlashCommands = (target: ApiSessionClient) => {
-    target.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands(currentCapabilities));
+    target.updateCapabilities((currentCapabilities) =>
+      addOrchestratorSlashCommands(addBuiltinSlashCommands(currentCapabilities)),
+    );
   };
 
   // Session swap synchronization to prevent race conditions during message processing
@@ -342,11 +345,14 @@ export async function runGemini(opts: {
         logger.debug(`[Gemini] Received mixed message with ${images.length} image(s)`);
     }
 
-    // Expand built-in slash commands (e.g. /preview-html) into their tool-invoking prompt.
+    // Expand built-in and orchestrator slash commands (e.g. /orchestrator, /preview-html) into their tool-invoking prompt.
     // Keep originalUserMessage raw for display/history; only what we send to the model changes.
-    const expandedBuiltinCommand = expandBuiltinSlashCommand(originalUserMessage);
-    const effectiveUserMessage = expandedBuiltinCommand?.prompt ?? originalUserMessage;
-    if (expandedBuiltinCommand) {
+    const expandedOrchestratorCommand = expandOrchestratorSlashCommand(originalUserMessage);
+    const expandedBuiltinCommand = expandedOrchestratorCommand ? null : expandBuiltinSlashCommand(originalUserMessage);
+    const effectiveUserMessage = expandedOrchestratorCommand?.prompt ?? expandedBuiltinCommand?.prompt ?? originalUserMessage;
+    if (expandedOrchestratorCommand) {
+      logger.debug(`[gemini] Expanded /${expandedOrchestratorCommand.name} command`);
+    } else if (expandedBuiltinCommand) {
       logger.debug(`[gemini] Expanded /${expandedBuiltinCommand.name} command`);
     }
 

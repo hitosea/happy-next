@@ -47,6 +47,8 @@ import { extractCodexSessionId, extractGeminiSessionId, extractGeminiSessionIdFr
 import { createOrchestratorShellExecutor, reportWithRetry } from './orchestratorShell';
 import { createOrchestratorTransferExecutor } from './orchestratorTransfer';
 import { dropSessionEnv } from './sessionEnv';
+import { syncBuiltinCommands } from '@/commands/builtinCommands';
+import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 
 const ORCHESTRATOR_WATCHDOG_GRACE_MS = 5_000;
 const ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT = 64_000;
@@ -162,6 +164,11 @@ export async function startDaemon(): Promise<void> {
   // 2. Should not have another daemon process running
 
   try {
+    // Refresh synced built-in/orchestrator skills and clean up legacy command files before
+    // any pre-session capability discovery runs.
+    syncBuiltinCommands();
+    syncOrchestratorAssets();
+
     // Start caffeinate
     const caffeinateStarted = startCaffeinate();
     if (caffeinateStarted) {

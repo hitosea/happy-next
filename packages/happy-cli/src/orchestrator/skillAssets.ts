@@ -1,24 +1,26 @@
 /**
  * Bundled orchestrator skill + command assets for controller sessions.
  *
- * These strings are synced to the Claude / Codex config dirs at startup by skillSync.ts, so that
- * `/orchestrator:claude|codex|gemini|antigravity|deepseek|qoder|qodercn` and the `orchestrator` skill are available out of the box.
- * They are embedded as strings (not shipped files) so they travel inside the bundled dist with no
- * runtime asset-path or packaging concerns.
+ * These strings are synced to the Claude / Codex / Qoder / Antigravity config dirs at startup by
+ * skillSync.ts, so that the single `orchestrator` skill is available out of the box (and expanded
+ * directly by Happy CLI on agents without file-based skill discovery). They are embedded as strings
+ * (not shipped files) so they travel inside the bundled dist with no runtime asset-path concerns.
  *
  * Edit here — the on-disk copies are content-compared and overwritten on update.
  */
 
-import type { OrchestratorProvider } from './common';
-
 export { ORCHESTRATOR_PROVIDERS, type OrchestratorProvider } from './common';
+
+export const ORCHESTRATOR_COMMAND_NAME = 'orchestrator';
+
+export const ORCHESTRATOR_COMMAND_DESCRIPTION =
+  "Act as the commander and delegate work to one or more AI agents (claude/codex/gemini/antigravity/deepseek/qoder/qodercn) that run in parallel or in dependency order via Happy's orchestrator. Use when the user wants to run several tasks at once, fan work out to multiple AIs, compare providers, build a dependency pipeline, or invokes /orchestrator.";
 
 // NOTE: keep this bundled public description stable and single-line so it remains compatible with
 // every client that consumes the generated skill, including clients with minimal frontmatter parsers.
 const ORCHESTRATOR_PUBLIC_MODE = `If this skill is selected implicitly, use orchestration for the current task and its directly related
-follow-up work; do not carry the mode into unrelated topics. If the user invokes an
-\`/orchestrator:*\` command or explicitly asks to enter Orchestrator mode, keep using it for related
-work until the user explicitly exits.`;
+follow-up work; do not carry the mode into unrelated topics. If the user invokes \`/orchestrator\`
+or explicitly asks to enter Orchestrator mode, keep using it for related work until the user explicitly exits.`;
 
 const ORCHESTRATOR_EXPLICIT_MODE = `The user explicitly entered Orchestrator mode. Keep using it for related follow-up work until the
 user explicitly exits.`;
@@ -75,9 +77,14 @@ sending information to external systems, or making broad destructive changes.
 Reconcile task outputs, resolve conflicts and missing pieces, and synthesize the result instead of
 concatenating child responses.`;
 
+const ORCHESTRATOR_PROVIDER_NOTES = `Available providers include \`claude\`, \`codex\`, \`gemini\`, \`antigravity\` (Google's Antigravity CLI, \`agy\`),
+\`deepseek\` (DeepSeek Harness, \`dsh\`), \`qoder\` (\`qodercli\`), and \`qodercn\` (\`qoderclicn\`, which signs in
+to a separate China account with its own models). A single run may mix providers and use task
+dependencies when appropriate.`;
+
 export const ORCHESTRATOR_SKILL_MD = `---
-name: orchestrator
-description: Act as the commander and delegate work to one or more AI agents (claude/codex/gemini/antigravity/deepseek/qoder/qodercn) that run in parallel or in dependency order via Happy's orchestrator. Use when the user wants to run several tasks at once, fan work out to multiple AIs, compare providers, build a dependency pipeline, or when invoking /orchestrator:claude|codex|gemini|antigravity|deepseek|qoder|qodercn.
+name: ${ORCHESTRATOR_COMMAND_NAME}
+description: ${ORCHESTRATOR_COMMAND_DESCRIPTION}
 ---
 
 # Orchestrator / Delegation
@@ -86,45 +93,21 @@ ${ORCHESTRATOR_PUBLIC_MODE}
 
 ${ORCHESTRATOR_CORE_GUIDANCE}
 
-Explicit entries: \`/orchestrator:claude\`, \`/orchestrator:codex\`, \`/orchestrator:gemini\`,
-\`/orchestrator:antigravity\`, \`/orchestrator:deepseek\`, \`/orchestrator:qoder\` and \`/orchestrator:qodercn\` select the primary
-provider. A run may still mix providers or use task dependencies when appropriate. \`antigravity\` is
-Google's Antigravity CLI (agy). \`deepseek\` is DeepSeek Harness (dsh). \`qoder\` is Qoder (qodercli)
-and \`qodercn\` is Qoder CN (qoderclicn): they sign in to separate accounts with their own models.
+${ORCHESTRATOR_PROVIDER_NOTES}
 `;
 
-export function buildOrchestratorCommandPrompt(
-  provider: OrchestratorProvider,
-  task: string = '$ARGUMENTS',
-): string {
-  return `The user explicitly wants to delegate work with **${provider}** as the primary provider.
+export function buildOrchestratorCommandPrompt(task: string = '$ARGUMENTS'): string {
+  const trimmed = task.trim();
+  const taskSection = trimmed.length > 0
+    ? `Task:\n\n${trimmed}`
+    : 'If no task is given, use the current conversation context or ask the user what to delegate.';
+  return `The user explicitly invoked /${ORCHESTRATOR_COMMAND_NAME} to delegate work through Happy's orchestrator.
 
-Task:
-
-${task}
+${taskSection}
 
 ${ORCHESTRATOR_EXPLICIT_MODE}
 
 ${ORCHESTRATOR_CORE_GUIDANCE}
 
-If no task is given, use the current conversation context or ask the user what to delegate.`;
+${ORCHESTRATOR_PROVIDER_NOTES}`;
 }
-
-function commandFor(provider: OrchestratorProvider): string {
-  return `---
-description: Delegate work to ${provider} agent(s) — can run in parallel
-argument-hint: [task to delegate]
-disable-model-invocation: true
----
-
-${buildOrchestratorCommandPrompt(provider)}
-`;
-}
-
-export const ORCHESTRATOR_COMMAND_CLAUDE = commandFor('claude');
-export const ORCHESTRATOR_COMMAND_CODEX = commandFor('codex');
-export const ORCHESTRATOR_COMMAND_GEMINI = commandFor('gemini');
-export const ORCHESTRATOR_COMMAND_ANTIGRAVITY = commandFor('antigravity');
-export const ORCHESTRATOR_COMMAND_DEEPSEEK = commandFor('deepseek');
-export const ORCHESTRATOR_COMMAND_QODER = commandFor('qoder');
-export const ORCHESTRATOR_COMMAND_QODERCN = commandFor('qodercn');

@@ -4,16 +4,7 @@ import os from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseMarkdownFrontmatter, readYamlString } from '@/utils/yaml';
 import { PREVIEW_HTML_COMMAND_MD } from '@/commands/builtinCommands';
-import {
-  ORCHESTRATOR_COMMAND_ANTIGRAVITY,
-  ORCHESTRATOR_COMMAND_CLAUDE,
-  ORCHESTRATOR_COMMAND_CODEX,
-  ORCHESTRATOR_COMMAND_DEEPSEEK,
-  ORCHESTRATOR_COMMAND_GEMINI,
-  ORCHESTRATOR_COMMAND_QODER,
-  ORCHESTRATOR_COMMAND_QODERCN,
-  ORCHESTRATOR_SKILL_MD,
-} from '@/orchestrator/skillAssets';
+import { ORCHESTRATOR_SKILL_MD } from '@/orchestrator/skillAssets';
 import { QODER_SLUGS, type QoderBuild } from '@/qoder/constants';
 
 export type CommandKind = 'command' | 'skill';
@@ -37,13 +28,6 @@ export type AcpMetadataAgent = 'antigravity' | 'qoder' | 'gemini' | 'deepseek';
 const HAPPY_SYNCED_ASSETS = new Set<string>([
   PREVIEW_HTML_COMMAND_MD,
   ORCHESTRATOR_SKILL_MD,
-  ORCHESTRATOR_COMMAND_CLAUDE,
-  ORCHESTRATOR_COMMAND_CODEX,
-  ORCHESTRATOR_COMMAND_GEMINI,
-  ORCHESTRATOR_COMMAND_ANTIGRAVITY,
-  ORCHESTRATOR_COMMAND_DEEPSEEK,
-  ORCHESTRATOR_COMMAND_QODER,
-  ORCHESTRATOR_COMMAND_QODERCN,
 ]);
 
 /**

@@ -597,13 +597,7 @@ export interface HandleConfigMetadataOptions {
 
 const DEFAULT_PRESERVED_COMMAND_NAMES = new Set<string>([
     'preview-html',
-    'orchestrator:claude',
-    'orchestrator:codex',
-    'orchestrator:gemini',
-    'orchestrator:antigravity',
-    'orchestrator:deepseek',
-    'orchestrator:qoder',
-    'orchestrator:qodercn',
+    'orchestrator',
 ]);
 
 /**

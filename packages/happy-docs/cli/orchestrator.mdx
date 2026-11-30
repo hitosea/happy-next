@@ -3,7 +3,7 @@ title: "Orchestrator"
 description: "Dispatch multi-agent workflows with dependency graphs."
 ---
 
-The Orchestrator lets you define multi-step tasks and dispatch them across multiple AI agents (Claude, Codex, Gemini, Qoder, Qoder CN) with dependency management.
+The Orchestrator lets you define multi-step tasks and dispatch them across multiple AI agents (Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN) with dependency management.
 
 ## What is it?
 
@@ -15,7 +15,7 @@ Orchestrator runs are created through the **mobile app** or the **API**. Each ru
 
 - **Tasks** — Individual units of work, each with:
   - A prompt describing what to do
-  - A provider (Claude, Codex, Gemini, Qoder or Qoder CN)
+  - A provider (Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder or Qoder CN)
   - A model selection
   - An optional working directory
   - Dependencies on other tasks
@@ -25,19 +25,12 @@ Orchestrator runs are created through the **mobile app** or the **API**. Each ru
 
 There are two ways to start orchestrating from a Happy session.
 
-### Slash commands
+### Skill / slash command
 
-Five commands are auto-installed the first time an orchestrating session starts (after upgrading the CLI). Invoke them from a **Claude**, **Codex**, or **Qoder** session:
+A single unified `orchestrator` entry is available across all agents (**Claude**, **Codex**, **Gemini**, **Antigravity**, **DeepSeek**, **Qoder**, and **Qoder CN**):
 
-| Command | Delegates primarily to |
-|---------|------------------------|
-| `/orchestrator:claude [task]` | Claude |
-| `/orchestrator:codex [task]` | Codex |
-| `/orchestrator:gemini [task]` | Gemini |
-| `/orchestrator:qoder [task]` | Qoder |
-| `/orchestrator:qodercn [task]` | Qoder CN |
-
-Pass the work to delegate as the argument, e.g. `/orchestrator:claude review auth.ts for security issues`. The named provider is only the default — a single run can still mix providers and add dependencies.
+- Invoke `/orchestrator [task]` (or `$orchestrator` in Codex), e.g. `/orchestrator review auth.ts with Claude and Codex in parallel`.
+- You can specify any provider(s) in natural language inside the task, mix providers in one run, or let the commander pick based on available models and machines.
 
 ### Natural language
 
