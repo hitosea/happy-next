@@ -163,12 +163,12 @@ export async function synthesizeSpeech(text: string): Promise<HappyVoiceTtsRespo
 }
 
 /**
- * Prepare "read message aloud": the gateway LLM-cleans the text and returns a
- * short-lived capability URL serving one chunked audio/mpeg stream (no
- * duration, not seekable, closed at end of synthesis). The URL embeds its own
- * token — players GET it directly with no extra headers.
+ * Prepare "read message aloud": the gateway LLM-cleans the text and returns
+ * capability URLs for the synthesized audio — a chunked audio/mpeg stream
+ * (`url`) and an HLS Event playlist (`hlsUrl`) for iOS AVPlayer. Both embed
+ * their own token so players GET them directly with no extra headers.
  */
-export async function prepareSpeechStream(text: string, signal?: AbortSignal): Promise<{ url: string }> {
+export async function prepareSpeechStream(text: string, signal?: AbortSignal): Promise<{ url: string; hlsUrl?: string }> {
     const { voiceType, speechRate } = getVoicePrefs();
     const t0 = Date.now();
     const voiceAuth = await getVoiceAuthToken();
@@ -183,10 +183,10 @@ export async function prepareSpeechStream(text: string, signal?: AbortSignal): P
         const errorText = await response.text();
         throw new Error(`Failed to prepare speech stream: ${response.status} ${errorText}`);
     }
-    const data = (await response.json()) as { streamId: string; url: string; expiresAt: string };
+    const data = (await response.json()) as { streamId: string; url: string; hlsUrl?: string; expiresAt: string };
     // Latency tracing; pairs with the gateway's "TTS stream timing" line.
     console.log(`[tts] prepared: token=${t1 - t0}ms prepare=${Date.now() - t1}ms`);
-    return { url: data.url };
+    return { url: data.url, hlsUrl: data.hlsUrl };
 }
 
 export interface SpeechStreamStatus {
@@ -209,7 +209,7 @@ export function speechStreamUrlFrom(audioUrl: string, fromSeconds: number): stri
  * network errors so the caller can retry.
  */
 export async function fetchSpeechStreamStatus(audioUrl: string, signal?: AbortSignal): Promise<SpeechStreamStatus | null> {
-    const statusUrl = audioUrl.replace(/\/audio\.mp3(\?.*)?$/, '/status');
+    const statusUrl = audioUrl.replace(/\/(?:audio\.mp3|playlist\.m3u8)(\?.*)?$/, '/status');
     const response = await fetch(statusUrl, { signal });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`Failed to fetch speech stream status: ${response.status}`);

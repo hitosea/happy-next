@@ -32,8 +32,14 @@ function parseFrameHeader(buf: Buffer, i: number): FrameHeader | null {
     return { length, seconds: samples / sampleRate };
 }
 
+export interface ByteSpan {
+    start: number;
+    end: number;
+}
+
 export class Mp3FrameIndex {
     private readonly frameStarts: number[] = [];
+    private readonly frameEnds: number[] = [];
     private readonly frameTimes: number[] = [];
     private duration = 0;
     /** Absolute offset just past the last complete frame or skipped tag. */
@@ -44,6 +50,27 @@ export class Mp3FrameIndex {
 
     get durationSeconds(): number {
         return this.duration;
+    }
+
+    get frameCount(): number {
+        return this.frameStarts.length;
+    }
+
+    frameStart(index: number): number {
+        return this.frameStarts[index];
+    }
+
+    frameEnd(index: number): number {
+        return this.frameEnds[index];
+    }
+
+    frameTime(index: number): number {
+        return this.frameTimes[index];
+    }
+
+    frameDuration(index: number): number {
+        const nextTime = index + 1 < this.frameTimes.length ? this.frameTimes[index + 1] : this.duration;
+        return nextTime - this.frameTimes[index];
     }
 
     push(chunk: Buffer) {
@@ -75,6 +102,7 @@ export class Mp3FrameIndex {
             }
             if (buf.length - i < header.length) break;
             this.frameStarts.push(base + i);
+            this.frameEnds.push(base + i + header.length);
             this.frameTimes.push(this.duration);
             this.duration += header.seconds;
             i += header.length;
@@ -85,13 +113,12 @@ export class Mp3FrameIndex {
     }
 
     /**
-     * Byte offset to start a stream at so playback begins at `seconds`: the
-     * start of the frame playing then, or the end of everything indexed so far
-     * when `seconds` is at or past the indexed duration.
+     * Frame index playing at `seconds`: 0 at or before the start, `frameCount`
+     * at or past the indexed duration.
      */
-    byteOffsetAt(seconds: number): number {
+    frameIndexAt(seconds: number): number {
         if (!(seconds > 0)) return 0;
-        if (seconds >= this.duration) return this.indexedEnd;
+        if (seconds >= this.duration || this.frameTimes.length === 0) return this.frameTimes.length;
         let lo = 0;
         let hi = this.frameTimes.length - 1;
         while (lo < hi) {
@@ -99,6 +126,36 @@ export class Mp3FrameIndex {
             if (this.frameTimes[mid] <= seconds) lo = mid;
             else hi = mid - 1;
         }
-        return this.frameStarts[lo];
+        return lo;
+    }
+
+    /**
+     * Byte offset to start a stream at so playback begins at `seconds`: the
+     * start of the frame playing then, or the end of everything indexed so far
+     * when `seconds` is at or past the indexed duration.
+     */
+    byteOffsetAt(seconds: number): number {
+        if (!(seconds > 0)) return 0;
+        if (seconds >= this.duration) return this.indexedEnd;
+        return this.frameStarts[this.frameIndexAt(seconds)];
+    }
+
+    /**
+     * Contiguous byte ranges covering valid MPEG frames in `[startFrame, endFrame)`,
+     * skipping any interleaved ID3 tags or non-frame bytes.
+     */
+    byteSpans(startFrame: number, endFrame: number): ByteSpan[] {
+        const spans: ByteSpan[] = [];
+        for (let i = startFrame; i < endFrame; i++) {
+            const start = this.frameStarts[i];
+            const end = this.frameEnds[i];
+            const last = spans[spans.length - 1];
+            if (last && last.end === start) {
+                last.end = end;
+            } else {
+                spans.push({ start, end });
+            }
+        }
+        return spans;
     }
 }

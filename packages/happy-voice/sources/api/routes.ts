@@ -259,6 +259,7 @@ export function registerRoutes(app: FastifyInstance) {
                 200: z.object({
                     streamId: z.string(),
                     url: z.string().url(),
+                    hlsUrl: z.string().url(),
                     expiresAt: z.string(),
                 }),
                 401: z.object({ error: z.string(), message: z.string() }),
@@ -276,8 +277,113 @@ export function registerRoutes(app: FastifyInstance) {
                 message: 'Too many active TTS streams.',
             });
         }
-        const url = `${getPublicBaseUrl(request)}/v1/voice/tts/stream/${prepared.streamId}/audio.mp3`;
-        return reply.send({ ...prepared, url });
+        const streamBase = `${getPublicBaseUrl(request)}/v1/voice/tts/stream/${prepared.streamId}`;
+        const url = `${streamBase}/audio.mp3`;
+        const hlsUrl = `${streamBase}/playlist.m3u8`;
+        return reply.send({ ...prepared, url, hlsUrl });
+    });
+
+    // HLS Event playlist for iOS AVPlayer: each sealed segment has a fixed byte
+    // length, avoiding AVPlayer's mid-playback non-range restart on chunked mp3.
+    typed.get('/v1/voice/tts/stream/:streamId/playlist.m3u8', {
+        schema: {
+            params: z.object({ streamId: z.string().min(1) }),
+            querystring: z.object({ from: z.coerce.number().min(0).optional() }),
+        },
+    }, async (request, reply) => {
+        const { streamId } = z.object({ streamId: z.string().min(1) }).parse(request.params);
+        const { from } = z.object({ from: z.coerce.number().min(0).optional() }).parse(request.query);
+        const startedAt = Date.now();
+        const ac = new AbortController();
+        const onClose = () => {
+            if (!reply.raw.writableEnded) ac.abort();
+        };
+        reply.raw.once('close', onClose);
+        try {
+            const result = await ttsStreamSessionStore.waitForHlsPlaylist(streamId, { fromSeconds: from }, ac.signal);
+            const ms = Date.now() - startedAt;
+            if (result.status !== 'ok') {
+                logInfo(`TTS stream hls id=${shortStreamId(streamId)} from=${from ?? 0} rejected=${result.status} ms=${ms}`);
+                if (result.status === 'not_found') {
+                    return reply.code(404).send({ error: 'not_found', message: 'TTS stream not found.' });
+                }
+                if (result.status === 'gone') {
+                    return reply.code(410).send({ error: 'gone', message: 'TTS stream audio is no longer replayable.' });
+                }
+                if (result.status === 'failed') {
+                    return reply.code(502).send({ error: 'synthesis_failed', message: 'TTS stream synthesis failed.' });
+                }
+                return;
+            }
+            if (result.firstRequest || result.ended || (from ?? 0) > 0) {
+                logInfo(
+                    `TTS stream hls id=${shortStreamId(streamId)} from=${from ?? 0} `
+                    + `segs=${result.segmentCount} end=${result.ended} ms=${ms}`,
+                );
+            }
+            return reply
+                .header('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8')
+                .header('Cache-Control', 'no-store')
+                .send(result.playlist);
+        } finally {
+            reply.raw.off('close', onClose);
+        }
+    });
+
+    // Immutable Packed Audio MP3 segment (ID3 PRIV timestamp + MPEG frames).
+    typed.get('/v1/voice/tts/stream/:streamId/seg/:segmentFile', {
+        schema: {
+            params: z.object({ streamId: z.string().min(1), segmentFile: z.string().min(1) }),
+            querystring: z.object({
+                fromFrame: z.coerce.number().int().min(0).optional(),
+                originFrame: z.coerce.number().int().min(0).optional(),
+            }),
+        },
+    }, async (request, reply) => {
+        const { streamId, segmentFile } = z.object({
+            streamId: z.string().min(1),
+            segmentFile: z.string().min(1),
+        }).parse(request.params);
+        const match = segmentFile.match(/^(\d+)\.mp3$/);
+        if (!match) {
+            return reply.code(404).send({ error: 'not_found', message: 'TTS HLS segment not found.' });
+        }
+        const index = Number(match[1]);
+        const { fromFrame, originFrame } = z.object({
+            fromFrame: z.coerce.number().int().min(0).optional(),
+            originFrame: z.coerce.number().int().min(0).optional(),
+        }).parse(request.query);
+        const startedAt = Date.now();
+        const rangeHeader = request.headers.range;
+        const result = ttsStreamSessionStore.getHlsSegment(streamId, index, {
+            fromFrame,
+            originFrame,
+            range: parseByteRange(rangeHeader),
+        });
+        if (result.status !== 'ok') {
+            logInfo(
+                `TTS stream hls-seg id=${shortStreamId(streamId)} seg=${index} `
+                + `range=${rangeHeader?.replace(/\s+/g, '').slice(0, 40) || '-'} rejected=${result.status} ms=${Date.now() - startedAt}`,
+            );
+            if (result.status === 'not_found') {
+                return reply.code(404).send({ error: 'not_found', message: 'TTS HLS segment not found.' });
+            }
+            if (result.status === 'gone') {
+                return reply.code(410).send({ error: 'gone', message: 'TTS stream audio is no longer replayable.' });
+            }
+            return reply.code(416).header('Content-Range', `bytes */${result.length}`).send();
+        }
+        const statusCode = result.range ? 206 : 200;
+        reply
+            .code(statusCode)
+            .header('Content-Type', 'audio/mpeg')
+            .header('Accept-Ranges', 'bytes')
+            .header('Cache-Control', 'private, max-age=3600')
+            .header('Content-Length', String(result.body.length));
+        if (result.range) {
+            reply.header('Content-Range', `bytes ${result.range.start}-${result.range.end}/${result.length}`);
+        }
+        return reply.send(result.body);
     });
 
     // Capability URL like audio.mp3: a client whose stream dropped asks here

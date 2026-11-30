@@ -70,9 +70,12 @@ export function startPlayback(text: string, cb: PlaybackCallbacks): PlaybackHand
             await setPlaybackAudioMode();
         }
         if (stopped) return;
-        const { url } = await prepareSpeechStream(text, ac.signal);
+        const { url, hlsUrl } = await prepareSpeechStream(text, ac.signal);
         if (stopped) return;
-        stream = playResumableStream({ url, open: openSource, ...cb });
+        // iOS AVPlayer treats chunked mp3 as non-rangeable and re-requests from
+        // byte 0 mid-playback when its buffer rolls; HLS Event segments avoid it.
+        const playbackUrl = Platform.OS === 'ios' && hlsUrl ? hlsUrl : url;
+        stream = playResumableStream({ url: playbackUrl, open: openSource, ...cb });
     })().catch(() => {
         // Prepare failed or was aborted — never surfaced; the queue just advances.
         if (!stopped) cb.onDone();

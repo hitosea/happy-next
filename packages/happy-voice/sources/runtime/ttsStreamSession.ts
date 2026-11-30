@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { cleanForSpeech } from './cleanForSpeech';
 import { env } from './env';
+import { buildId3TimestampTag, HlsSegmenter, renderHlsPlaylist, sliceChunks } from './hlsAudio';
 import { logError, logInfo, logWarn } from './log';
 import { Mp3FrameIndex } from './mp3FrameIndex';
 import { synthesize } from './tts';
@@ -75,6 +76,9 @@ interface TtsStreamRecord extends PreparedTtsStream {
     chunkBytes: number;
     nonReplayable: boolean;
     frames: Mp3FrameIndex;
+    hls: HlsSegmenter;
+    hlsWaiters: Set<() => void>;
+    hlsActive: boolean;
     /** Milestones ("+123ms" since prepare) and labels, in insertion order, for the timing log line. */
     timing: Record<string, string>;
     subscribers: Map<TtsAudioSubscriber, TtsSubscriberState>;
@@ -95,6 +99,8 @@ export interface TtsStreamSessionRegistryOptions {
     replayBufferLimitBytes?: number;
     subscriberBackpressureLimitBytes?: number;
     maxSubscribersPerStream?: number;
+    hlsFirstSegmentMaxSeconds?: number;
+    hlsSegmentMaxSeconds?: number;
     now?: () => number;
     onPipelineError?: (error: unknown, streamId: string) => void;
     /** One summary line per stream once synthesis ends, for first-audio latency analysis. */
@@ -131,6 +137,29 @@ export type TtsStreamSubscribeResult =
     | { status: 'not_found' }
     | { status: 'gone' }
     | { status: 'capacity' }
+    | { status: 'range_not_satisfiable'; length: number };
+
+export interface TtsHlsPlaylistOptions {
+    fromSeconds?: number;
+}
+
+export type TtsHlsPlaylistResult =
+    | { status: 'ok'; playlist: string; segmentCount: number; ended: boolean; firstRequest: boolean }
+    | { status: 'not_found' }
+    | { status: 'gone' }
+    | { status: 'failed' }
+    | { status: 'aborted' };
+
+export interface TtsHlsSegmentOptions {
+    fromFrame?: number;
+    originFrame?: number;
+    range?: TtsByteRangeRequest;
+}
+
+export type TtsHlsSegmentResult =
+    | { status: 'ok'; body: Buffer; length: number; range?: { start: number; end: number } }
+    | { status: 'not_found' }
+    | { status: 'gone' }
     | { status: 'range_not_satisfiable'; length: number };
 
 /** Inclusive byte bounds of `range` within `length` bytes, or null when it is not satisfiable. */
@@ -200,6 +229,9 @@ export class TtsStreamSessionRegistry {
             chunkBytes: 0,
             nonReplayable: false,
             frames: new Mp3FrameIndex(),
+            hls: new HlsSegmenter(this.options.hlsFirstSegmentMaxSeconds, this.options.hlsSegmentMaxSeconds),
+            hlsWaiters: new Set(),
+            hlsActive: false,
             timing: { chars: String(input.text.length) },
             subscribers: new Map(),
             controller: new AbortController(),
@@ -276,8 +308,8 @@ export class TtsStreamSessionRegistry {
             detached = true;
             state.closed = true;
             record.subscribers.delete(subscriber);
-            if (record.subscribers.size === 0) this.extendExpiryWithoutSubscribers(record);
-            if (record.state === 'running' && record.subscribers.size === 0) {
+            if (record.subscribers.size === 0 && record.hlsWaiters.size === 0) this.extendExpiryWithoutSubscribers(record);
+            if (record.state === 'running' && record.subscribers.size === 0 && record.hlsWaiters.size === 0) {
                 this.scheduleDisconnectRelease(record);
             }
         } };
@@ -292,6 +324,116 @@ export class TtsStreamSessionRegistry {
         return count;
     }
 
+    /**
+     * Serve an HLS Event playlist (`playlist.m3u8`). Starts synthesis on the
+     * first request and waits until at least one segment covering `fromSeconds`
+     * is sealed (or synthesis ends) so AVPlayer never sees an empty live list.
+     */
+    async waitForHlsPlaylist(
+        streamId: string,
+        options: TtsHlsPlaylistOptions = {},
+        signal?: AbortSignal,
+    ): Promise<TtsHlsPlaylistResult> {
+        const record = this.getLive(streamId);
+        if (!record) return { status: 'not_found' };
+        if (record.nonReplayable) return { status: 'gone' };
+
+        const firstRequest = !record.hlsActive;
+        record.hlsActive = true;
+        this.trace(record, 'subscribe');
+        if (record.state === 'pending') this.start(record);
+        this.touchHls(record);
+
+        const tryBuild = (): TtsHlsPlaylistResult | null => {
+            if (this.sessions.get(streamId) !== record) return { status: 'not_found' };
+            if (record.nonReplayable) return { status: 'gone' };
+            const ended = record.state === 'complete' || record.state === 'failed';
+            const rendered = renderHlsPlaylist(record.hls.all(), record.frames, {
+                ended,
+                fromSeconds: options.fromSeconds,
+            });
+            if (rendered.segmentCount > 0) {
+                return { status: 'ok', playlist: rendered.body, segmentCount: rendered.segmentCount, ended, firstRequest };
+            }
+            if (record.state === 'failed') return { status: 'failed' };
+            if (record.state === 'complete') {
+                return { status: 'ok', playlist: rendered.body, segmentCount: 0, ended: true, firstRequest };
+            }
+            return null;
+        };
+
+        const immediate = tryBuild();
+        if (immediate) return immediate;
+        if (signal?.aborted) return { status: 'aborted' };
+
+        return await new Promise<TtsHlsPlaylistResult>((resolve) => {
+            const cleanup = () => {
+                record.hlsWaiters.delete(onUpdate);
+                signal?.removeEventListener('abort', onAbort);
+            };
+            const finishWait = (result: TtsHlsPlaylistResult) => {
+                cleanup();
+                if (this.sessions.get(streamId) === record) {
+                    if (result.status === 'aborted') {
+                        if (record.state === 'running' && record.subscribers.size === 0 && record.hlsWaiters.size === 0) {
+                            this.scheduleDisconnectRelease(record);
+                        }
+                    } else {
+                        this.touchHls(record);
+                    }
+                }
+                resolve(result);
+            };
+            const onUpdate = () => {
+                const next = tryBuild();
+                if (next) finishWait(next);
+            };
+            const onAbort = () => finishWait({ status: 'aborted' });
+
+            record.hlsWaiters.add(onUpdate);
+            if (record.disconnectTimer) {
+                clearTimeout(record.disconnectTimer);
+                record.disconnectTimer = undefined;
+            }
+            signal?.addEventListener('abort', onAbort, { once: true });
+        });
+    }
+
+    /** Serve one immutable Packed Audio MP3 segment with its ID3 PRIV timestamp header. */
+    getHlsSegment(streamId: string, index: number, options: TtsHlsSegmentOptions = {}): TtsHlsSegmentResult {
+        const record = this.getLive(streamId);
+        if (!record) return { status: 'not_found' };
+        if (record.nonReplayable) return { status: 'gone' };
+        this.touchHls(record);
+
+        const seg = record.hls.getSegment(index);
+        if (!seg) return { status: 'not_found' };
+
+        const startFrame = options.fromFrame ?? seg.startFrame;
+        if (!Number.isInteger(startFrame) || startFrame < seg.startFrame || startFrame >= seg.endFrame) {
+            return { status: 'not_found' };
+        }
+        const originFrame = options.originFrame ?? 0;
+        if (!Number.isInteger(originFrame) || originFrame < 0 || originFrame > startFrame || originFrame >= record.frames.frameCount) {
+            return { status: 'not_found' };
+        }
+
+        const ptsSeconds = record.frames.frameTime(startFrame) - record.frames.frameTime(originFrame);
+        const spans = record.frames.byteSpans(startFrame, seg.endFrame);
+        const fullBody = Buffer.concat([buildId3TimestampTag(ptsSeconds), sliceChunks(record.chunks, spans)]);
+        if (options.range) {
+            const resolved = resolveByteRange(options.range, fullBody.length);
+            if (!resolved) return { status: 'range_not_satisfiable', length: fullBody.length };
+            return {
+                status: 'ok',
+                body: fullBody.subarray(resolved.start, resolved.end + 1),
+                length: fullBody.length,
+                range: resolved,
+            };
+        }
+        return { status: 'ok', body: fullBody, length: fullBody.length };
+    }
+
     size(): number {
         return this.sessions.size;
     }
@@ -299,11 +441,34 @@ export class TtsStreamSessionRegistry {
     private getLive(streamId: string): TtsStreamRecord | undefined {
         const record = this.sessions.get(streamId);
         if (!record) return undefined;
-        if (this.now() >= record.absoluteExpiresAtMs || (record.subscribers.size === 0 && record.expiresAtMs <= this.now())) {
+        if (this.now() >= record.absoluteExpiresAtMs
+            || (record.subscribers.size === 0 && record.hlsWaiters.size === 0 && record.expiresAtMs <= this.now())) {
             this.expire(streamId);
             return undefined;
         }
         return record;
+    }
+
+    private touchHls(record: TtsStreamRecord) {
+        if (this.sessions.get(record.streamId) !== record) return;
+        if (record.pendingTimer) {
+            clearTimeout(record.pendingTimer);
+            record.pendingTimer = undefined;
+        }
+        this.extendExpiryForActiveSubscribers(record);
+        if (record.state === 'running') {
+            if (record.disconnectTimer) {
+                clearTimeout(record.disconnectTimer);
+                record.disconnectTimer = undefined;
+            }
+            if (record.subscribers.size === 0 && record.hlsWaiters.size === 0) {
+                this.scheduleDisconnectRelease(record);
+            }
+        }
+    }
+
+    private notifyHlsWaiters(record: TtsStreamRecord) {
+        for (const wake of Array.from(record.hlsWaiters)) wake();
     }
 
     private start(record: TtsStreamRecord) {
@@ -319,11 +484,15 @@ export class TtsStreamSessionRegistry {
             this.logTiming(record, 'complete');
             if (this.sessions.get(record.streamId) !== record) return;
             record.state = 'complete';
+            if (!record.nonReplayable) record.hls.sealRemaining(record.frames);
+            this.notifyHlsWaiters(record);
             this.endSubscribers(record);
         }).catch((error) => {
             this.logTiming(record, record.controller.signal.aborted ? 'aborted' : 'failed');
             if (this.sessions.get(record.streamId) !== record) return;
             record.state = 'failed';
+            if (!record.nonReplayable) record.hls.sealRemaining(record.frames);
+            this.notifyHlsWaiters(record);
             this.destroySubscribers(record, error instanceof Error ? error : undefined);
             if (!record.controller.signal.aborted) {
                 this.options.onPipelineError?.(error, record.streamId);
@@ -355,15 +524,17 @@ export class TtsStreamSessionRegistry {
         if (!record.nonReplayable && record.chunkBytes + stored.length <= this.replayBufferLimitBytes) {
             record.chunks.push(stored);
             record.chunkBytes += stored.length;
+            if (record.hls.sealReady(record.frames) > 0) this.notifyHlsWaiters(record);
         } else if (!record.nonReplayable) {
             record.chunks = [];
             record.chunkBytes = 0;
             record.nonReplayable = true;
+            this.notifyHlsWaiters(record);
         }
         const targets = Array.from(record.subscribers.values())
             .filter((state) => state.live || record.nonReplayable);
         await Promise.all(targets.map((state) => this.enqueueWrite(record, state, stored)));
-        if (record.subscribers.size === 0) this.scheduleDisconnectRelease(record);
+        if (record.subscribers.size === 0 && record.hlsWaiters.size === 0) this.scheduleDisconnectRelease(record);
     }
 
     /** Replays stored chunks over [startByte, endByte), then follows live audio. */
@@ -484,7 +655,7 @@ export class TtsStreamSessionRegistry {
         if (record.disconnectTimer || record.state !== 'running') return;
         record.disconnectTimer = unrefTimer(setTimeout(() => {
             record.disconnectTimer = undefined;
-            if (record.state === 'running' && record.subscribers.size === 0) {
+            if (record.state === 'running' && record.subscribers.size === 0 && record.hlsWaiters.size === 0) {
                 this.release(record);
             }
         }, this.disconnectGraceMs));
@@ -515,7 +686,7 @@ export class TtsStreamSessionRegistry {
             this.release(record);
             return;
         }
-        if (record.subscribers.size > 0) {
+        if (record.subscribers.size > 0 || record.hlsWaiters.size > 0) {
             this.extendExpiryForActiveSubscribers(record);
             return;
         }
@@ -537,6 +708,7 @@ export class TtsStreamSessionRegistry {
         if (record.pendingTimer) clearTimeout(record.pendingTimer);
         if (record.disconnectTimer) clearTimeout(record.disconnectTimer);
         record.controller.abort();
+        this.notifyHlsWaiters(record);
         this.destroySubscribers(record, new Error('TTS stream expired'));
     }
 }

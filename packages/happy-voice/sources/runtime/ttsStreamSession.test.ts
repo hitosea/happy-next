@@ -512,6 +512,150 @@ describe('TtsStreamSessionRegistry', () => {
         expect(store.prepare({ text: 'other' }, 'user-2')).not.toBeNull();
         expect(store.prepare({ text: 'anonymous' })).not.toBeNull();
     });
+
+    it('serves an HLS Event playlist, waits for the first segment, and packages clean MP3 segments', async () => {
+        const frame = (n: number) => {
+            const buf = Buffer.alloc(96, n);
+            buf.set([0xff, 0xf3, 0x44, 0xc4]);
+            return buf;
+        };
+        const id3 = Buffer.alloc(20);
+        id3.write('ID3', 0, 'ascii');
+        id3[3] = 4;
+        id3[9] = 10;
+
+        const pipeline = deferredPipeline();
+        const store = new TtsStreamSessionRegistry({
+            startPipeline: pipeline.start,
+            hlsFirstSegmentMaxSeconds: 0.05, // 2 frames = 48ms
+            hlsSegmentMaxSeconds: 0.08, // 3 frames = 72ms
+        });
+        const prepared = store.prepare({ text: 'hello' })!;
+
+        // First playlist request starts synthesis and waits until segment 0 seals.
+        const firstPromise = store.waitForHlsPlaylist(prepared.streamId);
+        expect(pipeline.start).toHaveBeenCalledOnce();
+        await pipeline.handlers().onChunk(Buffer.concat([id3, frame(1), frame(2)]));
+        await flushMicrotasks();
+
+        // Still waiting (2 frames = 48ms < 50ms); 3rd frame seals segment 0.
+        await pipeline.handlers().onChunk(Buffer.concat([id3, frame(3)]));
+        const first = await firstPromise;
+        expect(first.status).toBe('ok');
+        if (first.status !== 'ok') return;
+        expect(first.firstRequest).toBe(true);
+        expect(first.ended).toBe(false);
+        expect(first.segmentCount).toBe(1);
+        expect(first.playlist).toContain('seg/0.mp3');
+        expect(first.playlist).not.toContain('#EXT-X-ENDLIST');
+
+        // Segment 0 starts with the 73-byte ID3 PRIV timestamp (PTS=0) followed by pure frames 1..2 (ID3 stripped).
+        const seg0 = store.getHlsSegment(prepared.streamId, 0);
+        expect(seg0.status).toBe('ok');
+        if (seg0.status !== 'ok') return;
+        expect(seg0.body.length).toBe(73 + 2 * 96);
+        expect(seg0.body.readBigUInt64BE(65)).toBe(0n);
+        expect(seg0.body.subarray(73)).toEqual(Buffer.concat([frame(1), frame(2)]));
+
+        // Byte range requests on segments work (206 / 416).
+        const ranged = store.getHlsSegment(prepared.streamId, 0, { range: { start: 0, end: 9 } });
+        expect(ranged.status).toBe('ok');
+        if (ranged.status === 'ok') {
+            expect(ranged.range).toEqual({ start: 0, end: 9 });
+            expect(ranged.body.subarray(0, 3).toString('ascii')).toBe('ID3');
+        }
+        expect(store.getHlsSegment(prepared.streamId, 0, { range: { start: 9999 } })).toEqual({
+            status: 'range_not_satisfiable',
+            length: 73 + 2 * 96,
+        });
+
+        // Finish synthesis: remaining frame(3) seals into seg/1.mp3 and playlist gets #EXT-X-ENDLIST.
+        pipeline.resolve();
+        await flushMicrotasks();
+        const finalPl = await store.waitForHlsPlaylist(prepared.streamId);
+        expect(finalPl.status).toBe('ok');
+        if (finalPl.status !== 'ok') return;
+        expect(finalPl.firstRequest).toBe(false);
+        expect(finalPl.ended).toBe(true);
+        expect(finalPl.segmentCount).toBe(2);
+        expect(finalPl.playlist).toContain('seg/1.mp3');
+        expect(finalPl.playlist).toContain('#EXT-X-ENDLIST');
+
+        // Segment 1 PTS = 0.048s * 90000 = 4320.
+        const seg1 = store.getHlsSegment(prepared.streamId, 1);
+        expect(seg1.status).toBe('ok');
+        if (seg1.status === 'ok') {
+            expect(seg1.body.readBigUInt64BE(65)).toBe(4320n);
+            expect(seg1.body.subarray(73)).toEqual(frame(3));
+        }
+
+        // Resume with ?from=0.03s clips seg 0 to frame 1 and zeroes PTS via originFrame=1.
+        const resumed = await store.waitForHlsPlaylist(prepared.streamId, { fromSeconds: 0.03 });
+        expect(resumed.status).toBe('ok');
+        if (resumed.status === 'ok') {
+            expect(resumed.playlist).toContain('seg/0.mp3?fromFrame=1&originFrame=1');
+            expect(resumed.playlist).toContain('seg/1.mp3?originFrame=1');
+        }
+        const clippedSeg0 = store.getHlsSegment(prepared.streamId, 0, { fromFrame: 1, originFrame: 1 });
+        expect(clippedSeg0.status).toBe('ok');
+        if (clippedSeg0.status === 'ok') {
+            expect(clippedSeg0.body.readBigUInt64BE(65)).toBe(0n);
+            expect(clippedSeg0.body.subarray(73)).toEqual(frame(2));
+        }
+        const shiftedSeg1 = store.getHlsSegment(prepared.streamId, 1, { originFrame: 1 });
+        expect(shiftedSeg1.status).toBe('ok');
+        if (shiftedSeg1.status === 'ok') {
+            expect(shiftedSeg1.body.readBigUInt64BE(65)).toBe(2160n); // 0.024s * 90000
+        }
+    });
+
+    it('keeps synthesis alive across HLS polls beyond disconnectGraceMs and cancels once polling stops', async () => {
+        const frame = (n: number) => {
+            const buf = Buffer.alloc(96, n);
+            buf.set([0xff, 0xf3, 0x44, 0xc4]);
+            return buf;
+        };
+        const pipeline = deferredPipeline();
+        const store = new TtsStreamSessionRegistry({
+            startPipeline: pipeline.start,
+            disconnectGraceMs: 10_000,
+            hlsFirstSegmentMaxSeconds: 0.02,
+            hlsSegmentMaxSeconds: 0.02,
+        });
+        const prepared = store.prepare({ text: 'long message' })!;
+
+        const pl = store.waitForHlsPlaylist(prepared.streamId);
+        await pipeline.handlers().onChunk(Buffer.concat([frame(1), frame(2)]));
+        expect((await pl).status).toBe('ok');
+
+        // Poll every 8s past the 10s grace period: synthesis stays alive.
+        vi.advanceTimersByTime(8_000);
+        expect((await store.waitForHlsPlaylist(prepared.streamId)).status).toBe('ok');
+        vi.advanceTimersByTime(8_000);
+        expect(store.getHlsSegment(prepared.streamId, 0).status).toBe('ok');
+        expect(pipeline.signal().aborted).toBe(false);
+
+        // Once the client stops polling, synthesis cancels after disconnectGraceMs.
+        vi.advanceTimersByTime(10_000);
+        expect(pipeline.signal().aborted).toBe(true);
+        expect(store.has(prepared.streamId)).toBe(false);
+    });
+
+    it('aborts a waiting HLS playlist request cleanly when the client disconnects', async () => {
+        const pipeline = deferredPipeline();
+        const store = new TtsStreamSessionRegistry({
+            startPipeline: pipeline.start,
+            disconnectGraceMs: 5_000,
+        });
+        const prepared = store.prepare({ text: 'hello' })!;
+        const ac = new AbortController();
+        const pending = store.waitForHlsPlaylist(prepared.streamId, {}, ac.signal);
+        ac.abort();
+        expect(await pending).toEqual({ status: 'aborted' });
+
+        vi.advanceTimersByTime(5_000);
+        expect(pipeline.signal().aborted).toBe(true);
+    });
 });
 
 describe('startTtsStreamPipeline fallback boundary', () => {
