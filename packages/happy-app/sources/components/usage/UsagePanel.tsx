@@ -58,11 +58,16 @@ const styles = StyleSheet.create((theme) => ({
     periodTextActive: {
         color: '#FFFFFF',
     },
+    providerSelectorScroll: {
+        flexGrow: 0,
+        flexShrink: 0,
+        marginTop: 16,
+    },
     providerSelector: {
         flexDirection: 'row',
+        alignItems: 'center',
         paddingHorizontal: 16,
-        paddingTop: 8,
-        gap: 6,
+        gap: 8,
     },
     providerButton: {
         paddingVertical: 4,
@@ -227,7 +232,13 @@ export const UsagePanel: React.FC<{ sessionId?: string }> = ({ sessionId }) => {
             </View>
 
             {/* Provider Selector */}
-            <View style={styles.providerSelector}>
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled
+                style={styles.providerSelectorScroll}
+                contentContainerStyle={styles.providerSelector}
+            >
                 {(['all', 'claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder'] as Provider[]).map((p) => (
                     <Pressable
                         key={p}
@@ -239,7 +250,7 @@ export const UsagePanel: React.FC<{ sessionId?: string }> = ({ sessionId }) => {
                         </Text>
                     </Pressable>
                 ))}
-            </View>
+            </ScrollView>
 
             {PROVIDERS_WITHOUT_USAGE.includes(provider) ? (
                 <View style={styles.loadingContainer}>
