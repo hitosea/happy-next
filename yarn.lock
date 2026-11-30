@@ -8331,6 +8331,14 @@ expo-manifests@~1.0.10, expo-manifests@~1.0.8:
     "@expo/config" "~12.0.11"
     expo-json-utils "~0.15.0"
 
+expo-manifests@~1.0.11:
+  version "1.0.11"
+  resolved "https://registry.yarnpkg.com/expo-manifests/-/expo-manifests-1.0.11.tgz#ffb21e433526a4daa7b3709b852df436e8fe46d1"
+  integrity sha512-6zItytTewN37Cjhp3glUg0ozrgW2GwB8x9wtfzUNoJIMmxO38nnGdTLMaotYhRqdf5PP2Dzdmej1HDHXVNUpRw==
+  dependencies:
+    "@expo/config" "~12.0.13"
+    expo-json-utils "~0.15.0"
+
 expo-mesh-gradient@~0.4.7:
   version "0.4.8"
   resolved "https://registry.yarnpkg.com/expo-mesh-gradient/-/expo-mesh-gradient-0.4.8.tgz#4a714ac249556e5b17b7b3eae42205ccc8807d5b"
@@ -8497,19 +8505,19 @@ expo-updates-interface@~2.0.0:
   resolved "https://registry.yarnpkg.com/expo-updates-interface/-/expo-updates-interface-2.0.0.tgz#7721cb64c37bcb46b23827b2717ef451a9378749"
   integrity sha512-pTzAIufEZdVPKql6iMi5ylVSPqV1qbEopz9G6TSECQmnNde2nwq42PxdFBaUEd8IZJ/fdJLQnOT3m6+XJ5s7jg==
 
-expo-updates@~29.0.11:
-  version "29.0.16"
-  resolved "https://registry.yarnpkg.com/expo-updates/-/expo-updates-29.0.16.tgz#1eadab125202ead173bee0bd04cae4cbf9299650"
-  integrity sha512-E9/fxRz/Eurtc7hxeI/6ZPyHH3To9Xoccm1kXoICZTRojmuTo+dx0Xv53UHyHn4G5zGMezyaKF2Qtj3AKcT93w==
+expo-updates@~29.0.20:
+  version "29.0.20"
+  resolved "https://registry.yarnpkg.com/expo-updates/-/expo-updates-29.0.20.tgz#59484b8def39e66773cabd94320dfefd3b5a9b0b"
+  integrity sha512-9ChWpBaQ1oIIwRRuhFSpwNOJvXeWyTYawcfDLFV0UZBgOwtxgTGdCYbFm4qHAjptmKAPFHHL9bIDgokgkOW9Sg==
   dependencies:
     "@expo/code-signing-certificates" "^0.0.6"
-    "@expo/plist" "^0.4.8"
+    "@expo/plist" "^0.4.9"
     "@expo/spawn-async" "^1.7.2"
     arg "4.1.0"
     chalk "^4.1.2"
     debug "^4.3.4"
     expo-eas-client "~1.0.8"
-    expo-manifests "~1.0.10"
+    expo-manifests "~1.0.11"
     expo-structured-headers "~5.0.0"
     expo-updates-interface "~2.0.0"
     getenv "^2.0.0"

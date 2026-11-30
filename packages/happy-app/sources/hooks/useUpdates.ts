@@ -5,8 +5,11 @@ import * as Updates from 'expo-updates';
 // OTA updates are checked from the app root (startUpdateChecks in app/_layout.tsx) at launch and
 // whenever the app comes back to the foreground, whatever screen is open; a downloaded update is
 // shared here so the banner (UpdateBanner) shows it and applies it on tap.
+const CHECK_COOLDOWN_MS = 5 * 60 * 1000;
+
 let updateAvailable = false;
 let isChecking = false;
+let lastCheckAt = 0;
 const listeners = new Set<() => void>();
 
 function setUpdateAvailable(value: boolean) {
@@ -14,11 +17,24 @@ function setUpdateAvailable(value: boolean) {
     listeners.forEach((listener) => listener());
 }
 
-async function checkForUpdates() {
+async function clearUpdatesLogSafely() {
+    try {
+        await Updates.clearLogEntriesAsync();
+    } catch {
+        // Best-effort: ignore errors surfaced to JS
+    }
+}
+
+async function checkForUpdates(force = false) {
     if (__DEV__ || Platform.OS === 'web' || !Updates.isEnabled || isChecking || updateAvailable) {
         return;
     }
+    const now = Date.now();
+    if (!force && now - lastCheckAt < CHECK_COOLDOWN_MS) {
+        return;
+    }
     isChecking = true;
+    lastCheckAt = now;
     try {
         const update = await Updates.checkForUpdateAsync();
         if (update.isAvailable) {
@@ -28,13 +44,18 @@ async function checkForUpdates() {
     } catch (error) {
         console.error('Error checking for updates:', error);
     } finally {
+        // Defensive: native only purges logs older than a day at cold start, so trim them
+        // during long-lived sessions too. The real fix for bloated logs is expo-updates
+        // >= 29.0.18 (no more download-progress entries).
+        // Note: on Android this still reads the whole file, so it won't rescue an already-huge log.
+        await clearUpdatesLogSafely();
         isChecking = false;
     }
 }
 
-/** Checks now and on every return to the foreground; returns the cleanup */
+/** Checks now and on every return to the foreground (throttled); returns the cleanup */
 export function startUpdateChecks() {
-    checkForUpdates();
+    checkForUpdates(true);
     const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active') {
             checkForUpdates();
