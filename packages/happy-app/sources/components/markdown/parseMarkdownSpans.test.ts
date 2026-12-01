@@ -86,4 +86,54 @@ describe('parseMarkdownSpans links', () => {
             },
         ]);
     });
+    it('parses links whose text contains balanced brackets', () => {
+        const input = '详情页 [machine/[id].tsx](file:///repo/sources/app/(app)/machine/[id].tsx) 中的';
+        const spans = parseMarkdownSpans(input, false);
+
+        expect(spans).toEqual([
+            { styles: [], text: '详情页 ', url: null },
+            { styles: [], text: 'machine/[id].tsx', url: 'file:///repo/sources/app/(app)/machine/[id].tsx' },
+            { styles: [], text: ' 中的', url: null },
+        ]);
+    });
+
+    it('keeps bare bracketed text as plain text next to links', () => {
+        const spans = parseMarkdownSpans('arr[0] and [a] then [b](http://b.com)', false);
+
+        expect(spans).toEqual([
+            { styles: [], text: 'arr', url: null },
+            { styles: [], text: '[0]', url: null },
+            { styles: [], text: ' and ', url: null },
+            { styles: [], text: '[a]', url: null },
+            { styles: [], text: ' then ', url: null },
+            { styles: [], text: 'b', url: 'http://b.com' },
+        ]);
+    });
+
+    it('links only the inner part when the outer bracket is unbalanced', () => {
+        const spans = parseMarkdownSpans('[x [y](http://y.com)', false);
+
+        expect(spans).toEqual([
+            { styles: [], text: '[x ', url: null },
+            { styles: [], text: 'y', url: 'http://y.com' },
+        ]);
+    });
+
+    it('does not backtrack catastrophically on an unterminated link url', () => {
+        const input = '[file.tsx](file:///home/coder/workspaces/happy-next/packages/happy-app/sources/app/(app)/machine/[id].tsx';
+        const start = Date.now();
+        const spans = parseMarkdownSpans(input + ' ' + input, false);
+
+        expect(Date.now() - start).toBeLessThan(100);
+        expect(spans.every((span) => span.url === null)).toBe(true);
+    });
+
+    it('does not backtrack catastrophically on an unterminated link text', () => {
+        const input = '[' + 'a[b]'.repeat(200);
+        const start = Date.now();
+        const spans = parseMarkdownSpans(input, false);
+
+        expect(Date.now() - start).toBeLessThan(100);
+        expect(spans.every((span) => span.url === null)).toBe(true);
+    });
 });

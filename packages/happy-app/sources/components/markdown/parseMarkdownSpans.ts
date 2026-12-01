@@ -1,9 +1,12 @@
 import type { MarkdownSpan } from "./parseMarkdown";
 
 // Supports bold/italic/strikethrough/underline/code and markdown links.
-// Link URL pattern allows balanced single-level parentheses inside URLs
-// so paths like /(app)/session/[id]/file.tsx are parsed correctly.
-const patternSource = /(`(.*?)(?:`|$))|(<u>(.*?)<\/u>)|(\*\*\*(.*?)(?:\*\*\*|$))|(\*\*(.*?)(?:\*\*|$))|(~~(.*?)(?:~~|$))|(\*(.*?)(?:\*|$))|(\[([^\]]+)\](?:\(((?:[^()]+|\([^()]*\))*)\))?)/g.source;
+// Link text allows balanced single-level brackets (e.g. [machine/[id].tsx]) and
+// the link URL allows balanced single-level parentheses, so paths like
+// /(app)/session/[id]/file.tsx are parsed correctly.
+// Each repetition consumes exactly one char or one bracketed group (never `X+`
+// inside `*`), so an unterminated `[text](...` cannot trigger catastrophic backtracking.
+const patternSource = /(`(.*?)(?:`|$))|(<u>(.*?)<\/u>)|(\*\*\*(.*?)(?:\*\*\*|$))|(\*\*(.*?)(?:\*\*|$))|(~~(.*?)(?:~~|$))|(\*(.*?)(?:\*|$))|(\[((?:[^[\]]|\[[^[\]]*\])+)\](?:\(((?:[^()]|\([^()]*\))*)\))?)/g.source;
 
 function normalizeMarkdownLinkUrl(rawUrl: string): string {
     const trimmed = rawUrl.trim();
