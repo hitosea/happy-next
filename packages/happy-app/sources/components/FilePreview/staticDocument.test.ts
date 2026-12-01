@@ -72,8 +72,17 @@ describe('static file previews', () => {
         expect(result).toContain('<h1>Title</h1>');
         expect(result).toContain('<li');
         expect(result).toContain('<table>');
+        expect(result).toContain('<td><div class="table-cell">One</div></td>');
         expect(result).toContain('&lt;script&gt;');
         expect(result).not.toContain('<script>');
+    });
+    it('lets Markdown tables expand horizontally while capping long cell widths', () => {
+        const document = buildMarkdownDocument('| 列1 | 说明 |\n| --- | --- |\n| 正常 | 长文本 |');
+        expect(document).toContain('-webkit-text-size-adjust:100%;text-size-adjust:100%');
+        expect(document).toContain('table{border-collapse:collapse;width:max-content;');
+        expect(document).toContain('th{background:#f3f4f5;font-weight:600;white-space:nowrap}');
+        expect(document).toContain('.table-cell{max-width:960px;white-space:normal;overflow-wrap:anywhere}');
+        expect(document).toContain('<td><div class="table-cell">正常</div></td>');
     });
     it('does not activate Mermaid, chat options, links or remote images', () => {
         const result = markdownPreviewHtml(

@@ -92,7 +92,10 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     const [renderError, setRenderError] = React.useState(false);
     const [fullscreen, setFullscreen] = React.useState(false);
     const [imageVisible, setImageVisible] = React.useState(false);
-    const [darkBackground, setDarkBackground] = React.useState(false);
+    const [darkBackgroundOverride, setDarkBackgroundOverride] = React.useState<
+        boolean | null
+    >(null);
+    const darkBackground = darkBackgroundOverride ?? theme.dark;
     const [svgZoom, setSvgZoom] = React.useState(1);
     const [menuVisible, setMenuVisible] = React.useState(false);
     const [pdfTemplate, setPdfTemplate] = React.useState<string | null>(null);
@@ -368,7 +371,10 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
             )}
             {kind &&
                 icon('contrast-outline', t('files.preview.background'), () =>
-                    setDarkBackground((value) => !value)
+                    setDarkBackgroundOverride((value) => {
+                        const next = !(value ?? theme.dark);
+                        return next === theme.dark ? null : next;
+                    })
                 )}
             {icon('download-outline', t('files.preview.download'), handleExport, exporting || !loaded)}
         </>
@@ -394,6 +400,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         <View style={{ flex: 1 }}>
             <SandboxDocument
                 html={buildSvgDocument(loaded.base64, darkBackground, svgZoom)}
+                dark={darkBackground}
                 title={fileName}
                 onError={() => setRenderError(true)}
             />

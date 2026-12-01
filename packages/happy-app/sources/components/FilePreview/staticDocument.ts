@@ -97,7 +97,7 @@ export function markdownPreviewHtml(markdown: string): string {
                         ? `<img src="${escapeHtml(block.url)}" alt="${escapeHtml(block.alt)}">`
                         : `<p>${escapeHtml(block.alt || '[image]')}</p>`;
                 case 'table':
-                    return `<div class="table-scroll"><table><thead><tr>${block.headers.map((cell) => `<th>${spans(cell)}</th>`).join('')}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${spans(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+                    return `<div class="table-scroll"><table><thead><tr>${block.headers.map((cell) => `<th>${spans(cell)}</th>`).join('')}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td><div class="table-cell">${spans(cell)}</div></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
                 case 'options':
                     return `<ul>${block.items.map((item) => `<li>${escapeHtml(item.title)}</li>`).join('')}</ul>`;
             }
@@ -116,7 +116,7 @@ export function buildMarkdownDocument(markdown: string, dark = false): string {
     // paints light first and only repaints once the parser reaches it, and that first light frame
     // is the flash a reader in dark mode sees each time this opens.
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
-html{color-scheme:light;background:white;color:#202124;letter-spacing:0}body{margin:0;padding:20px;overflow-wrap:anywhere;font:16px/1.6 system-ui,sans-serif}*{box-sizing:border-box}img{max-width:100%;height:auto}pre,.table-scroll{max-width:100%;overflow:auto}pre{background:#f3f4f5;padding:12px;border-radius:4px}code{font-family:monospace}table{border-collapse:collapse}td,th{padding:8px 12px;border:1px solid #d9dcdf;text-align:left}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #a4aaaf}h1{font-size:28px}h2{font-size:24px}h3{font-size:20px}hr{border:0;border-top:1px solid #d9dcdf}
+html{color-scheme:light;background:white;color:#202124;letter-spacing:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}body{margin:0;padding:20px;overflow-wrap:anywhere;font:16px/1.6 system-ui,sans-serif}*{box-sizing:border-box}img{max-width:100%;height:auto}pre,.table-scroll{max-width:100%;overflow:auto}.table-scroll{margin:12px 0;-webkit-overflow-scrolling:touch}pre{background:#f3f4f5;padding:12px;border-radius:4px}code{font-family:monospace}table{border-collapse:collapse;width:max-content;font-size:14px;line-height:1.5}td,th{padding:8px 12px;border:1px solid #d9dcdf;text-align:left;vertical-align:top}th{background:#f3f4f5;font-weight:600;white-space:nowrap}.table-cell{max-width:960px;white-space:normal;overflow-wrap:anywhere}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #a4aaaf}h1{font-size:28px}h2{font-size:24px}h3{font-size:20px}hr{border:0;border-top:1px solid #d9dcdf}
 </style>${dark ? darkOverlay() : ''}</head><body>${body}</body></html>`;
 }
 
