@@ -266,7 +266,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     todoProgress: {
         flexShrink: 0,
-        fontSize: 11.5,
+        fontSize: 12,
         color: theme.colors.textSecondary,
         fontVariant: ['tabular-nums'],
     },
