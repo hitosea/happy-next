@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractTodoItems, resolveTodoDisplayStatus } from './todoItems';
+import {
+    extractTodoItems,
+    formatTodoActiveStep,
+    formatTodoProgressFraction,
+    resolveTodoDisplayStatus,
+} from './todoItems';
 
 describe('todoItems', () => {
     it('extracts todos from input when result has no newTodos (e.g. Antigravity update_steps)', () => {
@@ -57,5 +62,39 @@ describe('todoItems', () => {
     it('returns an empty list for invalid payloads', () => {
         expect(extractTodoItems({ todos: [{ content: 'Bad', status: 'unknown' }] }, undefined)).toEqual([]);
         expect(extractTodoItems(null, undefined)).toEqual([]);
+    });
+
+    it('formats progress fraction and active step text cleanly', () => {
+        const inProgress = {
+            todos: [
+                { content: 'Done step', status: 'completed' },
+                { content: 'Current step', status: 'in_progress' },
+                { content: 'Later step', status: 'pending' },
+            ],
+        };
+        expect(formatTodoProgressFraction(inProgress, undefined)).toBe('1/3');
+        expect(formatTodoActiveStep(inProgress, undefined)).toBe('Current step');
+
+        const withFailure = {
+            todos: [
+                { content: 'Done step', status: 'completed' },
+                { content: 'Broken step', status: 'pending', stepStatus: 'failed' },
+                { content: 'Later step', status: 'pending' },
+            ],
+        };
+        expect(formatTodoProgressFraction(withFailure, undefined)).toBe('1/3');
+        expect(formatTodoActiveStep(withFailure, undefined)).toBe('Broken step');
+
+        const allFinished = {
+            todos: [
+                { content: 'Done 1', status: 'completed' },
+                { content: 'Skipped 2', status: 'pending', stepStatus: 'skipped' },
+            ],
+        };
+        expect(formatTodoProgressFraction(allFinished, undefined)).toBe('1/2');
+        expect(formatTodoActiveStep(allFinished, undefined)).toBeNull();
+
+        expect(formatTodoProgressFraction({ todos: [] }, undefined)).toBeNull();
+        expect(formatTodoActiveStep({ todos: [] }, undefined)).toBeNull();
     });
 });

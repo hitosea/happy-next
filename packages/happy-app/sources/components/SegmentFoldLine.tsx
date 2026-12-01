@@ -29,6 +29,8 @@ export const SegmentFoldLine = React.memo((props: {
     tool?: ToolCall;
     /** What the run is doing right now. Only a run still going has one, and only while folded. */
     snapshot?: string;
+    /** Progress (`done/total`, e.g. `"2/5"`) of the newest TodoWrite hidden in this running segment. */
+    todoProgress?: string;
     /**
      * A delegated task the folded run hides is still running: what it was asked to do, or null when
      * there is nothing to say of it. Undefined when none is. Shown only when there is no snapshot.
@@ -38,7 +40,7 @@ export const SegmentFoldLine = React.memo((props: {
     onToggle: () => void;
 }) => {
     const { theme } = useUnistyles();
-    const { folded, steps, tool, snapshot, delegated, running, onToggle } = props;
+    const { folded, steps, tool, snapshot, todoProgress, delegated, running, onToggle } = props;
 
     const [hovered, setHovered] = React.useState(false);
 
@@ -82,19 +84,24 @@ export const SegmentFoldLine = React.memo((props: {
             <Animated.View style={[styles.chevron, { opacity: chevronShown ? 1 : 0, transform: [{ rotate: rotation }] }]}>
                 <Ionicons name="chevron-down" size={12} color={glyphColor} />
             </Animated.View>
-            {snapshot ? (
-                running ? (
-                    <TextShimmer
-                        style={styles.snapshotLive}
-                        baseColor={theme.colors.textSecondary}
-                        highlightColor={theme.colors.text}
-                        ellipsizeMode="middle"
-                    >
-                        {snapshot}
-                    </TextShimmer>
-                ) : (
-                    <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{snapshot}</Text>
-                )
+            {running && (snapshot || todoProgress) ? (
+                <View style={styles.snapshotGroup}>
+                    {snapshot ? (
+                        <TextShimmer
+                            style={styles.snapshotLive}
+                            baseColor={theme.colors.textSecondary}
+                            highlightColor={theme.colors.text}
+                            ellipsizeMode="middle"
+                        >
+                            {snapshot}
+                        </TextShimmer>
+                    ) : null}
+                    {todoProgress ? (
+                        <Text style={styles.todoProgress} numberOfLines={1}>{todoProgress}</Text>
+                    ) : null}
+                </View>
+            ) : snapshot ? (
+                <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{snapshot}</Text>
             ) : delegated !== undefined ? (
                 <FoldDelegatedMark label={delegated} />
             ) : null}
@@ -138,12 +145,25 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.textSecondary,
         opacity: 0.7,
     },
-    snapshotLive: {
+    snapshotGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
         flexShrink: 1,
         minWidth: 0,
         marginLeft: 'auto',
         paddingLeft: 12,
+        gap: 6,
+    },
+    snapshotLive: {
+        flexShrink: 1,
+        minWidth: 0,
         fontSize: 12,
         color: theme.colors.textSecondary,
+    },
+    todoProgress: {
+        flexShrink: 0,
+        fontSize: 11.5,
+        color: theme.colors.textSecondary,
+        fontVariant: ['tabular-nums'],
     },
 }));

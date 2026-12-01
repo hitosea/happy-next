@@ -196,12 +196,14 @@ const ChatRow = React.memo((props: { env: ChatRowEnv; model: ChatRowModel }) => 
             foldDivides={fold?.foldDivides}
             foldSteps={fold?.foldSteps}
             foldSnapshot={fold?.foldSnapshot}
+            foldTodoProgress={fold?.foldTodoProgress}
             foldDelegated={fold?.foldDelegated}
             onToggleFold={env.onToggleFold}
             segmentFolded={fold?.segmentFolded}
             segmentSteps={fold?.segmentSteps}
             segmentTool={fold?.segmentTool}
             segmentSnapshot={fold?.segmentSnapshot}
+            segmentTodoProgress={fold?.segmentTodoProgress}
             segmentDelegated={fold?.segmentDelegated}
             segmentRunning={fold?.segmentRunning}
             onToggleSegment={env.onToggleSegment}

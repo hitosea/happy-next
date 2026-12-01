@@ -144,8 +144,8 @@ describe('buildChatRowModels', () => {
 
     it('carries the fold line of the row it is drawn on', () => {
         const fold = {
-            foldFolded: true, foldKeepsRow: false, foldDivides: false, foldSteps: 2, foldSnapshot: undefined, foldDelegated: undefined,
-            segmentFolded: undefined, segmentSteps: undefined, segmentTool: undefined, segmentSnapshot: undefined, segmentDelegated: undefined, segmentRunning: false,
+            foldFolded: true, foldKeepsRow: false, foldDivides: false, foldSteps: 2, foldSnapshot: undefined, foldTodoProgress: undefined, foldDelegated: undefined,
+            segmentFolded: undefined, segmentSteps: undefined, segmentTool: undefined, segmentSnapshot: undefined, segmentTodoProgress: undefined, segmentDelegated: undefined, segmentRunning: false,
         };
         const messages = [toolCall('b'), userText('d')];
         const rows = build(messages, { folds: new Map([['b', fold]]) });

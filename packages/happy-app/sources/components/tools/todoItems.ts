@@ -56,3 +56,43 @@ export function extractTodoItems(input: unknown, result: unknown): TodoItem[] {
 
     return todosList;
 }
+
+/** Progress fraction (`completed/total`, e.g. `"2/5"`) for a TodoWrite call, or null when empty. */
+export function formatTodoProgressFraction(input: unknown, result: unknown): string | null {
+    const todos = extractTodoItems(input, result);
+    if (todos.length === 0) return null;
+
+    let completedCount = 0;
+    for (const item of todos) {
+        if (resolveTodoDisplayStatus(item) === 'completed') {
+            completedCount++;
+        }
+    }
+
+    return `${completedCount}/${todos.length}`;
+}
+
+/** Current focus step text for a TodoWrite call (in_progress, then failed, then pending), or null if all done. */
+export function formatTodoActiveStep(input: unknown, result: unknown): string | null {
+    const todos = extractTodoItems(input, result);
+    if (todos.length === 0) return null;
+
+    let inProgressItem: TodoItem | null = null;
+    let failedItem: TodoItem | null = null;
+    let pendingItem: TodoItem | null = null;
+
+    for (const item of todos) {
+        const status = resolveTodoDisplayStatus(item);
+        if (status === 'in_progress' && !inProgressItem) {
+            inProgressItem = item;
+        } else if (status === 'failed' && !failedItem) {
+            failedItem = item;
+        } else if (status === 'pending' && !pendingItem) {
+            pendingItem = item;
+        }
+    }
+
+    const active = inProgressItem ?? failedItem ?? pendingItem;
+    const text = active?.content.trim();
+    return text ? text : null;
+}

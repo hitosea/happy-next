@@ -1,5 +1,6 @@
 import stripAnsi from 'strip-ansi';
 import { Message, ToolCall } from '@/sync/typesMessage';
+import { formatTodoActiveStep, formatTodoProgressFraction } from './tools/todoItems';
 
 /**
  * A folded turn's line reports how long it took and how many steps it hid. While the turn is still
@@ -72,6 +73,10 @@ function inputSubject(tool: ToolCall): string | null {
  * reads better than the raw tool name.
  */
 export function toolSnapshot(tool: ToolCall, headline: ToolHeadline | null): string {
+    if (tool.name === 'TodoWrite') {
+        const active = formatTodoActiveStep(tool.input, tool.result);
+        if (active) return clip(firstLine(active));
+    }
     if (headline && !headline.generic) return clip(firstLine(headline.text));
 
     // Nothing that names the step. The agent's own note on the call, then what the call is working
@@ -133,4 +138,32 @@ export function newestRowSnapshot(params: {
         if (snapshot) return snapshot;
     }
     return (lineRow ? snapshotOf(lineRow) : null) ?? undefined;
+}
+
+/**
+ * Progress (`completed/total`, e.g. `"2/5"`) of the newest `TodoWrite` hidden by this fold, or
+ * `undefined` when this fold hides none (or its newest `TodoWrite` cleared the list).
+ *
+ * Scoped strictly to the rows hidden by this fold: a segment fold inspects only its own segment,
+ * while a turn fold inspects the whole turn.
+ */
+export function newestFoldTodoProgress(params: {
+    /** Ids of the rows the fold hides, oldest first. */
+    hiddenIds: readonly string[];
+    /** The row the line is drawn on, or null when the fold left its content standing. */
+    lineRow: Message | null;
+    /** The rows those ids name; an id with no row here is stepped over. */
+    messageById: ReadonlyMap<string, Message>;
+}): string | undefined {
+    const { hiddenIds, lineRow, messageById } = params;
+    for (let i = hiddenIds.length - 1; i >= 0; i--) {
+        const row = messageById.get(hiddenIds[i]);
+        if (row?.kind === 'tool-call' && row.tool.name === 'TodoWrite') {
+            return formatTodoProgressFraction(row.tool.input, row.tool.result) ?? undefined;
+        }
+    }
+    if (lineRow?.kind === 'tool-call' && lineRow.tool.name === 'TodoWrite') {
+        return formatTodoProgressFraction(lineRow.tool.input, lineRow.tool.result) ?? undefined;
+    }
+    return undefined;
 }

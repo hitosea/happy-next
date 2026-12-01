@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newestRowSnapshot, rowSnapshot, toolSnapshot, ToolHeadline } from './rowSnapshot';
+import { newestFoldTodoProgress, newestRowSnapshot, rowSnapshot, toolSnapshot, ToolHeadline } from './rowSnapshot';
 import { Message, ToolCall } from '@/sync/typesMessage';
 
 function tool(name: string, input: unknown, overrides: Partial<ToolCall> = {}): ToolCall {
@@ -85,6 +85,66 @@ describe('newestRowSnapshot', () => {
     });
 });
 
+describe('newestFoldTodoProgress', () => {
+    const todo = (id: string, todos: Array<{ content: string; status: string; stepStatus?: string }>): Message => ({
+        ...toolCall('TodoWrite', { todos }),
+        id,
+    });
+    const read = (id: string): Message => ({ ...toolCall('Read', { file_path: `/app/${id}.ts` }), id });
+    const rows = (...messages: Message[]) => new Map(messages.map((m) => [m.id, m]));
+
+    it('returns progress from the newest TodoWrite hidden by this fold, even when newer tools follow', () => {
+        const t1 = todo('t1', [
+            { content: 'A', status: 'in_progress' },
+            { content: 'B', status: 'pending' },
+        ]);
+        const t2 = todo('t2', [
+            { content: 'A', status: 'completed' },
+            { content: 'B', status: 'in_progress' },
+        ]);
+        const r1 = read('r1');
+
+        expect(newestFoldTodoProgress({
+            hiddenIds: ['t2', 'r1'],
+            lineRow: t1,
+            messageById: rows(t1, t2, r1),
+        })).toBe('1/2');
+    });
+
+    it('checks lineRow when TodoWrite is the first step of the fold', () => {
+        const t1 = todo('t1', [
+            { content: 'A', status: 'completed' },
+            { content: 'B', status: 'completed' },
+            { content: 'C', status: 'in_progress' },
+        ]);
+        const r1 = read('r1');
+
+        expect(newestFoldTodoProgress({
+            hiddenIds: ['r1'],
+            lineRow: t1,
+            messageById: rows(t1, r1),
+        })).toBe('2/3');
+    });
+
+    it('returns undefined when this fold contains no TodoWrite or when its newest TodoWrite cleared the list', () => {
+        const r1 = read('r1');
+        const r2 = read('r2');
+        expect(newestFoldTodoProgress({
+            hiddenIds: ['r2'],
+            lineRow: r1,
+            messageById: rows(r1, r2),
+        })).toBeUndefined();
+
+        const t1 = todo('t1', [{ content: 'A', status: 'in_progress' }]);
+        const cleared = todo('t2', []);
+        expect(newestFoldTodoProgress({
+            hiddenIds: ['t2'],
+            lineRow: t1,
+            messageById: rows(t1, cleared),
+        })).toBeUndefined();
+    });
+});
+
 describe('rowSnapshot', () => {
     it('names a step the way its own row is named', () => {
         expect(rowSnapshot(toolCall('Read', { file_path: '/app/LoginButton.tsx' }), named('/app/LoginButton.tsx')))
@@ -110,6 +170,21 @@ describe('rowSnapshot', () => {
         // A title read out of the call already names it and stands alone.
         expect(rowSnapshot(toolCall('Bash', { command: 'yarn deploy' }), named('Deploy to staging')))
             .toBe('Deploy to staging');
+        // TodoWrite names its active step (the numeric progress is shown separately on the fold line).
+        expect(rowSnapshot(toolCall('TodoWrite', {
+            todos: [
+                { content: 'Read code', status: 'completed' },
+                { content: 'Update header', status: 'in_progress' },
+                { content: 'Run tests', status: 'pending' },
+            ],
+        }), generic('Todo List'))).toBe('Update header');
+        // When all todos are finished, falls back to the registry's tool title.
+        expect(rowSnapshot(toolCall('TodoWrite', {
+            todos: [
+                { content: 'Read code', status: 'completed' },
+                { content: 'Run tests', status: 'completed' },
+            ],
+        }), generic('Todo List'))).toBe('Todo List');
     });
 
     it('has a step to name even when the title runs long', () => {

@@ -30,6 +30,8 @@ export type TurnFoldProps = {
      * being just the cost of the process.
      */
     snapshot?: string;
+    /** Progress (`done/total`, e.g. `"2/5"`) of the newest TodoWrite hidden in this running fold. */
+    todoProgress?: string;
     /**
      * A delegated task the folded line hides is still running: what it was asked to do, or null when
      * there is nothing to say of it. Undefined when none is. Shown at the far end, but only when there
@@ -158,24 +160,29 @@ export const TurnHeader = React.memo((props: {
                 </Animated.View>
             )}
             <Text style={[styles.text, lit && styles.textLit]} numberOfLines={1}>{label}</Text>
-            {foldable && fold.snapshot ? (
-                running ? (
-                    // What the turn is doing right now is the long part of the line, and it is the
-                    // part that carries the sign of life: a band of light travels it, so the line
-                    // reads as still working without anything about it changing size.
-                    <TextShimmer
-                        style={styles.snapshotLive}
-                        baseColor={theme.colors.textSecondary}
-                        highlightColor={theme.colors.text}
-                        ellipsizeMode="middle"
-                    >
-                        {fold.snapshot}
-                    </TextShimmer>
-                ) : (
-                    // The snapshot gives way to the label: the cost of the process is the line's own
-                    // subject, and the snapshot is what the reader glances at.
-                    <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{fold.snapshot}</Text>
-                )
+            {foldable && running && (fold.snapshot || fold.todoProgress) ? (
+                <View style={styles.snapshotGroup}>
+                    {fold.snapshot ? (
+                        // What the turn is doing right now is the long part of the line, and it is the
+                        // part that carries the sign of life: a band of light travels it, so the line
+                        // reads as still working without anything about it changing size.
+                        <TextShimmer
+                            style={styles.snapshotLive}
+                            baseColor={theme.colors.textSecondary}
+                            highlightColor={theme.colors.text}
+                            ellipsizeMode="middle"
+                        >
+                            {fold.snapshot}
+                        </TextShimmer>
+                    ) : null}
+                    {fold.todoProgress ? (
+                        <Text style={styles.todoProgress} numberOfLines={1}>{fold.todoProgress}</Text>
+                    ) : null}
+                </View>
+            ) : foldable && fold.snapshot ? (
+                // The snapshot gives way to the label: the cost of the process is the line's own
+                // subject, and the snapshot is what the reader glances at.
+                <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{fold.snapshot}</Text>
             ) : foldable && fold.delegated !== undefined ? (
                 <FoldDelegatedMark label={fold.delegated} />
             ) : null}
@@ -240,14 +247,27 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.textSecondary,
         opacity: 0.7,
     },
+    snapshotGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 1,
+        minWidth: 0,
+        marginLeft: 'auto',
+        paddingLeft: 12,
+        gap: 6,
+    },
     // The live one paints its own dimming into the gradient, so it takes neither the flat colour nor
     // the 70%: the band has to be free to reach the text's full strength.
     snapshotLive: {
         flexShrink: 1,
         minWidth: 0,
-        marginLeft: 'auto',
-        paddingLeft: 12,
         fontSize: 12,
         color: theme.colors.textSecondary,
+    },
+    todoProgress: {
+        flexShrink: 0,
+        fontSize: 11.5,
+        color: theme.colors.textSecondary,
+        fontVariant: ['tabular-nums'],
     },
 }));
