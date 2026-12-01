@@ -54,7 +54,7 @@ import { formatMessageForGemini } from '@/utils/formatImageMessage';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { buildAcpFirstTurnPrompt } from '@/agent/acp/sessionInstructions';
+import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
 import {
   DEEPSEEK_RESUME_SESSION_ID_ENV,
   deepSeekAuthErrorMessage,
@@ -267,7 +267,7 @@ export async function runDeepSeek(opts: {
   let planGuidanceActive = false;
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let isFirstMessage = true;
+  let desiredAppendSystemPrompt: string | null | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   const setDesiredPermissionMode = (next: DeepSeekPermissionMode) => {
@@ -284,6 +284,9 @@ export async function runDeepSeek(opts: {
     if (message.meta && 'model' in message.meta) {
       desiredModel = message.meta.model && message.meta.model !== 'default' ? message.meta.model : null;
       desiredEffort = message.meta.reasoningEffort || null;
+    }
+    if (message.meta && 'appendSystemPrompt' in message.meta) {
+      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
     }
 
     const originalUserMessage = message.content.text;
@@ -306,13 +309,9 @@ export async function runDeepSeek(opts: {
 
     const effectiveRawText = planCommand?.prompt ?? originalUserMessage;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
-    const userMessage = expandOrchestratorSlashCommand(effectiveRawText)?.prompt
+    const prompt = expandOrchestratorSlashCommand(effectiveRawText)?.prompt
       ?? expandBuiltinSlashCommand(effectiveRawText)?.prompt
       ?? effectiveRawText;
-    const prompt = isFirstMessage
-      ? buildAcpFirstTurnPrompt({ appendSystemPrompt: message.meta?.appendSystemPrompt, firstTurnInstruction, userMessage })
-      : userMessage;
-    isFirstMessage = false;
 
     messageQueue.push(prompt, {
       permissionMode: desiredPermissionMode,
@@ -659,11 +658,16 @@ export async function runDeepSeek(opts: {
   const startBackend = async (permissionMode: DeepSeekPermissionMode): Promise<boolean> => {
     const targetDshMode = DEEPSEEK_PERMISSION_ENV[permissionMode] ?? 'workspace-write';
     const targetResumeSessionId = deepSeekSessionId;
+    const systemPrompt = composeAcpSystemPrompt({
+      appendSystemPrompt: desiredAppendSystemPrompt,
+      firstTurnInstruction,
+    });
     const backend = createDeepSeekBackend({
       cwd: process.cwd(),
       mcpServers,
       permissionHandler,
       permissionMode,
+      systemPrompt,
       resumeSessionId: targetResumeSessionId,
     });
     backend.onMessage(handleBackendMessage);
@@ -845,7 +849,6 @@ export async function runDeepSeek(opts: {
         permissionHandler.reset();
         permissionHandler.clearTurnFlags();
         planGuidanceActive = false;
-        isFirstMessage = true;
         sendReady();
         continue;
       }

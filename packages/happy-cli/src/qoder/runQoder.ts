@@ -50,7 +50,7 @@ import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING, QoderPermissionHandler } from '@/qoder/utils/permissionHandler';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { buildAcpFirstTurnPrompt } from '@/agent/acp/sessionInstructions';
+import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
 import { qoderTranscriptStore } from '@/qoder/transcripts';
 import { QoderSteering } from '@/qoder/steering';
 import { readQoderContextUsage } from '@/qoder/contextUsage';
@@ -168,7 +168,7 @@ export async function runQoder(opts: {
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredContextWindow: number | null = null;
-  let isFirstMessage = true;
+  let desiredAppendSystemPrompt: string | null | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {
@@ -181,14 +181,13 @@ export async function runQoder(opts: {
       desiredEffort = message.meta.reasoningEffort || null;
       desiredContextWindow = message.meta.contextWindow ?? null;
     }
+    if (message.meta && 'appendSystemPrompt' in message.meta) {
+      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
+    }
 
     const originalUserMessage = message.content.text;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
-    const userMessage = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
-    const prompt = isFirstMessage
-      ? buildAcpFirstTurnPrompt({ appendSystemPrompt: message.meta?.appendSystemPrompt, firstTurnInstruction, userMessage })
-      : userMessage;
-    isFirstMessage = false;
+    const prompt = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
 
     messageQueue.push(prompt, {
       permissionMode: desiredPermissionMode,
@@ -518,10 +517,15 @@ export async function runQoder(opts: {
    */
   const startBackend = async (resumeSessionId?: string, launch: QoderLaunch = { model: null, contextWindow: null }): Promise<SessionNotification['update'][]> => {
     const replayed: SessionNotification['update'][] = [];
+    const systemPrompt = composeAcpSystemPrompt({
+      appendSystemPrompt: desiredAppendSystemPrompt,
+      firstTurnInstruction,
+    });
     const backend = createQoderBackend({
       cwd: process.cwd(),
       mcpServers,
       permissionHandler,
+      systemPrompt,
       resumeSessionId,
       launch,
       onReplayedUpdate: (update) => replayed.push(update),
@@ -698,7 +702,6 @@ export async function runQoder(opts: {
         await qoderBackend?.dispose();
         qoderBackend = null;
         permissionHandler.reset();
-        isFirstMessage = true;
         lastPlanSignature = null;
         sendReady();
         continue;

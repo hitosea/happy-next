@@ -213,6 +213,15 @@ export interface AcpBackendOptions {
    * that ask the user (Qoder's AskUserQuestion); leave it out where nobody can answer.
    */
   onElicitation?: (request: AcpElicitationRequest) => Promise<AcpElicitationResponse>;
+
+  /**
+   * Extra `_meta` attached to `session/new`, `session/load`, and `session/resume` requests
+   * (e.g. Antigravity's `{ antigravity: { systemPrompt: { append } } }`).
+   */
+  sessionMeta?: Record<string, unknown>;
+
+  /** Optional cleanup hook invoked when the backend is disposed. */
+  onDispose?: () => void;
 }
 
 /** An ACP `elicitation/create` request in form mode: a flat JSON Schema for the answers. */
@@ -925,6 +934,7 @@ export class AcpBackend implements AgentBackend {
       const newSessionRequest: NewSessionRequest = {
         cwd: this.options.cwd,
         mcpServers: mcpServers as unknown as NewSessionRequest['mcpServers'],
+        ...(this.options.sessionMeta ? { _meta: this.options.sessionMeta } : {}),
       };
 
       const resumeSessionId = this.options.resumeSessionId;
@@ -1585,5 +1595,10 @@ export class AcpBackend implements AgentBackend {
     this.toolCallStartTimes.clear();
     this.pendingPermissions.clear();
     this.pendingToolCalls.clear();
+    try {
+      this.options.onDispose?.();
+    } catch (error) {
+      logger.debug('[AcpBackend] Error in onDispose:', error);
+    }
   }
 }

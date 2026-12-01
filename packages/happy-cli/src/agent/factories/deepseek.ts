@@ -8,6 +8,9 @@
  * Happy's interactive MCP tools to the tool names and inputs the app's cards expect.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DeepSeekPermissionMode } from 'happy-wire';
 import { AcpBackend, type AcpPermissionHandler } from '../acp/AcpBackend';
 import type { AgentFactoryOptions, McpServerConfig } from '../core';
@@ -21,8 +24,34 @@ export interface DeepSeekBackendOptions extends AgentFactoryOptions {
   permissionHandler?: AcpPermissionHandler;
   /** Happy permission mode mapped to `DSH_PERMISSION_MODE` when spawning `dsh --profile acp`. */
   permissionMode?: DeepSeekPermissionMode;
+  /** Session-level instructions appended via a temporary `dsh --patch` overlay (`personaSuffix`). */
+  systemPrompt?: string;
   /** DeepSeek Harness session id to restore with `session/resume`. */
   resumeSessionId?: string;
+}
+
+/**
+ * Default `personaPrefix` set by `@deepseek-ai/dsh-acp-app`'s `cordis.patch.yml`.
+ * `dsh --patch` replaces a targeted row's entire `config` object instead of merging,
+ * so our overlay must carry `personaPrefix` alongside `personaSuffix`.
+ */
+const DEEPSEEK_ACP_DEFAULT_PERSONA_PREFIX = 'You are a coding agent powered by the {{model}} model.';
+
+/**
+ * Builds a `dsh --patch` YAML overlay that appends session instructions via
+ * `@deepseek-ai/dsh-system-prompt`'s `personaSuffix` while preserving the default
+ * `personaPrefix`. Neutralizes `{{` so arbitrary prompt text never trips dsh's
+ * strict `{{variable}}` interpolation.
+ */
+export function formatDeepSeekSystemPromptPatch(systemPrompt: string): string {
+  const safeText = systemPrompt.replaceAll('{{', '{ {');
+  return [
+    '- id: system-prompt',
+    '  config:',
+    `    personaPrefix: ${JSON.stringify(DEEPSEEK_ACP_DEFAULT_PERSONA_PREFIX)}`,
+    `    personaSuffix: ${JSON.stringify(safeText)}`,
+    '',
+  ].join('\n');
 }
 
 /** `DSH_PERMISSION_MODE` preset for each Happy DeepSeek permission mode. */
@@ -158,30 +187,57 @@ const deepSeekTransport = new DeepSeekTransport('deepseek');
 export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBackend {
   const command = resolveDeepSeekCommand();
   const dshPermissionMode = DEEPSEEK_PERMISSION_ENV[options.permissionMode ?? 'default'] ?? 'workspace-write';
+  const systemPrompt = options.systemPrompt?.trim() || undefined;
+
+  let patchDir: string | undefined;
+  const args = ['--profile', 'acp'];
+  if (systemPrompt) {
+    patchDir = mkdtempSync(join(tmpdir(), 'happy-dsh-patch-'));
+    const patchPath = join(patchDir, 'system-prompt.yml');
+    writeFileSync(patchPath, formatDeepSeekSystemPromptPatch(systemPrompt), { encoding: 'utf8', mode: 0o600 });
+    args.push('--patch', patchPath);
+  }
+
+  const cleanupPatchDir = patchDir
+    ? () => {
+        try {
+          rmSync(patchDir!, { recursive: true, force: true });
+        } catch (error) {
+          logger.debug('[DeepSeek] Failed to remove system prompt patch dir', error);
+        }
+      }
+    : undefined;
 
   logger.debug('[DeepSeek] Creating ACP backend', {
     command,
     cwd: options.cwd,
     dshPermissionMode,
+    hasSystemPrompt: Boolean(systemPrompt),
     resumeSessionId: options.resumeSessionId,
     mcpServerCount: options.mcpServers ? Object.keys(options.mcpServers).length : 0,
   });
 
-  return new AcpBackend({
-    agentName: 'deepseek',
-    cwd: options.cwd,
-    command,
-    args: ['--profile', 'acp'],
-    env: {
-      ...options.env,
-      DSH_PERMISSION_MODE: dshPermissionMode,
-    },
-    mcpServers: options.mcpServers,
-    permissionHandler: options.permissionHandler,
-    transportHandler: deepSeekTransport,
-    resumeSessionId: options.resumeSessionId,
-    resumeMethod: 'resume',
-  });
+  try {
+    return new AcpBackend({
+      agentName: 'deepseek',
+      cwd: options.cwd,
+      command,
+      args,
+      env: {
+        ...options.env,
+        DSH_PERMISSION_MODE: dshPermissionMode,
+      },
+      mcpServers: options.mcpServers,
+      permissionHandler: options.permissionHandler,
+      transportHandler: deepSeekTransport,
+      resumeSessionId: options.resumeSessionId,
+      resumeMethod: 'resume',
+      onDispose: cleanupPatchDir,
+    });
+  } catch (error) {
+    cleanupPatchDir?.();
+    throw error;
+  }
 }
 
 export function registerDeepSeekAgent(): void {

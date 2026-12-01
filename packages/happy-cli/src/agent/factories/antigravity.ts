@@ -23,6 +23,8 @@ import { resolveAntigravityCommand } from '@/antigravity/constants';
 export interface AntigravityBackendOptions extends AgentFactoryOptions {
   mcpServers?: Record<string, McpServerConfig>;
   permissionHandler?: AcpPermissionHandler;
+  /** Session-level instructions appended to Antigravity's native system prompt via ACP `_meta`. */
+  systemPrompt?: string;
   /** Antigravity session id to restore with session/load. */
   resumeSessionId?: string;
   /** Receives the history agy replays while loading `resumeSessionId`. */
@@ -97,10 +99,12 @@ const antigravityTransport = new AntigravityTransport('antigravity');
 
 export function createAntigravityBackend(options: AntigravityBackendOptions): AcpBackend {
   const command = resolveAntigravityCommand();
+  const systemPrompt = options.systemPrompt?.trim() || undefined;
   logger.debug('[Antigravity] Creating ACP backend', {
     command,
     cwd: options.cwd,
     resumeSessionId: options.resumeSessionId,
+    hasSystemPrompt: Boolean(systemPrompt),
     mcpServerCount: options.mcpServers ? Object.keys(options.mcpServers).length : 0,
   });
 
@@ -115,6 +119,7 @@ export function createAntigravityBackend(options: AntigravityBackendOptions): Ac
     transportHandler: antigravityTransport,
     resumeSessionId: options.resumeSessionId,
     onReplayedUpdate: options.onReplayedUpdate,
+    ...(systemPrompt ? { sessionMeta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}),
   });
 }
 

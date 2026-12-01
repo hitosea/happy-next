@@ -1,5 +1,55 @@
-import { describe, expect, it } from 'vitest';
-import { DeepSeekTransport } from './deepseek';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { AcpBackendOptions } from '../acp/AcpBackend';
+
+const mocks = vi.hoisted(() => ({ createBackend: vi.fn() }));
+vi.mock('../acp/AcpBackend', () => ({
+  AcpBackend: class {
+    constructor(public options: AcpBackendOptions) { mocks.createBackend(options); }
+  },
+}));
+vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }));
+vi.mock('@/deepseek/constants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/deepseek/constants')>()),
+  resolveDeepSeekCommand: () => '/opt/dsh/dsh',
+}));
+import { DeepSeekTransport, createDeepSeekBackend, formatDeepSeekSystemPromptPatch } from './deepseek';
+
+describe('formatDeepSeekSystemPromptPatch', () => {
+  it('preserves default personaPrefix, sets personaSuffix, and neutralizes {{variable}} placeholders', () => {
+    const yaml = formatDeepSeekSystemPromptPatch('Line 1\nUse {{model}} carefully');
+    expect(yaml).toBe(
+      '- id: system-prompt\n'
+      + '  config:\n'
+      + '    personaPrefix: "You are a coding agent powered by the {{model}} model."\n'
+      + '    personaSuffix: "Line 1\\nUse { {model}} carefully"\n',
+    );
+  });
+});
+
+describe('createDeepSeekBackend', () => {
+  it('writes a temporary --patch overlay when systemPrompt is provided and removes it on dispose', () => {
+    createDeepSeekBackend({ cwd: '/work', systemPrompt: '  # Options\nRule  ' });
+    const opts = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
+    expect(opts.args?.slice(0, 3)).toEqual(['--profile', 'acp', '--patch']);
+    const patchPath = opts.args?.[3];
+    expect(typeof patchPath).toBe('string');
+    expect(existsSync(patchPath!)).toBe(true);
+    expect(readFileSync(patchPath!, 'utf8')).toContain('personaSuffix: "# Options\\nRule"');
+
+    const patchDir = dirname(patchPath!);
+    opts.onDispose?.();
+    expect(existsSync(patchDir)).toBe(false);
+  });
+
+  it('omits --patch and onDispose when systemPrompt is absent or blank', () => {
+    createDeepSeekBackend({ cwd: '/work', systemPrompt: '   ' });
+    const opts = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
+    expect(opts.args).toEqual(['--profile', 'acp']);
+    expect(opts.onDispose).toBeUndefined();
+  });
+});
 
 describe('DeepSeekTransport', () => {
   const transport = new DeepSeekTransport('deepseek');

@@ -56,7 +56,7 @@ import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { AntigravityPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/antigravity/utils/permissionHandler';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { buildAcpFirstTurnPrompt } from '@/agent/acp/sessionInstructions';
+import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
 import {
   ANTIGRAVITY_RESUME_SESSION_ID_ENV,
   antigravityAuthErrorMessage,
@@ -158,7 +158,7 @@ export async function runAntigravity(opts: {
   let desiredPermissionMode: PermissionMode = 'default';
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let isFirstMessage = true;
+  let desiredAppendSystemPrompt: string | null | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {
@@ -170,17 +170,13 @@ export async function runAntigravity(opts: {
       desiredModel = message.meta.model && message.meta.model !== 'default' ? message.meta.model : null;
       desiredEffort = message.meta.reasoningEffort || null;
     }
+    if (message.meta && 'appendSystemPrompt' in message.meta) {
+      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
+    }
 
     const originalUserMessage = message.content.text;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
-    const isSpecialCommand = parseClear(originalUserMessage).isClear || parseCompact(originalUserMessage).isCompact;
-    const userMessage = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
-    const prompt = isFirstMessage && !isSpecialCommand
-      ? buildAcpFirstTurnPrompt({ appendSystemPrompt: message.meta?.appendSystemPrompt, firstTurnInstruction, userMessage })
-      : userMessage;
-    if (!isSpecialCommand) {
-      isFirstMessage = false;
-    }
+    const prompt = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
 
     messageQueue.push(prompt, {
       permissionMode: desiredPermissionMode,
@@ -425,10 +421,15 @@ export async function runAntigravity(opts: {
    */
   const startBackend = async (resumeSessionId?: string): Promise<SessionNotification['update'][]> => {
     const replayed: SessionNotification['update'][] = [];
+    const systemPrompt = composeAcpSystemPrompt({
+      appendSystemPrompt: desiredAppendSystemPrompt,
+      firstTurnInstruction,
+    });
     const backend = createAntigravityBackend({
       cwd: process.cwd(),
       mcpServers,
       permissionHandler,
+      systemPrompt,
       resumeSessionId,
       onReplayedUpdate: (update) => replayed.push(update),
     });
@@ -597,7 +598,6 @@ export async function runAntigravity(opts: {
         antigravityBackend = null;
         permissionHandler.reset();
         permissionHandler.clearSessionApprovals();
-        isFirstMessage = true;
         sendReady();
         continue;
       }

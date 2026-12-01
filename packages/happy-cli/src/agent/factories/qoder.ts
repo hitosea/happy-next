@@ -18,6 +18,8 @@ import { QODER_SDK_ISOLATION_ENV, resolveQoderCommand } from '@/qoder/constants'
 export interface QoderBackendOptions extends AgentFactoryOptions {
   mcpServers?: Record<string, McpServerConfig>;
   permissionHandler?: AcpPermissionHandler;
+  /** Session-level instructions appended to qodercli's native system prompt via `--append-system-prompt`. */
+  systemPrompt?: string;
   /** Qoder session id to restore with session/load. */
   resumeSessionId?: string;
   /** Receives the history qodercli replays while loading `resumeSessionId`. */
@@ -101,11 +103,13 @@ const QODER_TOKEN_USAGE_ENV = { QODER_EXPOSE_TOKEN_USAGE: '1' };
 
 export function createQoderBackend(options: QoderBackendOptions): AcpBackend {
   const command = resolveQoderCommand();
+  const systemPrompt = options.systemPrompt?.trim() || undefined;
   logger.debug('[Qoder] Creating ACP backend', {
     command,
     cwd: options.cwd,
     resumeSessionId: options.resumeSessionId,
     launch: options.launch,
+    hasSystemPrompt: Boolean(systemPrompt),
     mcpServerCount: options.mcpServers ? Object.keys(options.mcpServers).length : 0,
   });
 
@@ -117,6 +121,7 @@ export function createQoderBackend(options: QoderBackendOptions): AcpBackend {
       '--acp',
       ...(options.launch?.model ? ['--model', options.launch.model] : []),
       ...(options.launch?.contextWindow ? ['--context-window', String(options.launch.contextWindow)] : []),
+      ...(systemPrompt ? ['--append-system-prompt', systemPrompt] : []),
     ],
     env: { ...options.env, ...QODER_SDK_ISOLATION_ENV, ...QODER_TOKEN_USAGE_ENV },
     mcpServers: options.mcpServers,

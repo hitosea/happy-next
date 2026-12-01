@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { buildAcpFirstTurnPrompt, stripAcpSessionInstructions } from './sessionInstructions';
+import { buildAcpFirstTurnPrompt, composeAcpSystemPrompt, stripAcpSessionInstructions } from './sessionInstructions';
+
+describe('composeAcpSystemPrompt', () => {
+  it('joins non-empty trimmed instruction parts with blank lines', () => {
+    expect(composeAcpSystemPrompt({
+      appendSystemPrompt: '  # Options\nRule  ',
+      firstTurnInstruction: '  # Chat title  ',
+    })).toBe('# Options\nRule\n\n# Chat title');
+  });
+
+  it('returns undefined when all instruction parts are blank or missing', () => {
+    expect(composeAcpSystemPrompt({ appendSystemPrompt: null, firstTurnInstruction: '   ' })).toBeUndefined();
+    expect(composeAcpSystemPrompt({})).toBeUndefined();
+  });
+});
 
 describe('Qoder first-turn prompt', () => {
   it('appends the guidance after the user message so qodercli keeps it in the replayed history', () => {

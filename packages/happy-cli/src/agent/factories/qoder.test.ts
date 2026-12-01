@@ -37,6 +37,18 @@ describe('createQoderBackend', () => {
     createQoderBackend({ cwd: '/work', launch: { model: null, contextWindow: 400_000 } });
     expect(mocks.createBackend).toHaveBeenLastCalledWith(expect.objectContaining({ args: ['--acp', '--context-window', '400000'] }));
   });
+
+  it('passes --append-system-prompt when systemPrompt is provided and omits it when blank', () => {
+    createQoderBackend({ cwd: '/work', systemPrompt: '  # Options\nRule  ' });
+    expect(mocks.createBackend).toHaveBeenLastCalledWith(expect.objectContaining({
+      args: ['--acp', '--append-system-prompt', '# Options\nRule'],
+    }));
+
+    createQoderBackend({ cwd: '/work', systemPrompt: '   ' });
+    expect(mocks.createBackend).toHaveBeenLastCalledWith(expect.objectContaining({
+      args: ['--acp'],
+    }));
+  });
 });
 
 describe('QoderTransport', () => {

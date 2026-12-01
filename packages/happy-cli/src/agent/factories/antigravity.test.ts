@@ -1,5 +1,41 @@
-import { describe, expect, it } from 'vitest';
-import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, resolveAntigravityAcpMode } from './antigravity';
+import { describe, expect, it, vi } from 'vitest';
+import type { AcpBackendOptions } from '../acp/AcpBackend';
+
+const mocks = vi.hoisted(() => ({ createBackend: vi.fn() }));
+vi.mock('../acp/AcpBackend', () => ({
+  AcpBackend: class {
+    constructor(public options: AcpBackendOptions) { mocks.createBackend(options); }
+  },
+}));
+vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }));
+vi.mock('@/antigravity/constants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/antigravity/constants')>()),
+  resolveAntigravityCommand: () => '/opt/agy/agy',
+}));
+import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, createAntigravityBackend, resolveAntigravityAcpMode } from './antigravity';
+
+describe('createAntigravityBackend', () => {
+  it('passes systemPrompt via ACP _meta.antigravity.systemPrompt.append when provided', () => {
+    createAntigravityBackend({ cwd: '/work', systemPrompt: '  # Options\nUse options  ' });
+    expect(mocks.createBackend).toHaveBeenLastCalledWith(expect.objectContaining({
+      agentName: 'antigravity',
+      cwd: '/work',
+      command: '/opt/agy/agy',
+      args: ['acp'],
+      sessionMeta: {
+        antigravity: {
+          systemPrompt: { append: '# Options\nUse options' },
+        },
+      },
+    }));
+  });
+
+  it('omits sessionMeta when systemPrompt is empty or absent', () => {
+    createAntigravityBackend({ cwd: '/work', systemPrompt: '   ' });
+    const lastOptions = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
+    expect(lastOptions.sessionMeta).toBeUndefined();
+  });
+});
 
 const transport = new AntigravityTransport('antigravity');
 const identify = (kind: string, rawInput: unknown, title = '') => transport.identifyToolCall({ kind, title, rawInput });

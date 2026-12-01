@@ -11,14 +11,23 @@
 const INSTRUCTIONS_TAG = 'happy-session-instructions';
 const INSTRUCTIONS_BLOCK = new RegExp(`\\s*<${INSTRUCTIONS_TAG}>[\\s\\S]*?</${INSTRUCTIONS_TAG}>\\s*$`);
 
+export function composeAcpSystemPrompt(opts: {
+  appendSystemPrompt?: string | null;
+  firstTurnInstruction?: string | null;
+}): string | undefined {
+  const guidance = [opts.appendSystemPrompt, opts.firstTurnInstruction]
+    .map((part) => (typeof part === 'string' ? part.trim() : ''))
+    .filter((part) => part.length > 0)
+    .join('\n\n');
+  return guidance || undefined;
+}
+
 export function buildAcpFirstTurnPrompt(opts: {
   userMessage: string;
   appendSystemPrompt?: string | null;
   firstTurnInstruction?: string | null;
 }): string {
-  const guidance = [opts.appendSystemPrompt, opts.firstTurnInstruction]
-    .filter((part): part is string => typeof part === 'string' && part.length > 0)
-    .join('\n\n');
+  const guidance = composeAcpSystemPrompt(opts);
   return guidance ? `${opts.userMessage}\n\n<${INSTRUCTIONS_TAG}>\n${guidance}\n</${INSTRUCTIONS_TAG}>` : opts.userMessage;
 }
 
