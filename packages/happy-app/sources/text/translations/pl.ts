@@ -634,7 +634,7 @@ export const pl: TranslationStructure = {
         showFullProjectPath: 'Pełne ścieżki projektów',
         showFullProjectPathDescription: 'Pokazuj na listach sesji pełną ścieżkę projektu zamiast samej nazwy katalogu',
         hideIdleMachines: 'Ukryj bezczynne maszyny',
-        hideIdleMachinesDescription: 'Nie pokazuj na pasku bocznym ani w przełączniku maszyn bez aktywnych sesji',
+        hideIdleMachinesDescription: 'Nie pokazuj na pasku bocznym maszyn bez aktywnych sesji',
     },
 
     settingsFeatures: {

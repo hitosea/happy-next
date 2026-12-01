@@ -622,7 +622,7 @@ export const it: TranslationStructure = {
         showFullProjectPath: 'Percorsi completi dei progetti',
         showFullProjectPathDescription: 'Mostra il percorso completo di ogni progetto negli elenchi delle sessioni invece del solo nome della cartella',
         hideIdleMachines: 'Nascondi macchine inattive',
-        hideIdleMachinesDescription: 'Non mostrare nella barra laterale e nel selettore le macchine senza sessioni attive',
+        hideIdleMachinesDescription: 'Non mostrare nella barra laterale le macchine senza sessioni attive',
     },
 
     settingsFeatures: {

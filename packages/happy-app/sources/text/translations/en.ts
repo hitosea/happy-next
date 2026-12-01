@@ -638,7 +638,7 @@ export const en: TranslationStructure = {
         showFullProjectPath: 'Full Project Paths',
         showFullProjectPathDescription: 'Show each project\'s full path in session lists instead of just its directory name',
         hideIdleMachines: 'Hide idle machines',
-        hideIdleMachinesDescription: 'Leave machines without active sessions out of the sidebar and the machine switcher',
+        hideIdleMachinesDescription: 'Leave machines without active sessions out of the sidebar',
     },
 
     settingsFeatures: {

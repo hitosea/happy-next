@@ -62,6 +62,10 @@ export function useSessionListScope(): SessionListScope {
     const machineOrder = useSetting('machineOrder');
     const hideIdleMachines = useSetting('hideIdleMachines');
     const [persisted, setPersisted] = useLocalSettingMutable('sessionListSelectedTab');
+    // The sidebar layout (desktop / wide web / tablet) always shows the permanent machine rail and
+    // is the only layout where hiding idle machines applies; the phone's on-demand switcher sheet
+    // always lists every online machine.
+    const isTablet = useIsTablet();
 
     const activeSessions = React.useMemo(() => {
         const item = data?.find(i => i.type === 'active-sessions');
@@ -82,10 +86,10 @@ export function useSessionListScope(): SessionListScope {
     );
     const groups = React.useMemo(
         () => buildSessionMachineGroups(machineSessions, machines, nameCache, machineOrder, {
-            hideIdle: hideIdleMachines,
+            hideIdle: isTablet && hideIdleMachines,
             keepMachineId: persisted,
         }),
-        [machineSessions, machines, nameCache, machineOrder, hideIdleMachines, persisted],
+        [machineSessions, machines, nameCache, machineOrder, isTablet, hideIdleMachines, persisted],
     );
     const hasOnlineMachine = React.useMemo(
         () => Object.values(machines).some(isMachineOnline),
@@ -96,8 +100,6 @@ export function useSessionListScope(): SessionListScope {
     const hasShared = sharedSessions.length > 0;
     const hasSharedByMe = sharedByMeSessions.length > 0;
     const ready = data !== null;
-    // The sidebar layout always shows the machine rail; the phone only offers switching when there is a choice.
-    const isTablet = useIsTablet();
 
     const { switchable, selection } = resolveSessionListScope({
         selected: persisted,

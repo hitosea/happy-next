@@ -624,7 +624,7 @@ export const zhHant: TranslationStructure = {
         showFullProjectPath: '顯示完整目錄',
         showFullProjectPathDescription: '工作階段列表中顯示專案的完整路徑，而不只是目錄名稱',
         hideIdleMachines: '隱藏無會話的裝置',
-        hideIdleMachinesDescription: '側邊欄和裝置切換中不顯示沒有活躍會話的裝置',
+        hideIdleMachinesDescription: '側邊欄中不顯示沒有活躍會話的裝置',
     },
 
     settingsFeatures: {

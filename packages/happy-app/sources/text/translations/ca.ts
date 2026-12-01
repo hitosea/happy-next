@@ -623,7 +623,7 @@ export const ca: TranslationStructure = {
         showFullProjectPath: 'Camins complets dels projectes',
         showFullProjectPathDescription: 'Mostra el camí complet de cada projecte a les llistes de sessions en lloc de només el nom del directori',
         hideIdleMachines: 'Amaga les màquines inactives',
-        hideIdleMachinesDescription: 'No mostris a la barra lateral ni al selector les màquines sense sessions actives',
+        hideIdleMachinesDescription: 'No mostris a la barra lateral les màquines sense sessions actives',
     },
 
     settingsFeatures: {

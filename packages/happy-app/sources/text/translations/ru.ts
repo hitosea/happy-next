@@ -583,7 +583,7 @@ export const ru: TranslationStructure = {
         showFullProjectPath: 'Полные пути проектов',
         showFullProjectPathDescription: 'Показывать в списках сессий полный путь проекта, а не только имя папки',
         hideIdleMachines: 'Скрыть неактивные машины',
-        hideIdleMachinesDescription: 'Не показывать в боковой панели и переключателе машины без активных сессий',
+        hideIdleMachinesDescription: 'Не показывать в боковой панели машины без активных сессий',
     },
 
     settingsFeatures: {

@@ -625,7 +625,7 @@ export const ja: TranslationStructure = {
         showFullProjectPath: 'フルパスを表示',
         showFullProjectPathDescription: 'セッション一覧でプロジェクトのディレクトリ名だけでなくフルパスを表示',
         hideIdleMachines: 'セッションのないマシンを隠す',
-        hideIdleMachinesDescription: 'アクティブなセッションがないマシンをサイドバーとマシン切り替えに表示しません',
+        hideIdleMachinesDescription: 'アクティブなセッションがないマシンをサイドバーに表示しません',
     },
 
     settingsFeatures: {

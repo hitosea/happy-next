@@ -625,7 +625,7 @@ export const zhHans: TranslationStructure = {
         showFullProjectPath: '显示完整目录',
         showFullProjectPathDescription: '会话列表中显示项目的完整路径，而不只是目录名',
         hideIdleMachines: '隐藏无会话的设备',
-        hideIdleMachinesDescription: '侧边栏和设备切换中不显示没有活跃会话的设备',
+        hideIdleMachinesDescription: '侧边栏中不显示没有活跃会话的设备',
     },
 
     settingsFeatures: {

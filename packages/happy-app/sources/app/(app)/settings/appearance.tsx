@@ -10,6 +10,7 @@ import * as Localization from 'expo-localization';
 import { useUnistyles } from 'react-native-unistyles';
 import { Switch } from '@/components/Switch';
 import { t, getLanguageNativeName, SUPPORTED_LANGUAGES } from '@/text';
+import { useIsTablet } from '@/utils/responsive';
 
 // Define known avatar styles for this version of the app
 type KnownAvatarStyle = 'pixelated' | 'gradient' | 'brutalist';
@@ -21,6 +22,7 @@ const isKnownAvatarStyle = (style: string): style is KnownAvatarStyle => {
 export default function AppearanceSettingsScreen() {
     const { theme } = useUnistyles();
     const router = useRouter();
+    const isTablet = useIsTablet();
     const [showLineNumbersInToolViews, setShowLineNumbersInToolViews] = useSettingMutable('showLineNumbersInToolViews');
     const [wrapLinesInDiffs, setWrapLinesInDiffs] = useSettingMutable('wrapLinesInDiffs');
     const [alwaysShowContextSize, setAlwaysShowContextSize] = useSettingMutable('alwaysShowContextSize');
@@ -126,17 +128,20 @@ export default function AppearanceSettingsScreen() {
                         />
                     }
                 />
-                <Item
-                    title={t('settingsAppearance.hideIdleMachines')}
-                    subtitle={t('settingsAppearance.hideIdleMachinesDescription')}
-                    icon={<Ionicons name="eye-off-outline" size={29} color="#5856D6" />}
-                    rightElement={
-                        <Switch
-                            value={hideIdleMachines}
-                            onValueChange={setHideIdleMachines}
-                        />
-                    }
-                />
+                {/* Only the sidebar layout has a permanent machine rail; phones pick machines from an on-demand switcher sheet where every online machine stays listed. */}
+                {isTablet && (
+                    <Item
+                        title={t('settingsAppearance.hideIdleMachines')}
+                        subtitle={t('settingsAppearance.hideIdleMachinesDescription')}
+                        icon={<Ionicons name="eye-off-outline" size={29} color="#5856D6" />}
+                        rightElement={
+                            <Switch
+                                value={hideIdleMachines}
+                                onValueChange={setHideIdleMachines}
+                            />
+                        }
+                    />
+                )}
                 <Item
                     title={t('settingsAppearance.showThinkingMessages')}
                     subtitle={t('settingsAppearance.showThinkingMessagesDescription')}
