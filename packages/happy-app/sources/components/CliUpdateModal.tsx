@@ -11,8 +11,7 @@ import { useMachine } from '@/sync/storage';
 import { machineCliUpdatePreflight, machineUpdateCli, type CliUpdatePreflight } from '@/sync/ops';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { showCopiedToast, showToast } from '@/components/Toast';
-import { getMachineCliUpdate, watchCliInstall } from '@/utils/cliUpdate';
-import { compareVersions } from '@/utils/versionUtils';
+import { getMachineCliUpdate, resolveCliUpdateModalView, watchCliInstall } from '@/utils/cliUpdate';
 
 const CHANGELOG_URL = 'https://github.com/hitosea/happy-next/commits/main/packages/happy-cli';
 const FALLBACK_MANUAL_COMMAND = 'happy update';
@@ -55,8 +54,14 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
     // undefined while loading; null for daemons before 0.13 (or when it could not be loaded)
     const [preflight, setPreflight] = React.useState<CliUpdatePreflight | null | undefined>(() => preflights.get(machineId));
     const [startedVersion, setStartedVersion] = React.useState<string | null>(null);
+    const [startedFromFailed, setStartedFromFailed] = React.useState(false);
+    const [sawInstalling, setSawInstalling] = React.useState(false);
     const [unsupportedReason, setUnsupportedReason] = React.useState<string | null>(null);
     const [notice, setNotice] = React.useState<string | null>(null);
+
+    React.useEffect(() => {
+        if (update.state === 'installing') setSawInstalling(true);
+    }, [update.state]);
 
     React.useEffect(() => {
         openDialogs.add(machineId);
@@ -77,11 +82,14 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
 
     const [starting, startUpdate] = useHappyAction(React.useCallback(async () => {
         setNotice(null);
+        const retryingFromFailed = update.state === 'failed';
         const result = await machineUpdateCli(machineId);
         switch (result.status) {
             case 'started': {
                 const version = result.latestVersion ?? targetVersion ?? '';
                 setStartedVersion(version);
+                setStartedFromFailed(retryingFromFailed);
+                setSawInstalling(update.state === 'installing');
                 watchCliInstall(machineId, version, (outcome) => {
                     if (openDialogs.has(machineId)) return;
                     if (outcome === 'installed') {
@@ -105,10 +113,15 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
             default:
                 setNotice(t('cliUpdate.checkFailed'));
         }
-    }, [machineId, targetVersion, onClose]));
+    }, [machineId, targetVersion, onClose, update.state]));
 
-    const installed = !!startedVersion && !!running && compareVersions(running, startedVersion) >= 0;
-    const view = installed ? 'success' : update.state;
+    const view = resolveCliUpdateModalView({
+        updateState: update.state,
+        running,
+        startedVersion,
+        startedFromFailed,
+        sawInstalling,
+    });
     const preflightUnsupported = preflight && !preflight.support.supported ? preflight.support.reason : null;
     const unsupported = unsupportedReason ?? preflightUnsupported;
     const manualCommand = preflight?.manualCommand ?? FALLBACK_MANUAL_COMMAND;

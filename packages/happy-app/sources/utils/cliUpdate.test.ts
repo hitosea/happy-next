@@ -5,7 +5,7 @@ vi.mock('@/sync/storage', () => ({ storage: { getState: () => ({ machines: {} })
 vi.mock('@/sync/ops', () => ({ machineCheckCliUpdate: vi.fn() }));
 vi.mock('@/text', () => ({ t: (key: string) => key }));
 
-import { getMachineCliUpdate, getMachineUpdates, getSessionCliUpgrade } from './cliUpdate';
+import { getMachineCliUpdate, getMachineUpdates, getSessionCliUpgrade, resolveCliUpdateModalView } from './cliUpdate';
 
 function machine(running: string, cliUpdate: Record<string, unknown> | undefined, active = true, agentClis?: Record<string, unknown>[]): Machine {
     return {
@@ -96,5 +96,55 @@ describe('getMachineUpdates', () => {
         const agents = [{ agent: 'codex', state: 'failed', error: 'x' }, { agent: 'opencode', version: '1.0.0', latestVersion: '2.0.0', updatable: true, state: 'idle' }];
         expect(getMachineUpdates(machine('0.13.0', upToDate, false, agents)).agents).toEqual([]);
         expect(getMachineUpdates(machine('0.13.0', upToDate, true, agents.slice(1))).agents).toEqual([]);
+    });
+});
+
+describe('resolveCliUpdateModalView', () => {
+    it('holds installing after started before daemonState catches up, avoiding a flash back to available', () => {
+        expect(resolveCliUpdateModalView({
+            updateState: 'available',
+            running: '0.12.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: false,
+            sawInstalling: false,
+        })).toBe('installing');
+    });
+
+    it('switches to failed immediately if a fresh start fails without an installing broadcast', () => {
+        expect(resolveCliUpdateModalView({
+            updateState: 'failed',
+            running: '0.12.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: false,
+            sawInstalling: false,
+        })).toBe('failed');
+    });
+
+    it('hides an earlier failure during retry until the new install has been observed installing', () => {
+        expect(resolveCliUpdateModalView({
+            updateState: 'failed',
+            running: '0.12.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: true,
+            sawInstalling: false,
+        })).toBe('installing');
+
+        expect(resolveCliUpdateModalView({
+            updateState: 'failed',
+            running: '0.12.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: true,
+            sawInstalling: true,
+        })).toBe('failed');
+    });
+
+    it('shows success once the daemon runs the started version', () => {
+        expect(resolveCliUpdateModalView({
+            updateState: 'none',
+            running: '0.13.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: false,
+            sawInstalling: true,
+        })).toBe('success');
     });
 });

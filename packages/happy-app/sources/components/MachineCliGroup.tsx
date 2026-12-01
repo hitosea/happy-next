@@ -109,7 +109,8 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
 
     const online = machine.active;
     const daemonInstalling = clis.some((cli) => cli.state === 'installing');
-    const firstPendingAgent = !daemonInstalling ? clis.find((cli) => pendingAgents.has(cli.agent))?.agent : undefined;
+    // Respect click/start insertion order so clicking a second CLI never swaps which row looks active
+    const firstPendingAgent = !daemonInstalling ? pendingAgents.values().next().value : undefined;
     const remainingUpdatable = clis.filter((cli) =>
         cli.updatable
         && agentCliHasUpdate(cli)

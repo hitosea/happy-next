@@ -70,6 +70,31 @@ export function getMachineCliUpdate(machine: Machine | null | undefined): Machin
     return { state: 'available', version };
 }
 
+/**
+ * View shown by the Happy CLI update dialog: once an install has been started (`startedVersion`),
+ * hold the `installing` view until the daemon either reaches that version or reports a fresh
+ * failure (ignoring an earlier failure from before a retry until `installing` has been observed).
+ */
+export function resolveCliUpdateModalView(input: {
+    updateState: MachineCliUpdate['state'];
+    running: string;
+    startedVersion: string | null;
+    startedFromFailed: boolean;
+    sawInstalling: boolean;
+}): 'success' | MachineCliUpdate['state'] {
+    const { updateState, running, startedVersion, startedFromFailed, sawInstalling } = input;
+    if (startedVersion && running && compareVersions(running, startedVersion) >= 0) {
+        return 'success';
+    }
+    if (startedVersion) {
+        if (updateState === 'failed' && (!startedFromFailed || sawInstalling)) {
+            return 'failed';
+        }
+        return 'installing';
+    }
+    return updateState;
+}
+
 /** The agent CLIs of an online machine with an update, in the daemon's order. */
 export function getMachineAgentCliUpdates(machine: Machine | null | undefined): AgentCliUpdate[] {
     if (!machine?.active) return [];
