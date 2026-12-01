@@ -4,7 +4,7 @@ vi.mock('react-native', () => ({
     Platform: { OS: 'web' },
 }));
 
-import { uploadChatImage } from './uploadChatImage';
+import { uploadChatImage, uploadChatImages } from './uploadChatImage';
 
 const image = {
     uri: 'blob:local-image',
@@ -51,5 +51,47 @@ describe('uploadChatImage', () => {
 
         await expect(uploadChatImage('session-1', image, 'token', 'https://api.example.com'))
             .rejects.toThrow('Upload failed: 503');
+    });
+});
+
+describe('uploadChatImages', () => {
+    it('uploads images concurrently within the limit and preserves order', async () => {
+        const batch = Array.from({ length: 6 }, (_, idx) => ({
+            uri: `blob:image-${idx + 1}`,
+            width: 100,
+            height: 80,
+            mimeType: 'image/png',
+        }));
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const uploaded = await uploadChatImages('session-1', batch, 'token', 'https://api.example.com', {
+            concurrency: 3,
+            uploadOne: async (_sid, img) => {
+                inFlight++;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                const idx = Number(img.uri.split('-').pop());
+                await new Promise((resolve) => setTimeout(resolve, (7 - idx) * 10));
+                inFlight--;
+                return {
+                    type: 'image',
+                    url: `https://cdn.example.com/${idx}.png`,
+                    width: img.width,
+                    height: img.height,
+                    mimeType: img.mimeType,
+                };
+            },
+        });
+
+        expect(maxInFlight).toBeLessThanOrEqual(3);
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(uploaded.map((item) => item.url)).toEqual([
+            'https://cdn.example.com/1.png',
+            'https://cdn.example.com/2.png',
+            'https://cdn.example.com/3.png',
+            'https://cdn.example.com/4.png',
+            'https://cdn.example.com/5.png',
+            'https://cdn.example.com/6.png',
+        ]);
     });
 });

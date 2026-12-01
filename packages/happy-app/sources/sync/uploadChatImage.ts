@@ -3,6 +3,7 @@ import { LocalImage } from '@/components/ImagePreview';
 import { ImageContent } from './typesRaw';
 
 const IMAGE_UPLOAD_TIMEOUT_MS = 60_000;
+const DEFAULT_UPLOAD_CONCURRENCY = 4;
 
 /**
  * Uploads a chat image to the server and returns the image content for message.
@@ -70,4 +71,36 @@ export async function uploadChatImage(
         mimeType: result.data.mimeType,
         thumbhash: result.data.thumbhash,
     };
+}
+
+/**
+ * Uploads multiple chat images with bounded concurrency while preserving their original order.
+ */
+export async function uploadChatImages(
+    sessionId: string,
+    images: LocalImage[],
+    token: string,
+    apiUrl: string,
+    options: {
+        concurrency?: number;
+        uploadOne?: typeof uploadChatImage;
+    } = {},
+): Promise<ImageContent[]> {
+    if (images.length === 0) return [];
+
+    const uploadOne = options.uploadOne ?? uploadChatImage;
+    const concurrency = Math.max(1, Math.min(options.concurrency ?? DEFAULT_UPLOAD_CONCURRENCY, images.length));
+    const results = new Array<ImageContent>(images.length);
+    let nextIndex = 0;
+
+    const workers = Array.from({ length: concurrency }, async () => {
+        while (true) {
+            const index = nextIndex++;
+            if (index >= images.length) return;
+            results[index] = await uploadOne(sessionId, images[index]!, token, apiUrl);
+        }
+    });
+
+    await Promise.all(workers);
+    return results;
 }

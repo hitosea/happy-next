@@ -5,15 +5,20 @@ import { logger } from '@/ui/logger';
 const MAX_RETRIES = 3;
 const RETRY_DELAYS = [1000, 2000, 4000];
 
-interface DownloadedImage {
+export interface DownloadedImage {
     base64: string;
     mimeType: string;
 }
 
+export interface DownloadedImageBuffer {
+    buffer: Buffer;
+    mimeType: string;
+}
+
 /**
- * Downloads an image from URL and returns it as base64.
+ * Downloads an image from URL and returns the raw bytes and MIME type.
  */
-export async function downloadImage(url: string): Promise<DownloadedImage> {
+export async function downloadImageBuffer(url: string): Promise<DownloadedImageBuffer> {
     let lastError: unknown;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         try {
@@ -22,14 +27,13 @@ export async function downloadImage(url: string): Promise<DownloadedImage> {
             });
 
             const buffer = Buffer.from(response.data);
-            const base64 = buffer.toString('base64');
 
             let mimeType = response.headers['content-type'] || 'image/jpeg';
             if (mimeType.includes(';')) {
                 mimeType = mimeType.split(';')[0].trim();
             }
 
-            return { base64, mimeType };
+            return { buffer, mimeType };
         } catch (error) {
             lastError = error;
             if (attempt < MAX_RETRIES) {
@@ -39,4 +43,15 @@ export async function downloadImage(url: string): Promise<DownloadedImage> {
         }
     }
     throw lastError;
+}
+
+/**
+ * Downloads an image from URL and returns it as base64.
+ */
+export async function downloadImage(url: string): Promise<DownloadedImage> {
+    const { buffer, mimeType } = await downloadImageBuffer(url);
+    return {
+        base64: buffer.toString('base64'),
+        mimeType,
+    };
 }

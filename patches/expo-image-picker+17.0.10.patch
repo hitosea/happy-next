@@ -1,0 +1,157 @@
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+index 4b7bf34..3d26c1d 100644
+--- a/node_modules/expo-image-picker/ios/ImagePickerModule.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+@@ -2,6 +2,7 @@
+ 
+ import UIKit
+ import PhotosUI
++import UniformTypeIdentifiers
+ import ExpoModulesCore
+ 
+ typealias MediaInfo = [UIImagePickerController.InfoKey: Any]
+@@ -25,6 +26,8 @@ public class ImagePickerModule: Module, OnMediaPickingResultHandler {
+     // TODO: (@bbarthec) change to "ExpoImagePicker" and propagate to other platforms
+     Name("ExponentImagePicker")
+ 
++    Events("onPickStarted", "onAssetReady")
++
+     OnCreate {
+       self.appContext?.permissions?.register([
+         CameraPermissionRequester(),
+@@ -214,9 +217,41 @@ public class ImagePickerModule: Module, OnMediaPickingResultHandler {
+     // Clean up the currently stored picking context
+     self.currentPickingContext = nil
+ 
++    // Notify JS immediately when the picker dismisses so per-item placeholders can render right away.
++    let selectedTypes = selection.map { result -> String in
++      let provider = result.itemProvider
++      if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
++        return "image"
++      }
++      if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
++        return "video"
++      }
++      return "image"
++    }
++    self.sendEvent("onPickStarted", [
++      "count": selection.count,
++      "types": selectedTypes
++    ])
++
+     Task {
+       do {
+-        let assets = try await mediaHandler.handleMultipleMedia(selection)
++        let assets = try await mediaHandler.handleMultipleMedia(selection) { index, asset in
++          var assetDict: [String: Any] = [
++            "type": asset.type,
++            "uri": asset.uri,
++            "width": asset.width,
++            "height": asset.height
++          ]
++          if let assetId = asset.assetId { assetDict["assetId"] = assetId }
++          if let fileName = asset.fileName { assetDict["fileName"] = fileName }
++          if let fileSize = asset.fileSize { assetDict["fileSize"] = fileSize }
++          if let mimeType = asset.mimeType { assetDict["mimeType"] = mimeType }
++          if let duration = asset.duration { assetDict["duration"] = duration }
++          self.sendEvent("onAssetReady", [
++            "index": index,
++            "asset": assetDict
++          ])
++        }
+         promise.resolve(ImagePickerResponse(assets: assets, canceled: false))
+       } catch {
+         promise.reject(error)
+diff --git a/node_modules/expo-image-picker/ios/MediaHandler.swift b/node_modules/expo-image-picker/ios/MediaHandler.swift
+index 6e4fbe1..b85c851 100644
+--- a/node_modules/expo-image-picker/ios/MediaHandler.swift
++++ b/node_modules/expo-image-picker/ios/MediaHandler.swift
+@@ -25,30 +25,69 @@ internal struct MediaHandler {
+     }
+   }
+ 
+-  internal func handleMultipleMedia(_ selection: [PHPickerResult]) async throws -> [AssetInfo] {
+-    // TODO: (@hirbod): Use withThrowingTaskGroup instead of asyncMap once iOS 15 support is dropped
+-    return try await asyncMap(selection) { selectedItem in
+-      let itemProvider = selectedItem.itemProvider
++  private func handleSingleSelection(_ selectedItem: PHPickerResult) async throws -> AssetInfo {
++    let itemProvider = selectedItem.itemProvider
+ 
+-      if itemProvider.canLoadObject(ofClass: PHLivePhoto.self) && options.mediaTypes.contains(.livePhotos) {
+-        return try await handleLivePhoto(from: selectedItem)
+-      }
+-      if itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+-        return try await handleImage(from: selectedItem)
+-      }
+-      if itemProvider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+-        return try await handleVideo(from: selectedItem)
+-      }
++    if itemProvider.canLoadObject(ofClass: PHLivePhoto.self) && options.mediaTypes.contains(.livePhotos) {
++      return try await handleLivePhoto(from: selectedItem)
++    }
++    if itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
++      return try await handleImage(from: selectedItem)
++    }
++    if itemProvider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
++      return try await handleVideo(from: selectedItem)
++    }
++
++    // Fallback to capability-based detection when the provider reports no identifiers (iOS bug?).
++    // This can happen when files have been synced via AirDrop or iTunes and the file extension is not recognized.
++    if itemProvider.canLoadObject(ofClass: UIImage.self) {
++      return try await handleImage(from: selectedItem)
++    }
+ 
+-      // Fallback to capability-based detection when the provider reports no identifiers (iOS bug?).
+-      // This can happen when files have been synced via AirDrop or iTunes and the file extension is not recognized.
+-      if itemProvider.canLoadObject(ofClass: UIImage.self) {
+-        return try await handleImage(from: selectedItem)
++    // Default fallback – assume video when image cannot be loaded.
++    return try await handleVideo(from: selectedItem)
++  }
++
++  internal func handleMultipleMedia(
++    _ selection: [PHPickerResult],
++    onAssetReady: ((Int, AssetInfo) -> Void)? = nil
++  ) async throws -> [AssetInfo] {
++    if selection.isEmpty {
++      return []
++    }
++    let maxConcurrency = 4
++    var orderedResults = Array<AssetInfo?>(repeating: nil, count: selection.count)
++
++    try await withThrowingTaskGroup(of: (Int, AssetInfo).self) { group in
++      var nextIndex = 0
++
++      for _ in 0..<min(maxConcurrency, selection.count) {
++        let idx = nextIndex
++        let item = selection[idx]
++        nextIndex += 1
++        group.addTask {
++          let asset = try await self.handleSingleSelection(item)
++          return (idx, asset)
++        }
+       }
+ 
+-      // Default fallback – assume video when image cannot be loaded.
+-      return try await handleVideo(from: selectedItem)
++      while let (idx, asset) = try await group.next() {
++        orderedResults[idx] = asset
++        onAssetReady?(idx, asset)
++
++        if nextIndex < selection.count {
++          let spawnIdx = nextIndex
++          let item = selection[spawnIdx]
++          nextIndex += 1
++          group.addTask {
++            let nextAsset = try await self.handleSingleSelection(item)
++            return (spawnIdx, nextAsset)
++          }
++        }
++      }
+     }
++
++    return orderedResults.compactMap { $0 }
+   }
+ 
+   // MARK: - Image

@@ -43,8 +43,11 @@ export function useDraft(
 
     const flush = useCallback((text: string, imgs: LocalImage[]) => {
         if (!sessionId) return;
+        const persistableImages = imgs
+            .filter((img) => Boolean(img.uri))
+            .map(({ uri, width, height, mimeType }) => ({ uri, width, height, mimeType }));
         // setDraft normalizes an empty draft to a deletion, so flushing "" is a no-op.
-        storage.getState().setDraft(sessionId, { text, images: imgs });
+        storage.getState().setDraft(sessionId, { text, images: persistableImages });
     }, [sessionId]);
 
     // One-shot restore on mount. sessionId never changes during this hook's lifetime,

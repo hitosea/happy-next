@@ -417,7 +417,8 @@ function NewSessionWizard() {
         clearImages,
         initImages,
         addSharedImages,
-    } = useImagePicker({ maxImages: 4 });
+        waitForImages,
+    } = useImagePicker();
 
     // Files are only staged here; they upload to the new session's machine once it exists
     const fileAttachments = useFileAttachments(null);
@@ -1133,9 +1134,10 @@ function NewSessionWizard() {
                         Modal.alert(t('common.error'), t('session.files.notSent', { names: uploaded.failedNames.join(', ') }));
                     }
                 }
-                if (promptToSend || images.length > 0 || attachments.length > 0) {
+                const readyImages = images.length > 0 ? await waitForImages() : [];
+                if (promptToSend || readyImages.length > 0 || attachments.length > 0) {
                     await sync.sendOrQueueMessage(
-                        result.sessionId, promptToSend, undefined, images.length > 0 ? images : undefined,
+                        result.sessionId, promptToSend, undefined, readyImages.length > 0 ? readyImages : undefined,
                         undefined, undefined, deliverAt, attachments.length > 0 ? attachments : undefined,
                     );
                     clearImages();
@@ -1159,7 +1161,7 @@ function NewSessionWizard() {
             Modal.alert(t('common.error'), errorMessage);
             setIsCreating(false);
         }
-    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, linkedDooTaskContext, dooTaskActionsDraft]);
+    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, linkedDooTaskContext, dooTaskActionsDraft]);
 
     const screenWidth = useWindowDimensions().width;
 
@@ -1187,6 +1189,9 @@ function NewSessionWizard() {
         }
         draftSaveTimerRef.current = setTimeout(() => {
             const shouldKeepTabDefaultOutOfDraft = tabDefaultSelectionRef.current && !hasManualMachineOrPathSelectionRef.current;
+            const persistableImages = images
+                .filter((img) => Boolean(img.uri))
+                .map(({ uri, width, height, mimeType }) => ({ uri, width, height, mimeType }));
             saveNewSessionDraft({
                 input: sessionPrompt,
                 selectedMachineId: shouldKeepTabDefaultOutOfDraft ? (persistedDraft?.selectedMachineId ?? null) : selectedMachineId,
@@ -1194,7 +1199,7 @@ function NewSessionWizard() {
                 agentType,
                 permissionMode,
                 sessionType,
-                images: images.length > 0 ? images : undefined,
+                images: persistableImages.length > 0 ? persistableImages : undefined,
                 updatedAt: Date.now(),
             });
         }, 250);
@@ -1371,12 +1376,13 @@ function NewSessionWizard() {
         </View>
     ) : null, [showRepoPicker, selectedMachineId, selectedRepos, handleAddDirectory]);
     const handleImagesChange = React.useCallback((newImages: typeof images) => {
-        const currentUris = new Set(newImages.map(img => img.uri));
-        images.forEach((img, index) => {
-            if (!currentUris.has(img.uri)) {
+        const remainingKeys = new Set(newImages.map((img) => img.id ?? img.uri));
+        for (let index = images.length - 1; index >= 0; index--) {
+            const img = images[index]!;
+            if (!remainingKeys.has(img.id ?? img.uri)) {
                 removeImage(index);
             }
-        });
+        }
     }, [images, removeImage]);
     return (
         <View ref={dropZoneRef} style={[styles.container, { position: 'relative' }, Platform.OS !== 'web' && { paddingTop: 40 + softHeaderInset }]}>
@@ -1496,7 +1502,7 @@ function NewSessionWizard() {
                 <input
                     ref={fileInputRef as any}
                     type="file"
-                    accept="image/jpeg,image/png,video/*"
+                    accept="image/jpeg,image/png,image/gif,image/webp,video/*"
                     multiple
                     style={{ display: 'none' }}
                     onChange={handleFileInputChange as any}

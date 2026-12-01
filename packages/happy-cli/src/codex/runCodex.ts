@@ -40,9 +40,8 @@ import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { backfillCodexSessionHistory } from './utils/codexBackfill';
-import { downloadImage } from '@/utils/downloadImage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import type { ImageContent } from '@/api/types';
-import type { SendPromptOptions } from '@/agent/core';
 import type { AgentMessage } from '@/agent/core';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
 import { findCodexSessionFile, readCodexSessionIdFromFile } from './utils/codexSessionReader';
@@ -490,12 +489,9 @@ export async function runCodex(opts: {
         if (!thinking || !backend) return { accepted: false, reason: 'not_running' };
         if (parseClear(text).isClear || parseCodexSlashCommand(text).matched) return { accepted: false, reason: 'command' };
         const images: ImageContent[] = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
-        const promptImages = await Promise.all(images.map(async (img) => {
-            const downloaded = await downloadImage(img.url);
-            return { data: downloaded.base64, mimeType: downloaded.mimeType };
-        }));
-        const prompt = expandOrchestratorSlashCommand(text)?.prompt ?? expandBuiltinSlashCommand(text)?.prompt ?? text;
-        await (backend as CodexAppServerBackend).steer(pendingId, prompt, { images: promptImages });
+        const basePrompt = expandOrchestratorSlashCommand(text)?.prompt ?? expandBuiltinSlashCommand(text)?.prompt ?? text;
+        const prompt = await stageAndAppendImagesToPrompt(process.cwd(), basePrompt, images);
+        await (backend as CodexAppServerBackend).steer(pendingId, prompt);
         messageBuffer.addMessage(text, 'user');
         return { accepted: true };
     });
@@ -1479,21 +1475,11 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                 const approvalPolicy = mapApprovalPolicy(message.mode.permissionMode);
                 const sandbox = mapSandbox(message.mode.permissionMode);
 
-                // Download images from URLs to base64 if present
-                let promptOptions: SendPromptOptions | undefined;
+                // Stage images to the workspace attachments folder so Codex inspects them on demand via view_image
+                let promptWithImages = promptText;
                 if (message.mode.images?.length) {
-                    logger.debug(`[Codex] Downloading ${message.mode.images.length} image(s)...`);
-                    const images = await Promise.all(
-                        message.mode.images.map(async (img) => {
-                            const downloaded = await downloadImage(img.url);
-                            return {
-                                data: downloaded.base64,
-                                mimeType: downloaded.mimeType,
-                            };
-                        })
-                    );
-                    promptOptions = { images };
-                    logger.debug(`[Codex] Downloaded ${images.length} image(s)`);
+                    logger.debug(`[Codex] Staging ${message.mode.images.length} image(s) to workspace...`);
+                    promptWithImages = await stageAndAppendImagesToPrompt(process.cwd(), promptText, message.mode.images);
                 }
 
                 if (!wasCreated || !backend?.isAlive) {
@@ -1543,23 +1529,10 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                         baseInstructions: sessionSystemPrompt,
                     });
 
-                    // Start session — if images present, start without prompt
-                    // then send prompt+images via sendPrompt
-                    if (promptOptions) {
-                        await backend!.startSession();
-                        wasCreated = true;
-                        first = false;
-
-                        await backend!.sendPrompt(
-                            backend!.getConversationId()!,
-                            promptText,
-                            promptOptions
-                        );
-                    } else {
-                        await backend!.startSession(promptText);
-                        wasCreated = true;
-                        first = false;
-                    }
+                    // Start session with the staged prompt (images are referenced as workspace paths)
+                    await backend!.startSession(promptWithImages);
+                    wasCreated = true;
+                    first = false;
 
                     // Store Codex conversation ID in Happy metadata for App-side resume/duplicate
                     const codexConvId = backend!.getSessionId?.();
@@ -1573,8 +1546,7 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                     // Continue existing session with new prompt
                     await backend!.sendPrompt(
                         backend!.getConversationId()!,
-                        promptText,
-                        promptOptions
+                        promptWithImages,
                     );
 
                     // Wait for this turn to complete

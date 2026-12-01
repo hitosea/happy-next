@@ -1,20 +1,53 @@
 import * as React from 'react';
 import { Platform, Image as NativeImage } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { Modal } from '@/modal';
 import { LocalImage } from '@/components/ImagePreview';
-import { appendWithinLimit } from '@/utils/imageSelection';
+import {
+    appendWithinLimit,
+    isPickerImageAsset,
+    isServerSupportedImageType,
+    MAX_CHAT_IMAGES,
+    normalizeImageMimeType,
+} from '@/utils/imageSelection';
 import { discardSharedFiles, type SharedFile } from '@/share/sharedContent';
 
 const MAX_DIMENSION = 1568;
 const MAX_SIZE_BYTES = 1.5 * 1024 * 1024;
 const JPEG_QUALITY = 0.8;
-const DEFAULT_MAX_IMAGES = 4;
+const DEFAULT_MAX_IMAGES = MAX_CHAT_IMAGES;
+const COMPRESS_CONCURRENCY = 2;
 export const DEFAULT_ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
+let nextLocalImageId = 1;
+function createLocalImageId(): string {
+    return `img-${Date.now()}-${nextLocalImageId++}`;
+}
+
+interface PickStartedEvent {
+    count: number;
+    types?: string[];
+}
+
+interface AssetReadyEvent {
+    index: number;
+    asset: ImagePicker.ImagePickerAsset;
+}
+
+interface NativeImagePickerEvents {
+    addListener?: (eventName: string, listener: (event: any) => void) => { remove: () => void };
+}
+
+const nativeImagePicker = Platform.OS === 'ios'
+    ? requireOptionalNativeModule<NativeImagePickerEvents>('ExponentImagePicker')
+    : null;
+
 function shouldPassthrough(mimeType: string, width: number, height: number, fileSize?: number): boolean {
-    if (mimeType !== 'image/jpeg' && mimeType !== 'image/png') return false;
+    const normalized = normalizeImageMimeType(mimeType);
+    if (!isServerSupportedImageType(normalized)) return false;
+    if (width <= 0 || height <= 0) return false;
     if (width > MAX_DIMENSION || height > MAX_DIMENSION) return false;
     if (fileSize != null && fileSize > MAX_SIZE_BYTES) return false;
     return true;
@@ -38,6 +71,8 @@ interface UseImagePickerReturn {
     removeImage: (index: number) => void;
     clearImages: () => void;
     initImages: (images: LocalImage[]) => void;
+    /** Resolves once every currently selected image has finished background compression/transcoding. */
+    waitForImages: () => Promise<LocalImage[]>;
     canAddMore: boolean;
 }
 
@@ -58,8 +93,9 @@ async function compressImage(
     let currentWidth = originalWidth;
     let currentHeight = originalHeight;
 
-    // For very large images, do a coarse resize first to reduce memory pressure
-    const LARGE_THRESHOLD = 4096;
+    // For very large images (>8192px, e.g. >48MP), do a coarse resize first to reduce memory
+    // pressure. Standard 12MP/24MP iPhone photos (4032px / 5712px) resize cleanly in one pass.
+    const LARGE_THRESHOLD = 8192;
     if (currentWidth > LARGE_THRESHOLD || currentHeight > LARGE_THRESHOLD) {
         const halfWidth = Math.round(currentWidth / 2);
         const halfHeight = Math.round(currentHeight / 2);
@@ -76,7 +112,7 @@ async function compressImage(
     const actions: ImageManipulator.Action[] = [];
 
     // Resize to fit within MAX_DIMENSION if still needed
-    if (currentWidth > MAX_DIMENSION || currentHeight > MAX_DIMENSION) {
+    if (currentWidth > 0 && currentHeight > 0 && (currentWidth > MAX_DIMENSION || currentHeight > MAX_DIMENSION)) {
         const scale = Math.min(MAX_DIMENSION / currentWidth, MAX_DIMENSION / currentHeight);
         const newWidth = Math.round(currentWidth * scale);
         const newHeight = Math.round(currentHeight * scale);
@@ -130,24 +166,104 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
     } = options;
 
     const [images, setImages] = React.useState<LocalImage[]>([]);
-    const imagesRef = React.useRef(images);
-    imagesRef.current = images;
+    const imagesRef = React.useRef<LocalImage[]>(images);
+    const pendingJobsRef = React.useRef<Map<string, Promise<void>>>(new Map());
+    const generationRef = React.useRef(0);
+    const compressionQueueRef = React.useRef<Array<() => Promise<void>>>([]);
+    const activeCompressionsRef = React.useRef(0);
+
+    const updateImages = React.useCallback((updater: (previous: LocalImage[]) => LocalImage[]) => {
+        const next = updater(imagesRef.current);
+        imagesRef.current = next;
+        setImages(next);
+    }, []);
+
+    const pumpCompressionQueue = React.useCallback(() => {
+        while (activeCompressionsRef.current < COMPRESS_CONCURRENCY && compressionQueueRef.current.length > 0) {
+            const task = compressionQueueRef.current.shift()!;
+            activeCompressionsRef.current += 1;
+            void task().finally(() => {
+                activeCompressionsRef.current -= 1;
+                pumpCompressionQueue();
+            });
+        }
+    }, []);
+
+    const scheduleCompressionForSlot = React.useCallback((
+        id: string,
+        asset: ImagePicker.ImagePickerAsset,
+        mimeType: string,
+        batchGeneration: number,
+        onFinish: () => void,
+    ) => {
+        compressionQueueRef.current.push(async () => {
+            try {
+                const stillPresent = generationRef.current === batchGeneration
+                    && imagesRef.current.some((item) => item.id === id);
+                if (!stillPresent) {
+                    return;
+                }
+
+                try {
+                    const compressed = await compressImage(asset.uri, asset.width, asset.height);
+                    if (generationRef.current !== batchGeneration) return;
+                    updateImages((previous) => previous.map((item) => item.id === id
+                        ? {
+                            id,
+                            uri: compressed.uri,
+                            width: compressed.width,
+                            height: compressed.height,
+                            mimeType: 'image/jpeg',
+                        }
+                        : item));
+                } catch (error) {
+                    if (generationRef.current !== batchGeneration) return;
+                    if (isServerSupportedImageType(mimeType)) {
+                        console.warn('[ImagePicker] Failed to compress image, using original:', error);
+                        updateImages((previous) => previous.map((item) => item.id === id
+                            ? {
+                                id,
+                                uri: asset.uri,
+                                width: asset.width,
+                                height: asset.height,
+                                mimeType,
+                            }
+                            : item));
+                    } else {
+                        console.warn(`[ImagePicker] Failed to transcode unsupported image (${mimeType}), skipping:`, error);
+                        updateImages((previous) => previous.filter((item) => item.id !== id));
+                    }
+                }
+            } finally {
+                onFinish();
+            }
+        });
+        pumpCompressionQueue();
+    }, [pumpCompressionQueue, updateImages]);
 
     const canAddMore = images.length < maxImages;
 
     const addImages = React.useCallback(async (newImages: ImagePicker.ImagePickerAsset[]) => {
-        const remaining = maxImages - images.length;
-        const toAdd = newImages.slice(0, remaining);
+        const remaining = Math.max(0, maxImages - imagesRef.current.length);
+        const toAdd = newImages.filter(isPickerImageAsset).slice(0, remaining);
+        if (toAdd.length === 0) return;
 
-        const processed: LocalImage[] = [];
+        const batchGeneration = generationRef.current;
+        const staged: LocalImage[] = [];
+        const jobs: Array<{
+            id: string;
+            asset: ImagePicker.ImagePickerAsset;
+            mimeType: string;
+            resolve: () => void;
+        }> = [];
+
         for (const img of toAdd) {
-            const mimeType = img.mimeType || 'image/jpeg';
-            if (!allowedTypes.includes(mimeType)) {
-                continue;
-            }
+            const id = createLocalImageId();
+            const mimeType = normalizeImageMimeType(img.mimeType);
 
-            if (shouldPassthrough(mimeType, img.width, img.height, img.fileSize)) {
-                processed.push({
+            if (allowedTypes.includes(mimeType) && shouldPassthrough(mimeType, img.width, img.height, img.fileSize)) {
+                staged.push({
+                    id,
                     uri: img.uri,
                     width: img.width,
                     height: img.height,
@@ -156,27 +272,33 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
                 continue;
             }
 
-            try {
-                const compressed = await compressImage(img.uri, img.width, img.height);
-                processed.push({
-                    uri: compressed.uri,
-                    width: compressed.width,
-                    height: compressed.height,
-                    mimeType: 'image/jpeg',
-                });
-            } catch (error) {
-                console.warn('[ImagePicker] Failed to compress image, using original:', error);
-                processed.push({
-                    uri: img.uri,
-                    width: img.width,
-                    height: img.height,
-                    mimeType,
-                });
-            }
+            // Show the picked image immediately in the composer while resizing/transcoding in the background.
+            staged.push({
+                id,
+                uri: img.uri,
+                width: img.width,
+                height: img.height,
+                mimeType,
+                processing: true,
+            });
+
+            let resolveJob!: () => void;
+            const promise = new Promise<void>((resolve) => {
+                resolveJob = resolve;
+            });
+            pendingJobsRef.current.set(id, promise);
+            jobs.push({ id, asset: img, mimeType, resolve: resolveJob });
         }
 
-        setImages((previous) => appendWithinLimit(previous, processed, maxImages));
-    }, [images.length, maxImages, allowedTypes]);
+        updateImages((previous) => appendWithinLimit(previous, staged, maxImages));
+
+        for (const job of jobs) {
+            scheduleCompressionForSlot(job.id, job.asset, job.mimeType, batchGeneration, () => {
+                pendingJobsRef.current.delete(job.id);
+                job.resolve();
+            });
+        }
+    }, [maxImages, allowedTypes, updateImages, scheduleCompressionForSlot]);
 
     const pickFromGallery = React.useCallback(async ({ onVideos }: { onVideos?: (videos: ImagePicker.ImagePickerAsset[]) => void } = {}) => {
         // Videos have their own limit, so a full set of images only stops an images-only pick
@@ -192,27 +314,163 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
                 return;
             }
 
-            const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: onVideos ? ['images', 'videos'] : ['images'],
-                allowsMultipleSelection: true,
-                selectionLimit: onVideos ? 0 : maxImages - images.length,
-                quality: 0.8,
-            });
+            const batchGeneration = generationRef.current;
+            let didReceiveStreaming = false;
+            const slotBySelectionIndex = new Map<number, { id: string; resolve: () => void; fulfilled: boolean }>();
 
-            if (!result.canceled && result.assets.length > 0) {
-                const videos = result.assets.filter((asset) => asset.type === 'video');
-                const picked = result.assets.filter((asset) => asset.type !== 'video');
-                if (videos.length > 0) onVideos?.(videos);
-                if (picked.length > maxImages - images.length) {
-                    Modal.alert('Limit Reached', `Maximum ${maxImages} images allowed`);
+            const finishSlot = (slot: { id: string; resolve: () => void; fulfilled: boolean }) => {
+                pendingJobsRef.current.delete(slot.id);
+                slot.resolve();
+            };
+
+            const fulfillSlotWithAsset = (
+                slot: { id: string; resolve: () => void; fulfilled: boolean },
+                asset: ImagePicker.ImagePickerAsset,
+            ) => {
+                if (slot.fulfilled) return;
+                slot.fulfilled = true;
+
+                if (generationRef.current !== batchGeneration || !imagesRef.current.some((item) => item.id === slot.id)) {
+                    finishSlot(slot);
+                    return;
                 }
-                if (picked.length > 0) await addImages(picked);
+
+                if (!isPickerImageAsset(asset)) {
+                    updateImages((previous) => previous.filter((item) => item.id !== slot.id));
+                    finishSlot(slot);
+                    return;
+                }
+
+                const mimeType = normalizeImageMimeType(asset.mimeType);
+                if (allowedTypes.includes(mimeType) && shouldPassthrough(mimeType, asset.width, asset.height, asset.fileSize)) {
+                    updateImages((previous) => previous.map((item) => item.id === slot.id
+                        ? {
+                            id: slot.id,
+                            uri: asset.uri,
+                            width: asset.width,
+                            height: asset.height,
+                            mimeType,
+                        }
+                        : item));
+                    finishSlot(slot);
+                    return;
+                }
+
+                // Light up the placeholder immediately with the exported thumbnail while background compression runs.
+                updateImages((previous) => previous.map((item) => item.id === slot.id
+                    ? {
+                        id: slot.id,
+                        uri: asset.uri,
+                        width: asset.width,
+                        height: asset.height,
+                        mimeType,
+                        processing: true,
+                    }
+                    : item));
+                scheduleCompressionForSlot(slot.id, asset, mimeType, batchGeneration, () => finishSlot(slot));
+            };
+
+            const subscriptions: Array<{ remove: () => void }> = [];
+            if (nativeImagePicker?.addListener) {
+                subscriptions.push(
+                    nativeImagePicker.addListener('onPickStarted', (event: PickStartedEvent) => {
+                        if (!event || typeof event.count !== 'number' || event.count <= 0) return;
+                        didReceiveStreaming = true;
+
+                        const types = Array.isArray(event.types) && event.types.length === event.count
+                            ? event.types
+                            : Array.from({ length: event.count }, () => 'image');
+                        const remaining = Math.max(0, maxImages - imagesRef.current.length);
+                        const placeholders: LocalImage[] = [];
+
+                        for (let index = 0; index < types.length && placeholders.length < remaining; index++) {
+                            if (types[index] === 'video') continue;
+                            const id = createLocalImageId();
+                            let resolveSlot!: () => void;
+                            const promise = new Promise<void>((resolve) => {
+                                resolveSlot = resolve;
+                            });
+                            pendingJobsRef.current.set(id, promise);
+                            slotBySelectionIndex.set(index, { id, resolve: resolveSlot, fulfilled: false });
+                            placeholders.push({
+                                id,
+                                uri: '',
+                                width: 0,
+                                height: 0,
+                                mimeType: 'image/jpeg',
+                                processing: true,
+                            });
+                        }
+
+                        if (placeholders.length > 0) {
+                            updateImages((previous) => appendWithinLimit(previous, placeholders, maxImages));
+                        }
+                    }),
+                    nativeImagePicker.addListener('onAssetReady', (event: AssetReadyEvent) => {
+                        if (!event || typeof event.index !== 'number' || !event.asset) return;
+                        const slot = slotBySelectionIndex.get(event.index);
+                        if (!slot) return;
+                        fulfillSlotWithAsset(slot, event.asset);
+                    }),
+                );
+            }
+
+            try {
+                const result = await ImagePicker.launchImageLibraryAsync({
+                    mediaTypes: onVideos ? ['images', 'videos'] : ['images'],
+                    allowsMultipleSelection: true,
+                    orderedSelection: true,
+                    selectionLimit: onVideos ? 0 : maxImages - imagesRef.current.length,
+                    // Use iOS fast-path copy (quality: 1 + Current) so the picker dismisses immediately;
+                    // our background worker compresses/transcodes (including HEIC -> JPEG) without blocking preview.
+                    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+                    quality: 1,
+                });
+
+                if (!result.canceled && result.assets.length > 0) {
+                    const videos = result.assets.filter((asset) => asset.type === 'video');
+                    const picked = result.assets.filter((asset) => asset.type !== 'video');
+                    if (videos.length > 0) onVideos?.(videos);
+
+                    if (didReceiveStreaming) {
+                        if (picked.length > slotBySelectionIndex.size) {
+                            Modal.alert('Limit Reached', `Maximum ${maxImages} images allowed`);
+                        }
+                        // Backfill any slot whose streaming event was missed before the promise resolved.
+                        result.assets.forEach((asset, index) => {
+                            const slot = slotBySelectionIndex.get(index);
+                            if (slot && !slot.fulfilled) {
+                                fulfillSlotWithAsset(slot, asset);
+                            }
+                        });
+                    } else {
+                        if (picked.length > maxImages - imagesRef.current.length) {
+                            Modal.alert('Limit Reached', `Maximum ${maxImages} images allowed`);
+                        }
+                        if (picked.length > 0) await addImages(picked);
+                    }
+                }
+            } finally {
+                for (const sub of subscriptions) {
+                    sub.remove();
+                }
+                // Clean up any unfulfilled placeholder slots (e.g. export error or cancellation).
+                const unfulfilledIds = new Set<string>();
+                for (const slot of slotBySelectionIndex.values()) {
+                    if (!slot.fulfilled) {
+                        unfulfilledIds.add(slot.id);
+                        finishSlot(slot);
+                    }
+                }
+                if (unfulfilledIds.size > 0) {
+                    updateImages((previous) => previous.filter((item) => !item.id || !unfulfilledIds.has(item.id)));
+                }
             }
         } catch (error) {
             console.error('[ImagePicker] Gallery pick failed:', error);
             Modal.alert('Error', 'Failed to select image. Please try again.');
         }
-    }, [canAddMore, maxImages, images.length, addImages]);
+    }, [canAddMore, maxImages, allowedTypes, addImages, updateImages, scheduleCompressionForSlot]);
 
     const pickFromCamera = React.useCallback(async () => {
         if (!canAddMore) {
@@ -229,7 +487,7 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
 
             const result = await ImagePicker.launchCameraAsync({
                 mediaTypes: ['images'],
-                quality: 0.8,
+                quality: 1,
             });
 
             if (!result.canceled && result.assets.length > 0) {
@@ -253,13 +511,13 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
         }
 
         const image = await prepareImage(uri, mimeType);
-        setImages((previous) => appendWithinLimit(previous, [image], maxImages));
-    }, [canAddMore, maxImages, allowedTypes]);
+        updateImages((previous) => appendWithinLimit(previous, [{ ...image, id: createLocalImageId() }], maxImages));
+    }, [canAddMore, maxImages, allowedTypes, updateImages]);
 
     const addImagesFromFiles = React.useCallback(async (files: File[]) => {
         if (Platform.OS !== 'web') return;
 
-        const remaining = maxImages - images.length;
+        const remaining = maxImages - imagesRef.current.length;
         if (remaining <= 0) {
             Modal.alert('Limit Reached', `Maximum ${maxImages} images allowed`);
             return;
@@ -268,13 +526,71 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
         const selectedFiles = files
             .filter((file) => allowedTypes.includes(file.type))
             .slice(0, remaining);
-        const prepared = await Promise.all(selectedFiles.map((file) => {
-            const uri = URL.createObjectURL(file);
-            return prepareImage(uri, file.type, file.size);
-        }));
+        if (selectedFiles.length === 0) return;
 
-        setImages((previous) => appendWithinLimit(previous, prepared, maxImages));
-    }, [allowedTypes, images.length, maxImages]);
+        const batchGeneration = generationRef.current;
+        const staged: LocalImage[] = [];
+        const jobs: Array<{
+            id: string;
+            uri: string;
+            file: File;
+            resolve: () => void;
+        }> = [];
+
+        for (const file of selectedFiles) {
+            const id = createLocalImageId();
+            const uri = URL.createObjectURL(file);
+            staged.push({
+                id,
+                uri,
+                width: 0,
+                height: 0,
+                mimeType: normalizeImageMimeType(file.type),
+                processing: true,
+            });
+            let resolveJob!: () => void;
+            const promise = new Promise<void>((resolve) => {
+                resolveJob = resolve;
+            });
+            pendingJobsRef.current.set(id, promise);
+            jobs.push({ id, uri, file, resolve: resolveJob });
+        }
+
+        updateImages((previous) => appendWithinLimit(previous, staged, maxImages));
+
+        let cursor = 0;
+        const workerCount = Math.min(COMPRESS_CONCURRENCY, jobs.length);
+        const runWorker = async () => {
+            while (true) {
+                const job = jobs[cursor++];
+                if (!job) return;
+                const { id, uri, file, resolve } = job;
+                try {
+                    const stillPresent = generationRef.current === batchGeneration
+                        && imagesRef.current.some((item) => item.id === id);
+                    if (!stillPresent) continue;
+                    try {
+                        const prepared = await prepareImage(uri, file.type, file.size);
+                        if (generationRef.current !== batchGeneration) continue;
+                        updateImages((previous) => previous.map((item) => item.id === id
+                            ? { id, ...prepared }
+                            : item));
+                    } catch (error) {
+                        if (generationRef.current !== batchGeneration) continue;
+                        console.warn('[ImagePicker] Failed to prepare web image, skipping:', error);
+                        updateImages((previous) => previous.filter((item) => item.id !== id));
+                    }
+                } finally {
+                    pendingJobsRef.current.delete(id);
+                    resolve();
+                }
+            }
+        };
+
+        for (let i = 0; i < workerCount; i++) {
+            void runWorker();
+        }
+    }, [allowedTypes, maxImages, updateImages]);
 
     const addSharedImages = React.useCallback(async (files: SharedFile[]) => {
         const room = Math.max(0, maxImages - imagesRef.current.length);
@@ -287,33 +603,48 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
                     ({ width, height } = await NativeImage.getSize(file.uri));
                 }
                 if (allowedTypes.includes(file.mimeType) && shouldPassthrough(file.mimeType, width, height, file.size ?? undefined)) {
-                    processed.push({ uri: file.uri, width, height, mimeType: file.mimeType });
+                    processed.push({ id: createLocalImageId(), uri: file.uri, width, height, mimeType: file.mimeType });
                     continue;
                 }
                 // Too large, or a type the agents don't read (HEIC from the photo library): a JPEG
                 const compressed = await compressImage(file.uri, width, height);
-                processed.push({ ...compressed, mimeType: 'image/jpeg' });
+                processed.push({ id: createLocalImageId(), ...compressed, mimeType: 'image/jpeg' });
                 discardSharedFiles([file]);
             } catch (error) {
                 console.warn('[ImagePicker] Shared image could not be read, attaching it as a file:', error);
                 rest.push(file);
             }
         }
-        setImages((previous) => appendWithinLimit(previous, processed, maxImages));
+        updateImages((previous) => appendWithinLimit(previous, processed, maxImages));
         return rest;
-    }, [maxImages, allowedTypes]);
+    }, [maxImages, allowedTypes, updateImages]);
 
     const removeImage = React.useCallback((index: number) => {
-        setImages(prev => prev.filter((_, i) => i !== index));
-    }, []);
+        updateImages((prev) => prev.filter((_, i) => i !== index));
+    }, [updateImages]);
 
     const clearImages = React.useCallback(() => {
-        setImages([]);
-    }, []);
+        generationRef.current += 1;
+        updateImages(() => []);
+    }, [updateImages]);
 
     const initImages = React.useCallback((newImages: LocalImage[]) => {
-        setImages(newImages.slice(0, maxImages));
-    }, [maxImages]);
+        generationRef.current += 1;
+        updateImages(() => newImages.slice(0, maxImages).map((img) => ({
+            id: img.id ?? createLocalImageId(),
+            uri: img.uri,
+            width: img.width,
+            height: img.height,
+            mimeType: img.mimeType,
+        })));
+    }, [maxImages, updateImages]);
+
+    const waitForImages = React.useCallback(async (): Promise<LocalImage[]> => {
+        while (pendingJobsRef.current.size > 0) {
+            await Promise.all([...pendingJobsRef.current.values()]);
+        }
+        return imagesRef.current.filter((img) => Boolean(img.uri) && !img.processing);
+    }, []);
 
     return {
         images,
@@ -325,6 +656,7 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
         removeImage,
         clearImages,
         initImages,
+        waitForImages,
         canAddMore,
     };
 }

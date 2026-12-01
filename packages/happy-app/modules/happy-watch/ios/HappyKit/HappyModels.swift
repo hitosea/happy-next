@@ -230,10 +230,13 @@ public struct HappyMessage: Identifiable, Hashable {
     }
   }
 
-  /// `stripAttachmentsFromPrompt` from the CLI: the prompt as typed, without the files listed after it
+  /// `stripAttachmentsFromPrompt` from the CLI: the prompt as typed, without the files/images listed after it
   private static func stripAttachments(_ text: String) -> String {
-    let typed = text.replacingOccurrences(
-      of: #"(^|\n\n)<attached-files>\n[\s\S]*</attached-files>\s*$"#, with: "", options: .regularExpression)
+    let pattern = #"(^|\n\n)<(attached-files|attached-images)>\n[\s\S]*?</\2>\s*$"#
+    var typed = text
+    while let range = typed.range(of: pattern, options: .regularExpression) {
+      typed.removeSubrange(range)
+    }
     return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : typed
   }
 

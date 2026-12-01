@@ -37,14 +37,19 @@ describe('userPromptText', () => {
         expect(userPromptText('<bash-input>git status</bash-input>')).toBe('! git status');
     });
 
-    it('leaves attached files out', () => {
+    it('leaves attached files and images out', () => {
         expect(userPromptText('Look at this\n\n<attached-files>\nThe user attached these files to this message. Read them as needed:\n- /tmp/a.png\n</attached-files>')).toBe('Look at this');
+        expect(userPromptText('Check these\n\n<attached-images>\nThe user attached these images to this message. Inspect them visually:\n- /tmp/image-01.jpg\n</attached-images>')).toBe('Check these');
+        expect(userPromptText('Both\n\n<attached-files>\n- /tmp/a.pdf\n</attached-files>\n\n<attached-images>\n- /tmp/image-01.jpg\n</attached-images>')).toBe('Both');
     });
 });
 
 describe('stripAttachmentsFromPrompt', () => {
-    it('keeps the block of a prompt that was only files', () => {
+    it('keeps the block of a prompt that was only files or images', () => {
         const prompt = '<attached-files>\nThe user attached these files to this message. Read them as needed:\n- /tmp/a.png\n</attached-files>';
         expect(stripAttachmentsFromPrompt(prompt)).toBe(prompt);
+
+        const imageOnly = '<attached-images>\nThe user attached these images to this message.\n- /tmp/image-01.jpg\n</attached-images>';
+        expect(stripAttachmentsFromPrompt(imageOnly)).toBe(imageOnly);
     });
 });

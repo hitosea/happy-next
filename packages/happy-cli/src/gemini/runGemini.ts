@@ -45,7 +45,7 @@ import { GeminiReasoningProcessor } from '@/gemini/utils/reasoningProcessor';
 import { GeminiDiffProcessor } from '@/gemini/utils/diffProcessor';
 import type { GeminiMode, CodexMessagePayload } from '@/gemini/types';
 import type { ImageContent, PermissionMode } from '@/api/types';
-import { formatMessageForGemini } from '@/utils/formatImageMessage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { GEMINI_MODEL_ENV, DEFAULT_GEMINI_MODEL } from '@/gemini/constants';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { buildGeminiFirstTurnPrompt } from '@/gemini/prompt';
@@ -1343,21 +1343,10 @@ export async function runGemini(opts: {
         logger.debug(`[gemini] Sending prompt to Gemini (length: ${promptToSend.length}): ${promptToSend.substring(0, 100)}...`);
         logger.debug(`[gemini] Full prompt: ${promptToSend}`);
 
-        // Download and format images if present in the message mode
-        let promptImages: { data: string; mimeType: string }[] | undefined;
+        // Stage images to the workspace attachments folder so Gemini inspects them on demand
         if (message.mode.images && message.mode.images.length > 0) {
-          logger.debug(`[gemini] Downloading ${message.mode.images.length} image(s) for prompt`);
-          const formattedContent = await formatMessageForGemini(promptToSend, message.mode.images);
-          // Extract image parts from the formatted content
-          promptImages = formattedContent.parts
-            .filter((part): part is { inlineData: { mimeType: string; data: string } } =>
-              'inlineData' in part && part.inlineData !== undefined
-            )
-            .map(part => ({
-              data: part.inlineData.data,
-              mimeType: part.inlineData.mimeType,
-            }));
-          logger.debug(`[gemini] Prepared ${promptImages.length} image(s) for ACP prompt`);
+          logger.debug(`[gemini] Staging ${message.mode.images.length} image(s) to workspace`);
+          promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), promptToSend, message.mode.images);
         }
 
         // Retry logic for transient Gemini API errors (empty response, internal errors)
@@ -1367,7 +1356,7 @@ export async function runGemini(opts: {
 
         for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
           try {
-            await geminiBackend.sendPrompt(acpSessionId, promptToSend, { images: promptImages });
+            await geminiBackend.sendPrompt(acpSessionId, promptToSend);
             logger.debug('[gemini] Prompt sent successfully');
             
             // Wait for Gemini to finish responding (all chunks received + final idle)

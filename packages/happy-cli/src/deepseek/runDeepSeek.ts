@@ -50,7 +50,7 @@ import { deepSeekEventsToAcpUpdates, deepSeekUsageAfter, readDeepSeekTranscript 
 import { DeepSeekPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/deepseek/utils/permissionHandler';
 import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
-import { formatMessageForGemini } from '@/utils/formatImageMessage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
@@ -717,12 +717,6 @@ export async function runDeepSeek(opts: {
     await startBackend(mode);
   });
 
-  const promptImages = async (text: string, images: ImageContent[] | undefined) => images
-    ? (await formatMessageForGemini(text, images)).parts.flatMap((part) => 'inlineData' in part && part.inlineData
-      ? [{ data: part.inlineData.data, mimeType: part.inlineData.mimeType }]
-      : [])
-    : undefined;
-
   const handleAbort = async () => {
     logger.debug('[DeepSeek] Abort requested');
     abortRequested = true;
@@ -889,8 +883,8 @@ export async function runDeepSeek(opts: {
           promptToSend = `${PLAN_MODE_EXIT_NOTICE}\n\n${promptToSend}`;
         }
 
-        const images = await promptImages(promptToSend, batch.mode.images);
-        await backend.sendPrompt(backend.getSessionId()!, promptToSend, { images });
+        promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), promptToSend, batch.mode.images);
+        await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         await new Promise((resolve) => setImmediate(resolve));
       } catch (error) {
         logger.debug('[DeepSeek] Turn failed', error);

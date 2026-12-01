@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { View, ScrollView, Pressable } from 'react-native';
+import { ActivityIndicator, View, ScrollView, Pressable } from 'react-native';
 import { Image } from 'expo-image';
-import { StyleSheet } from 'react-native-unistyles';
-import { ImagePreviewProps } from './types';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { MAX_CHAT_IMAGES } from '@/utils/imageSelection';
+import { ImagePreviewProps, LocalImage } from './types';
 import { ImageViewer } from '../ImageViewer';
 
 const THUMBNAIL_SIZE = 64;
@@ -10,21 +11,30 @@ const THUMBNAIL_SIZE = 64;
 export const ImagePreview = React.memo(function ImagePreview({
     images,
     onRemove,
-    maxImages = 4,
+    maxImages = MAX_CHAT_IMAGES,
     disabled = false,
 }: ImagePreviewProps) {
+    const { theme } = useUnistyles();
     const [viewerVisible, setViewerVisible] = React.useState(false);
     const [viewerIndex, setViewerIndex] = React.useState(0);
 
-    const viewerImages = React.useMemo(
-        () => images.slice(0, maxImages).map((img) => ({ uri: img.uri })),
+    const visibleImages = React.useMemo(
+        () => images.slice(0, maxImages),
         [images, maxImages],
     );
 
-    const handleImagePress = React.useCallback((index: number) => {
-        setViewerIndex(index);
+    const viewerImages = React.useMemo(
+        () => visibleImages.filter((img) => Boolean(img.uri)).map((img) => ({ uri: img.uri })),
+        [visibleImages],
+    );
+
+    const handleImagePress = React.useCallback((image: LocalImage) => {
+        if (!image.uri) return;
+        const resolvedIndex = viewerImages.findIndex((item) => item.uri === image.uri);
+        if (resolvedIndex < 0) return;
+        setViewerIndex(resolvedIndex);
         setViewerVisible(true);
-    }, []);
+    }, [viewerImages]);
 
     if (images.length === 0) {
         return null;
@@ -38,15 +48,27 @@ export const ImagePreview = React.memo(function ImagePreview({
                 style={styles.container}
                 contentContainerStyle={styles.content}
             >
-                {images.slice(0, maxImages).map((image, index) => (
-                    <View key={`${image.uri}-${index}`} style={styles.imageWrapper}>
-                        <Pressable onPress={() => handleImagePress(index)}>
-                            <Image
-                                source={{ uri: image.uri }}
-                                style={{ width: THUMBNAIL_SIZE, height: THUMBNAIL_SIZE, borderRadius: 8 }}
-                                contentFit="cover"
-                            />
-                        </Pressable>
+                {visibleImages.map((image, index) => (
+                    <View key={image.id ?? `${image.uri}-${index}`} style={styles.imageWrapper}>
+                        {image.uri ? (
+                            <Pressable onPress={() => handleImagePress(image)}>
+                                <Image
+                                    source={{ uri: image.uri }}
+                                    style={{ width: THUMBNAIL_SIZE, height: THUMBNAIL_SIZE, borderRadius: 8 }}
+                                    contentFit="cover"
+                                    transition={0}
+                                />
+                                {image.processing && (
+                                    <View style={styles.processingOverlay} pointerEvents="none">
+                                        <ActivityIndicator size="small" color="#FFFFFF" />
+                                    </View>
+                                )}
+                            </Pressable>
+                        ) : (
+                            <View style={styles.loadingPlaceholder}>
+                                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                            </View>
+                        )}
                         {!disabled && (
                             <Pressable
                                 style={styles.removeButton}
@@ -84,6 +106,27 @@ const styles = StyleSheet.create((theme) => ({
     },
     imageWrapper: {
         position: 'relative',
+    },
+    processingOverlay: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 8,
+        backgroundColor: 'rgba(0, 0, 0, 0.28)',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    loadingPlaceholder: {
+        width: THUMBNAIL_SIZE,
+        height: THUMBNAIL_SIZE,
+        borderRadius: 8,
+        backgroundColor: theme.colors.surfaceHighest,
+        borderWidth: 1,
+        borderColor: theme.colors.divider,
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     removeButton: {
         position: 'absolute',

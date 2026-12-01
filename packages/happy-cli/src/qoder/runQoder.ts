@@ -45,7 +45,7 @@ import { extractConfigOptionsFromPayload } from '@/agent/acp/sessionConfigMetada
 import { createQoderBackend, type QoderLaunch } from '@/agent/factories/qoder';
 import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
-import { formatMessageForGemini } from '@/utils/formatImageMessage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING, QoderPermissionHandler } from '@/qoder/utils/permissionHandler';
@@ -556,12 +556,6 @@ export async function runQoder(opts: {
     logger.debug(`[Qoder] Set mode ${mode}: ${applied}`);
   };
 
-  const promptImages = async (text: string, images: ImageContent[] | undefined) => images
-    ? (await formatMessageForGemini(text, images)).parts.flatMap((part) => 'inlineData' in part && part.inlineData
-      ? [{ data: part.inlineData.data, mimeType: part.inlineData.mimeType }]
-      : [])
-    : undefined;
-
   const handleAbort = async () => {
     logger.debug('[Qoder] Abort requested');
     abortRequested = true;
@@ -613,11 +607,11 @@ export async function runQoder(opts: {
     // Commands act on the session rather than talk to Qoder: they wait for their turn in the queue
     if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'command' };
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : undefined;
-    const promptImagesForSteer = await promptImages(text, images);
+    const promptForSteer = await stageAndAppendImagesToPrompt(process.cwd(), text, images);
     const backend = qoderBackend;
     const sessionId = backend?.getSessionId();
     if (!steerable || abortRequested || !backend || !sessionId) return { accepted: false, reason: 'not_running' };
-    await steering.add(pendingId, text, () => backend.sendPrompt(sessionId, text, { images: promptImagesForSteer }));
+    await steering.add(pendingId, text, () => backend.sendPrompt(sessionId, promptForSteer));
     messageBuffer.addMessage(text, 'user');
     return { accepted: true };
   });
@@ -748,9 +742,9 @@ export async function runQoder(opts: {
           logger.debug(`[Qoder] Set effort ${batch.mode.effort}: ${applied}`);
         }
 
-        const images = await promptImages(batch.message, batch.mode.images);
+        const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
         steerable = true;
-        await backend.sendPrompt(backend.getSessionId()!, batch.message, { images });
+        await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
         await new Promise((resolve) => setImmediate(resolve));

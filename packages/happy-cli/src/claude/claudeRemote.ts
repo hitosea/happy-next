@@ -12,7 +12,7 @@ import { awaitFileExist } from "@/modules/watcher/awaitFileExist";
 import { systemPrompt } from "./utils/systemPrompt";
 import { PermissionResult } from "./sdk/types";
 import type { JsRuntime } from "./runClaude";
-import { formatMessageForClaude, ClaudeContent } from '@/utils/formatImageMessage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { ImageContent } from '@/api/types';
 import type { PendingSteerAck } from 'happy-wire';
 import { randomUUID } from 'node:crypto';
@@ -211,11 +211,13 @@ export async function claudeRemote(opts: {
     // Push initial message
     let messages = new PushableAsyncIterable<SDKUserMessage>();
 
-    // Normalize queue message payloads into Claude SDK content format
-    const toClaudeMessageContent = async (message: ClaudeRemoteMessage): Promise<string | ClaudeContent[]> => {
+    // Normalize queue message payloads into Claude SDK content format.
+    // Images are staged into the workspace attachments folder and referenced as local paths so
+    // Claude can inspect them on demand via Read without inflating request payloads with base64.
+    const toClaudeMessageContent = async (message: ClaudeRemoteMessage): Promise<string> => {
         if (typeof message === 'object' && 'type' in message) {
             if (message.type === 'mixed') {
-                return formatMessageForClaude(message.text, message.images);
+                return stageAndAppendImagesToPrompt(opts.path, message.text, message.images);
             }
             return message.text;
         }

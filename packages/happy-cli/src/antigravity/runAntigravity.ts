@@ -51,7 +51,7 @@ import {
 } from '@/antigravity/transcript';
 import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
-import { formatMessageForGemini } from '@/utils/formatImageMessage';
+import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { AntigravityPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/antigravity/utils/permissionHandler';
@@ -477,12 +477,6 @@ export async function runAntigravity(opts: {
     }
   };
 
-  const promptImages = async (text: string, images: ImageContent[] | undefined) => images
-    ? (await formatMessageForGemini(text, images)).parts.flatMap((part) => 'inlineData' in part && part.inlineData
-      ? [{ data: part.inlineData.data, mimeType: part.inlineData.mimeType }]
-      : [])
-    : undefined;
-
   const handleAbort = async () => {
     logger.debug('[Antigravity] Abort requested');
     abortRequested = true;
@@ -632,8 +626,8 @@ export async function runAntigravity(opts: {
         // Apply permission mode after model/thinking updates: agy can reset mode back to default when model changes.
         await applyPermissionMode(backend, batch.mode.permissionMode);
 
-        const images = await promptImages(batch.message, batch.mode.images);
-        await backend.sendPrompt(backend.getSessionId()!, batch.message, { images });
+        const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
+        await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
         await new Promise((resolve) => setImmediate(resolve));

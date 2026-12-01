@@ -35,15 +35,18 @@ const GENERATED_PREFIXES = [
     '# System instructions',
 ];
 
-const ATTACHED_FILES_PATTERN = /(^|\n\n)<attached-files>\n[\s\S]*<\/attached-files>\s*$/;
+const TRAILING_ATTACHMENT_BLOCK_PATTERN = /(^|\n\n)<(attached-files|attached-images)>\n[\s\S]*?<\/\2>\s*$/;
 
 /**
- * The text the user typed, from a prompt `appendAttachmentsToPrompt` built: what a copied session's
- * history shows, as the live session did. A prompt that was only files keeps its block, the one
- * trace of what was sent.
+ * The text the user typed, from a prompt `appendAttachmentsToPrompt` or `appendStagedImagesToPrompt`
+ * built: what a copied session's history shows, as the live session did. A prompt that was only
+ * files/images keeps its block, the one trace of what was sent.
  */
 export function stripAttachmentsFromPrompt(text: string): string {
-    const typed = text.replace(ATTACHED_FILES_PATTERN, '');
+    let typed = text;
+    while (TRAILING_ATTACHMENT_BLOCK_PATTERN.test(typed)) {
+        typed = typed.replace(TRAILING_ATTACHMENT_BLOCK_PATTERN, '');
+    }
     return typed.trim() ? typed : text;
 }
 

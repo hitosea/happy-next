@@ -584,7 +584,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         clearImages,
         initImages,
         addSharedImages,
-    } = useImagePicker({ maxImages: 4 });
+        waitForImages,
+    } = useImagePicker();
 
     // Use draft hook for auto-saving message drafts
     const { clearDraft } = useDraft(sessionId, message, setMessage, images, initImages);
@@ -1377,11 +1378,13 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         }
         if (filesBlockSend()) return;
 
-        const imagesToSend = images.length > 0 ? [...images] : undefined;
-        if (imagesToSend) {
+        const hasImages = images.length > 0;
+        if (hasImages) {
             setIsUploadingImages(true);
         }
         try {
+            const readyImages = hasImages ? await waitForImages() : [];
+            const imagesToSend = readyImages.length > 0 ? readyImages : undefined;
             const result = await sync.sendOrQueueMessage(
                 sessionId, scheduledText, undefined, imagesToSend, undefined,
                 () => {
@@ -1402,7 +1405,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         } finally {
             setIsUploadingImages(false);
         }
-    }, [clearDraft, clearImages, clearFiles, attachments, filesBlockSend, images, session.upgrading, sessionId]);
+    }, [clearDraft, clearImages, clearFiles, attachments, filesBlockSend, images, session.upgrading, sessionId, waitForImages]);
 
     const handleRescheduleSubmit = React.useCallback(async (pendingId: string, deliverAt: number) => {
         const success = await sync.updatePendingMessageDeliverAt(sessionId, pendingId, deliverAt);
@@ -1517,21 +1520,27 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             rememberSentInput(messageToSend);
             rememberSentSuggestions(session.metadata?.flavor ?? 'claude', messageToSend);
 
-            const imagesToSend = images.length > 0 ? [...images] : undefined;
-            const contentForRetry = messageToSend + JSON.stringify(imagesToSend || []) + JSON.stringify(attachments);
-
-            // Check if this is a retry of the same content
-            const existingLocalId = failedMessageRef.current?.content === contentForRetry
-                ? failedMessageRef.current.localId
-                : undefined;
+            const hasImages = images.length > 0;
 
             // Set sending state
             setIsSending(true);
-            if (imagesToSend) {
+            if (hasImages) {
                 setIsUploadingImages(true);
             }
 
             try {
+                const readyImages = hasImages ? await waitForImages() : [];
+                const imagesToSend = readyImages.length > 0 ? readyImages : undefined;
+                if (!messageToSend && !imagesToSend && attachments.length === 0) {
+                    return;
+                }
+                const contentForRetry = messageToSend + JSON.stringify(imagesToSend || []) + JSON.stringify(attachments);
+
+                // Check if this is a retry of the same content
+                const existingLocalId = failedMessageRef.current?.content === contentForRetry
+                    ? failedMessageRef.current.localId
+                    : undefined;
+
                 const result = await sync.sendOrQueueMessage(
                     sessionId, messageToSend, undefined, imagesToSend, existingLocalId,
                     // Clear input before message appears in the list
@@ -1585,15 +1594,15 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         contextSize: latestUsage.contextSize,
         contextWindowSize: latestUsage.contextWindowSize ?? contextWindowSize ?? undefined,
     } : undefined, [sessionUsage, latestUsage, contextWindowSize]);
-    const handleImagesChange = React.useCallback((newImages: { uri: string }[]) => {
-        // Handle image removal by finding removed index
-        // Since useImagePicker manages state, we call removeImage for each removed image
-        const currentUris = new Set(newImages.map(img => img.uri));
-        images.forEach((img, index) => {
-            if (!currentUris.has(img.uri)) {
+    const handleImagesChange = React.useCallback((newImages: { id?: string; uri: string }[]) => {
+        // Handle image removal by finding removed index (iterate backwards so indices stay valid).
+        const remainingKeys = new Set(newImages.map((img) => img.id ?? img.uri));
+        for (let index = images.length - 1; index >= 0; index--) {
+            const img = images[index]!;
+            if (!remainingKeys.has(img.id ?? img.uri)) {
                 removeImage(index);
             }
-        });
+        }
     }, [images, removeImage]);
 
     const rememberedModelMode = useRememberedModelMode(sessionId, sessionAgentChoice);
@@ -1659,7 +1668,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 <input
                     ref={fileInputRef as any}
                     type="file"
-                    accept={canAttachFiles ? 'image/jpeg,image/png,video/*' : 'image/jpeg,image/png'}
+                    accept={canAttachFiles ? 'image/jpeg,image/png,image/gif,image/webp,video/*' : 'image/jpeg,image/png,image/gif,image/webp'}
                     multiple
                     style={{ display: 'none' }}
                     onChange={handleFileInputChange as any}

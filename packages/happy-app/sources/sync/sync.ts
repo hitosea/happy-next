@@ -35,7 +35,7 @@ import { userAttention } from './userAttention';
 import { Platform, AppState } from 'react-native';
 import { isRunningOnMac } from '@/utils/platform';
 import { NormalizedMessage, normalizeRawMessage, RawRecord, RawRecordSchema, ImageContent } from './typesRaw';
-import { uploadChatImage } from './uploadChatImage';
+import { uploadChatImages } from './uploadChatImage';
 import { LocalImage } from '@/components/ImagePreview';
 import { applySettings, Settings, settingsDefaults, settingsParse, SUPPORTED_SCHEMA_VERSION } from './settings';
 import { Profile, profileParse } from './profile';
@@ -1518,15 +1518,12 @@ class Sync {
 
         let messageContent: { type: 'text'; text: string } | { type: 'mixed'; text: string; images: ImageContent[] };
         if (images && images.length > 0) {
-            const uploadedImages: ImageContent[] = [];
+            let uploadedImages: ImageContent[];
             const apiUrl = getServerUrl();
             const token = this.credentials.token;
 
             try {
-                for (const img of images) {
-                    const uploaded = await uploadChatImage(sessionId, img, token, apiUrl);
-                    uploadedImages.push(uploaded);
-                }
+                uploadedImages = await uploadChatImages(sessionId, images, token, apiUrl);
             } catch (error) {
                 log.log(`[SEND_DEBUG][SYNC] image_upload_failed sid=${sessionId} localId=${localId} error=${error instanceof Error ? error.message : 'Unknown error'}`);
                 return { error: 'Image upload failed', reason: 'image-upload', localId };
