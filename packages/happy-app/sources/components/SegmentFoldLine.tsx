@@ -25,8 +25,10 @@ export const SegmentFoldLine = React.memo((props: {
     folded: boolean;
     /** Steps the run holds — tool calls and thinking alike. */
     steps: number;
-    /** The oldest tool call among them, whose icon the line opens with; none when the run only thought. */
+    /** The newest tool call among them, whose icon the line opens with; none when the run only thought. */
     tool?: ToolCall;
+    /** True when the newest step in this run is a thinking message rather than a tool call. */
+    thinking?: boolean;
     /** What the run is doing right now. Only a run still going has one, and only while folded. */
     snapshot?: string;
     /** Progress (`done/total`, e.g. `"2/5"`) of the newest TodoWrite hidden in this running segment. */
@@ -40,7 +42,7 @@ export const SegmentFoldLine = React.memo((props: {
     onToggle: () => void;
 }) => {
     const { theme } = useUnistyles();
-    const { folded, steps, tool, snapshot, todoProgress, delegated, running, onToggle } = props;
+    const { folded, steps, tool, thinking, snapshot, todoProgress, delegated, running, onToggle } = props;
 
     const [hovered, setHovered] = React.useState(false);
 
@@ -64,6 +66,8 @@ export const SegmentFoldLine = React.memo((props: {
 
     // Said the same folded or open: what the line reports is the run, not the state of the line.
     const label = running ? t('message.segmentRunning', { steps }) : t('message.segmentSteps', { steps });
+    const showingRunningSummary = running && Boolean(snapshot || todoProgress);
+    const showingDelegated = !showingRunningSummary && !snapshot && delegated !== undefined;
 
     return (
         <Pressable
@@ -76,15 +80,19 @@ export const SegmentFoldLine = React.memo((props: {
             accessibilityLabel={`${label}. ${folded ? t('message.expandProcess') : t('message.foldProcess')}`}
         >
             <View style={styles.icon}>
-                {tool
-                    ? toolIcon(tool, 12, glyphColor)
-                    : <Ionicons name="construct-outline" size={12} color={glyphColor} />}
+                {showingDelegated
+                    ? <Ionicons name="layers-outline" size={12} color={glyphColor} />
+                    : thinking
+                        ? <Ionicons name="bulb-outline" size={12} color={glyphColor} />
+                        : tool
+                            ? toolIcon(tool, 12, glyphColor)
+                            : <Ionicons name="construct-outline" size={12} color={glyphColor} />}
             </View>
             <Text style={[styles.text, hovered && styles.textLit]} numberOfLines={1}>{label}</Text>
             <Animated.View style={[styles.chevron, { opacity: chevronShown ? 1 : 0, transform: [{ rotate: rotation }] }]}>
                 <Ionicons name="chevron-down" size={12} color={glyphColor} />
             </Animated.View>
-            {running && (snapshot || todoProgress) ? (
+            {showingRunningSummary ? (
                 <View style={styles.snapshotGroup}>
                     {snapshot ? (
                         <TextShimmer
@@ -102,8 +110,8 @@ export const SegmentFoldLine = React.memo((props: {
                 </View>
             ) : snapshot ? (
                 <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{snapshot}</Text>
-            ) : delegated !== undefined ? (
-                <FoldDelegatedMark label={delegated} />
+            ) : showingDelegated ? (
+                <FoldDelegatedMark label={delegated} showIcon={false} />
             ) : null}
         </Pressable>
     );
@@ -116,10 +124,12 @@ const styles = StyleSheet.create((theme) => ({
         gap: 5,
         paddingVertical: 4,
     },
-    // The icon leans left a little: at this size a bare glyph floats in from the margin, and the
-    // label is what the line is for.
+    // Fixed box so switching between icon fonts (Octicons / Ionicons / MaterialCommunityIcons /
+    // layers-outline) never shifts the line's width or height.
     icon: {
-        width: 12,
+        width: 14,
+        height: 14,
+        flexShrink: 0,
         alignItems: 'center',
         justifyContent: 'center',
     },

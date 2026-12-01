@@ -16,7 +16,7 @@ import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessa
 import { foldedLineKeepsRow, type TurnFoldControl } from './turnFold';
 import { turnHeaderProps, useTurnAnalysis } from './messageTurnTiming';
 import { useTurnInFlight } from '@/hooks/useTurnInFlight';
-import { newestFoldTodoProgress, newestRowSnapshot } from './rowSnapshot';
+import { newestFoldStepIcon, newestFoldTodoProgress, newestRowSnapshot, newestRowSnapshotEntry } from './rowSnapshot';
 import { foldHidesRunningDelegatedTask, delegatedLabel } from './foldDelegated';
 import { toolTitle } from './tools/toolTitle';
 import { useTurnFolding } from '@/hooks/useTurnFolding';
@@ -108,13 +108,6 @@ import {
 // direction-sensitive logic matches the native list verbatim on that order.
 // The virtualizer model uses chronological (oldest-first) keys, mapped by
 // index arithmetic at the render boundary.
-
-/** The call a run's first step made, for the run's line to wear its icon. */
-function toolOfRow(id: string | null | undefined, messageById: ReadonlyMap<string, Message>): ToolCall | undefined {
-    if (id == null) return undefined;
-    const row = messageById.get(id);
-    return row?.kind === 'tool-call' ? row.tool : undefined;
-}
 
 // --- Keep in sync with ChatList.tsx (duplicated to avoid a self-resolving
 // platform import: './ChatList' resolves back to this file on web) ---
@@ -435,6 +428,8 @@ const ChatRow = React.memo((props: {
     foldDivides: boolean,
     foldSteps: number | undefined,
     foldSnapshot: string | undefined,
+    foldSnapshotTool: ToolCall | undefined,
+    foldSnapshotThinking: boolean,
     foldTodoProgress: string | undefined,
     foldDelegated: string | null | undefined,
     onToggleFold: ((headerId: string) => void) | undefined,
@@ -452,6 +447,7 @@ const ChatRow = React.memo((props: {
     segmentKeepsRow: boolean,
     segmentSteps: number | undefined,
     segmentTool: ToolCall | undefined,
+    segmentThinking: boolean,
     segmentSnapshot: string | undefined,
     segmentTodoProgress: string | undefined,
     segmentDelegated: string | null | undefined,
@@ -496,6 +492,8 @@ const ChatRow = React.memo((props: {
                     foldDivides={props.foldDivides}
                     foldSteps={props.foldSteps}
                     foldSnapshot={props.foldSnapshot}
+                    foldSnapshotTool={props.foldSnapshotTool}
+                    foldSnapshotThinking={props.foldSnapshotThinking}
                     foldTodoProgress={props.foldTodoProgress}
                     foldDelegated={props.foldDelegated}
                     onToggleFold={props.onToggleFold}
@@ -504,6 +502,7 @@ const ChatRow = React.memo((props: {
                     segmentKeepsRow={props.segmentKeepsRow}
                     segmentSteps={props.segmentSteps}
                     segmentTool={props.segmentTool}
+                    segmentThinking={props.segmentThinking}
                     segmentSnapshot={props.segmentSnapshot}
                     segmentTodoProgress={props.segmentTodoProgress}
                     segmentDelegated={props.segmentDelegated}
@@ -2543,14 +2542,17 @@ const ChatListInternal = React.memo((props: {
         // is drawn on is a candidate like any other — it is the turn's first step, and when it is the
         // only one, the line names it.
         const foldRunning = fold?.folded === true && turns.headerById.get(item.id)?.state === 'running';
-        const foldSnapshot = foldRunning
-            ? newestRowSnapshot({
+        const foldSnapshotEntry = foldRunning
+            ? newestRowSnapshotEntry({
                 hiddenIds: process?.hiddenIds ?? [],
                 lineRow: foldKeepsRow ? null : item,
                 messageById,
                 headlineOf: (tool) => toolTitle(tool, props.metadata),
             })
             : undefined;
+        const foldSnapshot = foldSnapshotEntry?.text;
+        const foldSnapshotTool = foldSnapshotEntry?.tool;
+        const foldSnapshotThinking = foldSnapshotEntry?.thinking === true;
         const foldTodoProgress = foldRunning
             ? newestFoldTodoProgress({
                 hiddenIds: process?.hiddenIds ?? [],
@@ -2598,6 +2600,9 @@ const ChatListInternal = React.memo((props: {
                 messageById,
             })
             : undefined;
+        const segmentIcon = segment
+            ? newestFoldStepIcon({ hiddenIds: segment.hiddenIds, lineRow: item, messageById })
+            : { tool: undefined, thinking: false };
         const segmentDelegated = segmentShown && segment.folded && segmentSnapshot === undefined
             ? delegatedLabel(foldHidesRunningDelegatedTask({
                 hiddenIds: segment.hiddenIds,
@@ -2642,6 +2647,8 @@ const ChatListInternal = React.memo((props: {
                 foldDivides={foldDivides}
                 foldSteps={fold?.steps}
                 foldSnapshot={foldSnapshot}
+                foldSnapshotTool={foldSnapshotTool}
+                foldSnapshotThinking={foldSnapshotThinking}
                 foldTodoProgress={foldTodoProgress}
                 foldDelegated={foldDelegated}
                 onToggleFold={handleToggleFold}
@@ -2655,7 +2662,8 @@ const ChatListInternal = React.memo((props: {
                 segmentFolded={segmentShown ? segment.folded : undefined}
                 segmentKeepsRow={segmentKeepsRow}
                 segmentSteps={segment?.steps}
-                segmentTool={toolOfRow(segment?.firstStepId, messageById)}
+                segmentTool={segmentIcon.tool}
+                segmentThinking={segmentIcon.thinking}
                 segmentSnapshot={segmentSnapshot}
                 segmentTodoProgress={segmentTodoProgress}
                 segmentDelegated={segmentDelegated}

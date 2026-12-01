@@ -13,11 +13,16 @@ import { TextShimmer } from './TextShimmer';
  * The icon is what keeps this from reading as the turn still going. The line's duration has stopped
  * with the turn and the task runs on without it, so the far end has to say it is a different thing.
  */
-export const FoldDelegatedMark = React.memo((props: { label: string | null }) => {
+export const FoldDelegatedMark = React.memo((props: { label: string | null; showIcon?: boolean }) => {
     const { theme } = useUnistyles();
+    const showIcon = props.showIcon ?? true;
     return (
         <View style={styles.row}>
-            <Ionicons name="layers-outline" size={12} color={theme.colors.textSecondary} style={styles.icon} />
+            {showIcon && (
+                <View style={styles.icon}>
+                    <Ionicons name="layers-outline" size={12} color={theme.colors.textSecondary} />
+                </View>
+            )}
             {props.label ? (
                 <TextShimmer
                     style={styles.label}
@@ -38,14 +43,18 @@ const styles = StyleSheet.create((theme) => ({
     row: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
+        gap: 4,
         flexShrink: 1,
         minWidth: 0,
         marginLeft: 'auto',
         paddingLeft: 12,
     },
     icon: {
+        width: 14,
+        height: 14,
         flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
         opacity: 0.7,
     },
     label: {

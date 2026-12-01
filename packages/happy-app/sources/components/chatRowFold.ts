@@ -2,7 +2,7 @@ import type { Message, ToolCall } from '@/sync/typesMessage';
 import { foldMustKeepMessage } from './chatListVisibility';
 import { delegatedLabel, foldHidesRunningDelegatedTask } from './foldDelegated';
 import type { TurnHeaderStatus, TurnProcess } from './messageTurnTiming';
-import { newestFoldTodoProgress, newestRowSnapshot, type ToolHeadline } from './rowSnapshot';
+import { newestFoldStepIcon, newestFoldTodoProgress, newestRowSnapshot, newestRowSnapshotEntry, type ToolHeadline } from './rowSnapshot';
 import { foldedLineKeepsRow, type TurnFoldResolution } from './turnFold';
 
 /**
@@ -17,11 +17,14 @@ export type ChatRowFold = {
     foldDivides: boolean;
     foldSteps: number | undefined;
     foldSnapshot: string | undefined;
+    foldSnapshotTool: ToolCall | undefined;
+    foldSnapshotThinking: boolean;
     foldTodoProgress: string | undefined;
     foldDelegated: string | null | undefined;
     segmentFolded: boolean | undefined;
     segmentSteps: number | undefined;
     segmentTool: ToolCall | undefined;
+    segmentThinking: boolean;
     segmentSnapshot: string | undefined;
     segmentTodoProgress: string | undefined;
     segmentDelegated: string | null | undefined;
@@ -64,9 +67,12 @@ export function buildChatRowFolds(params: {
         });
         // A running turn's folded line says what the turn is doing; a settled one shows its answer.
         const foldRunning = fold?.folded === true && headerById.get(id)?.state === 'running';
-        const foldSnapshot = foldRunning
-            ? newestRowSnapshot({ hiddenIds: process?.hiddenIds ?? [], lineRow: foldKeepsRow ? null : item, messageById, headlineOf })
+        const foldSnapshotEntry = foldRunning
+            ? newestRowSnapshotEntry({ hiddenIds: process?.hiddenIds ?? [], lineRow: foldKeepsRow ? null : item, messageById, headlineOf })
             : undefined;
+        const foldSnapshot = foldSnapshotEntry?.text;
+        const foldSnapshotTool = foldSnapshotEntry?.tool;
+        const foldSnapshotThinking = foldSnapshotEntry?.thinking === true;
         const foldTodoProgress = foldRunning
             ? newestFoldTodoProgress({ hiddenIds: process?.hiddenIds ?? [], lineRow: foldKeepsRow ? null : item, messageById })
             : undefined;
@@ -92,7 +98,9 @@ export function buildChatRowFolds(params: {
         const segmentDelegated = segmentShown && segment.folded && segmentSnapshot === undefined
             ? delegatedLabel(foldHidesRunningDelegatedTask({ hiddenIds: segment.hiddenIds, lineRow: item, messageById, activeRunIds }), delegatedMore)
             : undefined;
-        const firstStep = segment ? messageById.get(segment.firstStepId) : undefined;
+        const segmentIcon = segment
+            ? newestFoldStepIcon({ hiddenIds: segment.hiddenIds, lineRow: item, messageById })
+            : { tool: undefined, thinking: false };
         folds.set(id, {
             foldFolded: fold?.folded,
             foldKeepsRow,
@@ -100,11 +108,14 @@ export function buildChatRowFolds(params: {
             foldDivides: !(fold?.folded === true && process?.answerId == null),
             foldSteps: fold?.steps,
             foldSnapshot,
+            foldSnapshotTool,
+            foldSnapshotThinking,
             foldTodoProgress,
             foldDelegated,
             segmentFolded: segmentShown ? segment.folded : undefined,
             segmentSteps: segment?.steps,
-            segmentTool: firstStep?.kind === 'tool-call' ? firstStep.tool : undefined,
+            segmentTool: segmentIcon.tool,
+            segmentThinking: segmentIcon.thinking,
             segmentSnapshot,
             segmentTodoProgress,
             segmentDelegated,
@@ -122,11 +133,14 @@ export function chatRowFoldsAreEqual(a: ChatRowFold | undefined, b: ChatRowFold 
         && a.foldDivides === b.foldDivides
         && a.foldSteps === b.foldSteps
         && a.foldSnapshot === b.foldSnapshot
+        && a.foldSnapshotTool === b.foldSnapshotTool
+        && a.foldSnapshotThinking === b.foldSnapshotThinking
         && a.foldTodoProgress === b.foldTodoProgress
         && a.foldDelegated === b.foldDelegated
         && a.segmentFolded === b.segmentFolded
         && a.segmentSteps === b.segmentSteps
         && a.segmentTool === b.segmentTool
+        && a.segmentThinking === b.segmentThinking
         && a.segmentSnapshot === b.segmentSnapshot
         && a.segmentTodoProgress === b.segmentTodoProgress
         && a.segmentDelegated === b.segmentDelegated

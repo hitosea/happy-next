@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newestFoldTodoProgress, newestRowSnapshot, rowSnapshot, toolSnapshot, ToolHeadline } from './rowSnapshot';
+import { newestFoldStepIcon, newestFoldTodoProgress, newestRowSnapshot, newestRowSnapshotEntry, rowSnapshot, toolSnapshot, ToolHeadline } from './rowSnapshot';
 import { Message, ToolCall } from '@/sync/typesMessage';
 
 function tool(name: string, input: unknown, overrides: Partial<ToolCall> = {}): ToolCall {
@@ -238,5 +238,79 @@ describe('rowSnapshot', () => {
         const snapshot = rowSnapshot(toolCall('Bash', { command: long }))!;
         expect(snapshot.length).toBeLessThanOrEqual(120);
         expect(snapshot.endsWith('…')).toBe(true);
+    });
+});
+
+describe('newestRowSnapshotEntry and newestFoldStepIcon', () => {
+    const headlineOf = (call: ToolCall) => named(String((call.input as { file_path?: string }).file_path ?? call.name));
+    const read = (id: string): Message => ({ ...toolCall('Read', { file_path: `/app/${id}.ts` }), id });
+    const edit = (id: string): Message => ({ ...toolCall('Edit', { file_path: `/app/${id}.ts` }), id });
+    const narration = (id: string, text: string): Message => ({ kind: 'agent-text', id, localId: null, createdAt: 0, text });
+    const thinking = (id: string, text: string): Message => ({ kind: 'agent-text', id, localId: null, createdAt: 0, text, isThinking: true });
+    const notice = (id: string): Message => ({ kind: 'agent-event', id, createdAt: 0, event: { type: 'ready' } });
+    const rows = (...messages: Message[]) => new Map(messages.map((m) => [m.id, m]));
+
+    it('returns the winning tool alongside the snapshot text when the newest row is a tool call', () => {
+        const r1 = read('r1');
+        const e1 = edit('e1');
+        const entry = newestRowSnapshotEntry({
+            hiddenIds: ['e1'],
+            lineRow: r1,
+            messageById: rows(r1, e1),
+            headlineOf,
+        });
+        expect(entry?.text).toBe('/app/e1.ts');
+        expect(entry?.tool).toBe(e1.kind === 'tool-call' ? e1.tool : undefined);
+    });
+
+    it('marks thinking snapshot entries so they wear the bulb icon, while plain narration omits icon metadata', () => {
+        const r1 = read('r1');
+        const thought = thinking('th1', '正在分析布局抖动原因');
+        const note = narration('n1', '先看一眼组件代码');
+
+        expect(newestRowSnapshotEntry({
+            hiddenIds: ['th1'],
+            lineRow: r1,
+            messageById: rows(r1, thought),
+            headlineOf,
+        })).toEqual({ text: '正在分析布局抖动原因', thinking: true });
+
+        expect(newestRowSnapshotEntry({
+            hiddenIds: ['n1'],
+            lineRow: r1,
+            messageById: rows(r1, note),
+            headlineOf,
+        })).toEqual({ text: '先看一眼组件代码' });
+    });
+
+    it('picks the newest tool call or thinking step in the fold, stepping over notices and falling back to lineRow', () => {
+        const r1 = read('r1');
+        const e1 = edit('e1');
+        const thought = thinking('th1', '思考中');
+        const evt = notice('ev1');
+
+        expect(newestFoldStepIcon({
+            hiddenIds: ['e1', 'ev1'],
+            lineRow: r1,
+            messageById: rows(r1, e1, evt),
+        })).toEqual({ tool: e1.kind === 'tool-call' ? e1.tool : undefined, thinking: false });
+
+        expect(newestFoldStepIcon({
+            hiddenIds: ['e1', 'th1'],
+            lineRow: r1,
+            messageById: rows(r1, e1, thought),
+        })).toEqual({ thinking: true });
+
+        expect(newestFoldStepIcon({
+            hiddenIds: ['ev1'],
+            lineRow: thinking('th0', '纯思考'),
+            messageById: rows(evt),
+        })).toEqual({ thinking: true });
+
+        expect(newestFoldStepIcon({
+            hiddenIds: ['ev1'],
+            lineRow: notice('ev0'),
+            messageById: rows(evt),
+        })).toEqual({ thinking: false });
     });
 });

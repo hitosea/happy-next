@@ -8,6 +8,8 @@ import { showToast } from './Toast';
 import { hapticsLight } from './haptics';
 import { TextShimmer } from './TextShimmer';
 import { FoldDelegatedMark } from './FoldDelegatedMark';
+import { ToolCall } from '@/sync/typesMessage';
+import { toolIcon } from './tools/toolIcon';
 
 /** How long the chevron takes to swing between open and folded. */
 const CHEVRON_TURN_MS = 180;
@@ -30,6 +32,10 @@ export type TurnFoldProps = {
      * being just the cost of the process.
      */
     snapshot?: string;
+    /** The tool call `snapshot` came from, when the newest hidden row is a tool call. */
+    snapshotTool?: ToolCall;
+    /** True when `snapshot` came from an `isThinking` agent message. */
+    snapshotThinking?: boolean;
     /** Progress (`done/total`, e.g. `"2/5"`) of the newest TodoWrite hidden in this running fold. */
     todoProgress?: string;
     /**
@@ -162,6 +168,13 @@ export const TurnHeader = React.memo((props: {
             <Text style={[styles.text, lit && styles.textLit]} numberOfLines={1}>{label}</Text>
             {foldable && running && (fold.snapshot || fold.todoProgress) ? (
                 <View style={styles.snapshotGroup}>
+                    {fold.snapshot && (fold.snapshotTool || fold.snapshotThinking) ? (
+                        <View style={styles.snapshotIcon}>
+                            {fold.snapshotTool
+                                ? toolIcon(fold.snapshotTool, 12, theme.colors.textSecondary)
+                                : <Ionicons name="bulb-outline" size={12} color={theme.colors.textSecondary} />}
+                        </View>
+                    ) : null}
                     {fold.snapshot ? (
                         // What the turn is doing right now is the long part of the line, and it is the
                         // part that carries the sign of life: a band of light travels it, so the line
@@ -255,6 +268,17 @@ const styles = StyleSheet.create((theme) => ({
         marginLeft: 'auto',
         paddingLeft: 12,
         gap: 6,
+    },
+    // Fixed box so switching between icon fonts (Octicons / Ionicons / MaterialCommunityIcons)
+    // never shifts the line's width or height.
+    snapshotIcon: {
+        width: 14,
+        height: 14,
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: 0.7,
+        marginRight: -2,
     },
     // The live one paints its own dimming into the gradient, so it takes neither the flat colour nor
     // the 70%: the band has to be free to reach the text's full strength.

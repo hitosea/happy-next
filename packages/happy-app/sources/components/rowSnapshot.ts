@@ -101,6 +101,49 @@ export function rowSnapshot(message: Message, headline: ToolHeadline | null = nu
     }
 }
 
+/** Snapshot text together with the kind of step it came from (tool call or thinking message). */
+export type RowSnapshotEntry = {
+    text: string;
+    tool?: ToolCall;
+    thinking?: boolean;
+};
+
+/**
+ * Like `newestRowSnapshot`, but also returns the winning row's `ToolCall` (or `thinking: true`
+ * for an `isThinking` agent message) so the folded line can pair it with the right icon.
+ */
+export function newestRowSnapshotEntry(params: {
+    /** Ids of the rows the fold hides, oldest first. */
+    hiddenIds: readonly string[];
+    /** The row the line is drawn on, or null when the fold left its content standing. */
+    lineRow: Message | null;
+    /** The rows those ids name; an id with no row here is stepped over. */
+    messageById: ReadonlyMap<string, Message>;
+    /**
+     * The registry's headline for a tool call, resolved by the caller — same reason as in rowSnapshot:
+     * the registry is a module of React components and this runs per folded row on every render.
+     */
+    headlineOf: (tool: ToolCall) => ToolHeadline | null;
+}): RowSnapshotEntry | undefined {
+    const { hiddenIds, lineRow, messageById, headlineOf } = params;
+    const entryOf = (row: Message): RowSnapshotEntry | null => {
+        const text = rowSnapshot(row, row.kind === 'tool-call' ? headlineOf(row.tool) : null);
+        if (!text) return null;
+        if (row.kind === 'tool-call') return { text, tool: row.tool };
+        if (row.kind === 'agent-text' && row.isThinking) return { text, thinking: true };
+        return { text };
+    };
+
+    // Collected oldest first, so the newest is at the end.
+    for (let i = hiddenIds.length - 1; i >= 0; i--) {
+        const row = messageById.get(hiddenIds[i]);
+        if (!row) continue;
+        const entry = entryOf(row);
+        if (entry) return entry;
+    }
+    return (lineRow ? entryOf(lineRow) : null) ?? undefined;
+}
+
 /**
  * What a folded line shows at its far end: the newest row it hides that has something to say.
  *
@@ -126,18 +169,34 @@ export function newestRowSnapshot(params: {
      */
     headlineOf: (tool: ToolCall) => ToolHeadline | null;
 }): string | undefined {
-    const { hiddenIds, lineRow, messageById, headlineOf } = params;
-    const snapshotOf = (row: Message): string | null =>
-        rowSnapshot(row, row.kind === 'tool-call' ? headlineOf(row.tool) : null);
+    return newestRowSnapshotEntry(params)?.text;
+}
 
-    // Collected oldest first, so the newest is at the end.
+/**
+ * The newest icon-bearing step hidden by this fold (or on its opening row) — either a tool call
+ * or a thinking message — used by a segment fold line to keep its left icon aligned with the
+ * latest step in that segment.
+ */
+export function newestFoldStepIcon(params: {
+    /** Ids of the rows the fold hides, oldest first. */
+    hiddenIds: readonly string[];
+    /** The row the line is drawn on, or null when excluded. */
+    lineRow: Message | null;
+    /** The rows those ids name; an id with no row here is stepped over. */
+    messageById: ReadonlyMap<string, Message>;
+}): { tool?: ToolCall; thinking: boolean } {
+    const { hiddenIds, lineRow, messageById } = params;
+    const iconOf = (row: Message | undefined): { tool?: ToolCall; thinking: boolean } | null => {
+        if (!row) return null;
+        if (row.kind === 'tool-call') return { tool: row.tool, thinking: false };
+        if (row.kind === 'agent-text' && row.isThinking) return { thinking: true };
+        return null;
+    };
     for (let i = hiddenIds.length - 1; i >= 0; i--) {
-        const row = messageById.get(hiddenIds[i]);
-        if (!row) continue;
-        const snapshot = snapshotOf(row);
-        if (snapshot) return snapshot;
+        const icon = iconOf(messageById.get(hiddenIds[i]));
+        if (icon) return icon;
     }
-    return (lineRow ? snapshotOf(lineRow) : null) ?? undefined;
+    return iconOf(lineRow ?? undefined) ?? { thinking: false };
 }
 
 /**
