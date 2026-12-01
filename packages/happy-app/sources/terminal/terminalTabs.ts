@@ -254,3 +254,54 @@ export function retainMountedTerminals(
     }
     return kept.slice(Math.max(0, kept.length - Math.max(1, limit)));
 }
+
+export interface TerminalWorkspaceChrome {
+    /** Whether the horizontal tab strip should be rendered. */
+    showTabBar: boolean;
+    /** Whether the trailing `+` button inside the tab strip should be rendered. */
+    showTabBarNewButton: boolean;
+    /** Whether the header's overflow (`⋯`) menu is active (an active terminal exists). */
+    headerMoreMenuEnabled: boolean;
+    /** Title for the navigation header (`undefined` when the page has no header). */
+    headerTitle: string | undefined;
+    /** Subtitle for the navigation header when a single terminal is open without a tab strip. */
+    headerSubtitle: string | undefined;
+}
+
+/**
+ * Decides what chrome the terminal workspace shows around the active shell.
+ *
+ * A dedicated window (desktop terminal window or browser popup) has no navigation header, so its
+ * tab strip stays visible at all times and carries the `+` button itself. Inside the app, the
+ * navigation header always holds `+` and `⋯` (keeping the iOS 26 glass capsule a constant width
+ * from frame one, with `⋯` disabled when no terminal is open), the tab strip only appears once
+ * there are at least two terminals to switch between, and a single terminal's label moves into the
+ * header subtitle while the main title stays stable.
+ */
+export function resolveTerminalWorkspaceChrome(params: {
+    dedicatedWindow: boolean;
+    tabCount: number;
+    hasActiveTab: boolean;
+    activeLabel?: string;
+    defaultTitle: string;
+}): TerminalWorkspaceChrome {
+    const { dedicatedWindow, tabCount, hasActiveTab, activeLabel, defaultTitle } = params;
+    if (dedicatedWindow) {
+        return {
+            showTabBar: true,
+            showTabBarNewButton: true,
+            headerMoreMenuEnabled: false,
+            headerTitle: undefined,
+            headerSubtitle: undefined,
+        };
+    }
+    const showTabBar = tabCount > 1;
+    const singleLabel = tabCount === 1 ? activeLabel?.trim() : undefined;
+    return {
+        showTabBar,
+        showTabBarNewButton: false,
+        headerMoreMenuEnabled: hasActiveTab,
+        headerTitle: defaultTitle,
+        headerSubtitle: singleLabel && singleLabel.length > 0 ? singleLabel : undefined,
+    };
+}

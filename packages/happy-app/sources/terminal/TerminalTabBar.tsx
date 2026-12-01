@@ -45,6 +45,8 @@ export interface TerminalTabBarProps {
     onNew: () => void;
     /** The whole strip in its new order, once a drag settles. */
     onReorder: (order: readonly string[]) => void;
+    /** False when a navigation header already provides the `+` button. */
+    showNewButton?: boolean;
     isBusy?: boolean;
 }
 
@@ -58,6 +60,39 @@ const STRIP_GAP = 4;
  */
 const STRIP_PADDING_VERTICAL = 3;
 
+/**
+ * Shared menu actions for a terminal tab (used by both the tab strip's context menu and the
+ * header overflow menu so both surfaces offer the exact same operations).
+ */
+export function buildTerminalTabMenuItems(
+    tab: TerminalTab,
+    actions: {
+        onRename: (tab: TerminalTab) => void;
+        onDuplicate: (tab: TerminalTab) => void;
+        onClose: (tab: TerminalTab) => void;
+    },
+): ActionMenuItem[] {
+    return [
+        {
+            label: t('common.rename'),
+            icon: { ionicon: 'create-outline', sfSymbol: 'square.and.pencil' },
+            onPress: () => actions.onRename(tab),
+        },
+        {
+            label: t('terminalSession.duplicateTerminal'),
+            icon: { ionicon: 'copy-outline', sfSymbol: 'plus.square.on.square' },
+            onPress: () => actions.onDuplicate(tab),
+        },
+        {
+            label: t('terminalSession.closeTerminal'),
+            icon: { ionicon: 'close-circle-outline', sfSymbol: 'xmark.circle' },
+            destructive: true,
+            startsSection: true,
+            onPress: () => actions.onClose(tab),
+        },
+    ];
+}
+
 export const TerminalTabBar = memo(({
     tabs,
     labels,
@@ -68,6 +103,7 @@ export const TerminalTabBar = memo(({
     onRename,
     onNew,
     onReorder,
+    showNewButton = true,
     isBusy = false,
 }: TerminalTabBarProps) => {
     const { theme } = useUnistyles();
@@ -117,11 +153,7 @@ export const TerminalTabBar = memo(({
                     const carried = key === reorder.carriedKey;
                     // Built per tab rather than hoisted: only the one whose menu is
                     // actually open reads its items.
-                    const items: ActionMenuItem[] = [
-                        { label: t('common.rename'), onPress: () => onRename(tab) },
-                        { label: t('terminalSession.duplicateTerminal'), onPress: () => onDuplicate(tab) },
-                        { label: t('terminalSession.closeTerminal'), destructive: true, onPress: () => onClose(tab) },
-                    ];
+                    const items = buildTerminalTabMenuItems(tab, { onRename, onDuplicate, onClose });
                     return (
                         <TerminalTabContextMenu
                             dragId={tabs.length > 1 ? key : undefined}
@@ -191,15 +223,17 @@ export const TerminalTabBar = memo(({
                 })}
                 {/* Disabled while a spawn is in flight so a slow round trip does
                     not queue up a terminal per tap. */}
-                <Pressable
-                    accessibilityLabel={t('terminalSession.newTerminal')}
-                    accessibilityRole="button"
-                    disabled={isBusy}
-                    onPress={onNew}
-                    style={[styles.newButton, isBusy && styles.newButtonBusy]}
-                >
-                    <Ionicons color={theme.colors.text} name="add" size={18} />
-                </Pressable>
+                {showNewButton ? (
+                    <Pressable
+                        accessibilityLabel={t('terminalSession.newTerminal')}
+                        accessibilityRole="button"
+                        disabled={isBusy}
+                        onPress={onNew}
+                        style={[styles.newButton, isBusy && styles.newButtonBusy]}
+                    >
+                        <Ionicons color={theme.colors.text} name="add" size={18} />
+                    </Pressable>
+                ) : null}
             </ContextMenuDropZone>
         </ScrollView>
     );

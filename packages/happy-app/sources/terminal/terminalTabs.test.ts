@@ -5,6 +5,7 @@ import {
     moveTerminalTab,
     resolveActiveTerminalTab,
     resolveTerminalTabLabels,
+    resolveTerminalWorkspaceChrome,
     retainMountedTerminals,
     shortenTerminalDirectory,
     sortTerminalTabs,
@@ -429,5 +430,110 @@ describe('retainMountedTerminals', () => {
 
     it('holds nothing when there is no active tab to show', () => {
         expect(retainMountedTerminals(['a'], null, [])).toEqual([]);
+    });
+});
+
+describe('resolveTerminalWorkspaceChrome', () => {
+    it('hides the tab strip and disables the overflow menu when an in-app page has no terminals', () => {
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: false,
+                tabCount: 0,
+                hasActiveTab: false,
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: false,
+            showTabBarNewButton: false,
+            headerMoreMenuEnabled: false,
+            headerTitle: '终端',
+            headerSubtitle: undefined,
+        });
+    });
+
+    it('hides the tab strip for a single terminal while enabling the overflow menu and setting the subtitle', () => {
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: false,
+                tabCount: 1,
+                hasActiveTab: true,
+                activeLabel: 'happy-next',
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: false,
+            showTabBarNewButton: false,
+            headerMoreMenuEnabled: true,
+            headerTitle: '终端',
+            headerSubtitle: 'happy-next',
+        });
+    });
+
+    it('omits the subtitle when the single terminal label is blank', () => {
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: false,
+                tabCount: 1,
+                hasActiveTab: true,
+                activeLabel: '   ',
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: false,
+            showTabBarNewButton: false,
+            headerMoreMenuEnabled: true,
+            headerTitle: '终端',
+            headerSubtitle: undefined,
+        });
+    });
+
+    it('shows the tab strip without its trailing + when multiple terminals are open in-app', () => {
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: false,
+                tabCount: 2,
+                hasActiveTab: true,
+                activeLabel: 'happy-next',
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: true,
+            showTabBarNewButton: false,
+            headerMoreMenuEnabled: true,
+            headerTitle: '终端',
+            headerSubtitle: undefined,
+        });
+    });
+
+    it('keeps the full tab strip with + in a dedicated terminal window even with zero or one tab', () => {
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: true,
+                tabCount: 0,
+                hasActiveTab: false,
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: true,
+            showTabBarNewButton: true,
+            headerMoreMenuEnabled: false,
+            headerTitle: undefined,
+            headerSubtitle: undefined,
+        });
+        expect(
+            resolveTerminalWorkspaceChrome({
+                dedicatedWindow: true,
+                tabCount: 1,
+                hasActiveTab: true,
+                activeLabel: 'happy-next',
+                defaultTitle: '终端',
+            }),
+        ).toEqual({
+            showTabBar: true,
+            showTabBarNewButton: true,
+            headerMoreMenuEnabled: false,
+            headerTitle: undefined,
+            headerSubtitle: undefined,
+        });
     });
 });

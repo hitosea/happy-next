@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { t } from '@/text';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { TerminalWorkspace } from '@/terminal/TerminalWorkspace';
 import { isTerminalPopupWindow, listenForTerminalPopupFocus } from '@/terminal/terminalPopupWindow';
 
@@ -41,10 +40,5 @@ export default memo(function TerminalsPage() {
         });
     }, []);
 
-    return (
-        <>
-            <Stack.Screen options={{ headerTitle: t('terminalSession.title') }} />
-            <TerminalWorkspace focus={focus} />
-        </>
-    );
+    return <TerminalWorkspace focus={focus} />;
 });
