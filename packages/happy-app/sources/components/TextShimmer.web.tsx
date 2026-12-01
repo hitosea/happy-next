@@ -3,38 +3,117 @@ import { Text, TextStyle } from 'react-native';
 import { BASE_ALPHA, PAUSE_MS, SWEEP_MS, dimmed } from './textShimmerShared';
 
 /**
- * The gradient is twice the text's width, so a window over it sees half of it at a time, and the
- * band sits on the gradient's midpoint: at 100% the band's centre is on the text's left edge, at
- * 0% on its right edge. Walking the window 15% past each of those puts the whole band outside the
- * text at both ends, so the pass starts and ends with every glyph at its resting colour.
+ * The band's width and overrun match the native implementation (TextShimmer.tsx): a 20% wide
+ * feathered band whose centre starts 15% past the left edge and finishes 15% past the right edge,
+ * then holds outside the text for `PAUSE_MS` before the next pass.
  *
- * Past the ends of the gradient there is nothing to paint the glyphs with but the background colour
- * set under it — which is the resting colour, so the text holds steady rather than vanishing.
- *
- * The pause is the tail of the same animation rather than a delay between two: the pass takes the
- * first part of the cycle and the window then holds where it ended, so the whole thing is still one
- * compositor-driven animation.
+ * The mask's band sits at 40%–60% (centre at 50%), so translating the masked window from -65% to
+ * +65% walks the band centre from -15% to +115%. Because the lit stripe stays inside [40%, 60%] of
+ * the window's own box, the window's bounds never clip it at any point during the sweep.
  */
-const SWEEP_KEYFRAMES: Keyframe[] = [
-    { backgroundPosition: '115% 0', offset: 0 },
-    { backgroundPosition: '-15% 0', offset: SWEEP_MS / (SWEEP_MS + PAUSE_MS) },
-    { backgroundPosition: '-15% 0', offset: 1 },
-];
+const TRAVEL_PCT = 65;
+const TOTAL_MS = SWEEP_MS + PAUSE_MS;
+const SWEEP_END_PCT = ((SWEEP_MS / TOTAL_MS) * 100).toFixed(4);
+
+const STYLE_ID = 'happy-text-shimmer-style';
+const INNER_CLASS = 'happy-text-shimmer-inner';
+const BASE_CLASS = 'happy-text-shimmer-base';
+const WINDOW_CLASS = 'happy-text-shimmer-window';
+const HIGHLIGHT_CLASS = 'happy-text-shimmer-highlight';
+const WINDOW_KEYFRAMES = 'happy-text-shimmer-window-kf';
+const INNER_KEYFRAMES = 'happy-text-shimmer-inner-kf';
+
+const SHIMMER_CSS = `
+@keyframes ${WINDOW_KEYFRAMES} {
+    0% { transform: translate3d(-${TRAVEL_PCT}%, 0, 0); }
+    ${SWEEP_END_PCT}% { transform: translate3d(${TRAVEL_PCT}%, 0, 0); }
+    100% { transform: translate3d(${TRAVEL_PCT}%, 0, 0); }
+}
+@keyframes ${INNER_KEYFRAMES} {
+    0% { transform: translate3d(${TRAVEL_PCT}%, 0, 0); }
+    ${SWEEP_END_PCT}% { transform: translate3d(-${TRAVEL_PCT}%, 0, 0); }
+    100% { transform: translate3d(-${TRAVEL_PCT}%, 0, 0); }
+}
+.${INNER_CLASS} {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    max-width: 100%;
+    -webkit-font-smoothing: antialiased;
+}
+.${BASE_CLASS} {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.${WINDOW_CLASS} {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-mask-image: linear-gradient(90deg, transparent 40%, #000 50%, transparent 60%);
+    mask-image: linear-gradient(90deg, transparent 40%, #000 50%, transparent 60%);
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    transform-origin: 0 0;
+    will-change: transform;
+    animation: ${WINDOW_KEYFRAMES} ${TOTAL_MS}ms linear infinite;
+}
+.${HIGHLIGHT_CLASS} {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform-origin: 0 0;
+    will-change: transform;
+    animation: ${INNER_KEYFRAMES} ${TOTAL_MS}ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .${WINDOW_CLASS} {
+        display: none;
+    }
+}
+`;
+
+let shimmerStyleInjected = false;
+function ensureShimmerStyle() {
+    if (shimmerStyleInjected || typeof document === 'undefined') return;
+    shimmerStyleInjected = true;
+    const existing = document.getElementById(STYLE_ID);
+    if (existing) {
+        existing.textContent = SHIMMER_CSS;
+        return;
+    }
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = SHIMMER_CSS;
+    document.head.appendChild(style);
+}
+
 /**
  * A line of text with a band of light travelling across it, for something that is still working.
  *
- * The light is a gradient the glyphs are painted with — they are made transparent, so only the
- * gradient shows — and it travels by moving that gradient. The band is narrow and the text holds
- * back either side of it, so what moves reads as light crossing the text rather than the text
- * changing colour.
+ * The resting text sits in normal flow at its held-back colour. Over it, a copy of the same text
+ * at `highlightColor` sits inside a statically masked window (`40%–60%`) that translates from
+ * `-65%` to `+65%`, while the inner copy counter-translates by the exact opposite amount so its
+ * glyphs remain locked over the resting text.
  *
- * Both the painting and the travel are applied to the DOM node directly rather than through React
- * Native's style system. The styles are dropped there (`backgroundClip` survives as `border-box`,
- * and the gradient never lands at all), and the travel could not go through an animation library
- * anyway: this build has Reanimated's `IOS_SYNCHRONOUSLY_UPDATE_UI_PROPS` off, so a Reanimated
- * style update is a shadow tree clone and a full Yoga layout per frame — and this one runs for as
- * long as a turn does. `element.animate` hands it to the compositor instead; nothing commits. Same
- * reasoning, and same `prefers-reduced-motion` courtesy, as the shake after a minimap jump.
+ * Why this instead of `background-clip: text` + animating `background-position`: `background-position`
+ * is a main-thread paint property, not a compositor property, and WebKit/WKWebView (Safari and the
+ * macOS Tauri app) frequently stops repainting `background-clip: text` mid-sweep. Driving both
+ * layers with CSS `@keyframes` on `transform: translate3d(...)` keeps the whole sweep on the GPU
+ * compositor (CoreAnimation) with identical start time and linear progression, zero main-thread
+ * repaints, and automatic adaptation when the text width changes.
  */
 export const TextShimmer = React.memo((props: {
     children: React.ReactNode;
@@ -46,38 +125,22 @@ export const TextShimmer = React.memo((props: {
     /** Accepted for the native implementation's sake; react-native-web drops it and cuts at the end. */
     ellipsizeMode?: 'head' | 'middle' | 'tail' | 'clip';
 }) => {
-    const ref = React.useRef<React.ComponentRef<typeof Text>>(null);
+    ensureShimmerStyle();
 
-    React.useEffect(() => {
-        const node = ref.current as unknown as HTMLElement | null;
-        if (!node || !node.style) return;
+    const base = dimmed(props.baseColor, BASE_ALPHA);
 
-        // The base is the text's own colour held back, and the band is that colour at full
-        // strength. A band *brighter* than the text would have nowhere to go on a light theme, and
-        // on a dark one the difference between the two is too small to read as a sweep at all.
-        const base = dimmed(props.baseColor, BASE_ALPHA);
-        // The gradient is clear outside the band: were it the base colour too, it would stack on the
-        // colour beneath and read brighter than the stretches the window has slid past it to.
-        const clear = dimmed(props.baseColor, 0);
-        node.style.backgroundImage = `linear-gradient(90deg, ${clear} 0%, ${clear} 45%, ${props.highlightColor} 50%, ${clear} 55%, ${clear} 100%)`;
-        // Underneath the gradient, so the text is never left with nothing to be painted with.
-        node.style.backgroundColor = base;
-        node.style.backgroundSize = '200% 100%';
-        node.style.backgroundRepeat = 'no-repeat';
-        node.style.backgroundClip = 'text';
-        node.style.webkitBackgroundClip = 'text';
-        node.style.color = 'transparent';
-
-        if (typeof node.animate !== 'function') return;
-        if (typeof window.matchMedia === 'function'
-            && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        const animation = node.animate(SWEEP_KEYFRAMES, {
-            duration: SWEEP_MS + PAUSE_MS,
-            iterations: Infinity,
-            easing: 'linear',
-        });
-        return () => animation.cancel();
-    }, [props.baseColor, props.highlightColor]);
-
-    return <Text ref={ref} style={props.style} numberOfLines={1}>{props.children}</Text>;
+    return (
+        <Text style={props.style} numberOfLines={1}>
+            <span className={INNER_CLASS}>
+                <span className={BASE_CLASS} style={{ color: base }}>
+                    {props.children}
+                </span>
+                <span className={WINDOW_CLASS} aria-hidden="true">
+                    <span className={HIGHLIGHT_CLASS} style={{ color: props.highlightColor }}>
+                        {props.children}
+                    </span>
+                </span>
+            </span>
+        </Text>
+    );
 });
