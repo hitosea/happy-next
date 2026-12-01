@@ -1403,8 +1403,8 @@ function NewSessionWizard() {
                             }}
                         >
                             <Ionicons
-                                name={isScheduleMode ? 'time' : 'time-outline'}
-                                size={28}
+                                name={isScheduleMode ? 'alarm' : 'alarm-outline'}
+                                size={26}
                                 color={isScheduleMode ? theme.colors.textLink : theme.colors.header.tint}
                             />
                         </Pressable>
