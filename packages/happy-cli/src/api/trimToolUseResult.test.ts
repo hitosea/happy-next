@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { trimToolUseResult, trimToolResultContent, trimToolUseInput } from './trimToolUseResult';
+import {
+    trimAcpToolResultOutput,
+    trimEditPermissionOptions,
+    trimToolResultContent,
+    trimToolUseInput,
+    trimToolUseResult,
+} from './trimToolUseResult';
 
 // Mock diffStore to avoid file I/O
 vi.mock('../modules/common/diffStore', () => ({
@@ -536,5 +542,92 @@ describe('trimToolUseInput', () => {
             };
             expect(trimToolUseInput(block, 'session-1')).toBe(block);
         });
+    });
+});
+
+describe('trimEditPermissionOptions', () => {
+    const mockSave = vi.mocked(saveDiffRecords);
+
+    beforeEach(() => {
+        mockSave.mockClear();
+    });
+
+    it('trims Edit permission options, strips duplicated toolCall payload, and saves diff', () => {
+        const options = {
+            permissionId: 'call-1',
+            toolCallId: 'call-1',
+            toolName: 'Edit',
+            options: [{ id: 'allow', name: 'Allow', kind: 'allow_once' }],
+            toolCall: {
+                toolCallId: 'call-1',
+                kind: 'edit',
+                content: [{ type: 'diff', path: '/src/a.ts', oldText: 'old', newText: 'new' }],
+                rawInput: { Path: '/src/a.ts', Target: 'old', Replacement: 'new' },
+            },
+            input: { file_path: '/src/a.ts', old_string: 'old', new_string: 'new' },
+        };
+
+        const trimmed = trimEditPermissionOptions('Edit', 'call-1', options, 'session-1') as Record<string, unknown>;
+        expect(trimmed).not.toHaveProperty('toolCall');
+        expect(trimmed.input).toEqual({
+            file_path: '/src/a.ts',
+            _trimmed: true,
+            callId: 'call-1',
+            additions: 1,
+            deletions: 1,
+        });
+        expect(mockSave).toHaveBeenCalledTimes(1);
+    });
+
+    it('extracts nested Gemini toolCall.content diff when options.input is empty', () => {
+        const options = {
+            permissionId: 'call-2',
+            toolName: 'edit',
+            input: {},
+            toolCall: {
+                content: [{ path: '/src/g.ts', oldText: 'a\nb', newText: 'a\nc' }],
+            },
+        };
+
+        const trimmed = trimEditPermissionOptions('edit', 'call-2', options, 'session-1') as Record<string, unknown>;
+        expect(trimmed).not.toHaveProperty('toolCall');
+        expect(trimmed.input).toEqual({
+            file_path: '/src/g.ts',
+            _trimmed: true,
+            callId: 'call-2',
+            additions: 1,
+            deletions: 1,
+        });
+        expect(mockSave).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves non-edit permission options untouched', () => {
+        const options = { input: { command: 'git status' }, toolCall: { kind: 'execute' } };
+        expect(trimEditPermissionOptions('Bash', 'call-3', options, 'session-1')).toBe(options);
+        expect(mockSave).not.toHaveBeenCalled();
+    });
+});
+
+describe('trimAcpToolResultOutput', () => {
+    it('strips ACP full-file diff array for Edit/Write/edit results', () => {
+        const output = [
+            {
+                type: 'diff',
+                path: '/src/a.ts',
+                oldText: 'full old file content...',
+                newText: 'full new file content...',
+            },
+        ];
+        expect(trimAcpToolResultOutput('Edit', output)).toEqual({});
+        expect(trimAcpToolResultOutput('Write', output)).toEqual({});
+        expect(trimAcpToolResultOutput('edit', output)).toEqual({});
+    });
+
+    it('preserves error payloads and non-edit tool results', () => {
+        const err = { error: 'Target not found', status: 'failed' };
+        expect(trimAcpToolResultOutput('Edit', err)).toBe(err);
+        const diffArr = [{ type: 'diff', path: '/src/a.ts', oldText: 'a', newText: 'b' }];
+        expect(trimAcpToolResultOutput('Edit', diffArr, true)).toBe(diffArr);
+        expect(trimAcpToolResultOutput('Bash', diffArr)).toBe(diffArr);
     });
 });

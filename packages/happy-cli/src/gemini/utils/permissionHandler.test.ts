@@ -9,6 +9,10 @@ vi.mock('@/ui/logger', () => ({
   },
 }));
 
+vi.mock('@/modules/common/diffStore', () => ({
+  saveDiffRecords: vi.fn(),
+}));
+
 import { GeminiPermissionHandler } from './permissionHandler';
 
 type PermissionRpcResponse = {
@@ -81,5 +85,32 @@ describe('GeminiPermissionHandler', () => {
     });
     // arguments are no longer persisted in completedRequests (refactor: read from the message stream)
     expect(agentState.completedRequests?.['tool-2']).not.toHaveProperty('arguments');
+  });
+
+  it('trims Edit arguments stored in agentState.requests', async () => {
+    const handler = new GeminiPermissionHandler(session, pushClient);
+    handler.setPermissionMode('default');
+
+    const pending = handler.handleToolCall('edit-1', 'Edit', {
+      file_path: '/tmp/foo.ts',
+      old_string: 'const a = 1;',
+      new_string: 'const a = 2;',
+    });
+
+    expect(agentState.requests?.['edit-1']).toMatchObject({
+      tool: 'Edit',
+      arguments: {
+        file_path: '/tmp/foo.ts',
+        _trimmed: true,
+        callId: 'edit-1',
+        additions: 1,
+        deletions: 1,
+      },
+    });
+    expect(agentState.requests?.['edit-1']?.arguments).not.toHaveProperty('old_string');
+    expect(agentState.requests?.['edit-1']?.arguments).not.toHaveProperty('new_string');
+
+    await permissionRpcHandler!({ id: 'edit-1', approved: true, decision: 'approved' });
+    await expect(pending).resolves.toEqual({ decision: 'approved' });
   });
 });

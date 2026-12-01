@@ -701,6 +701,12 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                             // started when it started, and its timer must not restart.
                             if (!c.progress) {
                                 message.tool.startedAt = msg.createdAt;
+                                // Prefer trimmed on-demand diff metadata over an untrimmed permission
+                                // payload (e.g. when pagination loads an older permission-request first
+                                // or AgentState arrives ahead of the trimmed tool-call).
+                                if (c.input && typeof c.input === 'object' && (c.input as { _trimmed?: unknown })._trimmed === true && (message.tool.input as { _trimmed?: unknown } | null)?._trimmed !== true) {
+                                    message.tool.input = c.input;
+                                }
                             } else if (c.input && typeof c.input === 'object' && message.tool.input && typeof message.tool.input === 'object') {
                                 message.tool.input = { ...message.tool.input, ...c.input };
                             }
@@ -953,6 +959,9 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                                 permissionMessage.tool.state = 'running';
                                 permissionMessage.tool.startedAt = msg.createdAt;
                                 permissionMessage.tool.description = c.description;
+                                if (c.input && typeof c.input === 'object' && (c.input as { _trimmed?: unknown })._trimmed === true && (permissionMessage.tool.input as { _trimmed?: unknown } | null)?._trimmed !== true) {
+                                    permissionMessage.tool.input = c.input;
+                                }
                                 changed.add(existingPermissionMessageId);
                             }
                         }

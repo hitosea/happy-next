@@ -11,7 +11,14 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLock } from '@/utils/lock';
 import { InvalidateSync } from '@/utils/sync';
 import axios from 'axios';
-import { trimToolUseResult, trimToolResultContent, trimToolUseInput } from './trimToolUseResult';
+import {
+    INPUT_TRIMMABLE_TOOLS,
+    trimAcpToolResultOutput,
+    trimEditPermissionOptions,
+    trimToolResultContent,
+    trimToolUseInput,
+    trimToolUseResult,
+} from './trimToolUseResult';
 import { RpcHandlerManager } from './rpc/RpcHandlerManager';
 
 import { registerCommonHandlers } from '../modules/common/registerCommonHandlers';
@@ -60,9 +67,6 @@ function stripCapabilitiesFromMetadata(metadata: Metadata): Metadata {
     const { tools, slashCommands, slashCommandMetadata, skills, ...rest } = metadata;
     return rest;
 }
-
-/** Tools whose tool_use.input should be trimmed and saved to diffStore (`edit`: the ACP edit tool of Gemini and Qoder) */
-const INPUT_TRIMMABLE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'edit']);
 
 /** Max messages per outbox flush — must not exceed the server's v3 messages limit (200). */
 const MAX_OUTBOX_BATCH_SIZE = 200;
@@ -211,6 +215,8 @@ export class ApiSessionClient extends EventEmitter {
     private encryptionVariant: 'legacy' | 'dataKey';
     /** Maps tool_use_id → tool name for trimming tool results before sending to App */
     private toolIdToName = new Map<string, string>();
+    /** Tracks ACP tool-call IDs already sent to the message stream and whether their input was trimmed */
+    private sentAcpToolCallTrimmed = new Map<string, boolean>();
     /** Outbox of encrypted messages awaiting reliable HTTP delivery via v3 API */
     private pendingOutbox: Array<{ content: string; localId: string; kind: MessageKind; landmark: MessageLandmark | null }> = [];
     /** Searchable text of outbox messages by localId, archived once the server has given them an id and seq */
@@ -1343,6 +1349,17 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    private rememberSentAcpToolCall(id: string, trimmed: boolean) {
+        this.sentAcpToolCallTrimmed.set(id, trimmed);
+        if (this.sentAcpToolCallTrimmed.size > 1000) {
+            const iter = this.sentAcpToolCallTrimmed.keys();
+            for (let i = 0; i < 500; i++) {
+                const key = iter.next().value;
+                if (key) this.sentAcpToolCallTrimmed.delete(key);
+            }
+        }
+    }
+
     private buildMessageContent(body: RawJSONLines): MessageContent {
         const sharedImages: SharedImage[] = [];
         // Track tool_use_id → tool name from assistant messages, and trim Edit/Write/MultiEdit inputs
@@ -1822,6 +1839,31 @@ export class ApiSessionClient extends EventEmitter {
             }
             if (isSendFileToolName(body.name)) {
                 body = { ...body, input: shareSendFileInput(this.sessionId, this.metadata?.path, body.input) };
+            }
+            this.rememberSentAcpToolCall(body.callId, (body.input as { _trimmed?: unknown } | null)?._trimmed === true);
+        } else if (body.type === 'permission-request') {
+            this.rememberToolName(body.permissionId, body.toolName);
+            const wasSent = this.sentAcpToolCallTrimmed.has(body.permissionId);
+            const wasTrimmed = this.sentAcpToolCallTrimmed.get(body.permissionId) === true;
+            // Interactive permission UI is driven by agentState.requests, not chat messages.
+            // If a tool-call for this ID was already sent and either is not an edit tool or was
+            // already trimmed, suppress the redundant permission-request without touching diffStore.
+            if (wasSent && (wasTrimmed || !INPUT_TRIMMABLE_TOOLS.has(body.toolName))) {
+                return;
+            }
+            const trimmedOptions = INPUT_TRIMMABLE_TOOLS.has(body.toolName)
+                ? trimEditPermissionOptions(body.toolName, body.permissionId, body.options, this.sessionId)
+                : body.options;
+            const nowTrimmed = ((trimmedOptions as { input?: { _trimmed?: unknown } } | null)?.input)?._trimmed === true;
+            if (wasSent && !nowTrimmed) {
+                return;
+            }
+            body = { ...body, options: trimmedOptions };
+            this.rememberSentAcpToolCall(body.permissionId, nowTrimmed);
+        } else if (body.type === 'tool-result') {
+            const toolName = this.toolIdToName.get(body.callId);
+            if (toolName) {
+                body = { ...body, output: trimAcpToolResultOutput(toolName, body.output, body.isError) };
             }
         }
         const sharedImages = body.type === 'message' ? shareMarkdownImages(this.sessionId, this.metadata?.path, body.message) : [];

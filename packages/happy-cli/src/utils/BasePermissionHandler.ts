@@ -11,6 +11,7 @@ import { logger } from "@/ui/logger";
 import { ApiSessionClient } from "@/api/apiSession";
 import { AgentState, PermissionMode } from "@/api/types";
 import { PushNotificationClient } from "@/api/pushNotifications";
+import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
 import { SHELL_TOOLS, addBashRules, isBashCommandAllowed, shellCommandOf } from "happy-wire";
 
 /**
@@ -187,13 +188,17 @@ export abstract class BasePermissionHandler {
             }
         );
 
+        const requestArguments = INPUT_TRIMMABLE_TOOLS.has(toolName)
+            ? trimToolUseInput({ type: 'tool_use', id: toolCallId, name: toolName, input }, this.session.sessionId).input
+            : input;
+
         this.session.updateAgentState((currentState) => ({
             ...currentState,
             requests: {
                 ...currentState.requests,
                 [toolCallId]: {
                     tool: toolName,
-                    arguments: input,
+                    arguments: requestArguments,
                     createdAt: Date.now()
                 }
             }

@@ -19,6 +19,7 @@ import { delay } from "@/utils/time";
 import { addBashRules, isBashCommandAllowed } from "happy-wire";
 import { persistAllowRules } from "@/utils/allowRulesSettings";
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from "@/agent/mcp/happyToolsApproved";
+import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
 
 interface PermissionResponse {
     id: string;
@@ -254,14 +255,18 @@ export class PermissionHandler {
                 }
             );
 
-            // Update agent state
+            // Update agent state (trim large edit/write payloads so AgentState stays lightweight and
+            // cards render consistently on-demand even if AgentState arrives before the tool_use message)
+            const requestArguments = INPUT_TRIMMABLE_TOOLS.has(toolName)
+                ? trimToolUseInput({ type: 'tool_use', id, name: toolName, input }, this.session.client.sessionId).input
+                : input;
             this.session.client.updateAgentState((currentState) => ({
                 ...currentState,
                 requests: {
                     ...currentState.requests,
                     [id]: {
                         tool: toolName,
-                        arguments: input,
+                        arguments: requestArguments,
                         createdAt: Date.now()
                     }
                 }

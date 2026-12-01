@@ -171,6 +171,80 @@ describe('ApiSessionClient v3 outbox', () => {
         client.close();
     });
 
+    it('suppresses redundant ACP permission-request after a sent tool-call and trims Edit tool-result diffs', () => {
+        const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
+        vi.spyOn(toolImageStoreModule, 'registerToolImageForCall').mockImplementation(() => {});
+        const trimInput = vi.spyOn(trimToolUseResultModule, 'trimToolUseInput').mockImplementation((block) => ({
+            ...block,
+            input: { file_path: block.input.file_path, _trimmed: true, callId: block.id, additions: 1, deletions: 1 },
+        }));
+        const enqueue = vi.spyOn(client as any, 'enqueueMessage').mockImplementation(() => {});
+
+        const rawEditInput = { file_path: '/tmp/a.ts', old_string: 'old', new_string: 'new' };
+        client.sendAgentMessage('antigravity', { type: 'tool-call', callId: 'edit-1', name: 'Edit', input: rawEditInput, id: 'msg-1' });
+        // Redundant permission-request with same ID should be suppressed without re-trimming
+        client.sendAgentMessage('antigravity', {
+            type: 'permission-request',
+            permissionId: 'edit-1',
+            toolName: 'Edit',
+            description: 'Edit',
+            options: {
+                input: rawEditInput,
+                toolCall: { content: [{ type: 'diff', path: '/tmp/a.ts', oldText: 'old', newText: 'new' }] },
+            },
+        });
+        // ACP edit tool-result carries full-file oldText/newText diff blocks; should be stripped
+        client.sendAgentMessage('antigravity', {
+            type: 'tool-result',
+            callId: 'edit-1',
+            output: [{ type: 'diff', path: '/tmp/a.ts', oldText: 'whole old file', newText: 'whole new file' }],
+            id: 'msg-2',
+        });
+
+        expect(trimInput).toHaveBeenCalledTimes(1);
+        expect(enqueue).toHaveBeenCalledTimes(2);
+        expect((enqueue.mock.calls[0][0] as any).content.data).toMatchObject({
+            type: 'tool-call',
+            callId: 'edit-1',
+            input: { file_path: '/tmp/a.ts', _trimmed: true, callId: 'edit-1', additions: 1, deletions: 1 },
+        });
+        expect((enqueue.mock.calls[1][0] as any).content.data).toMatchObject({
+            type: 'tool-result',
+            callId: 'edit-1',
+            output: {},
+        });
+        client.close();
+    });
+
+    it('trims standalone ACP Edit permission-request when it arrives before tool-call', () => {
+        const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
+        vi.spyOn(toolImageStoreModule, 'registerToolImageForCall').mockImplementation(() => {});
+        vi.spyOn(trimToolUseResultModule, 'trimEditPermissionOptions').mockReturnValue({
+            permissionId: 'edit-2',
+            input: { file_path: '/tmp/b.ts', _trimmed: true, callId: 'edit-2', additions: 1, deletions: 0 },
+        });
+        const enqueue = vi.spyOn(client as any, 'enqueueMessage').mockImplementation(() => {});
+
+        client.sendAgentMessage('antigravity', {
+            type: 'permission-request',
+            permissionId: 'edit-2',
+            toolName: 'Edit',
+            description: 'Edit',
+            options: {
+                permissionId: 'edit-2',
+                input: { file_path: '/tmp/b.ts', old_string: '', new_string: 'x' },
+                toolCall: { rawInput: { Path: '/tmp/b.ts', Target: '', Replacement: 'x' } },
+            },
+        });
+
+        expect(enqueue).toHaveBeenCalledTimes(1);
+        expect((enqueue.mock.calls[0][0] as any).content.data.options).toEqual({
+            permissionId: 'edit-2',
+            input: { file_path: '/tmp/b.ts', _trimmed: true, callId: 'edit-2', additions: 1, deletions: 0 },
+        });
+        client.close();
+    });
+
     it('registers every Claude tool call, including subagents', () => {
         const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
         const register = vi.spyOn(toolImageStoreModule, 'registerToolImageForCall').mockImplementation(() => {});

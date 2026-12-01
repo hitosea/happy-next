@@ -240,6 +240,9 @@ function countLineChanges(oldStr: string, newStr: string): { additions: number; 
     return { additions: n - lcs, deletions: m - lcs };
 }
 
+/** Tools whose tool_use.input should be trimmed and saved to diffStore (`edit`: the ACP edit tool of Gemini and Qoder) */
+export const INPUT_TRIMMABLE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'edit']);
+
 /**
  * Trim tool_use.input for Edit/Write/MultiEdit (and the ACP edit tool) before it reaches the app.
  * Extracts large strings (old_string, new_string, content), saves them to diffStore,
@@ -371,4 +374,124 @@ export function trimToolUseInput(
         default:
             return block;
     }
+}
+
+/**
+ * Trim edit tool arguments before writing them into permission-request messages or AgentState.
+ * Removes duplicated raw diff payloads (`toolCall`, `old_string`/`new_string`/`content`, etc.)
+ * and stores the diff in diffStore so the app can still fetch it on demand before approving.
+ */
+export function trimEditPermissionOptions(
+    toolName: string,
+    callId: string,
+    options: unknown,
+    sessionId: string
+): unknown {
+    if (!INPUT_TRIMMABLE_TOOLS.has(toolName) || !options || typeof options !== 'object' || Array.isArray(options)) {
+        return options;
+    }
+
+    const payload = options as Record<string, unknown>;
+    const candidateInput = payload.input !== undefined ? payload.input : payload;
+    let trimmed = trimToolUseInput({ type: 'tool_use', id: callId, name: toolName, input: candidateInput }, sessionId).input;
+
+    // Some ACP agents (e.g. Gemini) carry diff text under payload.toolCall.content rather than payload.input.
+    if (trimmed?._trimmed !== true && payload.input !== undefined) {
+        const fromPayload = trimToolUseInput({ type: 'tool_use', id: callId, name: toolName, input: payload }, sessionId).input;
+        if (fromPayload?._trimmed === true) {
+            trimmed = fromPayload;
+        }
+    }
+
+    if (trimmed?._trimmed !== true) {
+        return options;
+    }
+
+    const {
+        toolCall: _toolCall,
+        input: _input,
+        old_string: _oldString,
+        new_string: _newString,
+        oldText: _oldText,
+        newText: _newText,
+        content: _content,
+        edits: _edits,
+        ...rest
+    } = payload;
+
+    return {
+        ...rest,
+        input: trimmed,
+    };
+}
+
+function isAcpDiffContentItem(item: unknown): item is Record<string, unknown> {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const obj = item as Record<string, unknown>;
+    return obj.type === 'diff' || typeof obj.oldText === 'string' || typeof obj.newText === 'string';
+}
+
+function stripAcpDiffItems(items: unknown[]): unknown {
+    if (!items.some(isAcpDiffContentItem)) return items;
+    if (items.every(isAcpDiffContentItem)) return {};
+    return items.map((item) => {
+        if (!isAcpDiffContentItem(item)) return item;
+        return {
+            type: 'diff',
+            ...(typeof item.path === 'string' ? { path: item.path } : {}),
+        };
+    });
+}
+
+/**
+ * Trim ACP tool-result output for file-editing tools before sending to App.
+ * ACP edit completions often return `[{ type: 'diff', path, oldText: <full file>, newText: <full file> }]`,
+ * which is unused by the App's edit cards and would otherwise upload two full copies of the file per edit.
+ */
+export function trimAcpToolResultOutput(
+    toolName: string,
+    output: unknown,
+    isError?: boolean
+): unknown {
+    if (isError || output == null || typeof output !== 'object') return output;
+    if (!INPUT_TRIMMABLE_TOOLS.has(toolName) && toolName !== 'NotebookEdit') return output;
+
+    if (Array.isArray(output)) {
+        return stripAcpDiffItems(output);
+    }
+
+    const obj = output as Record<string, unknown>;
+    if ('error' in obj && obj.error) return output;
+
+    let next: Record<string, unknown> = obj;
+    if (Array.isArray(obj.content) && obj.content.some(isAcpDiffContentItem)) {
+        const strippedContent = stripAcpDiffItems(obj.content);
+        const { content: _content, ...rest } = obj;
+        if (Object.keys(rest).length === 0 && !Array.isArray(strippedContent)) {
+            return {};
+        }
+        next = Array.isArray(strippedContent)
+            ? { ...rest, content: strippedContent }
+            : rest;
+    }
+
+    if (
+        'originalFile' in next ||
+        'oldText' in next ||
+        'newText' in next ||
+        'old_string' in next ||
+        'new_string' in next
+    ) {
+        const {
+            originalFile: _originalFile,
+            oldText: _oldText,
+            newText: _newText,
+            old_string: _oldString,
+            new_string: _newString,
+            ...rest
+        } = next;
+        return rest;
+    }
+
+    return next;
 }

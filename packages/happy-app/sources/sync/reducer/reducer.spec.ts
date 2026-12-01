@@ -3080,8 +3080,8 @@ describe('reducer', () => {
                 isSidechain: false,
                 content: [{
                     type: 'tool-call',
-                    id: 'tool-1',
-                    name: 'Task',
+                    id: (overrides.toolId as string) ?? 'tool-1',
+                    name: (overrides.name as string) ?? 'Task',
                     input: overrides.input,
                     description: (overrides.description as string | null) ?? null,
                     uuid: overrides.id as string,
@@ -3164,6 +3164,46 @@ describe('reducer', () => {
             const nextWindow = reducer(state, [event('e3', 'claude-usage:seven_day:2')]);
             expect(nextWindow.messages).toHaveLength(1);
             expect(state.messages.size).toBe(2);
+        });
+
+        it('upgrades an untrimmed Edit card to trimmed on-demand metadata when the trimmed tool-call arrives later', () => {
+            const state = createReducer();
+
+            // Simulate page boundary: untrimmed permission-request (normalized to tool-call) arrives first
+            const first = reducer(state, [
+                toolCall({
+                    id: 'm-perm',
+                    createdAt: 2000,
+                    toolId: 'call-edit-1',
+                    name: 'Edit',
+                    input: { file_path: '/src/a.ts', old_string: 'old', new_string: 'new' },
+                    description: null,
+                }),
+            ]);
+            expect(first.messages).toHaveLength(1);
+            if (first.messages[0].kind !== 'tool-call') throw new Error('expected tool-call');
+            expect(first.messages[0].tool.input._trimmed).toBeUndefined();
+
+            // Older page loads the trimmed tool-call with the same callId
+            const second = reducer(state, [
+                toolCall({
+                    id: 'm-call',
+                    createdAt: 1000,
+                    toolId: 'call-edit-1',
+                    name: 'Edit',
+                    input: { file_path: '/src/a.ts', _trimmed: true, callId: 'call-edit-1', additions: 1, deletions: 1 },
+                    description: null,
+                }),
+            ]);
+            expect(second.messages).toHaveLength(1);
+            if (second.messages[0].kind !== 'tool-call') throw new Error('expected tool-call');
+            expect(second.messages[0].tool.input).toEqual({
+                file_path: '/src/a.ts',
+                _trimmed: true,
+                callId: 'call-edit-1',
+                additions: 1,
+                deletions: 1,
+            });
         });
     });
 });

@@ -54,7 +54,14 @@ export function saveDiffRecords(sessionId: string, records: DiffRecord[]): void 
             }
         }
 
-        existing.push(...records);
+        for (const record of records) {
+            const idx = existing.findIndex((r) => r.callId === record.callId && r.filePath === record.filePath);
+            if (idx >= 0) {
+                existing[idx] = record;
+            } else {
+                existing.push(record);
+            }
+        }
         writeFileSync(filePath, JSON.stringify(existing), 'utf-8');
         logger.debug(`[DiffStore] Saved ${records.length} record(s) for session ${sessionId}`);
     } catch (error) {
