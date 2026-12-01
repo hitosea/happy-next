@@ -58,8 +58,89 @@ export function resolveAntigravityAcpMode(
 
 type AntigravityInput = Record<string, unknown>;
 
+/** A checklist entry in the shape TodoWrite renders, keeping `status` backward-compatible with older app versions. */
+export interface AntigravityPlanTodo {
+  id: string;
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  stepStatus?: 'skipped' | 'failed';
+  priority?: 'high' | 'medium' | 'low';
+}
+
+const TODO_PRIORITIES = new Set<NonNullable<AntigravityPlanTodo['priority']>>(['high', 'medium', 'low']);
+
+/**
+ * Normalizes Antigravity `update_steps` entries (`{ title, status }`) or ACP `plan` entries
+ * (`{ content, status, priority }`) into `TodoWrite` todos.
+ *
+ * `skipped` and `failed` keep `status: 'pending'` alongside `stepStatus` so older app builds
+ * still validate the checklist cleanly while newer builds render dedicated styles.
+ */
+export function antigravityStepsToTodos(payload: unknown): AntigravityPlanTodo[] | null {
+  const entries = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { entries?: unknown }).entries)
+      ? (payload as { entries: unknown[] }).entries
+      : payload && typeof payload === 'object' && Array.isArray((payload as { steps?: unknown }).steps)
+        ? (payload as { steps: unknown[] }).steps
+        : null;
+  if (!entries) return null;
+
+  const todos: AntigravityPlanTodo[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const rawText = typeof record.title === 'string'
+      ? record.title
+      : typeof record.content === 'string'
+        ? record.content
+        : '';
+    const content = rawText.trim();
+    if (!content) continue;
+
+    let status: AntigravityPlanTodo['status'] = 'pending';
+    let stepStatus: AntigravityPlanTodo['stepStatus'];
+    switch (record.status) {
+      case 'done':
+      case 'completed':
+        status = 'completed';
+        break;
+      case 'in_progress':
+      case 'inProgress':
+        status = 'in_progress';
+        break;
+      case 'skipped':
+        status = 'pending';
+        stepStatus = 'skipped';
+        break;
+      case 'failed':
+        status = 'pending';
+        stepStatus = 'failed';
+        break;
+      case 'pending':
+      default:
+        status = 'pending';
+        break;
+    }
+
+    const priority = typeof record.priority === 'string' && TODO_PRIORITIES.has(record.priority as NonNullable<AntigravityPlanTodo['priority']>)
+      ? record.priority as NonNullable<AntigravityPlanTodo['priority']>
+      : undefined;
+
+    todos.push({
+      id: `step-${todos.length + 1}`,
+      content,
+      status,
+      ...(stepStatus ? { stepStatus } : {}),
+      ...(priority ? { priority } : {}),
+    });
+  }
+
+  return todos;
+}
+
 /** The app's tool for an agy tool call it has a card for, with the input that card reads. */
-function antigravityCardTool(kind: unknown, input: AntigravityInput): IdentifiedToolCall | null {
+function antigravityCardTool(kind: unknown, input: AntigravityInput, title?: unknown): IdentifiedToolCall | null {
   if (kind === 'execute' && input.CommandLine !== undefined) {
     return { name: 'Bash', input: { command: input.CommandLine, description: input.toolSummary } };
   }
@@ -68,6 +149,15 @@ function antigravityCardTool(kind: unknown, input: AntigravityInput): Identified
     return { name: 'Edit', input: { file_path: input.Path, old_string: input.Target, new_string: input.Replacement } };
   }
   if (kind === 'edit' && input.Content !== undefined) return { name: 'Write', input: { file_path: input.Path, content: input.Content } };
+  const titleStr = typeof title === 'string' ? title.trim() : '';
+  const isUpdateStepsTitle = /^(?:Run )?update_steps$/i.test(titleStr);
+  const isMcpTitle = titleStr.length > 0 && antigravityMcpToolName(titleStr) !== null;
+  if (isUpdateStepsTitle || (kind === 'other' && !isMcpTitle && Array.isArray(input.steps))) {
+    const todos = antigravityStepsToTodos(input.steps);
+    if (todos && (todos.length > 0 || isUpdateStepsTitle)) {
+      return { name: 'TodoWrite', input: { todos } };
+    }
+  }
   return null;
 }
 
@@ -85,7 +175,7 @@ export class AntigravityTransport extends DefaultTransport {
     const input = toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)
       ? toolCall.rawInput as AntigravityInput
       : {};
-    const card = antigravityCardTool(toolCall.kind, input);
+    const card = antigravityCardTool(toolCall.kind, input, toolCall.title);
     if (card) return { name: card.name, input: Object.fromEntries(Object.entries(card.input ?? {}).filter(([, value]) => value !== undefined)) };
     const mcpName = typeof toolCall.title === 'string' ? antigravityMcpToolName(toolCall.title) : null;
     if (!mcpName) return null;

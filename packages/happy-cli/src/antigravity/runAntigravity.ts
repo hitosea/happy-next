@@ -42,7 +42,7 @@ import {
   extractCurrentModeIdFromPayload,
   extractModeStateFromPayload,
 } from '@/agent/acp/sessionConfigMetadata';
-import { ANTIGRAVITY_ACP_MODES, createAntigravityBackend, resolveAntigravityAcpMode } from '@/agent/factories/antigravity';
+import { ANTIGRAVITY_ACP_MODES, antigravityStepsToTodos, createAntigravityBackend, resolveAntigravityAcpMode } from '@/agent/factories/antigravity';
 import {
   antigravityCheckpointsAfter,
   antigravityUsageAfter,
@@ -253,6 +253,8 @@ export async function runAntigravity(opts: {
   let abortRequested = false;
   let abortFeedbackSent = false;
   let taskStartedSent = false;
+  // Last TodoWrite snapshot emitted (from update_steps or ACP plan) so identical plan events do not duplicate cards.
+  let lastPlanSignature: string | null = null;
 
   const sendAbortFeedback = () => {
     if (abortFeedbackSent) return;
@@ -321,6 +323,9 @@ export async function runAntigravity(opts: {
       case 'tool-call': {
         flushResponse();
         const input = inlinePreviewHtmlFileArgs(msg.toolName, msg.args) ?? {};
+        if (msg.toolName === 'TodoWrite' && Array.isArray((input as { todos?: unknown }).todos)) {
+          lastPlanSignature = JSON.stringify((input as { todos: unknown[] }).todos);
+        }
         messageBuffer.addMessage(`Executing: ${msg.toolName} ${JSON.stringify(msg.args ?? {}).substring(0, 100)}`, 'tool');
         session.sendAgentMessage('antigravity', { type: 'tool-call', name: msg.toolName, callId: msg.callId, input, id: randomUUID() });
         break;
@@ -357,6 +362,20 @@ export async function runAntigravity(opts: {
       }
 
       case 'event': {
+        if (msg.name === 'plan') {
+          const todos = antigravityStepsToTodos(msg.payload);
+          if (todos && todos.length > 0) {
+            const signature = JSON.stringify(todos);
+            if (signature !== lastPlanSignature) {
+              lastPlanSignature = signature;
+              flushResponse();
+              const callId = `antigravity-plan-${randomUUID()}`;
+              session.sendAgentMessage('antigravity', { type: 'tool-call', name: 'TodoWrite', callId, input: { todos }, id: randomUUID() });
+              session.sendAgentMessage('antigravity', { type: 'tool-result', callId, output: { newTodos: todos }, id: randomUUID() });
+            }
+          }
+          break;
+        }
         if (msg.name === 'usage_update') {
           contextUsage = msg.payload as { used: number; size: number };
           break;
@@ -439,6 +458,7 @@ export async function runAntigravity(opts: {
     appliedModel = null;
     appliedEffort = null;
     contextUsage = null;
+    lastPlanSignature = null;
     try {
       await backend.startSession();
     } catch (error) {
@@ -590,6 +610,7 @@ export async function runAntigravity(opts: {
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await antigravityBackend?.dispose();
         antigravityBackend = null;
+        lastPlanSignature = null;
         permissionHandler.reset();
         permissionHandler.clearSessionApprovals();
         sendReady();

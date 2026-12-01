@@ -12,7 +12,7 @@ vi.mock('@/antigravity/constants', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/antigravity/constants')>()),
   resolveAntigravityCommand: () => '/opt/agy/agy',
 }));
-import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, createAntigravityBackend, resolveAntigravityAcpMode } from './antigravity';
+import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, antigravityStepsToTodos, createAntigravityBackend, resolveAntigravityAcpMode } from './antigravity';
 
 describe('createAntigravityBackend', () => {
   it('passes systemPrompt via ACP _meta.antigravity.systemPrompt.append when provided', () => {
@@ -60,9 +60,63 @@ describe('AntigravityTransport.identifyToolCall', () => {
       .toEqual({ name: 'mcp__happy__change_title', input: { title: 'Notes' } });
   });
 
+  it('maps update_steps to TodoWrite with backward-compatible statuses and stepStatus for skipped/failed', () => {
+    expect(identify('other', {
+      steps: [
+        { title: 'Inspect codebase', status: 'done' },
+        { title: 'Edit CLI adapter', status: 'in_progress' },
+        { title: 'Optional cleanup', status: 'skipped' },
+        { title: 'Run flaky test', status: 'failed' },
+        { title: 'Ship release', status: 'pending' },
+      ],
+    }, 'Run update_steps')).toEqual({
+      name: 'TodoWrite',
+      input: {
+        todos: [
+          { id: 'step-1', content: 'Inspect codebase', status: 'completed' },
+          { id: 'step-2', content: 'Edit CLI adapter', status: 'in_progress' },
+          { id: 'step-3', content: 'Optional cleanup', status: 'pending', stepStatus: 'skipped' },
+          { id: 'step-4', content: 'Run flaky test', status: 'pending', stepStatus: 'failed' },
+          { id: 'step-5', content: 'Ship release', status: 'pending' },
+        ],
+      },
+    });
+  });
+
+  it('still identifies Run update_steps with an empty steps array as TodoWrite', () => {
+    expect(identify('other', { steps: [] }, 'Run update_steps')).toEqual({
+      name: 'TodoWrite',
+      input: { todos: [] },
+    });
+  });
+
+  it('does not misclassify an MCP tool that happens to have a steps field', () => {
+    expect(identify('other', { steps: [{ title: 'a', status: 'done' }] }, 'Run mcp_custom_workflow'))
+      .toEqual({ name: 'mcp__custom__workflow', input: { steps: [{ title: 'a', status: 'done' }] } });
+  });
+
   it('leaves other tools to their kind', () => {
     expect(identify('search', { Query: 'x' }, 'Search x')).toBeNull();
     expect(identify('other', {}, 'Run something')).toBeNull();
+    expect(identify('other', { steps: [] }, 'Run something')).toBeNull();
+  });
+});
+
+describe('antigravityStepsToTodos', () => {
+  it('normalizes both update_steps and ACP plan payloads', () => {
+    expect(antigravityStepsToTodos({
+      entries: [
+        { content: '  Draft spec  ', status: 'completed', priority: 'high' },
+        { content: 'Implement', status: 'inProgress', priority: 'medium' },
+        { content: '   ', status: 'pending' },
+        { content: 'Unknown status falls back', status: 'weird' },
+      ],
+    })).toEqual([
+      { id: 'step-1', content: 'Draft spec', status: 'completed', priority: 'high' },
+      { id: 'step-2', content: 'Implement', status: 'in_progress', priority: 'medium' },
+      { id: 'step-3', content: 'Unknown status falls back', status: 'pending' },
+    ]);
+    expect(antigravityStepsToTodos(null)).toBeNull();
   });
 });
 

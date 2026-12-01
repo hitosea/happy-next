@@ -7,6 +7,7 @@ import React from 'react';
 import { t } from '@/text';
 import { getToolImageDisplayPath } from '@/utils/toolImagePath';
 import { formatCompactDuration } from '@/utils/messageTime';
+import { todoWriteInputSchema, todoWriteResultSchema } from './todoItems';
 
 // Icon factory functions
 const ICON_TASK = (size: number = 24, color: string = '#000') => <Octicons name="rocket" size={size} color={color} />;
@@ -458,28 +459,8 @@ export const knownTools = {
             
             return true; // No todos, render as minimal
         },
-        input: z.object({
-            todos: z.array(z.object({
-                content: z.string().describe('The todo item content'),
-                status: z.enum(['pending', 'in_progress', 'completed']).describe('The status of the todo'),
-                priority: z.enum(['high', 'medium', 'low']).optional().describe('The priority of the todo'),
-                id: z.string().optional().describe('Unique identifier for the todo')
-            }).passthrough()).describe('The updated todo list')
-        }).partial().passthrough(),
-        result: z.object({
-            oldTodos: z.array(z.object({
-                content: z.string().describe('The todo item content'),
-                status: z.enum(['pending', 'in_progress', 'completed']).describe('The status of the todo'),
-                priority: z.enum(['high', 'medium', 'low']).optional().describe('The priority of the todo'),
-                id: z.string().describe('Unique identifier for the todo')
-            }).passthrough()).describe('The old todo list'),
-            newTodos: z.array(z.object({
-                content: z.string().describe('The todo item content'),
-                status: z.enum(['pending', 'in_progress', 'completed']).describe('The status of the todo'),
-                priority: z.enum(['high', 'medium', 'low']).optional().describe('The priority of the todo'),
-                id: z.string().describe('Unique identifier for the todo')
-            }).passthrough()).describe('The new todo list')
-        }).partial().passthrough(),
+        input: todoWriteInputSchema,
+        result: todoWriteResultSchema,
         extractDescription: (opts: { metadata: Metadata | null, tool: ToolCall }) => {
             if (Array.isArray(opts.tool.input.todos)) {
                 const count = opts.tool.input.todos.length;

@@ -1,57 +1,52 @@
 import * as React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import { ToolViewProps } from "./_all";
-import { knownTools } from '../../tools/knownTools';
+import { View, Text } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
+import { ToolViewProps } from './_all';
 import { ToolSectionView } from '../../tools/ToolSectionView';
+import { extractTodoItems, resolveTodoDisplayStatus, type TodoItem, type TodoStatus } from '../todoItems';
 
-export interface Todo {
-    content: string;
-    status: 'pending' | 'in_progress' | 'completed';
-    priority?: 'high' | 'medium' | 'low';
-    id?: string;
+export type Todo = TodoItem;
+
+function getTodoIcon(status: TodoStatus): string {
+    switch (status) {
+        case 'completed':
+            return '☑';
+        case 'failed':
+            return '☒';
+        case 'skipped':
+            return '⊘';
+        case 'in_progress':
+        case 'pending':
+        default:
+            return '☐';
+    }
 }
 
 export const TodoView = React.memo<ToolViewProps>(({ tool }) => {
-    let todosList: Todo[] = [];
-    
-    // Try to get todos from input first
-    let parsedArguments = knownTools.TodoWrite.input.safeParse(tool.input);
-    if (parsedArguments.success && parsedArguments.data.todos) {
-        todosList = parsedArguments.data.todos;
-    }
-    
-    // If we have a properly structured result, use newTodos from there
-    let parsed = knownTools.TodoWrite.result.safeParse(tool.result);
-    if (parsed.success && parsed.data.newTodos) {
-        todosList = parsed.data.newTodos;
-    }
-    
-    // If we have todos to display, show them
+    const todosList = extractTodoItems(tool.input, tool.result);
+
     if (todosList.length > 0) {
         return (
             <ToolSectionView>
                 <View style={styles.container}>
                     {todosList.map((todo, index) => {
-                        const isCompleted = todo.status === 'completed';
-                        const isInProgress = todo.status === 'in_progress';
-                        const isPending = todo.status === 'pending';
+                        const displayStatus = resolveTodoDisplayStatus(todo);
+                        const icon = getTodoIcon(displayStatus);
 
-                        let textStyle: any = styles.todoText;
-                        let icon = '☐';
-
-                        if (isCompleted) {
-                            textStyle = [styles.todoText, styles.completedText];
-                            icon = '☑';
-                        } else if (isInProgress) {
-                            textStyle = [styles.todoText, styles.inProgressText];
-                            icon = '☐';
-                        } else if (isPending) {
-                            textStyle = [styles.todoText, styles.pendingText];
+                        let statusStyle = styles.pendingText;
+                        if (displayStatus === 'completed') {
+                            statusStyle = styles.completedText;
+                        } else if (displayStatus === 'in_progress') {
+                            statusStyle = styles.inProgressText;
+                        } else if (displayStatus === 'failed') {
+                            statusStyle = styles.failedText;
+                        } else if (displayStatus === 'skipped') {
+                            statusStyle = styles.skippedText;
                         }
 
                         return (
                             <View key={todo.id || `todo-${index}`} style={styles.todoItem}>
-                                <Text style={textStyle}>
+                                <Text style={[styles.todoText, statusStyle]}>
                                     {icon} {todo.content}
                                 </Text>
                             </View>
@@ -59,13 +54,13 @@ export const TodoView = React.memo<ToolViewProps>(({ tool }) => {
                     })}
                 </View>
             </ToolSectionView>
-        )
+        );
     }
 
     return null;
 });
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
     container: {
         gap: 4,
     },
@@ -74,17 +69,25 @@ const styles = StyleSheet.create({
     },
     todoText: {
         fontSize: 14,
-        color: '#000',
+        color: theme.colors.text,
         flex: 1,
     },
     completedText: {
-        color: '#34C759',
+        color: theme.colors.success,
         textDecorationLine: 'line-through',
     },
     inProgressText: {
-        color: '#007AFF',
+        color: theme.colors.textLink,
     },
     pendingText: {
-        color: '#666',
+        color: theme.colors.textSecondary,
     },
-});
+    failedText: {
+        color: theme.colors.warningCritical,
+    },
+    skippedText: {
+        color: theme.colors.textSecondary,
+        textDecorationLine: 'line-through',
+        opacity: 0.75,
+    },
+}));

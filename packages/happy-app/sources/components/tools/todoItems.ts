@@ -1,0 +1,58 @@
+import * as z from 'zod';
+
+export const todoStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'skipped', 'failed']);
+export const todoStepStatusSchema = z.enum(['skipped', 'failed']);
+
+export type TodoStatus = z.infer<typeof todoStatusSchema>;
+export type TodoStepStatus = z.infer<typeof todoStepStatusSchema>;
+
+export const todoItemSchema = z.object({
+    content: z.string().describe('The todo item content'),
+    status: todoStatusSchema.describe('The status of the todo'),
+    stepStatus: todoStepStatusSchema.optional().describe('Fine-grained step outcome preserved alongside a backward-compatible status'),
+    priority: z.enum(['high', 'medium', 'low']).optional().describe('The priority of the todo'),
+    id: z.string().optional().describe('Unique identifier for the todo'),
+}).passthrough();
+
+export type TodoItem = z.infer<typeof todoItemSchema>;
+
+export const todoWriteInputSchema = z.object({
+    todos: z.array(todoItemSchema).describe('The updated todo list'),
+}).partial().passthrough();
+
+export const todoWriteResultSchema = z.object({
+    oldTodos: z.array(todoItemSchema).describe('The old todo list'),
+    newTodos: z.array(todoItemSchema).describe('The new todo list'),
+}).partial().passthrough();
+
+/**
+ * Resolves the effective display status for a todo item.
+ * Honors `stepStatus` ('skipped' | 'failed') sent alongside a backward-compatible `status`
+ * so older app builds stay valid while newer builds render dedicated styles.
+ */
+export function resolveTodoDisplayStatus(todo: Pick<TodoItem, 'status' | 'stepStatus'>): TodoStatus {
+    if (todo.status === 'failed' || todo.stepStatus === 'failed') {
+        return 'failed';
+    }
+    if (todo.status === 'skipped' || todo.stepStatus === 'skipped') {
+        return 'skipped';
+    }
+    return todo.status;
+}
+
+/** Extracts the todo items to render from a TodoWrite tool call's input and optional result. */
+export function extractTodoItems(input: unknown, result: unknown): TodoItem[] {
+    let todosList: TodoItem[] = [];
+
+    const parsedArguments = todoWriteInputSchema.safeParse(input);
+    if (parsedArguments.success && parsedArguments.data.todos) {
+        todosList = parsedArguments.data.todos;
+    }
+
+    const parsedResult = todoWriteResultSchema.safeParse(result);
+    if (parsedResult.success && parsedResult.data.newTodos) {
+        todosList = parsedResult.data.newTodos;
+    }
+
+    return todosList;
+}
