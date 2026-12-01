@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import { showAgentCliInstallModal } from '@/components/AgentCliInstallModal';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { showCopiedToast } from '@/components/Toast';
@@ -10,6 +11,7 @@ import { Typography } from '@/constants/Typography';
 import { useMachineAgentClis, type MachineAgentCli } from '@/hooks/useMachineAgentClis';
 import { Modal } from '@/modal';
 import type { Machine } from '@/sync/storageTypes';
+import { getUninstalledAgentClis } from '@/utils/agentCliInstallGuide';
 import { agentCliHasUpdate } from '@/utils/cliUpdate';
 import { t } from '@/text';
 
@@ -48,10 +50,62 @@ type MachineCliGroupProps = {
     children?: React.ReactNode;
 };
 
+const ExpandToggleRow = React.memo(({
+    expanded,
+    onPress,
+    accessibilityLabel,
+}: {
+    expanded: boolean;
+    onPress: () => void;
+    accessibilityLabel: string;
+    /** Injected by ItemGroup; accepted here so it is not forwarded to Pressable. */
+    showDivider?: boolean;
+}) => {
+    const { theme } = useUnistyles();
+    const isIOS = Platform.OS === 'ios';
+    const isWeb = Platform.OS === 'web';
+    return (
+        <Pressable
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityState={{ expanded }}
+            style={({ pressed }) => [
+                styles.expandRow,
+                pressed && (isIOS && !isWeb
+                    ? { backgroundColor: theme.colors.surfacePressedOverlay }
+                    : styles.expandRowPressed),
+            ]}
+            android_ripple={Platform.OS === 'android' || isWeb ? {
+                color: theme.colors.surfaceRipple,
+                borderless: false,
+                foreground: true,
+            } : undefined}
+        >
+            <Ionicons
+                name={expanded ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={theme.colors.textSecondary}
+            />
+        </Pressable>
+    );
+});
+
 export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, checking, children }: MachineCliGroupProps) => {
     const { theme } = useUnistyles();
     const { clis, pending, update } = useMachineAgentClis(machine);
-    if (!children && !clis.length) return null;
+    const [showUninstalled, setShowUninstalled] = React.useState(false);
+
+    React.useEffect(() => {
+        setShowUninstalled(false);
+    }, [machine.id]);
+
+    const uninstalled = React.useMemo(
+        () => getUninstalledAgentClis(machine.daemonState?.agentClis),
+        [machine.daemonState?.agentClis],
+    );
+
+    if (!children && !clis.length && !uninstalled.length) return null;
 
     const online = machine.active;
     const installing = !!pending || clis.some((cli) => cli.state === 'installing');
@@ -105,6 +159,24 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
                     />
                 );
             })}
+            {showUninstalled && uninstalled.map((agent) => (
+                <Item
+                    key={`uninstalled-${agent}`}
+                    title={t(`agentInput.agent.${agent}`)}
+                    titleStyle={styles.uninstalledTitle}
+                    detail={t('cliUpdate.agentNotInstalled')}
+                    detailStyle={styles.statusText}
+                    showChevron
+                    onPress={() => showAgentCliInstallModal(agent, machine.metadata?.platform)}
+                />
+            ))}
+            {uninstalled.length > 0 && (
+                <ExpandToggleRow
+                    expanded={showUninstalled}
+                    onPress={() => setShowUninstalled((prev) => !prev)}
+                    accessibilityLabel={showUninstalled ? t('cliUpdate.hideUninstalled') : t('cliUpdate.showUninstalled')}
+                />
+            )}
         </ItemGroup>
     );
 });
@@ -145,5 +217,17 @@ const styles = StyleSheet.create((theme) => ({
     },
     buttonPrimaryText: {
         color: theme.colors.button.primary.tint,
+    },
+    uninstalledTitle: {
+        opacity: 0.78,
+    },
+    expandRow: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        minHeight: 38,
+    },
+    expandRowPressed: {
+        opacity: 0.6,
     },
 }));
