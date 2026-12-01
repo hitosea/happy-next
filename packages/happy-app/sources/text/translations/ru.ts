@@ -31,6 +31,7 @@ export const ru: TranslationStructure = {
         itemUpdate: 'Обновить',
         update: 'Обновить',
         installing: 'Обновление',
+        queued: 'В очереди',
         failed: 'Ошибка обновления',
         upToDate: 'Установлена последняя версия',
         checkFailed: 'Не удалось проверить последнюю версию. Проверьте сетевое подключение машины.',

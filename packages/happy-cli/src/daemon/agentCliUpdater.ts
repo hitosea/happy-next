@@ -142,7 +142,7 @@ type InstalledCli = {
     method: Method;
 };
 
-type Phase = { state: 'installing' } | { state: 'failed'; error: string };
+type Phase = { state: 'queued' } | { state: 'installing' } | { state: 'failed'; error: string };
 
 export type AgentCliUpdateResult = { status: 'started' | 'up-to-date' | 'busy' | 'unsupported' | 'not-installed' };
 
@@ -183,11 +183,19 @@ function hasUpdate(cli: InstalledCli): boolean {
 export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCliStatus[]) => void }) {
     const installed = new Map<ModelListingAgent, InstalledCli>();
     const phases = new Map<ModelListingAgent, Phase>();
+    const queue: ModelListingAgent[] = [];
     let checkedAt: number | undefined;
     let inflight: Promise<AgentCliStatus[]> | null = null;
-    let busy = false;
+    let draining = false;
+    let lockAttempt: Promise<boolean> | null = null;
+    let lockReleasing: Promise<void> | null = null;
     let timer: NodeJS.Timeout | null = null;
     let lastReported = '';
+
+    const isActive = (agent: ModelListingAgent) => {
+        const state = phases.get(agent)?.state;
+        return state === 'installing' || state === 'queued';
+    };
 
     const statuses = (): AgentCliStatus[] => SPECS.flatMap(({ agent }) => {
         const cli = installed.get(agent);
@@ -266,6 +274,57 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
         publish();
     };
 
+    const enqueueTargets = (targets: InstalledCli[]) => {
+        let added = false;
+        for (const cli of targets) {
+            if (isActive(cli.spec.agent)) continue;
+            phases.set(cli.spec.agent, { state: 'queued' });
+            queue.push(cli.spec.agent);
+            added = true;
+        }
+        return added;
+    };
+
+    const drain = (release: () => Promise<void>) => {
+        draining = true;
+        const claimNext = (): InstalledCli | null => {
+            while (queue.length > 0) {
+                const nextAgent = queue.shift()!;
+                const cli = installed.get(nextAgent);
+                if (!cli || cli.method.kind === 'manual') {
+                    phases.delete(nextAgent);
+                    continue;
+                }
+                phases.set(nextAgent, { state: 'installing' });
+                return cli;
+            }
+            return null;
+        };
+
+        // Claim the first target synchronously so updateNow's caller sees it as `installing`
+        // and any following targets as `queued` immediately.
+        const first = claimNext();
+        publish();
+
+        void (async () => {
+            try {
+                let current = first;
+                while (current) {
+                    await install(current);
+                    current = claimNext();
+                    if (current) publish();
+                }
+            } finally {
+                draining = false;
+                const releasing = release().finally(() => {
+                    if (lockReleasing === releasing) lockReleasing = null;
+                });
+                lockReleasing = releasing;
+                await releasing;
+            }
+        })();
+    };
+
     // A fresh daemon has nothing in progress: clear whatever the previous one left behind
     publish();
     schedule(FIRST_CHECK_MIN_DELAY_MS + Math.random() * FIRST_CHECK_JITTER_MS);
@@ -274,33 +333,49 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
         check,
         /**
          * Update `agent`'s CLI now (run even with no newer version known, as its own updater may know
-         * one), or with no agent every CLI with a newer version, one after another.
+         * one), or with no agent every CLI with a newer version, one after another. When an agent CLI
+         * update is already running, additional targets are appended to its queue.
          */
         updateNow: async (agent?: string): Promise<AgentCliUpdateResult> => {
-            if (busy) return { status: 'busy' };
-            // Claimed before the first await, so a second request sees it
-            busy = true;
-            let started = false;
-            try {
-                await check(UPDATE_MAX_AGE_MS);
-                const chosen = agent ? [...installed.values()].filter((cli) => cli.spec.agent === agent) : [...installed.values()].filter(hasUpdate);
-                if (agent && !chosen.length) return { status: 'not-installed' };
-                const targets = chosen.filter((cli) => cli.method.kind !== 'manual');
-                if (!targets.length) return { status: chosen.length ? 'unsupported' : 'up-to-date' };
-                const release = await acquireUpdateLock();
-                if (!release) return { status: 'busy' };
-                for (const cli of targets) phases.set(cli.spec.agent, { state: 'installing' });
-                publish();
-                started = true;
-                void (async () => {
-                    for (const cli of targets) await install(cli);
-                })().finally(async () => {
-                    await release();
-                    busy = false;
-                });
+            await check(UPDATE_MAX_AGE_MS);
+            const chosen = agent ? [...installed.values()].filter((cli) => cli.spec.agent === agent) : [...installed.values()].filter(hasUpdate);
+            if (agent && !chosen.length) return { status: 'not-installed' };
+            const targets = chosen.filter((cli) => cli.method.kind !== 'manual');
+            if (!targets.length) return { status: chosen.length ? 'unsupported' : 'up-to-date' };
+
+            const freshTargets = targets.filter((cli) => !isActive(cli.spec.agent));
+            if (!freshTargets.length) return { status: 'started' };
+
+            // Wait if another request is already acquiring the update lock so concurrent requests
+            // join the same queue instead of failing with `busy`.
+            if (!draining && lockAttempt) {
+                const acquired = await lockAttempt;
+                if (!acquired && !draining) return { status: 'busy' };
+            }
+
+            if (draining) {
+                if (enqueueTargets(freshTargets)) publish();
                 return { status: 'started' };
+            }
+
+            const attempt = (async () => {
+                if (lockReleasing) await lockReleasing;
+                if (draining) {
+                    if (enqueueTargets(freshTargets)) publish();
+                    return true;
+                }
+                const release = await acquireUpdateLock();
+                if (!release) return false;
+                enqueueTargets(freshTargets);
+                drain(release);
+                return true;
+            })();
+            lockAttempt = attempt;
+            try {
+                const acquired = await attempt;
+                return acquired ? { status: 'started' } : { status: 'busy' };
             } finally {
-                if (!started) busy = false;
+                if (lockAttempt === attempt) lockAttempt = null;
             }
         },
         stop: () => {

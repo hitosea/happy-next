@@ -20,6 +20,7 @@ export const es: TranslationStructure = {
         itemUpdate: 'Actualizar',
         update: 'Actualizar',
         installing: 'Actualizando',
+        queued: 'En cola',
         failed: 'Error al actualizar',
         upToDate: 'Ya tienes la última versión',
         checkFailed: 'No se pudo comprobar la última versión. Revisa la conexión de red de la máquina.',

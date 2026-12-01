@@ -20,6 +20,7 @@ export const ca: TranslationStructure = {
         itemUpdate: 'Actualitza',
         update: 'Actualitza',
         installing: 'Actualitzant',
+        queued: 'A la cua',
         failed: 'Error en actualitzar',
         upToDate: 'Ja tens la darrera versió',
         checkFailed: 'No s\'ha pogut comprovar la darrera versió. Revisa la connexió de xarxa de la màquina.',

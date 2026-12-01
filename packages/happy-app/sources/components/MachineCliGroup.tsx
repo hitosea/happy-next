@@ -93,7 +93,7 @@ const ExpandToggleRow = React.memo(({
 
 export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, checking, children }: MachineCliGroupProps) => {
     const { theme } = useUnistyles();
-    const { clis, pending, update } = useMachineAgentClis(machine);
+    const { clis, pendingAgents, queuedAgents, update } = useMachineAgentClis(machine);
     const [showUninstalled, setShowUninstalled] = React.useState(false);
 
     React.useEffect(() => {
@@ -108,23 +108,41 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
     if (!children && !clis.length && !uninstalled.length) return null;
 
     const online = machine.active;
-    const installing = !!pending || clis.some((cli) => cli.state === 'installing');
-    const updatable = clis.filter((cli) => cli.updatable && agentCliHasUpdate(cli));
+    const daemonInstalling = clis.some((cli) => cli.state === 'installing');
+    const firstPendingAgent = !daemonInstalling ? clis.find((cli) => pendingAgents.has(cli.agent))?.agent : undefined;
+    const remainingUpdatable = clis.filter((cli) =>
+        cli.updatable
+        && agentCliHasUpdate(cli)
+        && cli.state !== 'installing'
+        && cli.state !== 'queued'
+        && !pendingAgents.has(cli.agent)
+        && !queuedAgents.has(cli.agent),
+    );
     const spinner = <ActivityIndicator size={Platform.OS === 'ios' ? 'small' : 16 as any} color={theme.colors.textSecondary} />;
 
     return (
         <ItemGroup
             title={t('cliUpdate.clis')}
-            headerAction={online && !installing && updatable.length > 1 ? { label: t('cliUpdate.updateAll'), onPress: () => void update() } : undefined}
+            headerAction={online && remainingUpdatable.length > 1 ? { label: t('cliUpdate.updateAll'), onPress: () => void update() } : undefined}
         >
             {children}
             {clis.map((cli) => {
                 const hasUpdate = agentCliHasUpdate(cli);
-                const isInstalling = cli.state === 'installing' || pending === cli.agent || (pending === 'all' && hasUpdate && !!cli.updatable);
+                const isPending = pendingAgents.has(cli.agent);
+                const isInstalling = cli.state === 'installing' || (!daemonInstalling && isPending && cli.agent === firstPendingAgent);
+                const isQueued = !isInstalling && (cli.state === 'queued' || queuedAgents.has(cli.agent) || isPending);
+                const isBusy = isInstalling || isQueued;
                 const needsHand = cli.state === 'failed' || (hasUpdate && !cli.updatable);
                 let right: React.ReactNode = null;
                 if (isInstalling) {
                     right = <View style={styles.status}>{spinner}<Text style={styles.statusText}>{t('cliUpdate.installing')}</Text></View>;
+                } else if (isQueued) {
+                    right = (
+                        <View style={styles.status}>
+                            <Ionicons name="time-outline" size={16} color={theme.colors.textSecondary} />
+                            <Text style={styles.statusText}>{t('cliUpdate.queued')}</Text>
+                        </View>
+                    );
                 } else if (cli.state === 'failed') {
                     right = (
                         <View style={styles.status}>
@@ -134,7 +152,7 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
                     );
                 } else if (hasUpdate && cli.updatable) {
                     right = online ? (
-                        <Pressable style={[styles.button, styles.buttonPrimary]} onPress={() => void update(cli.agent)} disabled={installing} hitSlop={6}>
+                        <Pressable style={[styles.button, styles.buttonPrimary]} onPress={() => void update(cli.agent)} hitSlop={6}>
                             <Text style={[styles.buttonText, styles.buttonPrimaryText]}>{t('cliUpdate.itemUpdate')}</Text>
                         </Pressable>
                     ) : null;
@@ -153,7 +171,7 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
                         title={t(`agentInput.agent.${cli.agent}`)}
                         subtitle={hasUpdate ? `${cli.version} → ${cli.latestVersion}` : cli.version ?? t('cliUpdate.agentVersionUnknown')}
                         showChevron={false}
-                        onPress={needsHand && !isInstalling ? () => showManualUpdate(cli) : undefined}
+                        onPress={needsHand && !isBusy ? () => showManualUpdate(cli) : undefined}
                         style={highlighted && (hasUpdate || cli.state !== 'idle') ? styles.highlight : undefined}
                         rightElement={right}
                     />

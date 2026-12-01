@@ -245,7 +245,7 @@ export const DaemonStateSchema = z.object({
     updatable: z.boolean().optional(),
     manualCommand: z.string().optional(),
     state: z.union([
-      z.enum(['idle', 'installing', 'failed']),
+      z.enum(['idle', 'queued', 'installing', 'failed']),
       z.string() // Forward compatibility
     ]),
     error: z.string().optional(),

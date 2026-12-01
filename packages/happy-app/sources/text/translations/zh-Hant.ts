@@ -22,6 +22,7 @@ export const zhHant: TranslationStructure = {
         itemUpdate: '可更新',
         update: '更新',
         installing: '更新中',
+        queued: '排隊中',
         failed: '更新失敗',
         upToDate: '已是最新版本',
         checkFailed: '無法檢查最新版本，請檢查機器的網路連線。',

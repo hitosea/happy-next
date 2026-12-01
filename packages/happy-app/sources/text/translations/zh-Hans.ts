@@ -22,6 +22,7 @@ export const zhHans: TranslationStructure = {
         itemUpdate: '可更新',
         update: '更新',
         installing: '更新中',
+        queued: '排队中',
         failed: '更新失败',
         upToDate: '已是最新版本',
         checkFailed: '无法检查最新版本，请检查机器的网络连接。',

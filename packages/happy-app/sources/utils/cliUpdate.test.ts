@@ -80,6 +80,18 @@ describe('getMachineUpdates', () => {
         expect(getMachineUpdates(machine('0.13.0', upToDate, true, [])).state).toBe('none');
     });
 
+    it('treats queued agent CLI updates as in-progress alongside installing ones', () => {
+        const updates = getMachineUpdates(machine('0.13.0', upToDate, true, [
+            { agent: 'codex', state: 'installing' },
+            { agent: 'gemini', state: 'queued' },
+        ]));
+        expect(updates.state).toBe('installing');
+        expect(updates.agents).toEqual([
+            { agent: 'codex', state: 'installing' },
+            { agent: 'gemini', state: 'installing' },
+        ]);
+    });
+
     it('ignores the agent CLIs of an offline machine and agents the app does not know', () => {
         const agents = [{ agent: 'codex', state: 'failed', error: 'x' }, { agent: 'opencode', version: '1.0.0', latestVersion: '2.0.0', updatable: true, state: 'idle' }];
         expect(getMachineUpdates(machine('0.13.0', upToDate, false, agents)).agents).toEqual([]);

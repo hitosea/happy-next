@@ -31,6 +31,7 @@ export const pl: TranslationStructure = {
         itemUpdate: 'Aktualizuj',
         update: 'Aktualizuj',
         installing: 'Aktualizowanie',
+        queued: 'W kolejce',
         failed: 'Aktualizacja nieudana',
         upToDate: 'Masz najnowszą wersję',
         checkFailed: 'Nie udało się sprawdzić najnowszej wersji. Sprawdź połączenie sieciowe maszyny.',

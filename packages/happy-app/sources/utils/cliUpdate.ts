@@ -76,7 +76,7 @@ export function getMachineAgentCliUpdates(machine: Machine | null | undefined): 
     return (machine.daemonState?.agentClis ?? []).flatMap((cli): AgentCliUpdate[] => {
         const agent = cli.agent;
         if (!isAgentChoice(agent)) return [];
-        if (cli.state === 'installing') return [{ agent, state: 'installing' }];
+        if (cli.state === 'installing' || cli.state === 'queued') return [{ agent, state: 'installing' }];
         if (cli.state === 'failed') return [{ agent, state: 'failed', error: cli.error ?? '' }];
         return agentCliHasUpdate(cli) ? [{ agent, state: 'available', version: cli.latestVersion! }] : [];
     });

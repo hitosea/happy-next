@@ -23,6 +23,7 @@ export const ja: TranslationStructure = {
         itemUpdate: 'アップデート可能',
         update: 'アップデート',
         installing: 'アップデート中',
+        queued: '待機中',
         failed: 'アップデート失敗',
         upToDate: '最新バージョンです',
         checkFailed: '最新バージョンを確認できませんでした。マシンのネットワーク接続を確認してください。',

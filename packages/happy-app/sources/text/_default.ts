@@ -20,6 +20,7 @@ export const en = {
         itemUpdate: 'Update',
         update: 'Update',
         installing: 'Updating',
+        queued: 'Queued',
         failed: 'Update failed',
         upToDate: 'Already on the latest version',
         checkFailed: 'Could not check for the latest version. Check the machine\'s network connection.',

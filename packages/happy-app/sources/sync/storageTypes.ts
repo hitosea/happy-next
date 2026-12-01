@@ -334,7 +334,7 @@ export const DaemonStateSchema = z.object({
         error: z.string().optional(),
     }).optional(),
     // The agent CLIs installed on the machine, with their updates (happy-cli/src/daemon/agentCliUpdater.ts).
-    // State is idle / installing / failed.
+    // State is idle / queued / installing / failed.
     agentClis: z.array(z.object({
         agent: z.string(),
         version: z.string().optional(),
