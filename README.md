@@ -80,6 +80,7 @@ Running `happy` prints a QR code for device pairing.
 - 📁 **Code browser & git management** - Browse files, view diffs, stage/commit/discard from your phone
 - 📋 **DooTask integration** - Task management with real-time chat and one-click AI sessions
 - 📨 **Pending message queue** - Messages queued and auto-dispatched when CLI is ready
+- ⏰ **Scheduled tasks** - End-to-end encrypted recurring or one-off agent tasks on your machines, with run history
 - 📱 **Native mobile UX** - Platform-native bottom tabs and headers on iOS / Android, iPad windowed-mode polish
 - 🖥️ **Desktop apps** - Native-feeling macOS and Windows clients with tray residency, notifications, shortcuts, and signed updates
 
@@ -116,7 +117,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Clear task execution history, streamlined run navigation, and direct links from Orchestrator messages to their runs
 - Follow up on completed tasks via session resume
 - MCP tool integration with auto-filled working directory
-- Happy CLI auto-installs the orchestrator skill and `/orchestrator` slash commands on startup — fan a task out to parallel or dependency-ordered Claude / Codex / Gemini / Qoder / Qoder CN agents straight from the CLI, with `/orchestrator:qodercn` beside the other per-agent commands
+- Happy CLI auto-installs one `orchestrator` skill and `/orchestrator` command (`$orchestrator` in Codex) for every agent on startup — fan a task out to parallel or dependency-ordered agents straight from the CLI, naming the providers in plain language or letting the commander pick
 - Built-in `/preview-html` slash command — generate a self-contained HTML document from the CLI and preview it directly in the app
 - Runs and tasks show how long they take, run filters are simplified to All, Active, Completed, Failed and Cancelled, and a task's result is just the agent's final message, followed live while it runs
 - A resumed task reports back to the session that sent the follow-up, and the run is listed in both sessions
@@ -135,6 +136,12 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Steer a queued message into the running turn without interrupting it (Claude, Codex and Qoder), next to "send now (interrupt)"; the queue is a floating stack above the composer with a per-message menu
 - Schedule a message to send later from the composer's add menu — in 30 minutes, in an hour, after the usage limit resets, or at a time you pick
 - Editing a scheduled message and rescheduling it share one flow, and the scheduled message button and the web edit sheet stay in place while you use them
+
+### Scheduled Tasks
+- Create recurring (cron with timezone) or one-off tasks that start an agent session on a chosen machine, end-to-end encrypted so the server never sees the prompt
+- Task list, detail and run history in the app, plus a schedule toggle on the new session screen
+- Optional Git worktree isolation per run, follow-ups into an existing session, and DooTask context with auto-pause
+- Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
 
 ### Multi-Agent (Claude Code + Codex + Gemini + Qoder)
 - All four agents are first-class citizens with session resume, duplicate/fork, and history
@@ -159,6 +166,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Antigravity CLI (`happy antigravity`) is a fifth agent over ACP, with the account's models and thinking levels, permission modes (including Auto where the CLI's terminal sandbox is available) and plan mode, resume, copy, fork (also from a message) and upgrade, usage stats, and orchestrator tasks (`antigravity`) with a live preview
 - DeepSeek Harness (`happy deepseek`) is a sixth agent over ACP, with the models and thought levels `dsh` lists, its permission modes, image attachments, usage stats, review, resume, copy, duplicate, fork (also from a message), CLI updates, and orchestrator tasks (`deepseek`)
 - Every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one consistent order: Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN
+- Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively; Antigravity reports context compaction with a summary and resets its context usage, and its task list shows as a checklist with skipped and failed steps marked
+- `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent
 
 ### Voice Assistant (Happy Voice)
 - Voice gateway auth now uses short-lived tokens for improved security
@@ -171,6 +180,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Context-aware voice: app state is injected into the voice LLM automatically
 - Read any AI reply aloud with a one-tap voice button in the message footer — true streaming text-to-speech starts playback as audio is synthesized, backed by a global read-aloud queue and a draggable floating player so you can line up messages and control playback from anywhere; a v2 text-cleanup prompt with a digest mode condenses long messages for smoother narration
 - Manage sessions by voice — start, switch, and message a session through dedicated voice tools with a single session-settings mode parameter, clearer titles, and an auto-close countdown on the session-picker cancel button
+- iOS read-aloud streams as HLS, so a reconnect mid-playback resumes instead of restarting from the beginning
 
 ### GitHub Integration
 - Browse connected repositories and move between GitHub-backed work from the app
@@ -179,6 +189,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Start an AI session with issue or pull request context, and return to linked sessions from the detail page
 - GitHub lists use Octicons, and the repository list is cached locally so returning to it is instant
 - List totals are cached with a spinner while they refresh, and issue and pull request comments get a scroll-to-bottom button
+- DooTask and GitHub share one context card when starting a session, and disconnecting moves to each list's header
 
 ### Multi-Repo Worktree Workspaces
 - Create, switch, and archive multi-repo workspaces from the app
@@ -375,6 +386,14 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - The session info page puts short values (host, versions, model, path, times) on the right, and a long press on either session ID opens a menu to copy the Happy ID, the agent ID, or both with labels
 - Agents can show images and send files in the chat — an image opens full screen from its thumbnail, the viewer pages through pictures still loading, and a file arrives as a row you can open or download, kept for offline use
 - A pending AskUserQuestion opens in a panel docked over the composer, collapsible to a pill above it, with keyboard answering on web (digits pick options, arrows move and page, Enter advances or submits); answers from agents using Happy's MCP tool show up correctly, and `send_file` rows stay out of folded tool runs
+- The phone's bottom tabs gather Tools, Records & Stats and Integrations into one Workspace tab
+- Usage statistics are rebuilt from each agent's local logs on the machine in hourly buckets, so totals stay correct after reconnects and re-syncs; the agent filter scrolls horizontally
+- Mermaid diagrams render offline, open full screen with zoom, and keep their size when you scroll back
+- Up to 20 images can be staged per message, and the iOS picker exports large selections without stalling
+- `file://` links and line-range anchors open the file at those lines, and links whose text contains brackets render correctly
+- Folded turns and segments show running todo progress (e.g. 3/7) and tool or thinking icons
+- Terminal actions sit in the header, and the tab strip hides when only one tab is open
+- The machine page lists uninstalled agent CLIs with install guides, and further CLI updates queue while one is installing
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -425,6 +444,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.22.0 adds Antigravity as a fifth agent, lists every agent's models from its own CLI, updates agent CLIs alongside itself, and runs the machine's own Codex instead of a pinned version; turns a Qoder background task starts reach the app
 - Happy CLI v0.23.0 adds DeepSeek Harness (`dsh`) as a sixth agent over ACP, adds Antigravity's Auto permission mode, orders every agent list consistently, and trims ACP agents' Edit and Write inputs so diffs open on tap
 - Happy CLI v0.24.0 lets agents show images and send files in the chat, with shared-file storage and thumbnails, and tags resource records for the session resources page
+- Happy CLI v0.25.0 runs scheduled tasks on the machine, rebuilds usage from local agent logs, unifies the orchestrator skill, badges command scopes, stages up to 20 images, and keeps large ACP edit diffs out of the session
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing
@@ -432,6 +452,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - DooPush mobile notifications with registration cleanup when switching accounts or signing out
 - Security: shell command injection fix, plan mode permission handling
 - Performance: payload trimming for mobile, lazy-load diffs, rendering optimization, incremental session catch-up on open
+- Android no longer hangs at startup from oversized update logs, and the web text shimmer no longer stalls in WebKit
 
 ### UI & Polish
 - Native platform-feel mobile UX: iOS / Android use the platform-native bottom tab bar and native header on home, chat, and inbox screens

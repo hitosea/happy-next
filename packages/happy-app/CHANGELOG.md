@@ -1,5 +1,25 @@
 # Changelog
 
+## Version 45 - 2026-12-01
+
+Happy Next v2.32.0 adds end-to-end encrypted scheduled tasks and a Workspace tab, rebuilds usage statistics from each agent's local logs, renders Mermaid diagrams offline, and stages up to 20 images per message.
+
+- Scheduled tasks: create recurring or one-off tasks (cron with timezone) that start an agent session on a machine — end-to-end encrypted, with a list and run history, a schedule toggle on the new session screen, optional Git worktree isolation, follow-ups into an existing session, and in-chat `scheduled_task_*` tools for every agent
+- Workspace: the phone's bottom tabs gather Tools, Records & Stats and Integrations into one Workspace tab; DooTask and GitHub share one context card, and disconnecting moves to each list's header
+- Usage: statistics are rebuilt from each agent's local logs on the machine in hourly buckets, so totals stay correct after reconnects and re-syncs; the agent filter scrolls horizontally
+- Chat: Mermaid diagrams render offline, open full screen with zoom, and keep their size when you scroll back
+- Chat: up to 20 images can be staged per message, and the iOS picker exports large selections without stalling
+- Chat: `file://` links and line-range anchors open the file at those lines, and links whose text contains brackets render correctly
+- Chat: folded turns and segments show running todo progress (e.g. 3/7) and tool or thinking icons; Antigravity's task list shows as a checklist, with skipped and failed steps marked
+- Chat: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent
+- Machines: uninstalled agent CLIs are listed with install guides, and further CLI updates queue while one is installing
+- Agents: Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively, and Antigravity reports context compaction with a summary and reset context usage
+- Orchestrator: one `orchestrator` skill and `/orchestrator` command across all agents
+- Terminal: actions move into the header, and the tab strip hides when only one tab is open
+- Voice: iOS read-aloud streams as HLS, so a reconnect mid-playback resumes instead of restarting
+- Fixes: Android no longer hangs at startup from oversized update logs; new session stays enabled when idle machines are hidden, and hiding idle machines applies only to the sidebar; file previews follow the app theme with better markdown tables; the web text shimmer no longer stalls in WebKit; large ACP edit diffs no longer bloat the session
+- CLI: Happy CLI v0.25.0
+
 ## Version 44 - 2026-11-29
 
 Happy Next v2.31.0 adds a session resources page, lets agents show images and send files in chat, and answers AskUserQuestion in a panel docked over the composer.
