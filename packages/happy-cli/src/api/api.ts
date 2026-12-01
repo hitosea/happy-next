@@ -558,4 +558,61 @@ export class ApiClient {
       return null;
     }
   }
+
+  /**
+   * Fetch the account's latest DooTask connection profile (for dynamic MCP injection in scheduled tasks).
+   */
+  async fetchDooTaskProfile(): Promise<{ serverUrl: string; token: string } | null> {
+    try {
+      const response = await axios.get<{ profile: { serverUrl?: string; token?: string } | null }>(
+        `${configuration.serverUrl}/v1/connect/dootask`,
+        {
+          headers: {
+            'Authorization': `Bearer ${this.credential.token}`,
+          },
+          timeout: 15_000,
+        },
+      );
+      const profile = response.data?.profile;
+      if (profile && typeof profile.serverUrl === 'string' && typeof profile.token === 'string' && profile.serverUrl && profile.token) {
+        return { serverUrl: profile.serverUrl, token: profile.token };
+      }
+      return null;
+    } catch (error) {
+      logger.debug('[API] Failed to fetch DooTask profile:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Report scheduled task run lifecycle transitions (running / terminal) from daemon or session runner.
+   */
+  async reportScheduledTaskRun(opts: {
+    runId: string;
+    dispatchToken: string;
+    status: 'running' | 'succeeded' | 'failed' | 'timed_out' | 'skipped_completed' | 'cancelled';
+    sessionId?: string;
+    errorCode?: string;
+    sealedResult?: string;
+    autoPause?: boolean;
+  }): Promise<void> {
+    await axios.post(
+      `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(opts.runId)}/report`,
+      {
+        dispatchToken: opts.dispatchToken,
+        status: opts.status,
+        ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+        ...(opts.errorCode ? { errorCode: opts.errorCode } : {}),
+        ...(opts.sealedResult ? { sealedResult: opts.sealedResult } : {}),
+        ...(opts.autoPause ? { autoPause: opts.autoPause } : {}),
+      },
+      {
+        headers: {
+          'Authorization': `Bearer ${this.credential.token}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 30_000,
+      },
+    );
+  }
 }

@@ -129,6 +129,12 @@ export const MetadataSchema = z.object({
         repo: z.string(),
         number: z.number(),
     }).optional(),
+    scheduledTask: z.object({
+        taskId: z.string(),
+        runId: z.string(),
+        taskTitle: z.string().optional(),
+        hideFromMainList: z.boolean().optional(),
+    }).optional(),
 });
 
 export type Metadata = z.infer<typeof MetadataSchema>;

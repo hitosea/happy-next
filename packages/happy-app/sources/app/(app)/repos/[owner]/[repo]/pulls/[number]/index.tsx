@@ -92,9 +92,9 @@ function PullRequestDetailScreen() {
         } catch {
             // Proceed without GitHub MCP if token fetch fails
         }
-        const prompt = buildPRDiscussionPrompt(owner!, repo!, prNumber, pr, []);
+        const contextPrompt = buildPRDiscussionPrompt(owner!, repo!, prNumber, pr, []);
         const dataId = storeTempData({
-            prompt,
+            contextPrompt,
             sessionTitle: `PR #${prNumber}: ${pr.title}`,
             sessionIcon: 'github',
             githubRepo: `${owner}/${repo}`,

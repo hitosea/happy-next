@@ -1,0 +1,449 @@
+import { randomUUID } from "node:crypto";
+import { db } from "@/storage/db";
+import { hasUserRpcMethod, invokeUserRpc } from "@/app/api/socket/rpcRegistry";
+import { delay } from "@/utils/delay";
+import { forever } from "@/utils/forever";
+import { warn } from "@/utils/log";
+import { shutdownSignal } from "@/utils/shutdown";
+import {
+    computeNextRunAt,
+    SCHEDULED_TASK_ACTIVE_RUN_STATUSES,
+    type ScheduledTaskDispatchPayload,
+    type ScheduledTaskCancelPayload,
+} from "happy-wire";
+import {
+    emitScheduledTaskRunUpdated,
+    emitScheduledTaskUpdated,
+    parseStoredScheduleSpec,
+    SCHEDULED_TASK_RPC_CANCEL_METHOD,
+    SCHEDULED_TASK_RPC_DISPATCH_METHOD,
+    SCHEDULED_TASK_RPC_FOLLOWUP_METHOD,
+} from "./state";
+
+export const SCHEDULED_TASK_SCAN_INTERVAL_MS = 5_000;
+export const SCHEDULED_TASK_RPC_TIMEOUT_MS = 15_000;
+export const SCHEDULED_TASK_DISPATCH_STALE_MS = 60_000;
+const CLAIM_BATCH_LIMIT = 50;
+
+export type DispatchRunAction = {
+    accountId: string;
+    machineId: string;
+    taskId: string;
+    runId: string;
+    dispatchToken: string;
+    payload: ScheduledTaskDispatchPayload;
+};
+
+/**
+ * Dispatches one prepared run. For `sessionMode === 'reuse'` tasks whose target session is
+ * currently online, attempts direct session-scoped follow-up RPC first and falls back to the
+ * machine daemon (which resumes from local session bindings) if the session is gone or rejects.
+ * If RPC delivery fails, transitions the run to `failed` and updates the task's `lastRunStatus`.
+ */
+export async function dispatchScheduledTaskRun(action: DispatchRunAction): Promise<void> {
+    const reuseSessionId = action.payload.reuseSessionId;
+    if (reuseSessionId) {
+        const followupMethod = `${reuseSessionId}:${SCHEDULED_TASK_RPC_FOLLOWUP_METHOD}`;
+        if (hasUserRpcMethod(action.accountId, followupMethod)) {
+            try {
+                const res = await invokeUserRpc(
+                    action.accountId,
+                    followupMethod,
+                    action.payload,
+                    SCHEDULED_TASK_RPC_TIMEOUT_MS,
+                );
+                if (res && typeof res === 'object' && !('error' in res && res.error)) {
+                    return;
+                }
+                warn(
+                    { module: 'scheduled-task-worker', taskId: action.taskId, runId: action.runId, reuseSessionId },
+                    `Live reuse-session follow-up returned error (${(res as { error?: unknown })?.error}); falling back to daemon dispatch`,
+                );
+            } catch (error) {
+                warn(
+                    { module: 'scheduled-task-worker', taskId: action.taskId, runId: action.runId, reuseSessionId },
+                    `Live reuse-session follow-up failed (${error instanceof Error ? error.message : String(error)}); falling back to daemon dispatch`,
+                );
+            }
+        }
+    }
+
+    const method = `${action.machineId}:${SCHEDULED_TASK_RPC_DISPATCH_METHOD}`;
+    try {
+        await invokeUserRpc(
+            action.accountId,
+            method,
+            action.payload,
+            SCHEDULED_TASK_RPC_TIMEOUT_MS,
+        );
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const cliMissingHandler = !hasUserRpcMethod(action.accountId, method);
+        const errorCode = cliMissingHandler ? 'MACHINE_OFFLINE_OR_OLD_CLI' : 'RPC_DISPATCH_FAILED';
+        warn(
+            { module: 'scheduled-task-worker', taskId: action.taskId, runId: action.runId },
+            `Dispatch RPC failed (${errorCode}): ${message}`,
+        );
+        const now = new Date();
+        const updated = await db.scheduledTaskRun.updateMany({
+            where: {
+                id: action.runId,
+                status: 'dispatching',
+            },
+            data: {
+                status: 'failed',
+                finishedAt: now,
+                errorCode,
+            },
+        });
+        if (updated.count > 0) {
+            await db.scheduledTask.update({
+                where: { id: action.taskId },
+                data: {
+                    lastRunAt: now,
+                    lastRunStatus: 'failed',
+                },
+            });
+            emitScheduledTaskRunUpdated(action.accountId, action.taskId, action.runId, 'failed');
+            emitScheduledTaskUpdated(action.accountId, action.taskId, 'updated');
+        }
+    }
+}
+
+export async function sendScheduledTaskCancelRpc(
+    accountId: string,
+    machineId: string,
+    payload: ScheduledTaskCancelPayload,
+): Promise<void> {
+    const method = `${machineId}:${SCHEDULED_TASK_RPC_CANCEL_METHOD}`;
+    if (!hasUserRpcMethod(accountId, method)) {
+        return;
+    }
+    try {
+        await invokeUserRpc(accountId, method, payload, SCHEDULED_TASK_RPC_TIMEOUT_MS);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        warn(
+            { module: 'scheduled-task-worker', taskId: payload.taskId, runId: payload.runId },
+            `Cancel RPC failed: ${message}`,
+        );
+    }
+}
+
+/**
+ * Step 1: Claim due enabled tasks using optimistic locking on `(id, nextRunAt)` so
+ * multiple server replicas never double-fire the same schedule slot.
+ */
+async function claimDueTasks(now: Date): Promise<void> {
+    const dueTasks = await db.scheduledTask.findMany({
+        where: {
+            enabled: true,
+            nextRunAt: { lte: now },
+        },
+        orderBy: { nextRunAt: 'asc' },
+        take: CLAIM_BATCH_LIMIT,
+    });
+
+    for (const task of dueTasks) {
+        if (!task.nextRunAt) continue;
+        const scheduledFor = task.nextRunAt;
+
+        let nextRunAt: Date | null = null;
+        let nextEnabled = task.enabled;
+        try {
+            const spec = parseStoredScheduleSpec(task.scheduleSpec);
+            if (spec.kind === 'once') {
+                nextRunAt = null;
+                nextEnabled = false;
+            } else {
+                // Advance strictly past `now` so a long server outage does not storm missed runs
+                nextRunAt = computeNextRunAt(spec, task.timezone, now);
+                if (!nextRunAt) {
+                    nextEnabled = false;
+                }
+            }
+        } catch (error) {
+            warn(
+                { module: 'scheduled-task-worker', taskId: task.id },
+                `Invalid schedule spec; disabling task: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            await db.scheduledTask.updateMany({
+                where: { id: task.id, nextRunAt: scheduledFor },
+                data: { enabled: false, nextRunAt: null },
+            });
+            continue;
+        }
+
+        // Optimistic lock: only one worker replica wins this slot
+        const claimed = await db.scheduledTask.updateMany({
+            where: {
+                id: task.id,
+                enabled: true,
+                nextRunAt: scheduledFor,
+            },
+            data: {
+                enabled: nextEnabled,
+                nextRunAt,
+            },
+        });
+        if (claimed.count === 0) {
+            continue;
+        }
+
+        const activeRun = await db.scheduledTaskRun.findFirst({
+            where: {
+                taskId: task.id,
+                status: { in: [...SCHEDULED_TASK_ACTIVE_RUN_STATUSES] },
+            },
+            select: { id: true },
+        });
+
+        const dispatchToken = randomUUID();
+        if (activeRun && task.overlapPolicy === 'skip') {
+            const skipped = await db.scheduledTaskRun.create({
+                data: {
+                    taskId: task.id,
+                    accountId: task.accountId,
+                    machineId: task.machineId,
+                    triggerType: 'scheduled',
+                    scheduledFor,
+                    status: 'skipped_overlap',
+                    dispatchToken,
+                    finishedAt: now,
+                },
+            });
+            await db.scheduledTask.update({
+                where: { id: task.id },
+                data: {
+                    lastRunAt: now,
+                    lastRunStatus: 'skipped_overlap',
+                },
+            });
+            emitScheduledTaskRunUpdated(task.accountId, task.id, skipped.id, 'skipped_overlap');
+            emitScheduledTaskUpdated(task.accountId, task.id, 'updated');
+            continue;
+        }
+
+        // Enqueue the run; `processQueuedRuns` handles machine online/offline & dispatch.
+        const queued = await db.scheduledTaskRun.create({
+            data: {
+                taskId: task.id,
+                accountId: task.accountId,
+                machineId: task.machineId,
+                triggerType: 'scheduled',
+                scheduledFor,
+                status: 'queued',
+                dispatchToken,
+            },
+        });
+        emitScheduledTaskRunUpdated(task.accountId, task.id, queued.id, 'queued');
+        emitScheduledTaskUpdated(task.accountId, task.id, 'updated');
+    }
+}
+
+/**
+ * Step 2: Inspect queued runs. Skip if machine is offline past policy/grace window;
+ * otherwise transition to `dispatching` and invoke RPC when no other run of the same task is active.
+ */
+async function processQueuedRuns(now: Date): Promise<DispatchRunAction[]> {
+    const queuedRuns = await db.scheduledTaskRun.findMany({
+        where: { status: 'queued' },
+        include: { task: true },
+        orderBy: { createdAt: 'asc' },
+        take: CLAIM_BATCH_LIMIT,
+    });
+
+    const actions: DispatchRunAction[] = [];
+    const busyTaskIds = new Set<string>();
+
+    for (const run of queuedRuns) {
+        const task = run.task;
+        if (busyTaskIds.has(task.id)) continue;
+
+        // Ensure no other run of this task is currently dispatching/running
+        const runningSibling = await db.scheduledTaskRun.findFirst({
+            where: {
+                taskId: task.id,
+                id: { not: run.id },
+                status: { in: ['dispatching', 'running'] },
+            },
+            select: { id: true },
+        });
+        if (runningSibling) {
+            busyTaskIds.add(task.id);
+            continue;
+        }
+
+        const dispatchMethod = `${run.machineId}:${SCHEDULED_TASK_RPC_DISPATCH_METHOD}`;
+        const followupMethod = task.sessionMode === 'reuse' && task.reuseSessionId
+            ? `${task.reuseSessionId}:${SCHEDULED_TASK_RPC_FOLLOWUP_METHOD}`
+            : null;
+        const machineOnline = hasUserRpcMethod(run.accountId, dispatchMethod)
+            || (followupMethod !== null && hasUserRpcMethod(run.accountId, followupMethod));
+
+        if (!machineOnline) {
+            const ageMs = now.getTime() - run.scheduledFor.getTime();
+            const graceMs = task.offlineGraceSec * 1000;
+            const shouldSkip =
+                run.triggerType === 'manual'
+                || task.offlinePolicy === 'skip'
+                || ageMs > graceMs;
+
+            if (shouldSkip) {
+                const updated = await db.scheduledTaskRun.updateMany({
+                    where: { id: run.id, status: 'queued' },
+                    data: {
+                        status: 'skipped_offline',
+                        finishedAt: now,
+                        errorCode: 'MACHINE_OFFLINE',
+                    },
+                });
+                if (updated.count > 0) {
+                    await db.scheduledTask.update({
+                        where: { id: task.id },
+                        data: {
+                            lastRunAt: now,
+                            lastRunStatus: 'skipped_offline',
+                        },
+                    });
+                    emitScheduledTaskRunUpdated(run.accountId, task.id, run.id, 'skipped_offline');
+                    emitScheduledTaskUpdated(run.accountId, task.id, 'updated');
+                }
+            }
+            continue;
+        }
+
+        const isCatchUp = run.triggerType === 'scheduled' && now.getTime() - run.scheduledFor.getTime() > 60_000;
+        const nextTriggerType = isCatchUp ? 'catch_up' : run.triggerType;
+
+        const transitioned = await db.scheduledTaskRun.updateMany({
+            where: { id: run.id, status: 'queued' },
+            data: {
+                status: 'dispatching',
+                triggerType: nextTriggerType,
+                updatedAt: now,
+            },
+        });
+        if (transitioned.count === 0) continue;
+
+        busyTaskIds.add(task.id);
+        emitScheduledTaskRunUpdated(run.accountId, task.id, run.id, 'dispatching');
+
+        actions.push({
+            accountId: run.accountId,
+            machineId: run.machineId,
+            taskId: task.id,
+            runId: run.id,
+            dispatchToken: run.dispatchToken,
+            payload: {
+                runId: run.id,
+                taskId: task.id,
+                dispatchToken: run.dispatchToken,
+                triggerType: nextTriggerType as 'scheduled' | 'manual' | 'catch_up',
+                scheduledFor: run.scheduledFor.toISOString(),
+                sealedPayload: task.sealedPayload,
+                reuseSessionId: task.sessionMode === 'reuse' ? task.reuseSessionId : null,
+                timeoutSec: task.timeoutSec,
+            },
+        });
+    }
+
+    return actions;
+}
+
+/**
+ * Step 3: Fail stale `dispatching` runs (> 60s without daemon ack) and time out
+ * `running` runs that exceeded `task.timeoutSec`.
+ */
+async function sweepStaleAndTimedOutRuns(now: Date): Promise<void> {
+    const staleCutoff = new Date(now.getTime() - SCHEDULED_TASK_DISPATCH_STALE_MS);
+    const staleDispatches = await db.scheduledTaskRun.findMany({
+        where: {
+            status: 'dispatching',
+            updatedAt: { lte: staleCutoff },
+        },
+        select: { id: true, taskId: true, accountId: true },
+        take: CLAIM_BATCH_LIMIT,
+    });
+
+    for (const run of staleDispatches) {
+        const res = await db.scheduledTaskRun.updateMany({
+            where: { id: run.id, status: 'dispatching' },
+            data: {
+                status: 'failed',
+                finishedAt: now,
+                errorCode: 'DISPATCH_STALE',
+            },
+        });
+        if (res.count > 0) {
+            await db.scheduledTask.update({
+                where: { id: run.taskId },
+                data: { lastRunAt: now, lastRunStatus: 'failed' },
+            });
+            emitScheduledTaskRunUpdated(run.accountId, run.taskId, run.id, 'failed');
+            emitScheduledTaskUpdated(run.accountId, run.taskId, 'updated');
+        }
+    }
+
+    const activeRunning = await db.scheduledTaskRun.findMany({
+        where: {
+            status: 'running',
+            startedAt: { not: null },
+        },
+        include: {
+            task: { select: { timeoutSec: true } },
+        },
+        take: CLAIM_BATCH_LIMIT,
+    });
+
+    for (const run of activeRunning) {
+        if (!run.startedAt) continue;
+        const elapsedMs = now.getTime() - run.startedAt.getTime();
+        if (elapsedMs <= run.task.timeoutSec * 1000) continue;
+
+        const res = await db.scheduledTaskRun.updateMany({
+            where: { id: run.id, status: 'running' },
+            data: {
+                status: 'timed_out',
+                finishedAt: now,
+                errorCode: 'TIMEOUT',
+            },
+        });
+        if (res.count > 0) {
+            await db.scheduledTask.update({
+                where: { id: run.taskId },
+                data: { lastRunAt: now, lastRunStatus: 'timed_out' },
+            });
+            emitScheduledTaskRunUpdated(run.accountId, run.taskId, run.id, 'timed_out', run.sessionId);
+            emitScheduledTaskUpdated(run.accountId, run.taskId, 'updated');
+            await sendScheduledTaskCancelRpc(run.accountId, run.machineId, {
+                runId: run.id,
+                taskId: run.taskId,
+                dispatchToken: run.dispatchToken,
+            });
+        }
+    }
+}
+
+export async function runScheduledTaskTick(now: Date = new Date()): Promise<void> {
+    await claimDueTasks(now);
+    const dispatchActions = await processQueuedRuns(now);
+    for (const action of dispatchActions) {
+        await dispatchScheduledTaskRun(action);
+    }
+    await sweepStaleAndTimedOutRuns(now);
+}
+
+export function startScheduledTaskWorker(): void {
+    forever("scheduled-task-worker", async () => {
+        try {
+            await runScheduledTaskTick();
+        } catch (error) {
+            warn(
+                { module: "scheduled-task-worker" },
+                `Tick failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
+        await delay(SCHEDULED_TASK_SCAN_INTERVAL_MS, shutdownSignal);
+    });
+}

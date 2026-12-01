@@ -15,6 +15,7 @@ import type { AgentState, Metadata } from '@/api/types';
 import { configuration } from '@/configuration';
 import { projectPath } from '@/projectPath';
 import { detectGitWorktree } from '@/utils/gitWorktree';
+import { getScheduledTaskInitialMetadata } from '@/scheduledTasks/bootstrap';
 import packageJson from '../../package.json';
 
 /**
@@ -163,6 +164,7 @@ export function createSessionMetadata(opts: CreateSessionMetadataOptions): Sessi
         ...(opts.historyBackfill && { historyBackfill: 'pending' as const }),
         // Worktree metadata: env vars from daemon take priority, otherwise detect via git
         ...detectWorktreeMetadata(),
+        ...getScheduledTaskInitialMetadata(),
     };
 
     return { state, metadata };

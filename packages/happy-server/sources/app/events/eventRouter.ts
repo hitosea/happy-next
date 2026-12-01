@@ -264,6 +264,16 @@ export type EphemeralEvent = {
     runId: string;
     status: string;
     title: string;
+} | {
+    type: 'scheduled-task-updated';
+    taskId: string;
+    action: 'created' | 'updated' | 'deleted';
+} | {
+    type: 'scheduled-task-run-updated';
+    taskId: string;
+    runId: string;
+    status: string;
+    sessionId?: string | null;
 };
 
 // === EVENT PAYLOAD TYPES ===
@@ -799,6 +809,32 @@ export function buildOrchestratorRunTerminalEphemeral(
         runId,
         status,
         title,
+    };
+}
+
+export function buildScheduledTaskUpdatedEphemeral(
+    taskId: string,
+    action: 'created' | 'updated' | 'deleted',
+): EphemeralPayload {
+    return {
+        type: 'scheduled-task-updated',
+        taskId,
+        action,
+    };
+}
+
+export function buildScheduledTaskRunUpdatedEphemeral(
+    taskId: string,
+    runId: string,
+    status: string,
+    sessionId?: string | null,
+): EphemeralPayload {
+    return {
+        type: 'scheduled-task-run-updated',
+        taskId,
+        runId,
+        status,
+        ...(sessionId !== undefined ? { sessionId } : {}),
     };
 }
 

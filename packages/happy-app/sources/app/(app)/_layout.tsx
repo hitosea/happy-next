@@ -88,6 +88,22 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="scheduled-tasks/index"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('scheduledTasks.title'),
+                }}
+            />
+            <Stack.Screen
+                name="scheduled-tasks/[id]"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('scheduledTasks.title'),
+                }}
+            />
+            <Stack.Screen
                 name="inbox/notice/[id]"
                 options={{
                     ...softHeaderOptions,

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { SessionListViewItem, useSessionListViewData, useSharedSessions, useOwnSessionsSharedByMe } from '@/sync/storage';
 import { Session } from '@/sync/storageTypes';
 import { compareSessionsByLastMessage, sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
+import { shouldHideScheduledSessionFromMainList } from '@/utils/scheduledSessionVisibility';
 
 // Returns only active sessions for the main "Active" tab
 export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
@@ -41,7 +42,7 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
             }
 
             if (item.type === 'session') {
-                if (item.session.active) {
+                if (item.session.active && !shouldHideScheduledSessionFromMainList(item.session)) {
                     if (pendingProjectGroup) {
                         filtered.push(pendingProjectGroup);
                         pendingProjectGroup = null;
@@ -54,7 +55,8 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
             pendingProjectGroup = null;
 
             if (item.type === 'active-sessions') {
-                filtered.push(item);
+                const visibleSessions = item.sessions.filter((s) => !shouldHideScheduledSessionFromMainList(s));
+                filtered.push({ ...item, sessions: visibleSessions });
             }
         }
 

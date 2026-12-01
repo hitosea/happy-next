@@ -476,6 +476,22 @@ export type Metadata = {
     displayName?: string;
   }>;
   workspacePath?: string,
+  sessionIcon?: string,
+  externalContext?: {
+    source: string;
+    sourceUrl?: string;
+    resourceType: string;
+    resourceId: string;
+    title: string;
+    deepLink?: string;
+    extra?: Record<string, unknown>;
+  },
+  scheduledTask?: {
+    taskId: string;
+    runId: string;
+    taskTitle?: string;
+    hideFromMainList?: boolean;
+  },
 };
 
 export type AgentState = {

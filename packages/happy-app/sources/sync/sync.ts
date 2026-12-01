@@ -43,6 +43,18 @@ import { loadPendingSettings, savePendingSettings, loadSessionLastViewedAt, save
 import { initializeTracking, tracking } from '@/track';
 import { parseToken } from '@/utils/parseToken';
 import { getServerUrl, onServerUrlChanged } from './serverConfig';
+import {
+    cancelScheduledTaskRun as apiCancelScheduledTaskRun,
+    createScheduledTask as apiCreateScheduledTask,
+    deleteScheduledTask as apiDeleteScheduledTask,
+    fetchScheduledTaskDetail as apiFetchScheduledTaskDetail,
+    fetchScheduledTasks as apiFetchScheduledTasks,
+    triggerScheduledTaskNow as apiTriggerScheduledTaskNow,
+    updateScheduledTask as apiUpdateScheduledTask,
+    type DecryptedScheduledTask,
+    type DecryptedScheduledTaskRun,
+    type ScheduledTaskInput,
+} from './apiScheduledTasks';
 import { setNativeCredentials } from './nativeCredentials';
 import { clearGithubSession } from './github/client';
 import { log } from '@/log';
@@ -2411,6 +2423,67 @@ class Sync {
 
     public refreshMachines = async () => {
         return this.fetchMachines();
+    }
+
+    public refreshScheduledTasks = async (): Promise<DecryptedScheduledTask[]> => {
+        if (!this.credentials || !this.encryption) return [];
+        try {
+            const tasks = await apiFetchScheduledTasks(this.credentials, this.encryption);
+            storage.getState().setScheduledTasks(tasks);
+            return tasks;
+        } catch (error) {
+            console.warn('[sync] Failed to fetch scheduled tasks:', error);
+            return storage.getState().scheduledTasks;
+        }
+    }
+
+    public refreshScheduledTaskDetail = async (taskId: string): Promise<{ task: DecryptedScheduledTask; runs: DecryptedScheduledTaskRun[] } | null> => {
+        if (!this.credentials || !this.encryption) return null;
+        const detail = await apiFetchScheduledTaskDetail(this.credentials, this.encryption, taskId);
+        storage.getState().upsertScheduledTask(detail.task);
+        storage.getState().setScheduledTaskRuns(taskId, detail.runs);
+        return detail;
+    }
+
+    public createScheduledTask = async (input: ScheduledTaskInput): Promise<DecryptedScheduledTask> => {
+        if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
+        const created = await apiCreateScheduledTask(this.credentials, this.encryption, input);
+        storage.getState().upsertScheduledTask(created);
+        return created;
+    }
+
+    public updateScheduledTask = async (
+        taskId: string,
+        patch: { enabled?: boolean; fullInput?: ScheduledTaskInput; nextPayloadVersion?: number },
+    ): Promise<DecryptedScheduledTask> => {
+        if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
+        const updated = await apiUpdateScheduledTask(this.credentials, this.encryption, taskId, patch);
+        storage.getState().upsertScheduledTask(updated);
+        return updated;
+    }
+
+    public deleteScheduledTask = async (taskId: string): Promise<void> => {
+        if (!this.credentials) throw new Error('Not authenticated');
+        await apiDeleteScheduledTask(this.credentials, taskId);
+        storage.getState().removeScheduledTask(taskId);
+    }
+
+    public triggerScheduledTaskNow = async (taskId: string, machineId: string): Promise<DecryptedScheduledTaskRun> => {
+        if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
+        const run = await apiTriggerScheduledTaskNow(this.credentials, this.encryption, taskId, machineId);
+        const existingRuns = storage.getState().scheduledTaskRunsByTaskId[taskId] ?? [];
+        storage.getState().setScheduledTaskRuns(taskId, [run, ...existingRuns.filter((r) => r.id !== run.id)]);
+        void this.refreshScheduledTasks();
+        return run;
+    }
+
+    public cancelScheduledTaskRun = async (taskId: string, runId: string): Promise<DecryptedScheduledTaskRun> => {
+        if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
+        const run = await apiCancelScheduledTaskRun(this.credentials, this.encryption, runId);
+        const existingRuns = storage.getState().scheduledTaskRunsByTaskId[taskId] ?? [];
+        storage.getState().setScheduledTaskRuns(taskId, existingRuns.map((r) => (r.id === run.id ? run : r)));
+        void this.refreshScheduledTasks();
+        return run;
     }
 
     private decryptSessionRows = async (sessions: Array<{
@@ -5706,6 +5779,21 @@ class Sync {
 
         if (updateData.type === 'orchestrator-activity') {
             storage.getState().setOrchestratorActivity(updateData.controllerSessionId, updateData.activity, updateData.totalRunCount);
+        }
+
+        if (updateData.type === 'scheduled-task-updated') {
+            if (updateData.action === 'deleted') {
+                storage.getState().removeScheduledTask(updateData.taskId);
+            } else {
+                void this.refreshScheduledTasks();
+            }
+        }
+
+        if (updateData.type === 'scheduled-task-run-updated') {
+            void this.refreshScheduledTasks();
+            if (storage.getState().scheduledTaskRunsByTaskId[updateData.taskId] !== undefined) {
+                void this.refreshScheduledTaskDetail(updateData.taskId).catch(() => {});
+            }
         }
 
         // daemon-status ephemeral updates are deprecated, machine status is handled via machine-activity

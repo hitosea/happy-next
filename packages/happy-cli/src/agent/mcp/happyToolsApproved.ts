@@ -21,6 +21,7 @@ export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING: readonly string[] = [
     'orchestrator_get_context',
     'orchestrator_list',
     'orchestrator_pend',
+    'scheduled_task_list',
 ];
 
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED: readonly string[] =

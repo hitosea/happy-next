@@ -28,6 +28,14 @@ import {
     ORCHESTRATOR_SEND_MESSAGE_TOOL_SCHEMA,
     ORCHESTRATOR_SUBMIT_TOOL_SCHEMA,
 } from '@/orchestrator/mcpToolSchemas';
+import {
+    buildScheduleSpecFromMcpArgs,
+    SCHEDULED_TASK_CREATE_TOOL_SCHEMA,
+    SCHEDULED_TASK_DELETE_TOOL_SCHEMA,
+    SCHEDULED_TASK_LIST_TOOL_SCHEMA,
+    SCHEDULED_TASK_TOOL_NAMES,
+    SCHEDULED_TASK_UPDATE_TOOL_SCHEMA,
+} from '@/scheduledTasks/mcpToolSchemas';
 import { MODEL_MODE_DEFAULT } from 'happy-wire';
 import { fillMachineModelModes } from '@/orchestrator/machineModelModes';
 import { readPreviewHtmlFile } from '@/utils/previewHtmlFile';
@@ -423,6 +431,91 @@ function createMcpServer(
                 return toToolError('Failed to send message to orchestrator task', error instanceof Error ? error.message : String(error));
             }
         });
+
+        mcp.registerTool('scheduled_task_create', SCHEDULED_TASK_CREATE_TOOL_SCHEMA, async (args) => {
+            try {
+                const scheduleSpec = buildScheduleSpecFromMcpArgs(args);
+                const task = await client.scheduledTaskCreate({
+                    title: args.title,
+                    prompt: args.prompt,
+                    scheduleSpec,
+                    timezone: args.timezone,
+                    machineId: args.machineId,
+                    directory: args.directory,
+                    agent: args.agent,
+                    qoderBuild: args.qoderBuild,
+                    modelMode: args.modelMode,
+                    permissionMode: args.permissionMode,
+                    sessionMode: args.sessionMode,
+                    reuseCurrentSession: args.reuseCurrentSession,
+                    useWorktree: args.useWorktree,
+                    hideFromMainList: args.hideFromMainList,
+                    offlinePolicy: args.offlinePolicy,
+                    overlapPolicy: args.overlapPolicy,
+                    timeoutSec: args.timeoutSec,
+                    enabled: args.enabled,
+                });
+                return toToolSuccess({ ok: true, task });
+            } catch (error) {
+                return toToolError('Failed to create scheduled task', describeRequestError(error));
+            }
+        });
+
+        mcp.registerTool('scheduled_task_list', SCHEDULED_TASK_LIST_TOOL_SCHEMA, async (args) => {
+            try {
+                const tasks = await client.scheduledTaskList({
+                    machineId: args.machineId,
+                    includeDisabled: args.includeDisabled,
+                });
+                return toToolSuccess({ ok: true, tasks });
+            } catch (error) {
+                return toToolError('Failed to list scheduled tasks', describeRequestError(error));
+            }
+        });
+
+        mcp.registerTool('scheduled_task_update', SCHEDULED_TASK_UPDATE_TOOL_SCHEMA, async (args) => {
+            try {
+                const scheduleSpec = args.scheduleKind
+                    ? buildScheduleSpecFromMcpArgs({
+                        scheduleKind: args.scheduleKind,
+                        hour: args.hour,
+                        minute: args.minute,
+                        weekdaysOnly: args.weekdaysOnly,
+                        daysOfWeek: args.daysOfWeek,
+                        dayOfMonth: args.dayOfMonth,
+                        everyMinutes: args.everyMinutes,
+                        cronExpression: args.cronExpression,
+                        runAt: args.runAt,
+                    })
+                    : undefined;
+                const task = await client.scheduledTaskUpdate({
+                    taskId: args.taskId,
+                    enabled: args.enabled,
+                    title: args.title,
+                    prompt: args.prompt,
+                    scheduleSpec,
+                    timezone: args.timezone,
+                    sessionMode: args.sessionMode,
+                    useWorktree: args.useWorktree,
+                    hideFromMainList: args.hideFromMainList,
+                    offlinePolicy: args.offlinePolicy,
+                    overlapPolicy: args.overlapPolicy,
+                    timeoutSec: args.timeoutSec,
+                });
+                return toToolSuccess({ ok: true, task });
+            } catch (error) {
+                return toToolError('Failed to update scheduled task', describeRequestError(error));
+            }
+        });
+
+        mcp.registerTool('scheduled_task_delete', SCHEDULED_TASK_DELETE_TOOL_SCHEMA, async (args) => {
+            try {
+                const result = await client.scheduledTaskDelete(args.taskId);
+                return toToolSuccess({ ok: true, ...result });
+            } catch (error) {
+                return toToolError('Failed to delete scheduled task', describeRequestError(error));
+            }
+        });
     }
     }
 
@@ -492,7 +585,7 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
     ];
     const toolNames = [
         ...(enableHappyTools
-            ? ['change_title', 'preview_html', 'send_file', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message']
+            ? ['change_title', 'preview_html', 'send_file', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message', ...SCHEDULED_TASK_TOOL_NAMES]
             : []),
         ...interactiveToolNames,
     ];

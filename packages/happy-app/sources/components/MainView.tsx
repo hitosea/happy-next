@@ -12,8 +12,7 @@ import { SessionsList } from './SessionsList';
 import { TabBar, TabType } from './TabBar';
 import { InboxView } from './InboxView';
 import { SettingsViewWrapper } from './SettingsViewWrapper';
-import { DooTaskListView } from './DooTaskListView';
-import { GitHubListView } from './GitHubListView';
+import { WorkspaceView } from './WorkspaceView';
 import { SessionsListWrapper } from './SessionsListWrapper';
 import { HeaderLogo } from './HeaderLogo';
 import { softHeaderOptions } from './navigation/softHeader';
@@ -166,15 +165,14 @@ const styles = StyleSheet.create((theme) => ({
 const TAB_TITLES = {
     sessions: 'tabs.sessions',
     inbox: 'tabs.inbox',
-    dootask: 'tabs.dootask',
-    github: 'tabs.github',
+    workspace: 'tabs.workspace',
     settings: 'tabs.settings',
 } as const;
 
 const SESSIONS_TAB_DOUBLE_TAP_MS = 400;
 
 // Active tabs
-type ActiveTabType = 'sessions' | 'inbox' | 'dootask' | 'github' | 'settings';
+type ActiveTabType = 'sessions' | 'inbox' | 'workspace' | 'settings';
 
 // Connection status rendered underneath the header title. On iOS the system draws it itself now,
 // through the native subtitle (`headerSubtitle` → `UINavigationItem.subtitle`, iOS 26+): a custom
@@ -399,15 +397,7 @@ const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSessi
         );
     }
 
-    if (activeTab === 'dootask') {
-        return (
-            <Pressable onPress={onDootaskCreate} hitSlop={15} style={styles.headerButton}>
-                <Ionicons name="add-outline" size={28} color={theme.colors.header.tint} />
-            </Pressable>
-        );
-    }
-
-    if (activeTab === 'github') {
+    if (activeTab === 'workspace') {
         return null;
     }
 
@@ -441,28 +431,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     const showGithubTab = !!profile?.github;
     const { credentials } = useAuth();
 
-    const [githubRepo, setGithubRepo] = React.useState<string | null>(null);
     const [activeTab, setActiveTab] = React.useState<TabType>('sessions');
-    const githubRepoPickerTriggerRef = React.useRef<(() => void) | null>(null);
-    const handleOpenRepoPicker = React.useCallback(() => {
-        githubRepoPickerTriggerRef.current?.();
-    }, []);
-
-    React.useEffect(() => {
-        if (showGithubTab && credentials && activeTab === 'github') {
-            prefetchGithubData(credentials);
-        }
-    }, [showGithubTab, credentials, activeTab]);
-
-    // If user is on a tab that becomes unavailable, snap back to sessions
-    React.useEffect(() => {
-        if (!showDootaskTab && activeTab === 'dootask') {
-            setActiveTab('sessions');
-        }
-        if (!showGithubTab && activeTab === 'github') {
-            setActiveTab('sessions');
-        }
-    }, [showDootaskTab, showGithubTab, activeTab]);
 
     const handleNewSession = React.useCallback(() => {
         router.push('/new');
@@ -546,10 +515,8 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
         switch (activeTab) {
             case 'inbox':
                 return <InboxView />;
-            case 'dootask':
-                return <DooTaskListView />;
-            case 'github':
-                return <GitHubListView onRepoChange={setGithubRepo} repoPickerTriggerRef={githubRepoPickerTriggerRef} />;
+            case 'workspace':
+                return <WorkspaceView />;
             case 'settings':
                 return <SettingsViewWrapper />;
             case 'sessions':
@@ -581,16 +548,11 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             title: t('tabs.sessions'),
             focusedIcon: require('@/assets/images/navigation/session.png'),
         },
-        ...(showDootaskTab ? [{
-            key: 'dootask' as const,
-            title: t('tabs.dootask'),
-            focusedIcon: require('@/assets/images/navigation/todo.png'),
-        }] : []),
-        ...(showGithubTab ? [{
-            key: 'github' as const,
-            title: t('tabs.github'),
-            focusedIcon: require('@/assets/images/navigation/github.png'),
-        }] : []),
+        {
+            key: 'workspace',
+            title: t('tabs.workspace'),
+            focusedIcon: require('@/assets/images/navigation/workspace.png'),
+        },
         {
             key: 'settings',
             title: t('tabs.settings'),
@@ -609,8 +571,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
         switch (route.key) {
             case 'sessions': return <SessionsListWrapper />;
             case 'inbox': return <InboxView />;
-            case 'dootask': return <DooTaskListView />;
-            case 'github': return <GitHubListView onRepoChange={setGithubRepo} repoPickerTriggerRef={githubRepoPickerTriggerRef} />;
+            case 'workspace': return <WorkspaceView />;
             case 'settings': return <SettingsViewWrapper />;
             default: return null;
         }
@@ -677,13 +638,11 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             options={{
                 headerShown: true,
                 ...softHeaderOptions,
-                headerTitle: activeTab === 'github'
-                    ? () => <GitHubHeaderTitle githubRepo={githubRepo} onGithubRepoPress={handleOpenRepoPicker} />
-                    : activeTab === 'sessions'
-                        ? () => <SessionsHeaderTitle scope={sessionScope} onPress={handleOpenMachineSwitcher} />
-                        : Platform.OS === 'ios'
-                            ? () => <HeaderPlainTitle title={t(TAB_TITLES[activeTab as ActiveTabType])} />
-                            : t(TAB_TITLES[activeTab as ActiveTabType]),
+                headerTitle: activeTab === 'sessions'
+                    ? () => <SessionsHeaderTitle scope={sessionScope} onPress={handleOpenMachineSwitcher} />
+                    : Platform.OS === 'ios'
+                        ? () => <HeaderPlainTitle title={t(TAB_TITLES[activeTab as ActiveTabType])} />
+                        : t(TAB_TITLES[activeTab as ActiveTabType]),
                 headerSubtitle: connectionStatus.text || undefined,
                 headerSubtitleColor: connectionStatus.color,
                 headerLeft: () => <HeaderLogo />,
@@ -691,7 +650,6 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                     ? () => (
                         <HeaderRight
                             activeTab={activeTab as ActiveTabType}
-                            onDootaskCreate={handleCreatePress}
                             onSessionsNewSession={handleSessionsNewSession}
                             onSessionsCreate={handleSessionsCreatePress}
                             sessionsCreateItems={sessionsMenuItems}
@@ -704,10 +662,10 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                     )
                     : undefined,
                 ...headerMenuOptions(
-                    activeTab === 'dootask' ? dootaskCreateItems : activeTab === 'sessions' ? sessionsHeaderMenu : null,
+                    activeTab === 'sessions' ? sessionsHeaderMenu : null,
                     {
                         icon: 'plus',
-                        label: activeTab === 'sessions' ? t('sessionScope.addMenu') : t('common.create'),
+                        label: t('sessionScope.addMenu'),
                         onPress: activeTab === 'sessions' ? handleSessionsNewSession : undefined,
                         haptic: true,
                     },
@@ -752,8 +710,6 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                     activeTab={activeTab}
                     onTabPress={handleTabPress}
                     inboxBadgeCount={friendRequests.length}
-                    showDootaskTab={showDootaskTab}
-                    showGithubTab={showGithubTab}
                 />
                 {dootaskSheet}
                 {sessionsSheets}

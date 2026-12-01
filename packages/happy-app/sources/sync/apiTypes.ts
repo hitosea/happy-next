@@ -381,6 +381,20 @@ export const ApiEphemeralMachineStatusSchema = z.object({
     timestamp: z.number(),
 });
 
+export const ApiEphemeralScheduledTaskUpdatedSchema = z.object({
+    type: z.literal('scheduled-task-updated'),
+    taskId: z.string(),
+    action: z.enum(['created', 'updated', 'deleted']),
+});
+
+export const ApiEphemeralScheduledTaskRunUpdatedSchema = z.object({
+    type: z.literal('scheduled-task-run-updated'),
+    taskId: z.string(),
+    runId: z.string(),
+    status: z.string(),
+    sessionId: z.string().nullable().optional(),
+});
+
 export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralActivityUpdateSchema,
     ApiEphemeralUsageUpdateSchema,
@@ -395,6 +409,8 @@ export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralOrchestratorActivitySchema,
     ApiEphemeralOrchestratorRunTerminalSchema,
     ApiEphemeralMachineStatusSchema,
+    ApiEphemeralScheduledTaskUpdatedSchema,
+    ApiEphemeralScheduledTaskRunUpdatedSchema,
 ]);
 
 export type ApiEphemeralActivityUpdate = z.infer<typeof ApiEphemeralActivityUpdateSchema>;

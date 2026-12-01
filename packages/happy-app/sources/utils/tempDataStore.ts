@@ -1,4 +1,5 @@
 import { randomUUID } from 'expo-crypto';
+import type { ScheduleSpec } from 'happy-wire';
 
 export interface TempDataEntry {
     data: any;
@@ -17,6 +18,8 @@ export interface ExternalContext {
 
 export interface NewSessionData {
     prompt?: string;
+    /** Implicit context prepended to the first prompt on submit (bound to the external context card, not pre-filled into the input box). */
+    contextPrompt?: string;
     machineId?: string;
     path?: string;
     agentType?: 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
@@ -35,6 +38,7 @@ export interface NewSessionData {
     sessionTitle?: string;
     sessionIcon?: string;
     environmentVariables?: Record<string, string>;
+    initialScheduleSpec?: ScheduleSpec;
 }
 
 // In-memory store for temporary data

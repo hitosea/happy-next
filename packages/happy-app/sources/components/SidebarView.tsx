@@ -10,7 +10,8 @@ import { StatusDot } from './StatusDot';
 import { MachineRail, MACHINE_RAIL_BUTTON_SIZE, MACHINE_RAIL_WIDTH } from './MachineRail';
 import { SidebarSearchRow } from './SidebarSearchRow';
 import { VoiceAssistantStatusBar } from './VoiceAssistantStatusBar';
-import { useRealtimeStatus, useSettingMutable } from '@/sync/storage';
+import { useRealtimeStatus, useSettingMutable, useHasRunningScheduledTask } from '@/sync/storage';
+import { sync } from '@/sync/sync';
 import { MainView } from './MainView';
 import { Image } from 'expo-image';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -165,6 +166,11 @@ const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode })
     const machineOrderRef = React.useRef(machineOrder);
     machineOrderRef.current = machineOrder;
     const groups = useStableRailGroups(scope.groups);
+    const scheduledTasksRunning = useHasRunningScheduledTask();
+    React.useEffect(() => {
+        void sync.refreshScheduledTasks();
+    }, []);
+    const handleScheduledTasks = React.useCallback(() => router.navigate('/scheduled-tasks'), [router]);
     const handleSettings = React.useCallback(() => router.navigate('/settings'), [router]);
     const handleMachineDetails = React.useCallback((machineId: string) => router.navigate(`/machine/${machineId}`), [router]);
     const handleNewSession = React.useCallback((machineId: string) => router.push({ pathname: '/new', params: { machineId } }), [router]);
@@ -193,6 +199,9 @@ const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode })
             sharedDot={scope.sharedDot}
             sharedByMeDot={scope.sharedByMeDot}
             sessionCount={scope.activeSessions.length}
+            scheduledTasksActive={pathname.startsWith('/scheduled-tasks')}
+            scheduledTasksRunning={scheduledTasksRunning}
+            onScheduledTasks={handleScheduledTasks}
             settingsActive={pathname.startsWith('/settings')}
             onSettings={handleSettings}
             onMachineDetails={handleMachineDetails}

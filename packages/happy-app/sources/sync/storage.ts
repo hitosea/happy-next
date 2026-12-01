@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
+import type { DecryptedScheduledTask, DecryptedScheduledTaskRun } from "./apiScheduledTasks";
 import { AskUserQuestionDraftMap, writeAskUserQuestionDraft } from "./askUserQuestionDraft";
 import { createReducer, reducer, ReducerState } from "./reducer/reducer";
 import { Message } from "./typesMessage";
@@ -202,6 +203,9 @@ interface StorageState {
     socketStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
     orchestratorActivity: Record<string, Record<string, string[]>>;
     orchestratorTotalRunCount: Record<string, number>;
+    scheduledTasks: DecryptedScheduledTask[];
+    scheduledTasksLoaded: boolean;
+    scheduledTaskRunsByTaskId: Record<string, DecryptedScheduledTaskRun[]>;
     socketLastConnectedAt: number | null;
     socketLastDisconnectedAt: number | null;
     isDataReady: boolean;
@@ -261,6 +265,10 @@ interface StorageState {
     setSocketStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => void;
     setOrchestratorActivity: (controllerSessionId: string, activity: Record<string, string[]>, totalRunCount?: number) => void;
     setOrchestratorActivityBatch: (activity: Record<string, Record<string, string[]>>, totalRunCounts?: Record<string, number>) => void;
+    setScheduledTasks: (tasks: DecryptedScheduledTask[]) => void;
+    upsertScheduledTask: (task: DecryptedScheduledTask) => void;
+    removeScheduledTask: (taskId: string) => void;
+    setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => void;
     getActiveSessions: () => Session[];
     applyCachedSessions: (sessions: Record<string, Session>, sharedSessions: Record<string, Session>) => void;
     setDraft: (sessionId: string, draft: SessionDraft | null) => void;
@@ -546,6 +554,9 @@ export const storage = create<StorageState>()((set, get) => {
         socketStatus: 'disconnected',
         orchestratorActivity: {},
         orchestratorTotalRunCount: {},
+        scheduledTasks: [],
+        scheduledTasksLoaded: false,
+        scheduledTaskRunsByTaskId: {},
         socketLastConnectedAt: null,
         socketLastDisconnectedAt: null,
         isDataReady: false,
@@ -1496,6 +1507,38 @@ export const storage = create<StorageState>()((set, get) => {
             ...(totalRunCounts && {
                 orchestratorTotalRunCount: { ...state.orchestratorTotalRunCount, ...totalRunCounts },
             }),
+        })),
+        setScheduledTasks: (tasks: DecryptedScheduledTask[]) => set((state) => ({
+            ...state,
+            scheduledTasks: tasks,
+            scheduledTasksLoaded: true,
+        })),
+        upsertScheduledTask: (task: DecryptedScheduledTask) => set((state) => {
+            const existingIdx = state.scheduledTasks.findIndex((t) => t.id === task.id);
+            const next = existingIdx >= 0
+                ? state.scheduledTasks.map((t, i) => (i === existingIdx ? task : t))
+                : [task, ...state.scheduledTasks];
+            return {
+                ...state,
+                scheduledTasks: next,
+                scheduledTasksLoaded: true,
+            };
+        }),
+        removeScheduledTask: (taskId: string) => set((state) => {
+            const nextRuns = { ...state.scheduledTaskRunsByTaskId };
+            delete nextRuns[taskId];
+            return {
+                ...state,
+                scheduledTasks: state.scheduledTasks.filter((t) => t.id !== taskId),
+                scheduledTaskRunsByTaskId: nextRuns,
+            };
+        }),
+        setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => set((state) => ({
+            ...state,
+            scheduledTaskRunsByTaskId: {
+                ...state.scheduledTaskRunsByTaskId,
+                [taskId]: runs,
+            },
         })),
         setDraft: (sessionId: string, draft: SessionDraft | null) => set((state) => {
             // Single source of truth for drafts. Independent of the Session object, so
@@ -2693,6 +2736,32 @@ export function useOrchestratorHasRuns(sessionId: string): boolean {
 
 export function useOrchestratorActiveRunIds(sessionId: string): string[] {
     return storage(useShallow((state) => Object.keys(state.orchestratorActivity[sessionId] ?? {})));
+}
+
+export function useScheduledTasks(): DecryptedScheduledTask[] {
+    return storage((state) => state.scheduledTasks);
+}
+
+export function useScheduledTasksLoaded(): boolean {
+    return storage((state) => state.scheduledTasksLoaded);
+}
+
+export function useScheduledTask(taskId: string): DecryptedScheduledTask | null {
+    return storage((state) => state.scheduledTasks.find((t) => t.id === taskId) ?? null);
+}
+
+export function useScheduledTaskRuns(taskId: string): DecryptedScheduledTaskRun[] {
+    return storage((state) => state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS);
+}
+
+const EMPTY_SCHEDULED_RUNS: DecryptedScheduledTaskRun[] = [];
+
+export function useEnabledScheduledTaskCount(): number {
+    return storage((state) => state.scheduledTasks.filter((t) => t.enabled).length);
+}
+
+export function useHasRunningScheduledTask(): boolean {
+    return storage((state) => state.scheduledTasks.some((t) => t.lastRunStatus === 'running' || t.lastRunStatus === 'dispatching'));
 }
 
 export function useSessionGitStatus(sessionId: string): GitStatus | null {

@@ -46,6 +46,7 @@ model Account {
   Session             Session[]
   SessionDeletion     SessionDeletion[]
   OrchestratorRun     OrchestratorRun[]
+  ScheduledTask       ScheduledTask[]
   AccountPushToken    AccountPushToken[]
   TerminalAuthRequest TerminalAuthRequest[]
   AccountAuthRequest  AccountAuthRequest[]
@@ -730,4 +731,65 @@ model OtaUpdate {
   createdAt       DateTime @default(now())
 
   @@index([channel, platform, runtimeVersion, createdAt])
+}
+
+//
+// Scheduled Tasks
+//
+
+model ScheduledTask {
+  id                 String             @id @default(cuid())
+  accountId          String
+  account            Account            @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  machineId          String
+  enabled            Boolean            @default(true)
+  scheduleKind       String
+  scheduleSpec       Json
+  timezone           String             @default("UTC")
+  nextRunAt          DateTime?
+  lastRunAt          DateTime?
+  lastRunStatus      String?
+  overlapPolicy      String             @default("skip")
+  offlinePolicy      String             @default("skip")
+  offlineGraceSec    Int                @default(3600)
+  timeoutSec         Int                @default(1800)
+  notifyPolicy       String             @default("on_error")
+  sessionMode        String             @default("new")
+  reuseSessionId     String?
+  externalSource     String?
+  externalResourceId String?
+  sealedPayload      String
+  payloadVersion     Int                @default(1)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  runs               ScheduledTaskRun[]
+
+  @@index([enabled, nextRunAt])
+  @@index([accountId, updatedAt(sort: Desc)])
+  @@index([accountId, machineId])
+  @@index([accountId, externalSource, externalResourceId])
+}
+
+model ScheduledTaskRun {
+  id            String        @id @default(cuid())
+  taskId        String
+  task          ScheduledTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  accountId     String
+  machineId     String
+  triggerType   String
+  scheduledFor  DateTime
+  status        String
+  dispatchToken String        @unique
+  sessionId     String?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  errorCode     String?
+  sealedResult  String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([taskId, scheduledFor, triggerType])
+  @@index([taskId, createdAt(sort: Desc)])
+  @@index([accountId, status, createdAt(sort: Desc)])
+  @@index([machineId, status])
 }

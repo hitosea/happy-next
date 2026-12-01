@@ -15,3 +15,4 @@ export * from './userPrompt';
 export * from './messageKind';
 export * from './messageLandmark';
 export * from './pendingSteer';
+export * from './scheduledTasks';

@@ -109,6 +109,13 @@ const TerminalIcon = ({ size, color }: { size: number; color: string }) => (
     </Svg>
 );
 
+const ClockIcon = ({ size, color }: { size: number; color: string }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Circle cx={12} cy={12} r={8.5} stroke={color} {...STROKE} />
+        <Path d="M12 7.5v4.75l3 1.75" stroke={color} {...STROKE} />
+    </Svg>
+);
+
 const FOOTER_GAP = 8;
 
 export const MachineRail = React.memo(({
@@ -120,6 +127,9 @@ export const MachineRail = React.memo(({
     sharedDot,
     sharedByMeDot,
     sessionCount,
+    scheduledTasksActive,
+    scheduledTasksRunning,
+    onScheduledTasks,
     settingsActive,
     onSettings,
     onToggleTerminalPanel,
@@ -140,6 +150,9 @@ export const MachineRail = React.memo(({
     sharedDot: Dot;
     sharedByMeDot: Dot;
     sessionCount: number;
+    scheduledTasksActive?: boolean;
+    scheduledTasksRunning?: boolean;
+    onScheduledTasks?: () => void;
     settingsActive: boolean;
     onSettings: () => void;
     // Shows and hides the terminal panel. A switch rather than a place, so its button is never
@@ -315,6 +328,17 @@ export const MachineRail = React.memo(({
             </ScrollView>
             <View style={styles.footer}>
                 <View style={styles.separator} />
+                {onScheduledTasks && (
+                    <RailButton
+                        label={t('scheduledTasks.title')}
+                        active={!!scheduledTasksActive}
+                        dot={scheduledTasksRunning ? 'thinking' : 'none'}
+                        plain
+                        onPress={onScheduledTasks}
+                    >
+                        <ClockIcon size={20} color={theme.colors.text} />
+                    </RailButton>
+                )}
                 {onToggleTerminalPanel && (
                     <RailButton
                         label={t('terminalSession.togglePanel')}

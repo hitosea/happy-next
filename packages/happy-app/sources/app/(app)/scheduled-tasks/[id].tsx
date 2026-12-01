@@ -1,0 +1,358 @@
+import * as React from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { Item } from '@/components/Item';
+import { ItemGroup } from '@/components/ItemGroup';
+import { ItemList } from '@/components/ItemList';
+import { Switch } from '@/components/Switch';
+import { Typography } from '@/constants/Typography';
+import { useAllMachines, useScheduledTask, useScheduledTaskRuns } from '@/sync/storage';
+import { sync } from '@/sync/sync';
+import { t } from '@/text';
+import { Modal } from '@/modal';
+import { showToast } from '@/components/Toast';
+import { agentDisplayName } from '@/utils/agentChoice';
+import { formatPathRelativeToHome } from '@/utils/sessionUtils';
+import { isScheduledTaskRunActive } from 'happy-wire';
+import {
+    formatNextRunFromIso,
+    formatScheduleSummary,
+    formatShortDateTime,
+    getRunStatusDisplay,
+} from '@/components/scheduledTasks/scheduleDisplay';
+
+export default React.memo(function ScheduledTaskDetailScreen() {
+    const { id } = useLocalSearchParams<{ id: string }>();
+    const { theme } = useUnistyles();
+    const styles = stylesheet;
+    const router = useRouter();
+    const task = useScheduledTask(id ?? '');
+    const runs = useScheduledTaskRuns(id ?? '');
+    const machines = useAllMachines();
+
+    const [loading, setLoading] = React.useState(!task);
+    const [refreshing, setRefreshing] = React.useState(false);
+    const [triggering, setTriggering] = React.useState(false);
+    const [toggling, setToggling] = React.useState(false);
+
+    const loadDetail = React.useCallback(async () => {
+        if (!id) return;
+        try {
+            await sync.refreshScheduledTaskDetail(id);
+        } catch (error) {
+            console.warn('[scheduled-task-detail] Failed to refresh:', error);
+        }
+    }, [id]);
+
+    React.useEffect(() => {
+        void loadDetail().finally(() => setLoading(false));
+    }, [loadDetail]);
+
+    const handleRefresh = React.useCallback(async () => {
+        setRefreshing(true);
+        try {
+            await loadDetail();
+        } finally {
+            setRefreshing(false);
+        }
+    }, [loadDetail]);
+
+    const machine = React.useMemo(
+        () => machines.find((m) => m.id === task?.machineId),
+        [machines, task?.machineId],
+    );
+
+    const handleToggle = React.useCallback(async (nextEnabled: boolean) => {
+        if (!task) return;
+        setToggling(true);
+        try {
+            await sync.updateScheduledTask(task.id, { enabled: nextEnabled });
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        } finally {
+            setToggling(false);
+        }
+    }, [task]);
+
+    const handleRunNow = React.useCallback(async () => {
+        if (!task || triggering) return;
+        setTriggering(true);
+        try {
+            await sync.triggerScheduledTaskNow(task.id, task.machineId);
+            showToast(t('scheduledTasks.triggeredToast'));
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        } finally {
+            setTriggering(false);
+        }
+    }, [task, triggering]);
+
+    const handleCancelRun = React.useCallback(async (runId: string) => {
+        if (!task) return;
+        try {
+            await sync.cancelScheduledTaskRun(task.id, runId);
+            showToast(t('scheduledTasks.cancelledToast'));
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        }
+    }, [task]);
+
+    const handleDelete = React.useCallback(async () => {
+        if (!task) return;
+        const confirmed = await Modal.confirm(
+            t('scheduledTasks.deleteTitle'),
+            t('scheduledTasks.deleteConfirm'),
+            {
+                cancelText: t('common.cancel'),
+                confirmText: t('common.delete'),
+                destructive: true,
+            },
+        );
+        if (!confirmed) return;
+        try {
+            await sync.deleteScheduledTask(task.id);
+            router.back();
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        }
+    }, [task, router]);
+
+    const env = task?.envelope ?? null;
+    const title = env?.title?.trim() || env?.prompt?.slice(0, 28) || t('scheduledTasks.title');
+    const machineLabel = machine?.metadata?.displayName || machine?.metadata?.host || task?.machineId || '';
+    const displayPath = env
+        ? formatPathRelativeToHome(env.directory, machine?.metadata?.homeDir)
+        : '';
+
+    const toneColor = (tone: ReturnType<typeof getRunStatusDisplay>['tone']) => {
+        switch (tone) {
+            case 'success': return theme.colors.success;
+            case 'running': return theme.colors.textLink;
+            case 'warning': return theme.colors.box.warning.text;
+            case 'error': return theme.colors.textDestructive;
+            default: return theme.colors.textSecondary;
+        }
+    };
+
+    return (
+        <>
+            <Stack.Screen
+                options={{
+                    headerTitle: title,
+                    headerRight: task ? () => (
+                        <View style={styles.headerActions}>
+                            <Pressable
+                                onPress={() => void handleRunNow()}
+                                disabled={triggering}
+                                hitSlop={8}
+                                style={styles.headerActionBtn}
+                            >
+                                {triggering ? (
+                                    <ActivityIndicator size="small" color={theme.colors.textLink} />
+                                ) : (
+                                    <Text style={styles.headerActionText}>{t('scheduledTasks.runNow')}</Text>
+                                )}
+                            </Pressable>
+                            <Pressable
+                                onPress={() => router.push(`/new?mode=schedule&editScheduledTaskId=${encodeURIComponent(task.id)}`)}
+                                hitSlop={8}
+                                accessibilityLabel={t('scheduledTasks.editTask')}
+                                style={styles.headerActionBtn}
+                            >
+                                <Ionicons name="create-outline" size={20} color={theme.colors.textLink} />
+                            </Pressable>
+                        </View>
+                    ) : undefined,
+                }}
+            />
+
+            {loading || !task ? (
+                <View style={styles.center}>
+                    {loading ? (
+                        <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                    ) : (
+                        <Text style={styles.emptyText}>{t('scheduledTasks.notFound')}</Text>
+                    )}
+                </View>
+            ) : (
+                <ItemList
+                    refreshControl={
+                        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+                    }
+                >
+                    {/* Prompt */}
+                    <ItemGroup title={t('scheduledTasks.promptSection')}>
+                        <View style={styles.promptWrap}>
+                            <Text style={styles.promptText}>
+                                {env?.prompt || t('scheduledTasks.unreadableEnvelope')}
+                            </Text>
+                        </View>
+                    </ItemGroup>
+
+                    {/* Configuration */}
+                    <ItemGroup title={t('scheduledTasks.configSection')}>
+                        <Item
+                            title={t('scheduledTasks.enabled')}
+                            rightElement={
+                                <Switch
+                                    value={task.enabled}
+                                    disabled={toggling}
+                                    onValueChange={(val) => void handleToggle(val)}
+                                />
+                            }
+                            showChevron={false}
+                        />
+                        <Item
+                            title={t('scheduledTasks.schedule')}
+                            detail={`${formatScheduleSummary(task.scheduleSpec)} · ${formatNextRunFromIso(task.nextRunAt, task.enabled)}`}
+                            showChevron={false}
+                        />
+                        <Item
+                            title={t('scheduledTasks.machineAndPath')}
+                            subtitle={displayPath ? `${displayPath}${env?.useWorktree ? ' (Worktree)' : ''}` : undefined}
+                            detail={machineLabel}
+                            showChevron={false}
+                        />
+                        {env && (
+                            <Item
+                                title={t('scheduledTasks.agentAndMode')}
+                                detail={[
+                                    agentDisplayName(env.agent, env.qoderBuild),
+                                    env.modelMode && env.modelMode !== 'default' ? env.modelMode : null,
+                                    env.permissionMode,
+                                ].filter(Boolean).join(' · ')}
+                                showChevron={false}
+                            />
+                        )}
+                        {env?.externalContext?.source === 'dootask' && (
+                            <Item
+                                title={t('dootask.title')}
+                                subtitle={env.externalContext.title}
+                                detail={`#${env.externalContext.resourceId}`}
+                                onPress={() => router.push(`/dootask/${env.externalContext!.resourceId}`)}
+                            />
+                        )}
+                    </ItemGroup>
+
+                    {/* Run history */}
+                    <ItemGroup title={t('scheduledTasks.runsSection', { count: runs.length })}>
+                        {runs.length === 0 ? (
+                            <View style={styles.emptyRuns}>
+                                <Text style={styles.emptyRunsText}>{t('scheduledTasks.noRunsYet')}</Text>
+                            </View>
+                        ) : (
+                            runs.map((run) => {
+                                const display = getRunStatusDisplay(run.status);
+                                const active = isScheduledTaskRunActive(run.status);
+                                const timeLabel = formatShortDateTime(new Date(run.startedAt ?? run.scheduledFor));
+                                const summary = run.outputSummary || run.errorMessage || display.label;
+                                return (
+                                    <Item
+                                        key={run.id}
+                                        title={summary}
+                                        subtitle={`${timeLabel} · ${display.label}`}
+                                        icon={
+                                            <View
+                                                style={[
+                                                    styles.statusDot,
+                                                    { backgroundColor: toneColor(display.tone) },
+                                                ]}
+                                            />
+                                        }
+                                        rightElement={active ? (
+                                            <Pressable
+                                                onPress={() => void handleCancelRun(run.id)}
+                                                hitSlop={8}
+                                                style={styles.cancelChip}
+                                            >
+                                                <Text style={styles.cancelChipText}>{t('common.cancel')}</Text>
+                                            </Pressable>
+                                        ) : undefined}
+                                        showChevron={!!run.sessionId}
+                                        onPress={run.sessionId ? () => router.push(`/session/${run.sessionId}`) : undefined}
+                                    />
+                                );
+                            })
+                        )}
+                    </ItemGroup>
+
+                    {/* Danger zone */}
+                    <ItemGroup>
+                        <Item
+                            title={t('scheduledTasks.deleteTitle')}
+                            destructive
+                            showChevron={false}
+                            icon={<Ionicons name="trash-outline" size={22} color={theme.colors.textDestructive} />}
+                            onPress={() => void handleDelete()}
+                        />
+                    </ItemGroup>
+                </ItemList>
+            )}
+        </>
+    );
+});
+
+const stylesheet = StyleSheet.create((theme) => ({
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    headerActionBtn: {
+        paddingHorizontal: 4,
+        paddingVertical: 4,
+    },
+    headerActionText: {
+        fontSize: 15,
+        color: theme.colors.textLink,
+        ...Typography.default('semiBold'),
+    },
+    center: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: theme.colors.groupped.background,
+    },
+    emptyText: {
+        fontSize: 14,
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    promptWrap: {
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+    },
+    promptText: {
+        fontSize: 14.5,
+        lineHeight: 22,
+        color: theme.colors.text,
+        ...Typography.default(),
+    },
+    emptyRuns: {
+        paddingVertical: 20,
+        alignItems: 'center',
+    },
+    emptyRunsText: {
+        fontSize: 13.5,
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    statusDot: {
+        width: 9,
+        height: 9,
+        borderRadius: 4.5,
+    },
+    cancelChip: {
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 7,
+        backgroundColor: theme.colors.surfacePressed,
+    },
+    cancelChipText: {
+        fontSize: 12,
+        color: theme.colors.textDestructive,
+        ...Typography.default('semiBold'),
+    },
+}));

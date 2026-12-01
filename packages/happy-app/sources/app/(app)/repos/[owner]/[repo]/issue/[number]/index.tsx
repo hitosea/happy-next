@@ -94,9 +94,9 @@ function IssueDetailScreen() {
         } catch {
             // Proceed without GitHub MCP if token fetch fails
         }
-        const prompt = buildIssueDiscussionPrompt(owner!, repo!, issueNumber, originalIssue, []);
+        const contextPrompt = buildIssueDiscussionPrompt(owner!, repo!, issueNumber, originalIssue, []);
         const dataId = storeTempData({
-            prompt,
+            contextPrompt,
             sessionTitle: `Issue #${issueNumber}: ${originalIssue.title}`,
             sessionIcon: 'github',
             githubRepo: `${owner}/${repo}`,

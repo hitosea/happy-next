@@ -15,6 +15,7 @@ import { startMessageDeliveryTimeoutWorker } from "./app/messageDelivery/timeout
 import { startOrchestratorScheduler } from "./app/orchestrator/scheduler";
 import { backfillGitHubDisplayNames } from "./app/github/backfillGitHubDisplayNames";
 import { startScheduledMessageWorker } from "./app/session/scheduledMessageWorker";
+import { startScheduledTaskWorker } from "./app/scheduledTasks/scheduler";
 
 async function main() {
 
@@ -45,6 +46,7 @@ async function main() {
     startTimeout();
     startMessageDeliveryTimeoutWorker();
     startScheduledMessageWorker();
+    startScheduledTaskWorker();
     startOrchestratorScheduler();
 
     //

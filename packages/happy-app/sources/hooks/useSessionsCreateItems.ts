@@ -23,6 +23,16 @@ export function useSessionsCreateItems(scope: SessionListScope, onAddMachine: ()
             disabled: !connected || !anyOnline,
             onPress: () => router.push(machineId ? `/new?${new URLSearchParams({ machineId }).toString()}` : '/new'),
         },
+        {
+            label: t('scheduledTasks.newTask'),
+            icon: { ionicon: 'alarm-outline', sfSymbol: 'alarm' },
+            disabled: !connected || !anyOnline,
+            onPress: () => {
+                const params = new URLSearchParams({ mode: 'schedule' });
+                if (machineId) params.set('machineId', machineId);
+                router.push(`/new?${params.toString()}`);
+            },
+        },
         { label: t('sessionScope.addMachine'), icon: { ionicon: 'laptop-outline', sfSymbol: 'laptopcomputer' }, onPress: onAddMachine },
     ], [connected, anyOnline, machineId, router, onAddMachine]);
 }

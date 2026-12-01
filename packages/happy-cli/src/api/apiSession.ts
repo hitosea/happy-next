@@ -21,8 +21,37 @@ import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
-import { extractSearchableMessage, isSendFileToolName, isThinkingOnly, messageKind, messageLandmark, PENDING_STEER_HANDSHAKE_FLAG, PendingSteerRequestSchema, type MessageKind, type MessageLandmark, type MessageSearchRole, type SharedImage, type PendingSteerAck } from 'happy-wire';
+import {
+    extractSearchableMessage,
+    isSendFileToolName,
+    isThinkingOnly,
+    messageKind,
+    messageLandmark,
+    PENDING_STEER_HANDSHAKE_FLAG,
+    PendingSteerRequestSchema,
+    ScheduledTaskAgentSchema,
+    ScheduledTaskDispatchPayloadSchema,
+    ScheduledTaskEnvelopeSchema,
+    type MessageKind,
+    type MessageLandmark,
+    type MessageSearchRole,
+    type PendingSteerAck,
+    type ScheduledTaskAgent,
+    type ScheduledTaskEnvelope,
+    type ScheduledTaskOfflinePolicy,
+    type ScheduledTaskOverlapPolicy,
+    type ScheduledTaskSessionMode,
+    type ScheduleSpec,
+    type SharedImage,
+} from 'happy-wire';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
+import { buildScheduledEffectivePrompt, readScheduledTaskBootstrap, type ScheduledTaskBootstrap } from '@/scheduledTasks/bootstrap';
+import {
+    createScheduledTaskEnvelopeOpener,
+    openScheduledTask,
+    sealScheduledRunResult,
+    sealScheduledTask,
+} from '@/scheduledTasks/seal';
 import type { MessageQueueItemHooks } from '@/utils/MessageQueue2';
 import type { OrchestratorProvider } from '@/orchestrator/common';
 
@@ -225,6 +254,12 @@ export class ApiSessionClient extends EventEmitter {
     private suppressThinkingUpload = false;
     /** The account's orchestrator key, which seals the tasks this session sends and opens what comes back */
     private readonly loadOrchestratorKey: () => Promise<Uint8Array>;
+    /** Set when this session was spawned by the daemon for a scheduled task run (or received a reuse follow-up) */
+    private scheduledTaskBootstrap: ScheduledTaskBootstrap | null = null;
+    private scheduledTaskPromptDispatched = false;
+    private scheduledTaskCompleted = false;
+    private scheduledTaskLastText = '';
+    private scheduledTaskRunningPromise: Promise<void> | null = null;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
         super()
@@ -240,6 +275,11 @@ export class ApiSessionClient extends EventEmitter {
         this.encryptionKey = session.encryptionKey;
         this.encryptionVariant = session.encryptionVariant;
 
+        const bootstrap = readScheduledTaskBootstrap();
+        if (bootstrap && (!session.metadata?.scheduledTask || session.metadata.scheduledTask.runId === bootstrap.runId)) {
+            this.scheduledTaskBootstrap = bootstrap;
+        }
+
         // Initialize RPC handler manager
         this.rpcHandlerManager = new RpcHandlerManager({
             scopePrefix: this.sessionId,
@@ -248,6 +288,9 @@ export class ApiSessionClient extends EventEmitter {
             logger: (msg, data) => logger.debug(msg, data)
         });
         registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, this.sessionId);
+        this.rpcHandlerManager.registerHandler('scheduled-task-followup', async (params: unknown) => {
+            return this.handleScheduledTaskFollowup(params);
+        });
 
         // Initialize HTTP outbox sync for reliable message delivery
         this.sendSync = new InvalidateSync(() => this.flushOutbox());
@@ -785,6 +828,426 @@ export class ApiSessionClient extends EventEmitter {
             const { message, hooks } = this.pendingMessages.shift()!;
             this.pendingMessageCallback(message, hooks);
         }
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskPromptDispatched) {
+            this.dispatchScheduledTaskPrompt();
+        }
+    }
+
+    /**
+     * Injects the scheduled task's initial prompt into the session as a user message:
+     * persists it encrypted to the server (echo ignored via `sentFrom: 'cli'`) and hands
+     * it directly to the active agent callback.
+     */
+    private dispatchScheduledTaskPrompt() {
+        const bootstrap = this.scheduledTaskBootstrap;
+        if (!bootstrap || !this.pendingMessageCallback || this.scheduledTaskPromptDispatched) {
+            return;
+        }
+        this.scheduledTaskPromptDispatched = true;
+        const userMessage: UserMessage = {
+            role: 'user',
+            content: {
+                type: 'text',
+                text: bootstrap.prompt,
+            },
+            meta: {
+                sentFrom: 'cli',
+                ...(bootstrap.permissionMode ? { permissionMode: bootstrap.permissionMode as any } : {}),
+                ...(bootstrap.modelMode && bootstrap.modelMode !== 'default' ? { model: bootstrap.modelMode } : {}),
+            },
+        };
+        this.maybeSetInitialTitleFromUserText(bootstrap.title || bootstrap.prompt);
+        this.enqueueMessage(userMessage);
+        this.pendingMessageCallback(userMessage);
+    }
+
+    private recordScheduledTaskAgentText(text: unknown) {
+        if (!this.scheduledTaskBootstrap || this.scheduledTaskCompleted) return;
+        if (typeof text !== 'string') return;
+        const trimmed = text.trim();
+        if (!trimmed) return;
+        this.scheduledTaskLastText = trimmed.length > 2000 ? trimmed.slice(0, 2000) : trimmed;
+    }
+
+    /**
+     * Handles a `scheduled-task-followup` RPC from the server when a `sessionMode === 'reuse'`
+     * scheduled task fires while this session process is still online.
+     * Re-verifies the sealed envelope with the account orchestrator key before injecting the turn.
+     */
+    private async handleScheduledTaskFollowup(rawParams: unknown): Promise<{ accepted: boolean; sessionId: string }> {
+        const parsed = ScheduledTaskDispatchPayloadSchema.safeParse(rawParams);
+        if (!parsed.success) {
+            throw new Error(`Invalid scheduled-task-followup payload: ${parsed.error.message}`);
+        }
+        const payload = parsed.data;
+        const machineId = this.metadata?.machineId;
+        if (!machineId) {
+            throw new Error('Session has no machineId metadata; cannot verify scheduled task seal');
+        }
+        if (!this.pendingMessageCallback) {
+            throw new Error('Session message callback is not ready for follow-up');
+        }
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted) {
+            throw new Error(`Session is still running scheduled run ${this.scheduledTaskBootstrap.runId}`);
+        }
+
+        const opener = createScheduledTaskEnvelopeOpener({
+            loadKey: () => this.loadOrchestratorKey(),
+            machineId,
+        });
+        const envelope = await opener.open(payload);
+        if (envelope.taskType !== 'agent') {
+            throw new Error(`Unsupported taskType for session follow-up: ${envelope.taskType}`);
+        }
+
+        const effectivePrompt = buildScheduledEffectivePrompt(envelope);
+        this.scheduledTaskBootstrap = {
+            taskId: envelope.taskId,
+            runId: payload.runId,
+            dispatchToken: payload.dispatchToken,
+            prompt: effectivePrompt,
+            title: envelope.title || undefined,
+            permissionMode: envelope.permissionMode,
+            modelMode: envelope.modelMode,
+            hideFromMainList: envelope.hideFromMainList,
+            externalContext: envelope.externalContext,
+            sessionIcon: envelope.externalContext?.source === 'dootask' ? 'dootask' : undefined,
+        };
+        this.scheduledTaskPromptDispatched = false;
+        this.scheduledTaskCompleted = false;
+        this.scheduledTaskLastText = '';
+
+        // Report `running` immediately (serialized ahead of completion reporting)
+        this.scheduledTaskRunningPromise = axios.post(
+            `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(payload.runId)}/report`,
+            {
+                dispatchToken: payload.dispatchToken,
+                status: 'running',
+                sessionId: this.sessionId,
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${this.token}`,
+                    'Content-Type': 'application/json',
+                },
+                timeout: 30_000,
+            },
+        ).then(() => undefined).catch((error) => {
+            logger.debug(`[SCHEDULED TASK] Failed to report running for followup run ${payload.runId}:`, error);
+        });
+
+        this.dispatchScheduledTaskPrompt();
+        return { accepted: true, sessionId: this.sessionId };
+    }
+
+    private reportScheduledTaskCompleted() {
+        const bootstrap = this.scheduledTaskBootstrap;
+        if (!bootstrap || !this.scheduledTaskPromptDispatched || this.scheduledTaskCompleted) {
+            return;
+        }
+        this.scheduledTaskCompleted = true;
+        const outputSummary = this.scheduledTaskLastText || null;
+        const runningPromise = this.scheduledTaskRunningPromise;
+        this.scheduledTaskRunningPromise = null;
+        void (async () => {
+            try {
+                if (runningPromise) {
+                    await runningPromise;
+                }
+                const key = await this.loadOrchestratorKey();
+                const sealedResult = sealScheduledRunResult({
+                    kind: 'scheduled-run-result',
+                    taskId: bootstrap.taskId,
+                    runId: bootstrap.runId,
+                    outputSummary,
+                }, key);
+                await axios.post(
+                    `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(bootstrap.runId)}/report`,
+                    {
+                        dispatchToken: bootstrap.dispatchToken,
+                        status: 'succeeded',
+                        sessionId: this.sessionId,
+                        sealedResult,
+                    },
+                    {
+                        headers: {
+                            Authorization: `Bearer ${this.token}`,
+                            'Content-Type': 'application/json',
+                        },
+                        timeout: 30_000,
+                    },
+                );
+            } catch (error) {
+                logger.debug(`[SCHEDULED TASK] Failed to report completion for run ${bootstrap.runId}:`, error);
+            }
+        })();
+    }
+
+    /**
+     * Resolves default agent & qoderBuild from the current session's metadata flavor.
+     */
+    private resolveDefaultScheduledAgent(): { agent: ScheduledTaskAgent; qoderBuild?: 'intl' | 'cn' } {
+        const flavor = this.metadata?.flavor;
+        if (flavor === 'qodercn') {
+            return { agent: 'qoder', qoderBuild: 'cn' };
+        }
+        const parsed = ScheduledTaskAgentSchema.safeParse(flavor);
+        if (parsed.success) {
+            return { agent: parsed.data };
+        }
+        return { agent: 'claude' };
+    }
+
+    async scheduledTaskCreate(input: {
+        title: string;
+        prompt: string;
+        scheduleSpec: ScheduleSpec;
+        timezone?: string;
+        machineId?: string;
+        directory?: string;
+        agent?: ScheduledTaskAgent;
+        qoderBuild?: 'intl' | 'cn';
+        modelMode?: string;
+        permissionMode?: string;
+        sessionMode?: ScheduledTaskSessionMode;
+        reuseCurrentSession?: boolean;
+        useWorktree?: boolean;
+        hideFromMainList?: boolean;
+        offlinePolicy?: ScheduledTaskOfflinePolicy;
+        overlapPolicy?: ScheduledTaskOverlapPolicy;
+        timeoutSec?: number;
+        enabled?: boolean;
+    }): Promise<Record<string, unknown>> {
+        const machineId = input.machineId ?? this.metadata?.machineId;
+        if (!machineId) {
+            throw new Error('Cannot determine target machineId; please provide machineId explicitly.');
+        }
+        const directory = input.directory ?? this.metadata?.path;
+        if (!directory) {
+            throw new Error('Cannot determine working directory; please provide directory explicitly.');
+        }
+
+        const defaults = this.resolveDefaultScheduledAgent();
+        const agent = input.agent ?? defaults.agent;
+        const qoderBuild = input.qoderBuild ?? (agent === 'qoder' ? defaults.qoderBuild : undefined);
+        const permissionMode = input.permissionMode ?? (agent === 'claude' ? 'bypassPermissions' : 'yolo');
+        const timezone = input.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        const sessionMode: ScheduledTaskSessionMode = input.reuseCurrentSession
+            ? 'reuse'
+            : (input.sessionMode ?? 'new');
+        const reuseSessionId = input.reuseCurrentSession ? this.sessionId : null;
+        const offlinePolicy: ScheduledTaskOfflinePolicy = input.offlinePolicy ?? 'catch_up';
+        const overlapPolicy: ScheduledTaskOverlapPolicy = input.overlapPolicy ?? 'skip';
+        const timeoutSec = input.timeoutSec ?? 1800;
+        const hideFromMainList = input.hideFromMainList ?? true;
+        const useWorktree = input.useWorktree ?? false;
+        const taskId = randomUUID();
+
+        const envelope: ScheduledTaskEnvelope = ScheduledTaskEnvelopeSchema.parse({
+            kind: 'scheduled-task',
+            version: 1,
+            taskId,
+            machineId,
+            schedule: input.scheduleSpec,
+            timezone,
+            offlinePolicy,
+            offlineGraceSec: 3600,
+            title: input.title,
+            taskType: 'agent',
+            prompt: input.prompt,
+            directory,
+            useWorktree,
+            agent,
+            ...(qoderBuild ? { qoderBuild } : {}),
+            ...(input.modelMode ? { modelMode: input.modelMode } : {}),
+            permissionMode,
+            sessionMode,
+            hideFromMainList,
+            timeoutSec,
+        });
+
+        const key = await this.loadOrchestratorKey();
+        const sealedPayload = sealScheduledTask(envelope, key);
+
+        const response = await axios.post(
+            `${configuration.serverUrl}/v1/scheduled-tasks`,
+            {
+                id: taskId,
+                machineId,
+                enabled: input.enabled ?? true,
+                scheduleSpec: input.scheduleSpec,
+                timezone,
+                overlapPolicy,
+                offlinePolicy,
+                offlineGraceSec: 3600,
+                timeoutSec,
+                notifyPolicy: 'on_error',
+                sessionMode,
+                reuseSessionId,
+                sealedPayload,
+                payloadVersion: 1,
+            },
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const raw = response.data?.task ?? {};
+        return {
+            id: raw.id ?? taskId,
+            title: envelope.title,
+            enabled: raw.enabled,
+            scheduleSpec: raw.scheduleSpec ?? input.scheduleSpec,
+            timezone: raw.timezone ?? timezone,
+            nextRunAt: raw.nextRunAt ?? null,
+            machineId: raw.machineId ?? machineId,
+            directory: envelope.directory,
+            agent: envelope.agent,
+            sessionMode: raw.sessionMode ?? sessionMode,
+            reuseSessionId: raw.reuseSessionId ?? reuseSessionId,
+            useWorktree: envelope.useWorktree,
+            hideFromMainList: envelope.hideFromMainList,
+        };
+    }
+
+    async scheduledTaskList(opts?: { machineId?: string; includeDisabled?: boolean }): Promise<Array<Record<string, unknown>>> {
+        const key = await this.loadOrchestratorKey();
+        const params: Record<string, string> = {};
+        if (opts?.machineId) {
+            params.machineId = opts.machineId;
+        }
+        const response = await axios.get(
+            `${configuration.serverUrl}/v1/scheduled-tasks`,
+            {
+                params,
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const rawTasks: any[] = Array.isArray(response.data?.tasks) ? response.data.tasks : [];
+        const includeDisabled = opts?.includeDisabled ?? true;
+        return rawTasks
+            .filter((t) => includeDisabled || t.enabled)
+            .map((t) => {
+                const env = openScheduledTask(t.sealedPayload, key);
+                return {
+                    id: t.id,
+                    title: env?.title ?? '(unable to decrypt)',
+                    prompt: env?.prompt ?? null,
+                    enabled: t.enabled,
+                    scheduleSpec: t.scheduleSpec,
+                    timezone: t.timezone,
+                    nextRunAt: t.nextRunAt,
+                    lastRunAt: t.lastRunAt,
+                    lastRunStatus: t.lastRunStatus,
+                    machineId: t.machineId,
+                    directory: env?.directory ?? null,
+                    agent: env?.agent ?? null,
+                    sessionMode: t.sessionMode,
+                    reuseSessionId: t.reuseSessionId,
+                    useWorktree: env?.useWorktree ?? false,
+                    hideFromMainList: env?.hideFromMainList ?? true,
+                };
+            });
+    }
+
+    async scheduledTaskUpdate(input: {
+        taskId: string;
+        enabled?: boolean;
+        title?: string;
+        prompt?: string;
+        scheduleSpec?: ScheduleSpec;
+        timezone?: string;
+        sessionMode?: ScheduledTaskSessionMode;
+        useWorktree?: boolean;
+        hideFromMainList?: boolean;
+        offlinePolicy?: ScheduledTaskOfflinePolicy;
+        overlapPolicy?: ScheduledTaskOverlapPolicy;
+        timeoutSec?: number;
+    }): Promise<Record<string, unknown>> {
+        const key = await this.loadOrchestratorKey();
+        const existingRes = await axios.get(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(input.taskId)}`,
+            {
+                params: { runsLimit: 1 },
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const existing = existingRes.data?.task;
+        if (!existing) {
+            throw new Error(`Scheduled task not found: ${input.taskId}`);
+        }
+        const currentEnv = openScheduledTask(existing.sealedPayload, key);
+        if (!currentEnv) {
+            throw new Error('Unable to decrypt existing scheduled task payload');
+        }
+
+        const nextSchedule = input.scheduleSpec ?? currentEnv.schedule;
+        const nextTimezone = input.timezone ?? existing.timezone ?? currentEnv.timezone;
+        const nextSessionMode = input.sessionMode ?? currentEnv.sessionMode;
+        const nextOfflinePolicy = input.offlinePolicy ?? currentEnv.offlinePolicy;
+        const nextTimeoutSec = input.timeoutSec ?? currentEnv.timeoutSec;
+        const nextVersion = (typeof existing.payloadVersion === 'number' ? existing.payloadVersion : currentEnv.version) + 1;
+
+        const nextEnv: ScheduledTaskEnvelope = ScheduledTaskEnvelopeSchema.parse({
+            ...currentEnv,
+            version: nextVersion,
+            schedule: nextSchedule,
+            timezone: nextTimezone,
+            offlinePolicy: nextOfflinePolicy,
+            title: input.title ?? currentEnv.title,
+            prompt: input.prompt ?? currentEnv.prompt,
+            useWorktree: input.useWorktree ?? currentEnv.useWorktree,
+            sessionMode: nextSessionMode,
+            hideFromMainList: input.hideFromMainList ?? currentEnv.hideFromMainList,
+            timeoutSec: nextTimeoutSec,
+        });
+
+        const sealedPayload = sealScheduledTask(nextEnv, key);
+        const patchBody: Record<string, unknown> = {
+            scheduleSpec: nextSchedule,
+            timezone: nextTimezone,
+            offlinePolicy: nextOfflinePolicy,
+            timeoutSec: nextTimeoutSec,
+            sessionMode: nextSessionMode,
+            sealedPayload,
+            payloadVersion: nextVersion,
+            ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+            ...(input.overlapPolicy !== undefined ? { overlapPolicy: input.overlapPolicy } : {}),
+        };
+
+        const patchRes = await axios.patch(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(input.taskId)}`,
+            patchBody,
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const updated = patchRes.data?.task ?? {};
+        return {
+            id: updated.id ?? input.taskId,
+            title: nextEnv.title,
+            enabled: updated.enabled,
+            scheduleSpec: updated.scheduleSpec ?? nextSchedule,
+            timezone: updated.timezone ?? nextTimezone,
+            nextRunAt: updated.nextRunAt ?? null,
+            sessionMode: updated.sessionMode ?? nextSessionMode,
+            useWorktree: nextEnv.useWorktree,
+            hideFromMainList: nextEnv.hideFromMainList,
+        };
+    }
+
+    async scheduledTaskDelete(taskId: string): Promise<{ deleted: boolean; taskId: string }> {
+        await axios.delete(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(taskId)}`,
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        return { deleted: true, taskId };
     }
 
     /** A message that states the preference sets it for its turn; one that stays silent (an old
@@ -1261,6 +1724,20 @@ export class ApiSessionClient extends EventEmitter {
         // Deliver via v3 HTTP outbox (sole delivery path — no socket emit to avoid duplicates)
         this.enqueueMessage(content);
 
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted && body.type === 'assistant') {
+            const msgContent = (body as any)?.message?.content;
+            if (Array.isArray(msgContent)) {
+                const textParts = msgContent
+                    .filter((block: any) => block?.type === 'text' && typeof block.text === 'string')
+                    .map((block: any) => block.text);
+                if (textParts.length > 0) {
+                    this.recordScheduledTaskAgentText(textParts.join('\n'));
+                }
+            } else if (typeof msgContent === 'string') {
+                this.recordScheduledTaskAgentText(msgContent);
+            }
+        }
+
         this.postSendProcessing(body);
     }
 
@@ -1320,6 +1797,10 @@ export class ApiSessionClient extends EventEmitter {
 
         // Deliver via v3 HTTP outbox (sole delivery path — no socket emit to avoid duplicates)
         this.enqueueMessage(content);
+
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted && body?.type === 'message' && typeof body?.message === 'string') {
+            this.recordScheduledTaskAgentText(body.message);
+        }
     }
 
     /**
@@ -1367,6 +1848,10 @@ export class ApiSessionClient extends EventEmitter {
 
         // Deliver via v3 HTTP outbox (sole delivery path — no socket emit to avoid duplicates)
         this.enqueueMessage(content);
+
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted && body?.type === 'message' && typeof body?.message === 'string') {
+            this.recordScheduledTaskAgentText(body.message);
+        }
 
         // The turn's own end goes out under it; whatever the agent sends next opens a new one.
         if (body.type === 'task_complete' || body.type === 'turn_aborted') {
@@ -1490,6 +1975,9 @@ export class ApiSessionClient extends EventEmitter {
             this.idleDrain = null;
             this.reportedThinking = false;
             this.emitAlive(false, mode);
+            if (turnEnded) {
+                this.reportScheduledTaskCompleted();
+            }
         });
     }
 

@@ -27,6 +27,7 @@ import { registerKillSessionHandler } from './registerKillSessionHandler';
 import { projectPath } from '../projectPath';
 import { resolve, join } from 'node:path';
 import { detectGitWorktree } from '@/utils/gitWorktree';
+import { getScheduledTaskInitialMetadata } from '@/scheduledTasks/bootstrap';
 import { startOfflineReconnection, connectionState } from '@/utils/serverConnectionErrors';
 import { claudeLocal } from '@/claude/claudeLocal';
 import { cleanupStdinAfterInk } from '@/utils/terminalStdinCleanup';
@@ -194,6 +195,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         ...(shouldBackfill && resumeSessionId && { historyBackfill: 'pending' as const }),
         // Worktree metadata: env vars from daemon take priority, otherwise detect via git
         ...detectWorktreeMetadata(workingDirectory),
+        ...getScheduledTaskInitialMetadata(),
     };
     const response = await api.getOrCreateSession({ tag: sessionTag, metadata, state });
 

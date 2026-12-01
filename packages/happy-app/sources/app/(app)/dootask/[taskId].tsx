@@ -9,7 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HtmlContent } from '@/components/dootask/HtmlContent';
 import { t } from '@/text';
 import { Typography } from '@/constants/Typography';
-import { storage, useDootaskProfile, useDootaskUserCache, useDootaskTaskDetailCache } from '@/sync/storage';
+import { storage, useDootaskProfile, useDootaskUserCache, useDootaskTaskDetailCache, useScheduledTasks } from '@/sync/storage';
+import { sync } from '@/sync/sync';
+import { Switch } from '@/components/Switch';
+import { formatNextRunFromIso, formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { dootaskFetchTaskDetail, dootaskFetchTaskContent, dootaskFetchTaskFlow, dootaskUpdateTask, dootaskFetchSubTasks, dootaskFetchTaskFiles, dootaskFetchTaskDialog } from '@/sync/dootask/api';
 import { storeTempData, type NewSessionData } from '@/utils/tempDataStore';
 import { ImageViewer } from '@/components/ImageViewer';
@@ -78,6 +81,12 @@ export default function DooTaskDetail() {
     const id = Number(taskId);
     const cached = useDootaskTaskDetailCache(id);
     const linkedSessions = useLinkedSessions('dootask', String(id), 'task', profile?.serverUrl);
+    const allScheduledTasks = useScheduledTasks();
+    const linkedScheduledTasks = React.useMemo(
+        () => allScheduledTasks.filter((item) => item.externalSource === 'dootask' && item.externalResourceId === String(id)),
+        [allScheduledTasks, id],
+    );
+    const [togglingTaskIds, setTogglingTaskIds] = React.useState<Record<string, boolean>>({});
     const navigateToSession = useNavigateToSession();
 
     // Opened from the task list for the first time, the page starts from the list's copy of the
@@ -185,6 +194,10 @@ export default function DooTaskDetail() {
             storage.getState().updateDootaskTask(id, newTask);
         }
     }, [id, profile?.serverUrl, profile?.token]);
+
+    React.useEffect(() => {
+        void sync.refreshScheduledTasks();
+    }, []);
 
     React.useEffect(() => {
         if (!profile || !taskId) return;
@@ -468,7 +481,7 @@ export default function DooTaskDetail() {
         if (!profile || !task) return;
 
         const dataId = storeTempData({
-            prompt: buildDooTaskPrompt(task),
+            contextPrompt: buildDooTaskPrompt(task),
             sessionTitle: `DooTask: ${task.name}`,
             sessionIcon: 'dootask',
             mcpServers: [{
@@ -492,6 +505,21 @@ export default function DooTaskDetail() {
 
         router.push(`/new?dataId=${dataId}`);
     }, [profile, task, subTasks, taskFiles, userCache, router]);
+
+    const handleToggleLinkedScheduled = React.useCallback(async (scheduledTaskId: string, nextEnabled: boolean) => {
+        setTogglingTaskIds((prev) => ({ ...prev, [scheduledTaskId]: true }));
+        try {
+            await sync.updateScheduledTask(scheduledTaskId, { enabled: nextEnabled });
+        } catch (e) {
+            Alert.alert(t('common.error'), e instanceof Error ? e.message : String(e));
+        } finally {
+            setTogglingTaskIds((prev) => {
+                const next = { ...prev };
+                delete next[scheduledTaskId];
+                return next;
+            });
+        }
+    }, []);
 
     const menuItems: ActionMenuItem[] = React.useMemo(() => [
         {
@@ -765,6 +793,44 @@ export default function DooTaskDetail() {
                 </View>
             ) : null}
 
+            {linkedScheduledTasks.length > 0 ? (
+                <View style={styles.section}>
+                    <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                        {t('scheduledTasks.title')} ({linkedScheduledTasks.length})
+                    </Text>
+                    {linkedScheduledTasks.map((st) => {
+                        const title = st.envelope?.title?.trim() || st.envelope?.prompt?.slice(0, 32) || t('scheduledTasks.untitled');
+                        const meta = `${formatScheduleSummary(st.scheduleSpec)} · ${formatNextRunFromIso(st.nextRunAt, st.enabled)}`;
+                        return (
+                            <Pressable
+                                key={st.id}
+                                style={[styles.sessionCard, { backgroundColor: theme.colors.surface }]}
+                                onPress={() => router.push(`/scheduled-tasks/${st.id}`)}
+                            >
+                                <Ionicons
+                                    name="alarm-outline"
+                                    size={22}
+                                    color={st.enabled ? theme.colors.text : theme.colors.textSecondary}
+                                />
+                                <View style={styles.sessionCardContent}>
+                                    <Text style={[styles.sessionTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                                        {title}
+                                    </Text>
+                                    <Text style={[styles.sessionMeta, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                                        {meta}
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={st.enabled}
+                                    disabled={!!togglingTaskIds[st.id]}
+                                    onValueChange={(val) => void handleToggleLinkedScheduled(st.id, val)}
+                                />
+                            </Pressable>
+                        );
+                    })}
+                </View>
+            ) : null}
+
             {linkedSessions.length > 0 ? (
                 <View style={styles.section}>
                     <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
@@ -787,6 +853,7 @@ export default function DooTaskDetail() {
                                 </Text>
                                 <Text style={[styles.sessionMeta, { color: theme.colors.textSecondary }]}>
                                     {[
+                                        session.metadata?.scheduledTask ? t('scheduledTasks.title') : null,
                                         session.metadata?.flavor || 'claude',
                                         session.metadata?.host,
                                         formatSessionAge(session.createdAt),

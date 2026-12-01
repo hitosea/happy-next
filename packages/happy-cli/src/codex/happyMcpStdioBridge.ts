@@ -30,6 +30,12 @@ import {
   ORCHESTRATOR_SUBMIT_TOOL_SCHEMA,
 } from '@/orchestrator/mcpToolSchemas';
 import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
+import {
+  SCHEDULED_TASK_CREATE_TOOL_SCHEMA,
+  SCHEDULED_TASK_DELETE_TOOL_SCHEMA,
+  SCHEDULED_TASK_LIST_TOOL_SCHEMA,
+  SCHEDULED_TASK_UPDATE_TOOL_SCHEMA,
+} from '@/scheduledTasks/mcpToolSchemas';
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -128,6 +134,11 @@ async function main() {
     registerForwardedTool('orchestrator_list', ORCHESTRATOR_LIST_TOOL_SCHEMA);
     registerForwardedTool('orchestrator_cancel', ORCHESTRATOR_CANCEL_TOOL_SCHEMA);
     registerForwardedTool('orchestrator_send_message', ORCHESTRATOR_SEND_MESSAGE_TOOL_SCHEMA);
+
+    registerForwardedTool('scheduled_task_create', SCHEDULED_TASK_CREATE_TOOL_SCHEMA);
+    registerForwardedTool('scheduled_task_list', SCHEDULED_TASK_LIST_TOOL_SCHEMA);
+    registerForwardedTool('scheduled_task_update', SCHEDULED_TASK_UPDATE_TOOL_SCHEMA);
+    registerForwardedTool('scheduled_task_delete', SCHEDULED_TASK_DELETE_TOOL_SCHEMA);
   }
 
   // Start STDIO transport

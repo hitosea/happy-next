@@ -78,6 +78,10 @@ const ORCHESTRATOR_TOOLS = [
   'orchestrator_list',
   'orchestrator_cancel',
   'orchestrator_send_message',
+  'scheduled_task_create',
+  'scheduled_task_list',
+  'scheduled_task_update',
+  'scheduled_task_delete',
 ];
 
 const GEMINI_TOOL_PATTERNS: ExtendedToolPattern[] = [

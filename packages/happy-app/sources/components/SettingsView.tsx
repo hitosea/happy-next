@@ -1,40 +1,34 @@
-import { View, Pressable, Platform, Linking, AppState } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
+import { View, Pressable, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import * as React from 'react';
 import { Text } from '@/components/StyledText';
 import { useRouter } from 'expo-router';
-import { Ionicons, FontAwesome6 } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { MachineIcon } from './MachineAvatar';
 import Constants from 'expo-constants';
-import { useAuth } from '@/auth/AuthContext';
 import { isTauriDesktop } from '@/utils/tauri';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
-import { useLocalSettingMutable, useSetting, useSettingMutable, useDootaskProfile } from '@/sync/storage';
-import { storage } from '@/sync/storage';
+import { useAllMachines, useLocalSettingMutable, useProfile, useSetting, useSettingMutable } from '@/sync/storage';
 import { trackWhatsNewClicked } from '@/track';
 import { Modal } from '@/modal';
 import { useMultiClick } from '@/hooks/useMultiClick';
-import { useAllMachines } from '@/sync/storage';
 import { isMachineOnline } from '@/utils/machineUtils';
 import type { Machine } from '@/sync/storageTypes';
 import { mergeMachineOrder } from '@/utils/machineOrder';
 import { SortableList } from '@/components/SortableList';
 import { useUnistyles } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
-import { useHappyAction } from '@/hooks/useHappyAction';
-import { getGitHubOAuthParams, disconnectGitHub } from '@/sync/apiGithub';
-import { useProfile } from '@/sync/storage';
 import { getDisplayName, getAvatarUrl, getBio } from '@/sync/profile';
 import { Avatar } from '@/components/Avatar';
 import { t } from '@/text';
 import { useMainTabBottomPadding } from '@/hooks/useMainTabBottomPadding';
 import { openExternalUrl } from '@/utils/tauri';
-import { useOpenTerminal } from '@/hooks/useOpenTerminal';
+import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
+import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
 
 const machineKey = (machine: Machine) => machine.id;
 // A machine's CLI update icon stands where Item's chevron would be, centered on it
@@ -45,9 +39,8 @@ const cliUpdateIconOverhang = (cliUpdateIconSize - chevronSize) / 2;
 export const SettingsView = React.memo(function SettingsView() {
     const { theme } = useUnistyles();
     const router = useRouter();
-    const { openTerminals } = useOpenTerminal();
+    const isTablet = useIsTablet();
     const appVersion = Constants.expoConfig?.version || '1.0.0';
-    const auth = useAuth();
     const [devModeEnabled, setDevModeEnabled] = useLocalSettingMutable('devModeEnabled');
     const experiments = useSetting('experiments');
     // Already in the shared machine order; reordered with the action beside the title.
@@ -151,119 +144,22 @@ export const SettingsView = React.memo(function SettingsView() {
         resetTimeout: 2000
     });
 
-    // Connection status
-    const isGitHubConnected = !!profile.github;
+    const {
+        isGitHubConnected,
+        connectingGitHub,
+        disconnectingGitHub,
+        connectGitHub,
+        handleDisconnectGitHub,
+    } = useGitHubConnection();
 
-    // GitHub connection
-    const [connectingGitHub, connectGitHub, cancelConnectGitHub] = useHappyAction(async () => {
-        if (Platform.OS === 'web') {
-            const params = await getGitHubOAuthParams(auth.credentials!);
-            await Linking.openURL(params.url);
-        } else {
-            const callbackUrl = 'happy://github-callback';
-            const params = await getGitHubOAuthParams(auth.credentials!, callbackUrl);
-
-            if (Platform.OS === 'android') {
-                // Android's openAuthSessionAsync uses a JS polyfill that tracks auth
-                // state in a module-level _redirectSubscription variable. If the
-                // redirect races with Expo Router's deep-link handling, this variable
-                // can be left dangling, causing "invalid state" errors on subsequent
-                // calls. Neither dismissAuthSession() nor coolDownAsync() clear it.
-                //
-                // Bypass the polyfill entirely: open Chrome Custom Tab via the
-                // stateless openBrowserAsync, then listen for the redirect ourselves.
-                const subs: Array<{ remove(): void }> = [];
-                try {
-                    const done = new Promise<void>((resolve) => {
-                        let settled = false;
-
-                        subs.push(Linking.addEventListener('url', (event: { url: string }) => {
-                            if (!settled && event.url.startsWith(callbackUrl)) {
-                                settled = true;
-                                resolve();
-                            }
-                        }));
-
-                        // Detect when user returns without completing auth (pressed back).
-                        // Give a brief grace period for the redirect deep-link to arrive.
-                        subs.push(AppState.addEventListener('change', (state) => {
-                            if (state === 'active' && !settled) {
-                                setTimeout(() => {
-                                    if (!settled) {
-                                        settled = true;
-                                        resolve();
-                                    }
-                                }, 2000);
-                            }
-                        }));
-                    });
-
-                    await WebBrowser.openBrowserAsync(params.url);
-                    await done;
-                } finally {
-                    subs.forEach((s) => s.remove());
-                }
-            } else {
-                const result = await WebBrowser.openAuthSessionAsync(params.url, callbackUrl);
-                if (result.type === WebBrowser.WebBrowserResultType.CANCEL || result.type === WebBrowser.WebBrowserResultType.DISMISS) {
-                    return;
-                }
-            }
-        }
-    }, { timeoutMs: 35_000 });
-
-    // GitHub disconnection
-    const [disconnectingGitHub, handleDisconnectGitHub] = useHappyAction(async () => {
-        const confirmed = await Modal.confirm(
-            t('modals.disconnectGithub'),
-            t('modals.disconnectGithubConfirm'),
-            { confirmText: t('modals.disconnect'), destructive: true }
-        );
-        if (confirmed) {
-            await disconnectGitHub(auth.credentials!);
-        }
-    });
-
-
-
-    // DooTask connection
-    const dootaskProfile = useDootaskProfile();
-    const isDootaskConnected = !!dootaskProfile;
-
-    const [connectingDootask, connectDootask] = useHappyAction(async () => {
-        router.push('/settings/connect/dootask');
-    });
-
-    const [disconnectingDootask, handleDisconnectDootask] = useHappyAction(async () => {
-        const confirmed = await Modal.confirm(
-            t('dootask.disconnect'),
-            t('dootask.disconnectConfirm'),
-            { confirmText: t('modals.disconnect'), destructive: true }
-        );
-        if (!confirmed) return;
-
-        const profile = dootaskProfile;
-
-        // Unbind locally and unconditionally, before touching the network. The
-        // DooTask server being unreachable is exactly when a user wants to
-        // disconnect, so nothing here may wait on reaching it — a pending
-        // request used to leave the account bound with no error shown.
-        storage.getState().clearDootaskData();
-
-        if (!profile) return;
-
-        // Best-effort remote cleanup, detached from the UI. A server that never
-        // answers may leave these pending, which is why the unbind above must
-        // not wait on them; a failure only means the next device to reconcile
-        // still sees the stale profile.
-        void (async () => {
-            const { dootaskLogout, deleteDootaskFromServer } = await import('@/sync/dootask/api');
-            await Promise.allSettled([
-                dootaskLogout(profile.serverUrl, profile.token),
-                deleteDootaskFromServer(),
-            ]);
-        })().catch(() => {});
-    });
+    const {
+        isDootaskConnected,
+        dootaskProfile,
+        connectingDootask,
+        disconnectingDootask,
+        connectDootask,
+        handleDisconnectDootask,
+    } = useDooTaskConnection();
 
     return (
 
@@ -304,42 +200,45 @@ export const SettingsView = React.memo(function SettingsView() {
                 </View>
             </View>
 
-            <ItemGroup title={t('settings.connectedAccounts')}>
-                <Item
-                    title={t('settings.github')}
-                    subtitle={isGitHubConnected
-                        ? t('settings.githubConnected', { login: profile.github?.login! })
-                        : t('settings.connectGithubAccount')
-                    }
-                    icon={
-                        <Ionicons
-                            name="logo-github"
-                            size={29}
-                            color={isGitHubConnected ? theme.colors.status.connected : theme.colors.textSecondary}
-                        />
-                    }
-                    onPress={isGitHubConnected ? handleDisconnectGitHub : connectGitHub}
-                    loading={connectingGitHub || disconnectingGitHub}
-                    showChevron={false}
-                />
-                <Item
-                    title={t('dootask.title')}
-                    subtitle={isDootaskConnected
-                        ? t('settings.dootaskConnected', { username: dootaskProfile!.username })
-                        : t('settings.connectDootask')
-                    }
-                    icon={
-                        <Image
-                            source={require('@/assets/images/icon-dootask-outline.png')}
-                            style={{ width: 29, height: 29 }}
-                            contentFit="contain"
-                        />
-                    }
-                    onPress={isDootaskConnected ? handleDisconnectDootask : connectDootask}
-                    loading={connectingDootask || disconnectingDootask}
-                    showChevron={false}
-                />
-            </ItemGroup>
+            {/* Connected Accounts (on phone these live in the Workspace tab; kept here on tablet/desktop where there is no Workspace tab) */}
+            {isTablet && (
+                <ItemGroup title={t('settings.connectedAccounts')}>
+                    <Item
+                        title={t('settings.github')}
+                        subtitle={isGitHubConnected
+                            ? t('settings.githubConnected', { login: profile.github?.login! })
+                            : t('settings.connectGithubAccount')
+                        }
+                        icon={
+                            <Ionicons
+                                name="logo-github"
+                                size={29}
+                                color={isGitHubConnected ? theme.colors.status.connected : theme.colors.textSecondary}
+                            />
+                        }
+                        onPress={isGitHubConnected ? handleDisconnectGitHub : connectGitHub}
+                        loading={connectingGitHub || disconnectingGitHub}
+                        showChevron={false}
+                    />
+                    <Item
+                        title={t('dootask.title')}
+                        subtitle={isDootaskConnected
+                            ? t('settings.dootaskConnected', { username: dootaskProfile!.username })
+                            : t('settings.connectDootask')
+                        }
+                        icon={
+                            <Image
+                                source={require('@/assets/images/icon-dootask-outline.png')}
+                                style={{ width: 29, height: 29 }}
+                                contentFit="contain"
+                            />
+                        }
+                        onPress={isDootaskConnected ? handleDisconnectDootask : connectDootask}
+                        loading={connectingDootask || disconnectingDootask}
+                        showChevron={false}
+                    />
+                </ItemGroup>
+            )}
 
             {/* Social */}
             {/* <ItemGroup title={t('settings.social')}>
@@ -381,27 +280,23 @@ export const SettingsView = React.memo(function SettingsView() {
                 </ItemGroup>
             )}
 
-            {/* History */}
-            <ItemGroup title={t('settings.history')}>
-                <Item
-                    title={t('sessionHistory.title')}
-                    subtitle={t('settings.sessionHistorySubtitle')}
-                    icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
-                    onPress={() => router.push('/session/recent')}
-                />
-                <Item
-                    title={t('agentHistory.title')}
-                    subtitle={t('settings.agentHistorySubtitle')}
-                    icon={<Ionicons name="albums-outline" size={29} color="#007AFF" />}
-                    onPress={() => router.push('/session/history')}
-                />
-                <Item
-                    title={t('settings.orchestratorRuns')}
-                    subtitle={t('settings.orchestratorRunsSubtitle')}
-                    icon={<Ionicons name="layers-outline" size={29} color="#007AFF" />}
-                    onPress={() => router.push('/orchestrator')}
-                />
-            </ItemGroup>
+            {/* History (on phone these live in the Workspace tab; kept here on tablet/desktop where there is no Workspace tab) */}
+            {isTablet && (
+                <ItemGroup title={t('settings.history')}>
+                    <Item
+                        title={t('sessionHistory.title')}
+                        subtitle={t('settings.sessionHistorySubtitle')}
+                        icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
+                        onPress={() => router.push('/session/recent')}
+                    />
+                    <Item
+                        title={t('agentHistory.title')}
+                        subtitle={t('settings.agentHistorySubtitle')}
+                        icon={<Ionicons name="albums-outline" size={29} color="#007AFF" />}
+                        onPress={() => router.push('/session/history')}
+                    />
+                </ItemGroup>
+            )}
 
             {/* Features */}
             <ItemGroup title={t('settings.features')}>
@@ -453,7 +348,15 @@ export const SettingsView = React.memo(function SettingsView() {
                     icon={<Ionicons name="flask-outline" size={29} color="#FF9500" />}
                     onPress={() => router.push('/settings/features')}
                 />
-                {experiments && (
+                {isTablet && (
+                    <Item
+                        title={t('settings.orchestratorRuns')}
+                        subtitle={t('settings.orchestratorRunsSubtitle')}
+                        icon={<Ionicons name="layers-outline" size={29} color="#34C759" />}
+                        onPress={() => router.push('/orchestrator')}
+                    />
+                )}
+                {isTablet && experiments && (
                     <Item
                         title={t('settings.usage')}
                         subtitle={t('settings.usageSubtitle')}
@@ -461,12 +364,6 @@ export const SettingsView = React.memo(function SettingsView() {
                         onPress={() => router.push('/settings/usage')}
                     />
                 )}
-                <Item
-                    title={t('settings.terminal')}
-                    subtitle={t('settings.terminalSubtitle')}
-                    icon={<FontAwesome6 name="terminal" size={24} color="#5856D6" />}
-                    onPress={openTerminals}
-                />
             </ItemGroup>
 
             {/* Developer */}

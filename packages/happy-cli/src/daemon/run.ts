@@ -46,6 +46,8 @@ import { createOrchestratorEnvelopeOpener, type OrchestratorEnvelopeOpener } fro
 import { extractCodexSessionId, extractGeminiSessionId, extractGeminiSessionIdFromJsonLine, normalizeAntigravityOutputText, normalizeDeepSeekOutputText, normalizeGeminiOutputText } from './orchestratorOutput';
 import { createOrchestratorShellExecutor, reportWithRetry } from './orchestratorShell';
 import { createOrchestratorTransferExecutor } from './orchestratorTransfer';
+import { createScheduledTaskEnvelopeOpener } from '@/scheduledTasks/seal';
+import { createScheduledTaskExecutor } from './scheduledTaskExecutor';
 import { dropSessionEnv } from './sessionEnv';
 import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
@@ -1103,6 +1105,19 @@ export async function startDaemon(): Promise<void> {
     transferExecutor = remoteShellDisabled ? null : createOrchestratorTransferExecutor(api, opener);
     logger.debug(`[DAEMON RUN] Remote shell ${remoteShellDisabled ? 'disabled' : 'enabled'}`);
 
+    const scheduledTaskOpener = createScheduledTaskEnvelopeOpener({
+      loadKey: () => api.orchestratorKey(),
+      machineId,
+    });
+    const scheduledTaskExecutor = createScheduledTaskExecutor({
+      opener: scheduledTaskOpener,
+      loadKey: () => api.orchestratorKey(),
+      spawnSession,
+      stopSession,
+      reportRun: (opts) => reportWithRetry(`scheduled run ${opts.runId} (${opts.status})`, () => api.reportScheduledTaskRun(opts), Date.now() + 60_000),
+      fetchDooTaskProfile: () => api.fetchDooTaskProfile(),
+    });
+
     // Get or create machine
     const machine = await api.getOrCreateMachine({
       machineId,
@@ -1177,6 +1192,8 @@ export async function startDaemon(): Promise<void> {
       orchestratorCancel: handleOrchestratorCancel,
       orchestratorShellDispatch: shellExecutor?.dispatch,
       orchestratorTransfer: transferExecutor ?? undefined,
+      scheduledTaskDispatch: scheduledTaskExecutor.dispatch,
+      scheduledTaskCancel: scheduledTaskExecutor.cancel,
       orchestratorReconcile: () => reportWithRetry('orchestrator reconcile', () => api.reconcileOrchestratorMachine({
         machineId: machine.id,
         liveExecutionIds: [
@@ -1297,6 +1314,7 @@ export async function startDaemon(): Promise<void> {
 
       cliUpdater.stop();
       agentCliUpdater.stop();
+      scheduledTaskExecutor.stopAll();
 
       // Clear health check interval
       if (restartOnStaleVersionAndHeartbeat) {

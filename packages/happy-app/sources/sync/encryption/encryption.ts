@@ -55,6 +55,15 @@ export class Encryption {
     }
 
     /**
+     * Seals a value with the account's orchestrator key (`e2e1:` + base64 AES-256-GCM bundle).
+     * Used for end-to-end encrypted scheduled tasks and manual triggers.
+     */
+    async sealOrchestrator(value: unknown): Promise<string> {
+        const [encrypted] = await this.orchestratorEncryption.encrypt([value]);
+        return `e2e1:${encodeBase64(encrypted)}`;
+    }
+
+    /**
      * Opens what orchestrator tasks carry sealed (`e2e1:` and the base64 of an AES-256-GCM bundle):
      * an entry per value, null for one that is not sealed or not with the account's key.
      */

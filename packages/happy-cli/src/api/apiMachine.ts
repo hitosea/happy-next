@@ -11,7 +11,7 @@ import { MachineMetadata, DaemonState, Machine, Update, UpdateMachineBody } from
 import { registerCommonHandlers, SpawnSessionOptions, SpawnSessionResult } from '../modules/common/registerCommonHandlers';
 import { registerTerminalHandlers } from '../modules/terminal/registerTerminalHandlers';
 import type { TerminalManager } from '../modules/terminal/terminalManager';
-import { isModelListingAgent, type ModelListingAgent, searchMessagesRequestSchema, userPromptText, type TerminalFrame } from 'happy-wire';
+import { isModelListingAgent, type ModelListingAgent, searchMessagesRequestSchema, userPromptText, type TerminalFrame, ScheduledTaskDispatchPayloadSchema, ScheduledTaskCancelPayloadSchema, type ScheduledTaskDispatchPayload, type ScheduledTaskCancelPayload } from 'happy-wire';
 import { searchMessageArchive } from '../modules/common/messageArchive';
 import { listClaudeSessionsFromIndex, getClaudeSessionPreview, findClaudeProjectId, readAllClaudeSessionUserMessages, saveClaudeSessionCacheStats } from '@/claude/utils/claudeSessionIndex';
 import { forkAndTruncateSession, forkSession } from '@/claude/utils/claudeSessionFork';
@@ -228,6 +228,8 @@ type MachineRpcHandlers = {
     };
     /** Called on every connect, to let the server fail the executions this daemon has lost */
     orchestratorReconcile: () => Promise<void>;
+    scheduledTaskDispatch?: (params: ScheduledTaskDispatchPayload) => Promise<{ accepted: boolean; duplicate?: boolean }>;
+    scheduledTaskCancel?: (params: ScheduledTaskCancelPayload) => Promise<{ accepted: boolean; notFound?: boolean }>;
     /** Install the latest CLI now (the daemon then restarts on it by itself) */
     updateCli: () => Promise<UpdateNowResult>;
     /** Look up the latest CLI, and the installed agent CLIs, unless the last lookup is at most `maxAgeMs` old */
@@ -337,6 +339,8 @@ export class ApiMachineClient {
         orchestratorShellDispatch,
         orchestratorTransfer,
         orchestratorReconcile,
+        scheduledTaskDispatch,
+        scheduledTaskCancel,
         updateCli,
         checkCliUpdate,
         cliUpdatePreflight,
@@ -551,6 +555,26 @@ export class ApiMachineClient {
                 dispatchToken,
             });
         });
+
+        if (scheduledTaskDispatch) {
+            this.rpcHandlerManager.registerHandler('scheduled-task-dispatch', async (params: any) => {
+                const parsed = ScheduledTaskDispatchPayloadSchema.safeParse(params);
+                if (!parsed.success) {
+                    throw new Error(`Invalid scheduled-task-dispatch payload: ${parsed.error.message}`);
+                }
+                return scheduledTaskDispatch(parsed.data);
+            });
+        }
+
+        if (scheduledTaskCancel) {
+            this.rpcHandlerManager.registerHandler('scheduled-task-cancel', async (params: any) => {
+                const parsed = ScheduledTaskCancelPayloadSchema.safeParse(params);
+                if (!parsed.success) {
+                    throw new Error(`Invalid scheduled-task-cancel payload: ${parsed.error.message}`);
+                }
+                return scheduledTaskCancel(parsed.data);
+            });
+        }
 
         // Register orchestrator shell dispatch handler: runs a command on this machine for another one.
         // Left unregistered when turned off, so the server can tell (and say so) before dispatching.

@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, Text, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Typography } from '@/constants/Typography';
 import { useShallow } from 'zustand/react/shallow';
-import { useAllMachines, storage, useLocalSetting, useSessionModeLastUsed, useSetting } from '@/sync/storage';
+import { useAllMachines, storage, useLocalSetting, useScheduledTask, useSessionModeLastUsed, useSetting } from '@/sync/storage';
+import { Switch } from '@/components/Switch';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useUnistyles } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
@@ -45,7 +46,10 @@ import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
-import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment } from 'happy-wire';
+import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
+import { ScheduleRuleBar, type SchedulePolicyDraft } from '@/components/scheduledTasks/ScheduleRuleBar';
+import { getDeviceTimezone } from '@/components/scheduledTasks/scheduleDisplay';
+import { agentChoiceOf } from '@/utils/agentChoice';
 import { FolderPickerSheet } from '@/components/FolderPickerSheet';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { handleFilePasteEvent } from '@/utils/filePaste';
@@ -116,12 +120,44 @@ function NewSessionWizard() {
     const animatedInputStyle = useAnimatedStyle(() => ({
         transform: [{ translateY: kbHeight.value + safeArea.bottom * kbProgress.value }],
     }), [safeArea.bottom]);
-    const { prompt, dataId, machineId: machineIdParam, path: pathParam } = useLocalSearchParams<{
+    const { prompt, dataId, machineId: machineIdParam, path: pathParam, mode: modeParam, editScheduledTaskId } = useLocalSearchParams<{
         prompt?: string;
         dataId?: string;
         machineId?: string;
         path?: string;
+        mode?: string;
+        editScheduledTaskId?: string;
     }>();
+
+    const editingScheduledTask = useScheduledTask(editScheduledTaskId ?? '');
+    const [composerMode, setComposerMode] = React.useState<'session' | 'schedule'>(
+        modeParam === 'schedule' || !!editScheduledTaskId ? 'schedule' : 'session',
+    );
+    const isScheduleMode = composerMode === 'schedule';
+    const [scheduleSpec, setScheduleSpec] = React.useState<ScheduleSpec>(() =>
+        editingScheduledTask?.scheduleSpec
+        ?? { kind: 'daily', hour: 9, minute: 0, weekdaysOnly: true },
+    );
+    const [scheduleTimezone, setScheduleTimezone] = React.useState<string>(() =>
+        editingScheduledTask?.timezone || getDeviceTimezone(),
+    );
+    const [schedulePolicies, setSchedulePolicies] = React.useState<SchedulePolicyDraft>(() => ({
+        sessionMode: editingScheduledTask?.sessionMode ?? 'new',
+        offlinePolicy: editingScheduledTask?.offlinePolicy ?? 'catch_up',
+        overlapPolicy: editingScheduledTask?.overlapPolicy ?? 'skip',
+        hideFromMainList: editingScheduledTask?.envelope?.hideFromMainList ?? true,
+    }));
+    const [linkedDooTaskContext, setLinkedDooTaskContext] = React.useState<ScheduledTaskExternalContext | null>(() => {
+        const ctx = editingScheduledTask?.envelope?.externalContext;
+        return ctx?.source === 'dootask' ? ctx : null;
+    });
+    const [dooTaskActionsDraft, setDooTaskActionsDraft] = React.useState(() => ({
+        postSummaryToChat: editingScheduledTask?.envelope?.dootaskActions?.postSummaryToChat ?? true,
+        createTaskOnIssue: !!editingScheduledTask?.envelope?.dootaskActions?.createTaskOnIssue,
+        autoPauseWhenCompleted: editingScheduledTask?.envelope?.dootaskActions?.autoPauseWhenCompleted ?? true,
+    }));
+    const [showDooTaskActions, setShowDooTaskActions] = React.useState(false);
+    const [externalContextDismissed, setExternalContextDismissed] = React.useState(false);
 
     // Try to get data from temporary store first
     const tempSessionData = React.useMemo(() => {
@@ -130,6 +166,7 @@ function NewSessionWizard() {
         }
         return null;
     }, [dataId]);
+    const activeTempData = externalContextDismissed ? null : tempSessionData;
 
     // Load persisted draft state (survives remounts/screen navigation)
     const persistedDraft = React.useRef(loadNewSessionDraft()).current;
@@ -364,7 +401,9 @@ function NewSessionWizard() {
 
     const { inputHistory, rememberSentInput } = useInputHistory();
     const [sessionPrompt, setSessionPrompt] = React.useState(() => {
-        return tempSessionData?.prompt || prompt || persistedDraft?.input || '';
+        if (tempSessionData?.prompt) return tempSessionData.prompt;
+        if (tempSessionData?.contextPrompt || tempSessionData?.externalContext) return '';
+        return prompt || persistedDraft?.input || '';
     });
     const [isCreating, setIsCreating] = React.useState(false);
 
@@ -767,9 +806,76 @@ function NewSessionWizard() {
         }
     }, [selectedMachineId, selectedPath, router]);
 
-    // Session creation
+    // Hydrate schedule spec and DooTask context from tempSessionData (e.g. DooTask detail -> Schedule)
+    const hydratedTempScheduleRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+        if (!tempSessionData) return;
+        const key = dataId || 'temp';
+        if (hydratedTempScheduleRef.current === key) return;
+        hydratedTempScheduleRef.current = key;
+        setExternalContextDismissed(false);
+        if (tempSessionData.initialScheduleSpec) {
+            setScheduleSpec(tempSessionData.initialScheduleSpec);
+        }
+        if (tempSessionData.externalContext?.source === 'dootask') {
+            setLinkedDooTaskContext({
+                source: 'dootask',
+                sourceUrl: tempSessionData.externalContext.sourceUrl,
+                resourceType: (['task', 'project', 'issue', 'pr'].includes(tempSessionData.externalContext.resourceType)
+                    ? tempSessionData.externalContext.resourceType
+                    : 'task') as 'task' | 'project' | 'issue' | 'pr',
+                resourceId: tempSessionData.externalContext.resourceId,
+                title: tempSessionData.externalContext.title || tempSessionData.sessionTitle || '',
+                deepLink: tempSessionData.externalContext.deepLink,
+                extra: tempSessionData.externalContext.extra,
+            });
+        }
+    }, [dataId, tempSessionData]);
+
+    // Hydrate composer fields when editing an existing scheduled task
+    const hydratedEditTaskRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+        if (!editScheduledTaskId || hydratedEditTaskRef.current === editScheduledTaskId) return;
+        const env = editingScheduledTask?.envelope;
+        if (!editingScheduledTask || !env) {
+            void sync.refreshScheduledTasks();
+            return;
+        }
+        hydratedEditTaskRef.current = editScheduledTaskId;
+        setComposerMode('schedule');
+        setSessionPrompt(env.prompt);
+        setSelectedMachineId(editingScheduledTask.machineId);
+        setSelectedPath(env.directory);
+        setSessionType(env.useWorktree ? 'worktree' : 'simple');
+        setAgentChoice(agentChoiceOf(env.agent, env.qoderBuild));
+        setPermissionMode(env.permissionMode as PermissionMode);
+        if (env.modelMode) {
+            setModelMode(env.modelMode as ModelMode);
+        }
+        setScheduleSpec(editingScheduledTask.scheduleSpec);
+        setScheduleTimezone(editingScheduledTask.timezone || getDeviceTimezone());
+        setSchedulePolicies({
+            sessionMode: editingScheduledTask.sessionMode,
+            offlinePolicy: editingScheduledTask.offlinePolicy,
+            overlapPolicy: editingScheduledTask.overlapPolicy,
+            hideFromMainList: env.hideFromMainList ?? true,
+        });
+        setLinkedDooTaskContext(env.externalContext?.source === 'dootask' ? env.externalContext : null);
+        setDooTaskActionsDraft({
+            postSummaryToChat: env.dootaskActions?.postSummaryToChat ?? true,
+            createTaskOnIssue: !!env.dootaskActions?.createTaskOnIssue,
+            autoPauseWhenCompleted: env.dootaskActions?.autoPauseWhenCompleted ?? true,
+        });
+    }, [editScheduledTaskId, editingScheduledTask]);
+
+    // Session or scheduled task creation
     const handleCreateSession = React.useCallback(async (promptSnapshot?: string, deliverAt?: number) => {
-        const promptToSend = (promptSnapshot ?? sessionPrompt).trim();
+        const userPrompt = (promptSnapshot ?? sessionPrompt).trim();
+        const implicitContextPrompt = activeTempData?.contextPrompt?.trim() || '';
+        const combinedPrompt = implicitContextPrompt
+            ? (userPrompt ? `${implicitContextPrompt}\n\n${userPrompt}` : implicitContextPrompt)
+            : userPrompt;
+
         if (!selectedMachineId) {
             Modal.alert(t('common.error'), t('newSession.noMachineSelected'));
             return;
@@ -779,9 +885,101 @@ function NewSessionWizard() {
             return;
         }
 
-        if (promptToSend) {
-            rememberSentInput(promptToSend);
-            rememberSentSuggestions(agentType, promptToSend);
+        if (isScheduleMode) {
+            if (!combinedPrompt) {
+                Modal.alert(t('common.error'), t('scheduledTasks.promptRequired'));
+                return;
+            }
+            setIsCreating(true);
+            try {
+                const externalContext: ScheduledTaskExternalContext | undefined = externalContextDismissed
+                    ? undefined
+                    : (linkedDooTaskContext
+                        ?? (activeTempData?.externalContext && activeTempData.externalContext.source !== 'dootask'
+                            ? {
+                                source: 'github',
+                                sourceUrl: activeTempData.externalContext.sourceUrl,
+                                resourceType: (['task', 'project', 'issue', 'pr'].includes(activeTempData.externalContext.resourceType)
+                                    ? activeTempData.externalContext.resourceType
+                                    : activeTempData.externalContext.resourceType === 'pull_request'
+                                        ? 'pr'
+                                        : 'issue') as 'task' | 'project' | 'issue' | 'pr',
+                                resourceId: activeTempData.externalContext.resourceId,
+                                title: activeTempData.externalContext.title || combinedPrompt.slice(0, 40),
+                                deepLink: activeTempData.externalContext.deepLink,
+                                extra: activeTempData.externalContext.extra,
+                            }
+                            : editingScheduledTask?.envelope?.externalContext));
+
+                const projectIdNum = Number(externalContext?.extra?.projectId);
+                const dootaskActions: ScheduledTaskDooTaskActions | undefined = externalContext?.source === 'dootask'
+                    ? {
+                        enableMcp: true,
+                        postSummaryToChat: dooTaskActionsDraft.postSummaryToChat,
+                        ...(dooTaskActionsDraft.createTaskOnIssue && Number.isFinite(projectIdNum) && projectIdNum > 0
+                            ? { createTaskOnIssue: { projectId: projectIdNum } }
+                            : {}),
+                        autoPauseWhenCompleted: dooTaskActionsDraft.autoPauseWhenCompleted,
+                    }
+                    : undefined;
+
+                const taskTitle = (
+                    userPrompt
+                        ? userPrompt.split('\n')[0]
+                        : (externalContext?.title || combinedPrompt.split('\n')[0])
+                ).slice(0, 48);
+
+                const input = {
+                    machineId: selectedMachineId,
+                    enabled: editingScheduledTask ? editingScheduledTask.enabled : true,
+                    scheduleSpec,
+                    timezone: scheduleTimezone,
+                    overlapPolicy: schedulePolicies.overlapPolicy,
+                    offlinePolicy: schedulePolicies.offlinePolicy,
+                    sessionMode: schedulePolicies.sessionMode,
+                    hideFromMainList: schedulePolicies.hideFromMainList,
+                    title: taskTitle,
+                    prompt: combinedPrompt,
+                    directory: selectedPath,
+                    useWorktree: sessionType === 'worktree',
+                    agent: agentType,
+                    qoderBuild,
+                    modelMode: modelMode || MODEL_MODE_DEFAULT,
+                    permissionMode,
+                    externalContext,
+                    dootaskActions,
+                };
+
+                const saved = editScheduledTaskId && editingScheduledTask
+                    ? await sync.updateScheduledTask(editScheduledTaskId, {
+                        fullInput: input,
+                        nextPayloadVersion: (editingScheduledTask.payloadVersion ?? 1) + 1,
+                    })
+                    : await sync.createScheduledTask(input);
+
+                clearNewSessionDraft();
+                router.replace(`/scheduled-tasks/${saved.id}`);
+            } catch (error) {
+                Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+            } finally {
+                setIsCreating(false);
+            }
+            return;
+        }
+
+        if (userPrompt) {
+            rememberSentInput(userPrompt);
+            rememberSentSuggestions(agentType, userPrompt);
+        }
+
+        let promptToSend = combinedPrompt;
+        if (
+            activeTempData?.externalContext?.source === 'dootask'
+            && activeTempData.externalContext.resourceType === 'task'
+            && dooTaskActionsDraft.postSummaryToChat
+        ) {
+            const chatInstruction = `[DooTask 联动指令]\n完成后请使用 DooTask MCP 工具将简洁的执行摘要发送到任务 #${activeTempData.externalContext.resourceId} 的讨论群中。`;
+            promptToSend = promptToSend ? `${promptToSend}\n\n${chatInstruction}` : chatInstruction;
         }
 
         setIsCreating(true);
@@ -864,7 +1062,7 @@ function NewSessionWizard() {
                 approvedNewDirectoryCreation: true,
                 agent: agentType,
                 qoderBuild,
-                ...(tempSessionData?.environmentVariables ? { environmentVariables: tempSessionData.environmentVariables } : {}),
+                ...(activeTempData?.environmentVariables ? { environmentVariables: activeTempData.environmentVariables } : {}),
                 // Pass worktree metadata so CLI includes it in initial metadata (avoids race condition)
                 ...(sessionType === 'worktree' && worktreeBranchName ? {
                     worktreeBasePath: selectedPath,
@@ -873,8 +1071,8 @@ function NewSessionWizard() {
                 // Pass workspace metadata for multi-repo sessions
                 ...(workspaceRepos ? { workspaceRepos, workspacePath, repoScripts } : {}),
                 // Pass through external MCP servers and session title
-                ...(tempSessionData?.mcpServers ? { mcpServers: tempSessionData.mcpServers } : {}),
-                ...(tempSessionData?.sessionTitle ? { sessionTitle: tempSessionData.sessionTitle } : {}),
+                ...(activeTempData?.mcpServers ? { mcpServers: activeTempData.mcpServers } : {}),
+                ...(activeTempData?.sessionTitle ? { sessionTitle: activeTempData.sessionTitle } : {}),
             });
 
             if (result.type === 'error') {
@@ -887,7 +1085,7 @@ function NewSessionWizard() {
                 await sync.refreshSessions();
 
                 // Write external context, session icon, and githubRepo to metadata
-                if (tempSessionData?.externalContext || tempSessionData?.sessionIcon || tempSessionData?.githubRepo) {
+                if (activeTempData?.externalContext || activeTempData?.sessionIcon || activeTempData?.githubRepo) {
                     const freshSession = storage.getState().sessions[result.sessionId];
                     if (freshSession?.metadata) {
                         try {
@@ -895,9 +1093,9 @@ function NewSessionWizard() {
                                 result.sessionId,
                                 freshSession.metadata,
                                 {
-                                    ...(tempSessionData.externalContext ? { externalContext: tempSessionData.externalContext } : {}),
-                                    ...(tempSessionData.sessionIcon ? { sessionIcon: tempSessionData.sessionIcon } : {}),
-                                    ...(tempSessionData.githubRepo ? { githubRepo: tempSessionData.githubRepo } : {}),
+                                    ...(activeTempData.externalContext ? { externalContext: activeTempData.externalContext } : {}),
+                                    ...(activeTempData.sessionIcon ? { sessionIcon: activeTempData.sessionIcon } : {}),
+                                    ...(activeTempData.githubRepo ? { githubRepo: activeTempData.githubRepo } : {}),
                                 },
                                 freshSession.metadataVersion
                             );
@@ -961,7 +1159,7 @@ function NewSessionWizard() {
             Modal.alert(t('common.error'), errorMessage);
             setIsCreating(false);
         }
-    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, tempSessionData, selectedRepos]);
+    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, linkedDooTaskContext, dooTaskActionsDraft]);
 
     const screenWidth = useWindowDimensions().width;
 
@@ -1007,38 +1205,124 @@ function NewSessionWizard() {
         };
     }, [tempSessionData, sessionPrompt, selectedMachineId, selectedPath, agentType, permissionMode, sessionType, images]);
 
-    const externalContextBanner = tempSessionData?.externalContext ? (
+    // Unified external context card for DooTask & GitHub across both instant session and scheduled task modes.
+    const activeExternalContext = externalContextDismissed
+        ? null
+        : (linkedDooTaskContext
+            ?? activeTempData?.externalContext
+            ?? (isScheduleMode ? editingScheduledTask?.envelope?.externalContext ?? null : null));
+
+    const hasImplicitContextPrompt = Boolean(activeTempData?.contextPrompt?.trim());
+
+    const externalContextCard = activeExternalContext ? (
         <View style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            paddingVertical: 10,
-            gap: 8,
-            backgroundColor: theme.colors.surface,
-            borderRadius: 10,
-            marginBottom: 8,
+            backgroundColor: theme.colors.surfacePressed,
+            borderRadius: 16,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            marginBottom: 12,
         }}>
-            {tempSessionData.sessionIcon ? (() => {
-                const resolved = resolveSessionIcon(tempSessionData.sessionIcon);
-                return resolved.type === 'image' ? (
-                    <Image
-                        source={resolved.source}
-                        style={{ width: 28, height: 28, borderRadius: 6 }}
-                        contentFit="cover"
-                    />
-                ) : (
-                    <Text style={{ fontSize: 18 }}>{resolved.value}</Text>
-                );
-            })() : null}
-            <View style={{ flex: 1 }}>
-                <Text style={{ ...Typography.default(), fontSize: 13, color: theme.colors.textSecondary }}>
-                    {tempSessionData.externalContext.source === 'dootask' ? t('dootask.title') : tempSessionData.externalContext.source}
-                </Text>
-                {tempSessionData.externalContext.title ? (
-                    <Text style={{ ...Typography.default('semiBold'), fontSize: 14, color: theme.colors.text }} numberOfLines={1}>
-                        {tempSessionData.externalContext.title}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {(() => {
+                    const iconName = activeExternalContext.source === 'dootask'
+                        ? 'dootask'
+                        : activeExternalContext.source === 'github'
+                            ? 'github'
+                            : activeTempData?.sessionIcon;
+                    if (!iconName) return null;
+                    const resolved = resolveSessionIcon(iconName);
+                    return resolved.type === 'image' ? (
+                        <Image
+                            source={resolved.source}
+                            style={{ width: 26, height: 26, borderRadius: 6 }}
+                            contentFit="cover"
+                        />
+                    ) : (
+                        <Text style={{ fontSize: 18 }}>{resolved.value}</Text>
+                    );
+                })()}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ ...Typography.default(), fontSize: 12, color: theme.colors.textSecondary }} numberOfLines={1}>
+                        {activeExternalContext.source === 'dootask'
+                            ? `${t('dootask.title')} · #${activeExternalContext.resourceId}`
+                            : activeExternalContext.source === 'github'
+                                ? `${t('tabs.github')} · ${activeExternalContext.resourceId}`
+                                : activeExternalContext.source}
                     </Text>
-                ) : null}
+                    {activeExternalContext.title ? (
+                        <Text style={{ ...Typography.default('semiBold'), fontSize: 13.5, color: theme.colors.text }} numberOfLines={1}>
+                            {activeExternalContext.title}
+                        </Text>
+                    ) : null}
+                </View>
+                {activeExternalContext.source === 'dootask' && (
+                    <Pressable
+                        onPress={() => setShowDooTaskActions((v) => !v)}
+                        style={{
+                            backgroundColor: theme.colors.surface,
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                        }}
+                    >
+                        <Text style={{ ...Typography.default('semiBold'), fontSize: 12, color: theme.colors.text }}>
+                            {dooTaskActionsDraft.postSummaryToChat
+                                ? t('scheduledTasks.dootaskPostChatShort')
+                                : t('scheduledTasks.dootaskLinkedShort')} ▾
+                        </Text>
+                    </Pressable>
+                )}
+                <Pressable
+                    onPress={() => {
+                        setExternalContextDismissed(true);
+                        setLinkedDooTaskContext(null);
+                        setShowDooTaskActions(false);
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.remove')}
+                >
+                    <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
+                </Pressable>
             </View>
+            {activeExternalContext.source === 'dootask' && showDooTaskActions && (
+                <View style={{
+                    marginTop: 12,
+                    gap: 12,
+                }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36, gap: 12 }}>
+                        <Text style={{ ...Typography.default(), fontSize: 13.5, color: theme.colors.textSecondary, flex: 1 }}>
+                            {t('scheduledTasks.dootaskPostSummary')}
+                        </Text>
+                        <Switch
+                            value={dooTaskActionsDraft.postSummaryToChat}
+                            onValueChange={(val) => setDooTaskActionsDraft((prev) => ({ ...prev, postSummaryToChat: val }))}
+                        />
+                    </View>
+                    {isScheduleMode && (
+                        <>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36, gap: 12 }}>
+                                <Text style={{ ...Typography.default(), fontSize: 13.5, color: theme.colors.textSecondary, flex: 1 }}>
+                                    {t('scheduledTasks.dootaskCreateOnIssue')}
+                                </Text>
+                                <Switch
+                                    value={dooTaskActionsDraft.createTaskOnIssue}
+                                    onValueChange={(val) => setDooTaskActionsDraft((prev) => ({ ...prev, createTaskOnIssue: val }))}
+                                />
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36, gap: 12 }}>
+                                <Text style={{ ...Typography.default(), fontSize: 13.5, color: theme.colors.textSecondary, flex: 1 }}>
+                                    {t('scheduledTasks.dootaskAutoPause')}
+                                </Text>
+                                <Switch
+                                    value={dooTaskActionsDraft.autoPauseWhenCompleted}
+                                    onValueChange={(val) => setDooTaskActionsDraft((prev) => ({ ...prev, autoPauseWhenCompleted: val }))}
+                                />
+                            </View>
+                        </>
+                    )}
+                </View>
+            )}
         </View>
     ) : null;
 
@@ -1096,14 +1380,65 @@ function NewSessionWizard() {
     }, [images, removeImage]);
     return (
         <View ref={dropZoneRef} style={[styles.container, { position: 'relative' }, Platform.OS !== 'web' && { paddingTop: 40 + softHeaderInset }]}>
+            <Stack.Screen
+                options={{
+                    headerTitle: editScheduledTaskId
+                        ? t('scheduledTasks.editTask')
+                        : isScheduleMode
+                            ? t('scheduledTasks.newTask')
+                            : t('newSession.title'),
+                    headerRight: editScheduledTaskId ? undefined : () => (
+                        <Pressable
+                            onPress={() => setComposerMode((prev) => (prev === 'schedule' ? 'session' : 'schedule'))}
+                            hitSlop={12}
+                            accessibilityRole="button"
+                            accessibilityLabel={isScheduleMode ? t('scheduledTasks.modeInstantSession') : t('scheduledTasks.newTask')}
+                            style={{
+                                width: 38,
+                                height: 38,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: 19,
+                                marginRight: Platform.OS === 'web' ? 8 : 0,
+                            }}
+                        >
+                            <Ionicons
+                                name={isScheduleMode ? 'time' : 'time-outline'}
+                                size={28}
+                                color={isScheduleMode ? theme.colors.textLink : theme.colors.header.tint}
+                            />
+                        </Pressable>
+                    ),
+                }}
+            />
             {fileDropOverlay}
             <View style={{ flex: 1, justifyContent: 'flex-end' }}>
                 <Animated.View style={animatedInputStyle}>
-                {/* External context banner */}
-                {externalContextBanner && (
-                    <View style={{ paddingHorizontal: screenWidth > 700 ? 16 : 8, marginBottom: 8 }}>
+                {/* Schedule rule bar & unified external context card (DooTask / GitHub) */}
+                {(isScheduleMode || externalContextCard) && (
+                    <View style={{ paddingHorizontal: screenWidth > 700 ? 16 : 8 }}>
                         <View style={{ maxWidth: layout.maxWidth, width: '100%', paddingHorizontal: 8, alignSelf: 'center' }}>
-                            {externalContextBanner}
+                            {isScheduleMode && (
+                                <ScheduleRuleBar
+                                    spec={scheduleSpec}
+                                    timezone={scheduleTimezone}
+                                    policies={schedulePolicies}
+                                    onSpecChange={setScheduleSpec}
+                                    onPoliciesChange={setSchedulePolicies}
+                                />
+                            )}
+                            {externalContextCard}
+                            {isScheduleMode && permissionMode === 'default' && (
+                                <Text style={{
+                                    fontSize: 11.5,
+                                    color: theme.colors.box.warning.text,
+                                    marginBottom: 8,
+                                    paddingHorizontal: 4,
+                                    ...Typography.default(),
+                                }}>
+                                    {t('scheduledTasks.defaultPermissionHint')}
+                                </Text>
+                            )}
                         </View>
                     </View>
                 )}
@@ -1119,10 +1454,10 @@ function NewSessionWizard() {
                         onChangeText={setSessionPrompt}
                         inputHistory={inputHistory}
                         onSend={handleCreateSession}
-                        isSendDisabled={!canCreate}
-                        allowEmptySend={true}
+                        isSendDisabled={!canCreate || (isScheduleMode && !sessionPrompt.trim() && !hasImplicitContextPrompt)}
+                        allowEmptySend={!isScheduleMode || hasImplicitContextPrompt}
                         isSending={isCreating}
-                        placeholder={t('session.initialMessage')}
+                        placeholder={isScheduleMode ? t('scheduledTasks.promptPlaceholder') : t('session.initialMessage')}
                         autocompletePrefixes={autocomplete.prefixes}
                         autocompleteSuggestions={autocomplete.suggestions}
                         agentType={agentType}
