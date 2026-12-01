@@ -142,6 +142,11 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 13,
         color: theme.colors.textSecondary,
         flexShrink: 0,
+        fontVariant: ['tabular-nums'],
+        _web: {
+            fontVariant: 'tabular-nums',
+            fontVariantNumeric: 'tabular-nums',
+        },
     },
     textLit: {
         color: theme.colors.text,
@@ -162,7 +167,7 @@ const styles = StyleSheet.create((theme) => ({
         minWidth: 0,
         marginLeft: 'auto',
         paddingLeft: 12,
-        gap: 6,
+        gap: 4,
     },
     snapshotLive: {
         flexShrink: 1,
@@ -175,5 +180,9 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 12,
         color: theme.colors.textSecondary,
         fontVariant: ['tabular-nums'],
+        _web: {
+            fontVariant: 'tabular-nums',
+            fontVariantNumeric: 'tabular-nums',
+        },
     },
 }));

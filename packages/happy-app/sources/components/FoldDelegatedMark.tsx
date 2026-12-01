@@ -56,6 +56,7 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
         opacity: 0.7,
+        transform: [{ scale: 0.95 }],
     },
     label: {
         flexShrink: 1,

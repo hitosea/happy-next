@@ -245,6 +245,13 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.textSecondary,
         // The cost of the process is short and is the line's own subject, so it never gives way.
         flexShrink: 0,
+        // Equal-width digits so ticking seconds/steps never jitter the line's width.
+        // Unistyles treats array values as breakpoint objects on web, so `_web` emits real CSS.
+        fontVariant: ['tabular-nums'],
+        _web: {
+            fontVariant: 'tabular-nums',
+            fontVariantNumeric: 'tabular-nums',
+        },
     },
     textLit: {
         color: theme.colors.text,
@@ -267,7 +274,7 @@ const styles = StyleSheet.create((theme) => ({
         minWidth: 0,
         marginLeft: 'auto',
         paddingLeft: 12,
-        gap: 6,
+        gap: 4,
     },
     // Fixed box so switching between icon fonts (Octicons / Ionicons / MaterialCommunityIcons)
     // never shifts the line's width or height.
@@ -278,7 +285,7 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
         opacity: 0.7,
-        marginRight: -2,
+        transform: [{ scale: 0.95 }],
     },
     // The live one paints its own dimming into the gradient, so it takes neither the flat colour nor
     // the 70%: the band has to be free to reach the text's full strength.
@@ -293,5 +300,9 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 12,
         color: theme.colors.textSecondary,
         fontVariant: ['tabular-nums'],
+        _web: {
+            fontVariant: 'tabular-nums',
+            fontVariantNumeric: 'tabular-nums',
+        },
     },
 }));
