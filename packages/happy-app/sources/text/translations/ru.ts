@@ -2468,6 +2468,8 @@ export const ru: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: 'Данные для этого провайдера пока недоступны',
+        nonCacheTokens: 'Токены без кэша',
+        cacheHitRate: 'Попадание в кэш',
     },
 
     feed: {

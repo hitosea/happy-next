@@ -2458,6 +2458,8 @@ export const pt: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: 'Ainda sem dados para este provedor',
+        nonCacheTokens: 'Tokens sem cache',
+        cacheHitRate: 'Taxa de acerto do cache',
     },
 
     duplicate: {

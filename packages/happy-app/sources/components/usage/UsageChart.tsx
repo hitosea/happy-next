@@ -7,6 +7,7 @@ import { UsageDataPoint } from '@/sync/apiUsage';
 interface UsageChartProps {
     data: UsageDataPoint[];
     height?: number;
+    groupBy?: 'hour' | 'day';
     onBarPress?: (dataPoint: UsageDataPoint, index: number) => void;
 }
 
@@ -60,6 +61,7 @@ const styles = StyleSheet.create((theme) => ({
 export const UsageChart: React.FC<UsageChartProps> = ({
     data,
     height = 200,
+    groupBy,
     onBarPress
 }) => {
     if (!data || data.length === 0) {
@@ -80,9 +82,14 @@ export const UsageChart: React.FC<UsageChartProps> = ({
     // Format date label
     const formatLabel = (timestamp: number): string => {
         const date = new Date(timestamp * 1000);
+        if (groupBy === 'hour') {
+            return date.toLocaleTimeString('en-US', { hour: 'numeric' });
+        }
+        if (groupBy === 'day') {
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        }
         const now = new Date();
         const isToday = date.toDateString() === now.toDateString();
-        
         if (isToday) {
             return date.toLocaleTimeString('en-US', { hour: 'numeric' });
         } else {

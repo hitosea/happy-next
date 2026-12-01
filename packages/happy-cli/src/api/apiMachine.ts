@@ -45,6 +45,7 @@ import { hostname, homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { readdirSync, rmdirSync } from 'node:fs';
 import { paginateSessionUserMessages, resolveSessionUserMessage, type SessionUserMessage } from '@/utils/sessionUserMessages';
+import type { UsageSyncRunResult } from '@/usage/syncer';
 
 const execAsync = promisify(exec);
 
@@ -238,6 +239,8 @@ type MachineRpcHandlers = {
     updateAgentCli: (agent?: string) => Promise<AgentCliUpdateResult>;
     /** What installing the latest CLI involves, shown before the app asks for it */
     cliUpdatePreflight: () => Promise<CliUpdatePreflight>;
+    /** Scan local agent logs and push changed hourly usage buckets to the server */
+    syncUsageNow?: () => Promise<UsageSyncRunResult>;
 }
 
 export class ApiMachineClient {
@@ -345,6 +348,7 @@ export class ApiMachineClient {
         checkCliUpdate,
         cliUpdatePreflight,
         updateAgentCli,
+        syncUsageNow,
     }: MachineRpcHandlers) {
         this.orchestratorReconcile = orchestratorReconcile;
 
@@ -665,6 +669,9 @@ export class ApiMachineClient {
         this.rpcHandlerManager.registerHandler('agent-cli-update', (params: { agent?: unknown } | undefined) => {
             return updateAgentCli(typeof params?.agent === 'string' ? params.agent : undefined);
         });
+        if (syncUsageNow) {
+            this.rpcHandlerManager.registerHandler('usage-sync-now', () => syncUsageNow());
+        }
 
         // Search the messages every session on this machine has archived, across agents
         this.rpcHandlerManager.registerHandler('search-messages', async (params: unknown) => {

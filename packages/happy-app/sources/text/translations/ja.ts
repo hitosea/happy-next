@@ -2460,6 +2460,8 @@ export const ja: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: 'このプロバイダーのデータはまだありません',
+        nonCacheTokens: '非キャッシュトークン',
+        cacheHitRate: 'キャッシュヒット率',
     },
 
     feed: {

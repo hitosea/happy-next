@@ -2460,6 +2460,8 @@ export const zhHans: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: '该服务暂无数据',
+        nonCacheTokens: '非缓存 Token',
+        cacheHitRate: '缓存命中率',
     },
 
     duplicate: {

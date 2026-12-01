@@ -2458,6 +2458,8 @@ export const ca: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: 'Encara no hi ha dades per a aquest proveïdor',
+        nonCacheTokens: 'Tokens sense memòria cau',
+        cacheHitRate: 'Taxa d\'encerts de cau',
     },
 
     duplicate: {

@@ -1,3 +1,4 @@
+import type { UsageProvider } from 'happy-wire';
 import { AuthCredentials } from '@/auth/tokenStorage';
 import { backoff } from '@/utils/time';
 import { getServerUrl } from './serverConfig';
@@ -15,10 +16,17 @@ export interface UsageQueryParams {
     endTime?: number;   // Unix timestamp in seconds
     groupBy?: 'hour' | 'day';
     keys?: string[];
+    providers?: UsageProvider[];
+    machineIds?: string[];
+    /** East-positive offset from UTC in minutes (e.g. UTC+8 = 480). */
+    timezoneOffsetMinutes?: number;
 }
 
 export interface UsageResponse {
     usage: UsageDataPoint[];
+    groupBy?: 'hour' | 'day';
+    totalReports?: number;
+    source?: 'buckets' | 'legacy';
 }
 
 /**
@@ -53,44 +61,50 @@ export async function queryUsage(
 }
 
 /**
- * Helper function to get usage for a specific time period
+ * Helper function to get usage for a specific time period aligned to local calendar boundaries.
  */
 export async function getUsageForPeriod(
     credentials: AuthCredentials,
     period: 'today' | '7days' | '30days',
     sessionId?: string,
-    keys?: string[],
+    providers?: UsageProvider[],
 ): Promise<UsageResponse> {
     const now = Math.floor(Date.now() / 1000);
-    const oneDaySeconds = 24 * 60 * 60;
-    
-    let startTime: number;
+    // East-positive offset in minutes (UTC+8 => +480, UTC-5 => -300)
+    const timezoneOffsetMinutes = -new Date().getTimezoneOffset();
+
+    const startDate = new Date();
+    startDate.setHours(0, 0, 0, 0);
+
     let groupBy: 'hour' | 'day';
-    
     switch (period) {
         case 'today':
-            // Start of today (local timezone)
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            startTime = Math.floor(today.getTime() / 1000);
             groupBy = 'hour';
             break;
         case '7days':
-            startTime = now - (7 * oneDaySeconds);
+            // Today + past 6 calendar days = 7 full local days
+            startDate.setDate(startDate.getDate() - 6);
             groupBy = 'day';
             break;
         case '30days':
-            startTime = now - (30 * oneDaySeconds);
+            // Today + past 29 calendar days = 30 full local days
+            startDate.setDate(startDate.getDate() - 29);
             groupBy = 'day';
             break;
     }
-    
+
+    const startTime = Math.floor(startDate.getTime() / 1000);
+    // Send legacy keys alongside providers for compatibility with older servers
+    const keys = providers && providers.length > 0 ? providers.map((p) => `${p}-session`) : undefined;
+
     return queryUsage(credentials, {
         sessionId,
         startTime,
         endTime: now,
         groupBy,
+        providers,
         keys,
+        timezoneOffsetMinutes,
     });
 }
 

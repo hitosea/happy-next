@@ -51,6 +51,7 @@ import { createScheduledTaskExecutor } from './scheduledTaskExecutor';
 import { dropSessionEnv } from './sessionEnv';
 import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
+import { UsageSyncer } from '@/usage/syncer';
 
 const ORCHESTRATOR_WATCHDOG_GRACE_MS = 5_000;
 const ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT = 64_000;
@@ -1183,6 +1184,12 @@ export async function startDaemon(): Promise<void> {
       },
     });
 
+    // Scan local agent logs and sync hourly usage buckets to the server
+    const usageSyncer = new UsageSyncer({
+      machineId: machine.id,
+      token: credentials.token,
+    });
+
     // Set RPC handlers
     apiMachine.setRPCHandlers({
       spawnSession,
@@ -1210,10 +1217,23 @@ export async function startDaemon(): Promise<void> {
       },
       cliUpdatePreflight: cliUpdater.preflight,
       updateAgentCli: agentCliUpdater.updateNow,
+      syncUsageNow: () => usageSyncer.sync(),
     });
 
     // Connect to server
     apiMachine.connect();
+
+    // Backfill local agent usage logs shortly after startup, then incrementally every 5 minutes
+    const usageInitialSyncTimer = setTimeout(() => {
+      void usageSyncer.sync().catch((error) => {
+        logger.debug('[DAEMON RUN] Initial usage sync failed', error);
+      });
+    }, 5_000);
+    const usageSyncInterval = setInterval(() => {
+      void usageSyncer.sync().catch((error) => {
+        logger.debug('[DAEMON RUN] Periodic usage sync failed', error);
+      });
+    }, 5 * 60_000);
 
     // Terminals for a desktop client on this computer, without the server in between
     const localTerminalServer = startLocalTerminalServer({
@@ -1315,6 +1335,8 @@ export async function startDaemon(): Promise<void> {
       cliUpdater.stop();
       agentCliUpdater.stop();
       scheduledTaskExecutor.stopAll();
+      clearTimeout(usageInitialSyncTimer);
+      clearInterval(usageSyncInterval);
 
       // Clear health check interval
       if (restartOnStaleVersionAndHeartbeat) {

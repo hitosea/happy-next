@@ -2468,6 +2468,8 @@ export const pl: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: 'Brak danych dla tego dostawcy',
+        nonCacheTokens: 'Tokeny spoza cache',
+        cacheHitRate: 'Trafienia w cache',
     },
 
     feed: {

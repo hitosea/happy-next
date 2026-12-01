@@ -2459,6 +2459,8 @@ export const zhHant: TranslationStructure = {
         qoder: 'Qoder',
         opencode: 'OpenCode',
         providerNoData: '該服務暫無資料',
+        nonCacheTokens: '非快取 Token',
+        cacheHitRate: '快取命中率',
     },
 
     feed: {

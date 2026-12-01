@@ -7,6 +7,12 @@ import { randomKeyNaked } from "@/utils/randomKeyNaked";
 import { allocateUserSeq } from "@/storage/seq";
 import { log } from "@/utils/log";
 import { AccountProfile } from "@/types";
+import {
+    resolveUsageProviders,
+    UsageQueryRequestSchema,
+    UsageSyncRequestSchema,
+} from "happy-wire";
+import { aggregateUsageBucketRows } from "./usageAggregation";
 
 export function accountRoutes(app: Fastify) {
     app.get('/v1/account/profile', {
@@ -179,24 +185,154 @@ export function accountRoutes(app: Fastify) {
         }
     });
 
+    app.post('/v1/usage/sync', {
+        schema: {
+            body: UsageSyncRequestSchema,
+        },
+        preHandler: app.authenticate,
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { machineId, buckets } = request.body;
+
+        try {
+            const machine = await db.machine.findUnique({
+                where: {
+                    accountId_id: {
+                        accountId: userId,
+                        id: machineId,
+                    },
+                },
+                select: { id: true },
+            });
+
+            if (!machine) {
+                return reply.code(404).send({ success: false, error: 'Machine not found' });
+            }
+
+            if (buckets.length > 0) {
+                await db.$transaction(
+                    buckets.map((bucket) => {
+                        const bucketStart = new Date(bucket.bucketStart * 1000);
+                        const data: PrismaJson.UsageReportData = {
+                            tokens: bucket.tokens,
+                            cost: bucket.cost,
+                        };
+                        return db.usageBucket.upsert({
+                            where: {
+                                accountId_machineId_provider_bucketStart: {
+                                    accountId: userId,
+                                    machineId,
+                                    provider: bucket.provider,
+                                    bucketStart,
+                                },
+                            },
+                            update: { data },
+                            create: {
+                                accountId: userId,
+                                machineId,
+                                provider: bucket.provider,
+                                bucketStart,
+                                data,
+                            },
+                        });
+                    }),
+                );
+            }
+
+            return reply.send({
+                success: true,
+                upserted: buckets.length,
+            });
+        } catch (error) {
+            log({ module: 'api', level: 'error' }, `Failed to sync usage buckets: ${error}`);
+            return reply.code(500).send({ success: false, error: 'Failed to sync usage buckets' });
+        }
+    });
+
     app.post('/v1/usage/query', {
         schema: {
-            body: z.object({
-                sessionId: z.string().nullish(),
-                startTime: z.number().int().positive().nullish(),
-                endTime: z.number().int().positive().nullish(),
-                groupBy: z.enum(['hour', 'day']).nullish(),
-                keys: z.array(z.string()).nullish(),
-            })
+            body: UsageQueryRequestSchema,
         },
         preHandler: app.authenticate
     }, async (request, reply) => {
         const userId = request.userId;
-        const { sessionId, startTime, endTime, groupBy, keys } = request.body;
+        const {
+            sessionId,
+            startTime,
+            endTime,
+            groupBy,
+            keys,
+            providers,
+            machineIds,
+            timezoneOffsetMinutes,
+        } = request.body;
         const actualGroupBy = groupBy || 'day';
+        const tzOffset = timezoneOffsetMinutes ?? 0;
 
         try {
-            // Build query conditions
+            // Account-wide queries use accurate local-log UsageBucket rows once any daemon has synced.
+            if (!sessionId) {
+                const resolvedProviders = resolveUsageProviders(providers, keys);
+                const bucketWhere: {
+                    accountId: string;
+                    provider?: { in: string[] };
+                    machineId?: { in: string[] };
+                    bucketStart?: { gte?: Date; lte?: Date };
+                } = {
+                    accountId: userId,
+                };
+
+                if (resolvedProviders && resolvedProviders.length > 0) {
+                    bucketWhere.provider = { in: resolvedProviders };
+                }
+                if (machineIds && machineIds.length > 0) {
+                    bucketWhere.machineId = { in: machineIds };
+                }
+                if (startTime || endTime) {
+                    bucketWhere.bucketStart = {};
+                    if (startTime) {
+                        bucketWhere.bucketStart.gte = new Date(Math.floor(startTime / 3600) * 3600 * 1000);
+                    }
+                    if (endTime) {
+                        bucketWhere.bucketStart.lte = new Date(endTime * 1000);
+                    }
+                }
+
+                const bucketRows = await db.usageBucket.findMany({
+                    where: bucketWhere,
+                    orderBy: { bucketStart: 'asc' },
+                    select: {
+                        bucketStart: true,
+                        data: true,
+                    },
+                });
+
+                const hasAnyBuckets =
+                    bucketRows.length > 0 ||
+                    (await db.usageBucket.findFirst({
+                        where: { accountId: userId },
+                        select: { id: true },
+                    })) !== null;
+
+                if (hasAnyBuckets) {
+                    const result = aggregateUsageBucketRows(
+                        bucketRows.map((row) => ({
+                            bucketStart: row.bucketStart,
+                            data: row.data as PrismaJson.UsageReportData,
+                        })),
+                        actualGroupBy,
+                        tzOffset,
+                    );
+                    return reply.send({
+                        usage: result,
+                        groupBy: actualGroupBy,
+                        totalReports: bucketRows.length,
+                        source: 'buckets',
+                    });
+                }
+            }
+
+            // Legacy fallback: per-session queries or accounts with no synced UsageBucket rows yet
             const where: {
                 accountId: string;
                 sessionId?: string | null;
@@ -211,6 +347,8 @@ export function accountRoutes(app: Fastify) {
 
             if (keys && keys.length > 0) {
                 where.key = { in: keys };
+            } else if (providers && providers.length > 0) {
+                where.key = { in: providers.map((p) => `${p}-session`) };
             }
 
             if (sessionId) {
@@ -245,73 +383,20 @@ export function accountRoutes(app: Fastify) {
                 }
             });
 
-            // Aggregate data by time period
-            const aggregated = new Map<string, {
-                tokens: Record<string, number>;
-                cost: Record<string, number>;
-                count: number;
-                timestamp: number;
-            }>();
-
-            for (const report of reports) {
-                const data = report.data as PrismaJson.UsageReportData;
-                const date = new Date(report.updatedAt);
-
-                // Calculate timestamp based on groupBy
-                let timestamp: number;
-                if (actualGroupBy === 'hour') {
-                    // Round down to hour
-                    const hourDate = new Date(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), 0, 0, 0);
-                    timestamp = Math.floor(hourDate.getTime() / 1000);
-                } else {
-                    // Round down to day
-                    const dayDate = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
-                    timestamp = Math.floor(dayDate.getTime() / 1000);
-                }
-
-                const key = timestamp.toString();
-
-                if (!aggregated.has(key)) {
-                    aggregated.set(key, {
-                        tokens: {},
-                        cost: {},
-                        count: 0,
-                        timestamp
-                    });
-                }
-
-                const agg = aggregated.get(key)!;
-                agg.count++;
-
-                // Aggregate tokens
-                for (const [tokenKey, tokenValue] of Object.entries(data.tokens)) {
-                    if (typeof tokenValue === 'number') {
-                        agg.tokens[tokenKey] = (agg.tokens[tokenKey] || 0) + tokenValue;
-                    }
-                }
-
-                // Aggregate costs
-                for (const [costKey, costValue] of Object.entries(data.cost)) {
-                    if (typeof costValue === 'number') {
-                        agg.cost[costKey] = (agg.cost[costKey] || 0) + costValue;
-                    }
-                }
-            }
-
-            // Convert to array and sort by timestamp
-            const result = Array.from(aggregated.values())
-                .map(data => ({
-                    timestamp: data.timestamp,
-                    tokens: data.tokens,
-                    cost: data.cost,
-                    reportCount: data.count
-                }))
-                .sort((a, b) => a.timestamp - b.timestamp);
+            const result = aggregateUsageBucketRows(
+                reports.map((report) => ({
+                    bucketStart: report.updatedAt,
+                    data: report.data as PrismaJson.UsageReportData,
+                })),
+                actualGroupBy,
+                tzOffset,
+            );
 
             return reply.send({
                 usage: result,
                 groupBy: actualGroupBy,
-                totalReports: reports.length
+                totalReports: reports.length,
+                source: 'legacy',
             });
         } catch (error) {
             log({ module: 'api', level: 'error' }, `Failed to query usage reports: ${error}`);

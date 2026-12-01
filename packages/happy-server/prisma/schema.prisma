@@ -51,6 +51,7 @@ model Account {
   TerminalAuthRequest TerminalAuthRequest[]
   AccountAuthRequest  AccountAuthRequest[]
   UsageReport         UsageReport[]
+  UsageBucket         UsageBucket[]
   Machine             Machine[]
   UploadedFile        UploadedFile[]
   ServiceAccountToken ServiceAccountToken[]
@@ -449,6 +450,24 @@ model UsageReport {
   @@index([sessionId])
 }
 
+model UsageBucket {
+  id          String   @id @default(cuid())
+  accountId   String
+  account     Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  machineId   String
+  machine     Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  provider    String
+  bucketStart DateTime
+  /// [UsageReportData]
+  data        Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([accountId, machineId, provider, bucketStart])
+  @@index([accountId, bucketStart])
+  @@index([accountId, provider, bucketStart])
+}
+
 //
 // Machines
 //
@@ -468,8 +487,9 @@ model Machine {
   active             Boolean     @default(true)
   lastActiveAt       DateTime    @default(now())
   createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  updatedAt          DateTime      @updatedAt
   accessKeys         AccessKey[]
+  usageBuckets       UsageBucket[]
 
   @@unique([accountId, id])
   @@index([accountId])

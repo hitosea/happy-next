@@ -43,7 +43,7 @@ const ZSTD_MAGIC = 0xfd2fb528;
  * decompressor stops after the first one (the session header). Walk the frame headers and decode
  * every complete frame; a torn final frame (dsh mid-write) ends the log.
  */
-function decompressZstdFrames(bytes: Buffer): string | null {
+export function decompressZstdFrames(bytes: Buffer): string | null {
   const decompress = (zlib as unknown as { zstdDecompressSync?: (input: Buffer) => Buffer }).zstdDecompressSync;
   if (typeof decompress !== 'function') return null;
   const decoded: Buffer[] = [];

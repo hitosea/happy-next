@@ -414,6 +414,27 @@ export async function machineCliUpdatePreflight(machineId: string): Promise<CliU
     }
 }
 
+export type MachineUsageSyncResult = {
+    skipped?: boolean;
+    totalFiles: number;
+    parsedFiles: number;
+    cachedFiles: number;
+    uploadedBuckets: number;
+    durationMs: number;
+};
+
+/**
+ * Ask an online machine's daemon to scan local agent logs and push any changed hourly usage buckets.
+ * Returns null if the daemon is older and does not expose `usage-sync-now` or times out.
+ */
+export async function machineSyncUsageNow(machineId: string, timeoutMs = 4000): Promise<MachineUsageSyncResult | null> {
+    try {
+        return await apiSocket.machineRPC<MachineUsageSyncResult, {}>(machineId, 'usage-sync-now', {}, timeoutMs);
+    } catch {
+        return null;
+    }
+}
+
 /**
  * List Claude sessions from local Claude index on a machine
  */
