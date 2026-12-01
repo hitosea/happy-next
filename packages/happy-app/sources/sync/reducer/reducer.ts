@@ -117,6 +117,7 @@ import { AgentState } from "../storageTypes";
 import { MessageMeta } from "../typesMessageMeta";
 import { parseMessageAsEvent, shouldSuppressPermission } from "./messageToEvent";
 import { LIMIT_EVENT_PAIRING_MS, parseLimitNoticeResetsAt } from "../usageLimitNotice";
+import { isTrimmedToolInput } from "../../utils/trimmedToolInput";
 
 type ReducerMessage = {
     id: string;
@@ -704,7 +705,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                                 // Prefer trimmed on-demand diff metadata over an untrimmed permission
                                 // payload (e.g. when pagination loads an older permission-request first
                                 // or AgentState arrives ahead of the trimmed tool-call).
-                                if (c.input && typeof c.input === 'object' && (c.input as { _trimmed?: unknown })._trimmed === true && (message.tool.input as { _trimmed?: unknown } | null)?._trimmed !== true) {
+                                if (isTrimmedToolInput(c.input) && !isTrimmedToolInput(message.tool.input)) {
                                     message.tool.input = c.input;
                                 }
                             } else if (c.input && typeof c.input === 'object' && message.tool.input && typeof message.tool.input === 'object') {
@@ -959,7 +960,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                                 permissionMessage.tool.state = 'running';
                                 permissionMessage.tool.startedAt = msg.createdAt;
                                 permissionMessage.tool.description = c.description;
-                                if (c.input && typeof c.input === 'object' && (c.input as { _trimmed?: unknown })._trimmed === true && (permissionMessage.tool.input as { _trimmed?: unknown } | null)?._trimmed !== true) {
+                                if (isTrimmedToolInput(c.input) && !isTrimmedToolInput(permissionMessage.tool.input)) {
                                     permissionMessage.tool.input = c.input;
                                 }
                                 changed.add(existingPermissionMessageId);

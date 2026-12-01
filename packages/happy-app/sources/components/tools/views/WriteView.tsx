@@ -8,13 +8,14 @@ import { knownTools } from '@/components/tools/knownTools';
 import { ToolDiffView } from '@/components/tools/ToolDiffView';
 import { useSetting } from '@/sync/storage';
 import { resolvePath } from '@/utils/pathUtils';
+import { isTrimmedToolInput } from '@/utils/trimmedToolInput';
 import { Typography } from '@/constants/Typography';
 import { useRouter } from 'expo-router';
 
 export const WriteView = React.memo<ToolViewProps>(({ tool, metadata, sessionId }) => {
     const showLineNumbersInToolViews = useSetting('showLineNumbersInToolViews');
 
-    const isTrimmed = tool.input?._trimmed === true;
+    const isTrimmed = isTrimmedToolInput(tool.input);
 
     // --- Inline mode (backward compatible) ---
     if (!isTrimmed) {

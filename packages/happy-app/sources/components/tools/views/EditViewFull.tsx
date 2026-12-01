@@ -9,6 +9,7 @@ import { ToolDiffView } from '@/components/tools/ToolDiffView';
 import { trimIdent } from '@/utils/trimIdent';
 import { StyleSheet } from 'react-native-unistyles';
 import { resolvePath } from '@/utils/pathUtils';
+import { isTrimmedToolInput } from '@/utils/trimmedToolInput';
 import { t } from '@/text';
 import { CopyableText, LongPressCopy, useCopySelectable } from '@/components/LongPressCopy';
 
@@ -46,7 +47,7 @@ export const EditViewFull = React.memo<EditViewFullProps>(({ tool, metadata }) =
     }
 
     // Trimmed mode: diff data was offloaded, view in session conversation instead
-    if (input?._trimmed === true) {
+    if (isTrimmedToolInput(input)) {
         return (
             <View style={toolFullViewStyles.sectionFullWidth}>
                 <View style={trimmedStyles.container}>

@@ -10,6 +10,7 @@ import { trimIdent } from '@/utils/trimIdent';
 import { t } from '@/text';
 import { useSetting } from '@/sync/storage';
 import { resolvePath } from '@/utils/pathUtils';
+import { isTrimmedToolInput } from '@/utils/trimmedToolInput';
 import { CopyableText } from '@/components/LongPressCopy';
 
 interface MultiEditViewFullProps {
@@ -21,7 +22,7 @@ export const MultiEditViewFull = React.memo<MultiEditViewFullProps>(({ tool, met
     const { input } = tool;
     const wrapLinesInDiffs = useSetting('wrapLinesInDiffs');
     // Trimmed mode: diff data was offloaded, view in session conversation instead
-    if (input?._trimmed === true) {
+    if (isTrimmedToolInput(input)) {
         const filePath = typeof input.file_path === 'string' ? resolvePath(input.file_path, metadata) : '';
         const editCount = typeof input.editCount === 'number' ? input.editCount : 0;
         return (

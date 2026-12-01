@@ -10,12 +10,13 @@ import { knownTools } from '../../tools/knownTools';
 import { trimIdent } from '@/utils/trimIdent';
 import { useSetting } from '@/sync/storage';
 import { resolvePath } from '@/utils/pathUtils';
+import { isTrimmedToolInput } from '@/utils/trimmedToolInput';
 import { Typography } from '@/constants/Typography';
 
 export const EditView = React.memo<ToolViewProps>(({ tool, metadata, sessionId }) => {
     const showLineNumbersInToolViews = useSetting('showLineNumbersInToolViews');
 
-    const isTrimmed = tool.input?._trimmed === true;
+    const isTrimmed = isTrimmedToolInput(tool.input);
 
     // --- Inline mode (backward compatible) ---
     if (!isTrimmed) {

@@ -6,6 +6,7 @@
  * The App can later fetch a specific record via the getDiffDetail RPC handler.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configuration } from '@/configuration';
@@ -23,6 +24,13 @@ export interface DiffRecord {
 
 const diffsDir = join(configuration.happyHomeDir, 'diffs');
 
+/**
+ * Hash of the diff last written for each `sessionId \0 callId \0 filePath`. One edit is trimmed up to three
+ * times (its tool call, its permission-request message, its AgentState request), and each save rewrites the
+ * session's whole file; a record already on disk with the same diff is skipped without touching the file.
+ */
+const savedDiffHashes = new Map<string, string>();
+
 function ensureDiffsDir(): void {
     if (!existsSync(diffsDir)) {
         mkdirSync(diffsDir, { recursive: true });
@@ -38,7 +46,13 @@ function getFilePath(sessionId: string): string {
  * Appends to the existing JSON array in the file.
  */
 export function saveDiffRecords(sessionId: string, records: DiffRecord[]): void {
-    if (records.length === 0) return;
+    const hashed = records.map((record) => ({
+        record,
+        key: `${sessionId}\0${record.callId}\0${record.filePath}`,
+        hash: createHash('sha1').update(record.diff).digest('base64'),
+    }));
+    const pending = hashed.filter(({ key, hash }) => savedDiffHashes.get(key) !== hash);
+    if (pending.length === 0) return;
 
     try {
         ensureDiffsDir();
@@ -54,7 +68,7 @@ export function saveDiffRecords(sessionId: string, records: DiffRecord[]): void 
             }
         }
 
-        for (const record of records) {
+        for (const { record } of pending) {
             const idx = existing.findIndex((r) => r.callId === record.callId && r.filePath === record.filePath);
             if (idx >= 0) {
                 existing[idx] = record;
@@ -63,7 +77,10 @@ export function saveDiffRecords(sessionId: string, records: DiffRecord[]): void 
             }
         }
         writeFileSync(filePath, JSON.stringify(existing), 'utf-8');
-        logger.debug(`[DiffStore] Saved ${records.length} record(s) for session ${sessionId}`);
+        for (const { key, hash } of pending) {
+            savedDiffHashes.set(key, hash);
+        }
+        logger.debug(`[DiffStore] Saved ${pending.length} record(s) for session ${sessionId}`);
     } catch (error) {
         logger.warn(`[DiffStore] Failed to save diff records:`, error);
     }
