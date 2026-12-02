@@ -12,6 +12,7 @@ import type { ImageContent, PermissionMode } from '@/api/types';
 export interface GeminiMode {
   permissionMode: PermissionMode;
   model?: string;
+  appendSystemPrompt?: string;
   originalUserMessage?: string; // Original user message without system prompt
   images?: ImageContent[]; // Optional images for multimodal messages
 }

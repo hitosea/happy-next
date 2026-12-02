@@ -22,6 +22,42 @@ export function composeAcpSystemPrompt(opts: {
   return guidance || undefined;
 }
 
+/**
+ * Resolves the effective `appendSystemPrompt` after receiving a message.
+ * - If `meta` explicitly carries `appendSystemPrompt`, a non-blank string replaces it and null/blank resets it.
+ * - If `meta` omits `appendSystemPrompt` (e.g. orchestrator callback or scheduled task turn), the current value is kept.
+ */
+export function resolveAppendSystemPromptUpdate(
+  current: string | null | undefined,
+  meta?: { appendSystemPrompt?: string | null } | null,
+): string | undefined {
+  if (meta && Object.prototype.hasOwnProperty.call(meta, 'appendSystemPrompt')) {
+    const next = meta.appendSystemPrompt;
+    return typeof next === 'string' && next.trim().length > 0 ? next : undefined;
+  }
+  return typeof current === 'string' && current.trim().length > 0 ? current : undefined;
+}
+
+/**
+ * Decides whether an already-running ACP backend must restart to apply a new native system prompt,
+ * and whether that restart should resume the existing ACP session or start a fresh one (empty warm-up).
+ */
+export function planAcpSystemPromptRestart(opts: {
+  hasBackend: boolean;
+  appliedSystemPrompt: string | undefined;
+  targetSystemPrompt: string | undefined;
+  hasSessionHistory: boolean;
+  currentSessionId: string | null | undefined;
+}): { shouldRestart: boolean; resumeSessionId: string | undefined } {
+  if (!opts.hasBackend || opts.appliedSystemPrompt === opts.targetSystemPrompt) {
+    return { shouldRestart: false, resumeSessionId: undefined };
+  }
+  return {
+    shouldRestart: true,
+    resumeSessionId: opts.hasSessionHistory ? (opts.currentSessionId ?? undefined) : undefined,
+  };
+}
+
 export function buildAcpFirstTurnPrompt(opts: {
   userMessage: string;
   appendSystemPrompt?: string | null;

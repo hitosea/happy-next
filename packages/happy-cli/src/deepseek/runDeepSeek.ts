@@ -54,7 +54,10 @@ import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
+import {
+  composeAcpSystemPrompt,
+  resolveAppendSystemPromptUpdate,
+} from '@/agent/acp/sessionInstructions';
 import {
   DEEPSEEK_RESUME_SESSION_ID_ENV,
   deepSeekAuthErrorMessage,
@@ -70,6 +73,7 @@ type DeepSeekMode = {
   model: string | null;
   /** Reasoning effort id (e.g. `high`, `max`, `low`, `off`); null means the model's default. */
   effort: string | null;
+  appendSystemPrompt?: string;
   originalUserMessage: string;
   images?: ImageContent[];
 };
@@ -260,6 +264,7 @@ export async function runDeepSeek(opts: {
     permissionMode: mode.permissionMode,
     model: mode.model,
     effort: mode.effort,
+    appendSystemPrompt: mode.appendSystemPrompt,
   }));
 
   let desiredPermissionMode: DeepSeekPermissionMode = 'default';
@@ -267,7 +272,7 @@ export async function runDeepSeek(opts: {
   let planGuidanceActive = false;
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let desiredAppendSystemPrompt: string | null | undefined;
+  let desiredAppendSystemPrompt: string | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   const setDesiredPermissionMode = (next: DeepSeekPermissionMode) => {
@@ -285,9 +290,7 @@ export async function runDeepSeek(opts: {
       desiredModel = message.meta.model && message.meta.model !== 'default' ? message.meta.model : null;
       desiredEffort = message.meta.reasoningEffort || null;
     }
-    if (message.meta && 'appendSystemPrompt' in message.meta) {
-      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
-    }
+    desiredAppendSystemPrompt = resolveAppendSystemPromptUpdate(desiredAppendSystemPrompt, message.meta);
 
     const originalUserMessage = message.content.text;
     const planCommand = parseDeepSeekPlanCommand(originalUserMessage);
@@ -317,6 +320,7 @@ export async function runDeepSeek(opts: {
       permissionMode: desiredPermissionMode,
       model: desiredModel,
       effort: desiredEffort,
+      appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
     }, hooks);
@@ -470,6 +474,8 @@ export async function runDeepSeek(opts: {
 
   let deepSeekBackend = null as AcpBackend | null;
   let runningDshPermissionMode: string | null = null;
+  let appliedSystemPrompt: string | undefined;
+  let hasSessionHistory = Boolean(resumeSessionId);
   /** Conversation to restore on the next dsh start; kept when a start fails so the next one retries it. */
   let deepSeekSessionId: string | undefined = resumeSessionId;
   /** Serializes every dsh start/restart so an idle mode switch and an incoming turn never race. */
@@ -655,11 +661,14 @@ export async function runDeepSeek(opts: {
    * conversation was restored; when it wasn't, the user is told the chat starts fresh.
    * Only call it while holding `backendLock`.
    */
-  const startBackend = async (permissionMode: DeepSeekPermissionMode): Promise<boolean> => {
+  const startBackend = async (
+    permissionMode: DeepSeekPermissionMode,
+    appendSystemPrompt: string | null | undefined = desiredAppendSystemPrompt,
+  ): Promise<boolean> => {
     const targetDshMode = DEEPSEEK_PERMISSION_ENV[permissionMode] ?? 'workspace-write';
-    const targetResumeSessionId = deepSeekSessionId;
+    const targetResumeSessionId = hasSessionHistory ? deepSeekSessionId : undefined;
     const systemPrompt = composeAcpSystemPrompt({
-      appendSystemPrompt: desiredAppendSystemPrompt,
+      appendSystemPrompt,
       firstTurnInstruction,
     });
     const backend = createDeepSeekBackend({
@@ -673,6 +682,7 @@ export async function runDeepSeek(opts: {
     backend.onMessage(handleBackendMessage);
     appliedModel = null;
     appliedEffort = null;
+    appliedSystemPrompt = undefined;
     contextUsage = null;
     try {
       await backend.startSession();
@@ -682,6 +692,7 @@ export async function runDeepSeek(opts: {
     }
     deepSeekBackend = backend;
     runningDshPermissionMode = targetDshMode;
+    appliedSystemPrompt = systemPrompt;
     defaultModel ??= appliedModel;
     const deepseekSessionId = backend.getSessionId() ?? undefined;
     deepSeekSessionId = deepseekSessionId;
@@ -692,29 +703,40 @@ export async function runDeepSeek(opts: {
     }
     const restored = !!targetResumeSessionId && deepseekSessionId === targetResumeSessionId;
     if (targetResumeSessionId && !restored) {
+      hasSessionHistory = false;
       sendAgentText('The previous DeepSeek conversation could not be restored, so this session starts fresh.');
     }
-    logger.debug('[DeepSeek] Session started', { deepseekSessionId, targetResumeSessionId, restored, targetDshMode, appliedModel });
+    logger.debug('[DeepSeek] Session started', { deepseekSessionId, targetResumeSessionId, restored, targetDshMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return restored;
   };
 
-  /** Starts dsh if needed, or restarts it with the new `DSH_PERMISSION_MODE` and resumes the same conversation. */
-  const ensureSandboxPermissionMode = (mode: DeepSeekPermissionMode): Promise<void> => withBackendLock(async () => {
+  /** Starts dsh if needed, or restarts it when `DSH_PERMISSION_MODE` or the native system prompt changed. */
+  const ensureSandboxPermissionMode = (
+    mode: DeepSeekPermissionMode,
+    appendSystemPrompt: string | null | undefined = desiredAppendSystemPrompt,
+  ): Promise<void> => withBackendLock(async () => {
     permissionHandler!.setPermissionMode(mode);
     const targetDshMode = DEEPSEEK_PERMISSION_ENV[mode] ?? 'workspace-write';
-    if (deepSeekBackend && runningDshPermissionMode === targetDshMode) return;
+    const targetSystemPrompt = composeAcpSystemPrompt({
+      appendSystemPrompt,
+      firstTurnInstruction,
+    });
+    if (deepSeekBackend && runningDshPermissionMode === targetDshMode && appliedSystemPrompt === targetSystemPrompt) return;
     if (deepSeekBackend) {
-      logger.debug('[DeepSeek] Switching DSH_PERMISSION_MODE via restart+resume', {
-        from: runningDshPermissionMode,
-        to: targetDshMode,
-        sessionId: deepSeekSessionId,
+      logger.debug('[DeepSeek] Restarting dsh backend', {
+        fromMode: runningDshPermissionMode,
+        toMode: targetDshMode,
+        systemPromptChanged: appliedSystemPrompt !== targetSystemPrompt,
+        hasSessionHistory,
+        sessionId: hasSessionHistory ? deepSeekSessionId : undefined,
       });
       const previous = deepSeekBackend;
       deepSeekBackend = null;
       runningDshPermissionMode = null;
+      appliedSystemPrompt = undefined;
       await previous.dispose();
     }
-    await startBackend(mode);
+    await startBackend(mode, appendSystemPrompt);
   });
 
   const handleAbort = async () => {
@@ -837,6 +859,8 @@ export async function runDeepSeek(opts: {
           const previous = deepSeekBackend;
           deepSeekBackend = null;
           runningDshPermissionMode = null;
+          appliedSystemPrompt = undefined;
+          hasSessionHistory = false;
           deepSeekSessionId = undefined;
           await previous?.dispose();
         });
@@ -859,7 +883,7 @@ export async function runDeepSeek(opts: {
       setThinking(true);
 
       try {
-        await ensureSandboxPermissionMode(batch.mode.permissionMode);
+        await ensureSandboxPermissionMode(batch.mode.permissionMode, batch.mode.appendSystemPrompt);
         const backend = deepSeekBackend!;
 
         const targetModel = batch.mode.model ?? defaultModel;
@@ -884,6 +908,7 @@ export async function runDeepSeek(opts: {
         }
 
         promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), promptToSend, batch.mode.images);
+        hasSessionHistory = true;
         await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         await new Promise((resolve) => setImmediate(resolve));
       } catch (error) {

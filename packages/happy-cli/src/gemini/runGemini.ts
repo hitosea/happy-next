@@ -48,7 +48,8 @@ import type { ImageContent, PermissionMode } from '@/api/types';
 import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { GEMINI_MODEL_ENV, DEFAULT_GEMINI_MODEL } from '@/gemini/constants';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
-import { buildGeminiFirstTurnPrompt } from '@/gemini/prompt';
+import { buildGeminiTurnPrompt } from '@/gemini/prompt';
+import { resolveAppendSystemPromptUpdate } from '@/agent/acp/sessionInstructions';
 import {
   readGeminiLocalConfig,
   saveGeminiModelToConfig,
@@ -279,8 +280,9 @@ export async function runGemini(opts: {
     });
   };
 
-  // Track if this is the first message to include system-level guidance once.
-  let isFirstMessage = true;
+  // Track current appendSystemPrompt across messages; guidance injection happens in the main loop
+  // so `/clear`, model/mode restarts, and App takeover after scheduled runs all receive it.
+  let currentAppendSystemPrompt: string | undefined = undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {
@@ -356,24 +358,16 @@ export async function runGemini(opts: {
       logger.debug(`[gemini] Expanded /${expandedBuiltinCommand.name} command`);
     }
 
-    // Build the full prompt: put system-like guidance before the user message on first turn.
-    let fullPrompt = effectiveUserMessage;
-    if (isFirstMessage) {
-      fullPrompt = buildGeminiFirstTurnPrompt({
-        appendSystemPrompt: message.meta?.appendSystemPrompt,
-        firstTurnInstruction,
-        userMessage: effectiveUserMessage,
-      });
-      isFirstMessage = false;
-    }
+    currentAppendSystemPrompt = resolveAppendSystemPromptUpdate(currentAppendSystemPrompt, message.meta);
 
     const mode: GeminiMode = {
       permissionMode: messagePermissionMode || 'default',
       model: messageModel,
+      appendSystemPrompt: currentAppendSystemPrompt,
       originalUserMessage, // Store original message separately
       images: images.length > 0 ? images : undefined, // Include images if present
     };
-    messageQueue.push(fullPrompt, mode, hooks);
+    messageQueue.push(effectiveUserMessage, mode, hooks);
     
     // Record user message in conversation history for context preservation
     conversationHistory.addUserMessage(originalUserMessage);
@@ -1104,6 +1098,8 @@ export async function runGemini(opts: {
   }
 
   let first = true;
+  let needsSessionGuidance = true;
+  let appliedAppendSystemPrompt: string | undefined = undefined;
 
   try {
     let currentModeHash: string | null = null;
@@ -1147,6 +1143,9 @@ export async function runGemini(opts: {
         acpSessionId = null;
         wasSessionCreated = false;
         currentModeHash = null;
+        first = true;
+        needsSessionGuidance = true;
+        appliedAppendSystemPrompt = undefined;
 
         // Clear conversation history
         conversationHistory.clear();
@@ -1230,6 +1229,9 @@ export async function runGemini(opts: {
         wasSessionCreated = true;
         currentModeHash = message.hash;
         first = false; // Not first message anymore
+        // Brand-new ACP session after model/mode restart needs session guidance again.
+        needsSessionGuidance = true;
+        appliedAppendSystemPrompt = undefined;
       }
 
       currentModeHash = message.hash;
@@ -1311,34 +1313,42 @@ export async function runGemini(opts: {
         hadToolCallInTurn = false;
         taskStartedSent = false; // Reset so new turn can send task_started
         
-        // Track if this prompt contains change_title instruction
-        // If so, don't send task_complete until change_title is completed
-        pendingChangeTitle = message.message.includes('change_title') || 
-                             message.message.includes('happy__change_title');
-        changeTitleCompleted = false;
-        
         if (!geminiBackend || !acpSessionId) {
           throw new Error('Gemini backend or session not initialized');
         }
         
-        // The prompt already includes system prompt and change_title instruction (added in onUserMessage handler)
-        // This is done in the message queue, so message.message already contains everything
-        let promptToSend = message.message;
-
         // Inject resume context into the first prompt of a resumed session
-        if (first && resumeContextPrefix) {
-          promptToSend = resumeContextPrefix + promptToSend;
+        const activeResumeContext = first && resumeContextPrefix ? resumeContextPrefix : '';
+        if (activeResumeContext) {
           resumeContextPrefix = '';
           logger.debug(`[gemini] Injected resume context into first prompt`);
         }
 
         // Inject conversation history context if model was just changed
-        if (injectHistoryContext && conversationHistory.hasHistory()) {
-          const historyContext = conversationHistory.getContextForNewSession();
-          promptToSend = historyContext + promptToSend;
-          logger.debug(`[gemini] Injected conversation history context (${historyContext.length} chars)`);
+        const activeHistoryContext = injectHistoryContext && conversationHistory.hasHistory()
+          ? conversationHistory.getContextForNewSession()
+          : '';
+        if (activeHistoryContext) {
+          logger.debug(`[gemini] Injected conversation history context (${activeHistoryContext.length} chars)`);
           // Don't clear history - keep accumulating for future model changes
         }
+
+        const turnPrompt = buildGeminiTurnPrompt({
+          userMessage: message.message,
+          needsSessionGuidance,
+          appliedAppendSystemPrompt,
+          appendSystemPrompt: message.mode.appendSystemPrompt,
+          firstTurnInstruction,
+          resumeContextPrefix: activeResumeContext,
+          historyContext: activeHistoryContext,
+        });
+        let promptToSend = turnPrompt.prompt;
+
+        // Track if this prompt contains change_title instruction
+        // If so, don't send task_complete until change_title is completed
+        pendingChangeTitle = promptToSend.includes('change_title') ||
+                             promptToSend.includes('happy__change_title');
+        changeTitleCompleted = false;
         
         logger.debug(`[gemini] Sending prompt to Gemini (length: ${promptToSend.length}): ${promptToSend.substring(0, 100)}...`);
         logger.debug(`[gemini] Full prompt: ${promptToSend}`);
@@ -1414,7 +1424,9 @@ export async function runGemini(opts: {
           logger.debug('[gemini] Prompt succeeded after retries');
         }
         
-        // Mark as not first message after sending prompt
+        // Mark guidance state and first-turn flag after prompt succeeds
+        needsSessionGuidance = turnPrompt.nextNeedsSessionGuidance;
+        appliedAppendSystemPrompt = turnPrompt.nextAppliedAppendSystemPrompt;
         if (first) {
           first = false;
         }

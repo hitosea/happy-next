@@ -31,6 +31,7 @@ import { MessageBuffer } from "@/ui/ink/messageBuffer";
 import { CodexDisplay } from "@/ui/ink/CodexDisplay";
 // trimIdent not currently used
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
+import { composeAcpSystemPrompt, resolveAppendSystemPromptUpdate } from '@/agent/acp/sessionInstructions';
 import { notifyDaemonSessionStarted } from "@/daemon/controlClient";
 import { registerKillSessionHandler } from "@/claude/registerKillSessionHandler";
 import { inspect } from 'node:util';
@@ -219,6 +220,7 @@ export async function runCodex(opts: {
         permissionMode: PermissionMode;
         model?: string;
         reasoningEffort?: string;
+        appendSystemPrompt?: string;
         images?: ImageContent[];
     }
 
@@ -363,12 +365,13 @@ export async function runCodex(opts: {
         permissionMode: mode.permissionMode,
         model: mode.model,
         reasoningEffort: mode.reasoningEffort,
+        appendSystemPrompt: mode.appendSystemPrompt,
     }));
 
     // Track current overrides to apply per message
     let currentPermissionMode: PermissionMode | undefined = undefined;
     let currentModel: string | undefined = undefined;
-    let sessionSystemPrompt: string | undefined = undefined;
+    let currentAppendSystemPrompt: string | undefined = undefined;
     const firstTurnInstruction = getFirstTurnInstruction();
     let currentSessionModel: string | undefined = undefined;
     let currentSessionReasoningEffort: string | undefined = undefined;
@@ -452,16 +455,9 @@ export async function runCodex(opts: {
         }
         syncSessionModelInfo({ model: messageModel, reasoningEffort: messageReasoningEffort });
 
-        // Capture session-level system prompt from first message.
-        // Combines appendSystemPrompt (Options, DooTask) with first-turn tooling instructions
-        // (change_title for controller sessions; codex discovers orchestrator via the synced skill).
-        // Both are passed as baseInstructions to Codex (true system prompt).
-        if (sessionSystemPrompt === undefined) {
-            const parts: string[] = [];
-            if (message.meta?.appendSystemPrompt) parts.push(message.meta.appendSystemPrompt);
-            if (firstTurnInstruction) parts.push(firstTurnInstruction);
-            sessionSystemPrompt = parts.join('\n\n');
-        }
+        // Track appendSystemPrompt across messages (Options, DooTask) so changes such as
+        // App takeover after a scheduled run, DooTask linkage, or explicit null reset are applied.
+        currentAppendSystemPrompt = resolveAppendSystemPromptUpdate(currentAppendSystemPrompt, message.meta);
 
         // Extract text and images based on content type (text-only or mixed)
         const isMixedContent = message.content.type === 'mixed';
@@ -478,6 +474,7 @@ export async function runCodex(opts: {
             permissionMode: messagePermissionMode || 'default',
             model: messageModel,
             reasoningEffort: messageReasoningEffort,
+            appendSystemPrompt: currentAppendSystemPrompt,
             images: images.length > 0 ? images : undefined,
         };
         messageQueue.push(messageText, enhancedMode, hooks);
@@ -1236,7 +1233,10 @@ export async function runCodex(opts: {
             approvalsReviewer: mapApprovalsReviewer(message.mode.permissionMode),
             sandbox,
             resumeFile,
-            baseInstructions: sessionSystemPrompt,
+            baseInstructions: composeAcpSystemPrompt({
+                appendSystemPrompt: message.mode.appendSystemPrompt,
+                firstTurnInstruction,
+            }),
         });
         await backend!.startSession();
         const codexConvId = backend!.getSessionId?.();
@@ -1526,7 +1526,10 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                         approvalsReviewer: mapApprovalsReviewer(message.mode.permissionMode),
                         sandbox,
                         resumeFile,
-                        baseInstructions: sessionSystemPrompt,
+                        baseInstructions: composeAcpSystemPrompt({
+                            appendSystemPrompt: message.mode.appendSystemPrompt,
+                            firstTurnInstruction,
+                        }),
                     });
 
                     // Start session with the staged prompt (images are referenced as workspace paths)

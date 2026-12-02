@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildAcpFirstTurnPrompt, composeAcpSystemPrompt, stripAcpSessionInstructions } from './sessionInstructions';
+import {
+  buildAcpFirstTurnPrompt,
+  composeAcpSystemPrompt,
+  planAcpSystemPromptRestart,
+  resolveAppendSystemPromptUpdate,
+  stripAcpSessionInstructions,
+} from './sessionInstructions';
 
 describe('composeAcpSystemPrompt', () => {
   it('joins non-empty trimmed instruction parts with blank lines', () => {
@@ -12,6 +18,66 @@ describe('composeAcpSystemPrompt', () => {
   it('returns undefined when all instruction parts are blank or missing', () => {
     expect(composeAcpSystemPrompt({ appendSystemPrompt: null, firstTurnInstruction: '   ' })).toBeUndefined();
     expect(composeAcpSystemPrompt({})).toBeUndefined();
+  });
+});
+
+describe('resolveAppendSystemPromptUpdate', () => {
+  it('replaces with non-blank appendSystemPrompt when explicitly present in meta', () => {
+    expect(resolveAppendSystemPromptUpdate(undefined, { appendSystemPrompt: '# Options' })).toBe('# Options');
+    expect(resolveAppendSystemPromptUpdate('# Options', { appendSystemPrompt: '# Options\n\n# DooTask' })).toBe('# Options\n\n# DooTask');
+  });
+
+  it('resets to undefined when meta explicitly sets null or blank string', () => {
+    expect(resolveAppendSystemPromptUpdate('# Options', { appendSystemPrompt: null })).toBeUndefined();
+    expect(resolveAppendSystemPromptUpdate('# Options', { appendSystemPrompt: '   ' })).toBeUndefined();
+  });
+
+  it('keeps the existing prompt when meta omits appendSystemPrompt (scheduled task / orchestrator callback)', () => {
+    expect(resolveAppendSystemPromptUpdate('# Options', {})).toBe('# Options');
+    expect(resolveAppendSystemPromptUpdate('# Options', undefined)).toBe('# Options');
+    expect(resolveAppendSystemPromptUpdate(undefined, {})).toBeUndefined();
+  });
+});
+
+describe('planAcpSystemPromptRestart', () => {
+  it('restarts without resume when a freshly pre-warmed empty session receives appendSystemPrompt', () => {
+    expect(planAcpSystemPromptRestart({
+      hasBackend: true,
+      appliedSystemPrompt: '# Chat title',
+      targetSystemPrompt: '# Options\n\n# Chat title',
+      hasSessionHistory: false,
+      currentSessionId: 'empty-warm-session',
+    })).toEqual({ shouldRestart: true, resumeSessionId: undefined });
+  });
+
+  it('does not restart when appliedSystemPrompt already matches targetSystemPrompt', () => {
+    expect(planAcpSystemPromptRestart({
+      hasBackend: true,
+      appliedSystemPrompt: '# Options\n\n# Chat title',
+      targetSystemPrompt: '# Options\n\n# Chat title',
+      hasSessionHistory: true,
+      currentSessionId: 'sess-1',
+    })).toEqual({ shouldRestart: false, resumeSessionId: undefined });
+  });
+
+  it('restarts with resumeSessionId when a resumed or active session receives updated appendSystemPrompt', () => {
+    expect(planAcpSystemPromptRestart({
+      hasBackend: true,
+      appliedSystemPrompt: '# Chat title',
+      targetSystemPrompt: '# Options\n\n# DooTask\n\n# Chat title',
+      hasSessionHistory: true,
+      currentSessionId: 'sess-1',
+    })).toEqual({ shouldRestart: true, resumeSessionId: 'sess-1' });
+  });
+
+  it('does not restart when no backend is running (e.g. after /clear)', () => {
+    expect(planAcpSystemPromptRestart({
+      hasBackend: false,
+      appliedSystemPrompt: undefined,
+      targetSystemPrompt: '# Options\n\n# Chat title',
+      hasSessionHistory: false,
+      currentSessionId: null,
+    })).toEqual({ shouldRestart: false, resumeSessionId: undefined });
   });
 });
 

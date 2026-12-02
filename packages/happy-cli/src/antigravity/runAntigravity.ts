@@ -56,7 +56,11 @@ import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { AntigravityPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/antigravity/utils/permissionHandler';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
+import {
+  composeAcpSystemPrompt,
+  planAcpSystemPromptRestart,
+  resolveAppendSystemPromptUpdate,
+} from '@/agent/acp/sessionInstructions';
 import {
   ANTIGRAVITY_RESUME_SESSION_ID_ENV,
   antigravityAuthErrorMessage,
@@ -72,6 +76,7 @@ type AntigravityMode = {
   model: string | null;
   /** Thinking level; null means the one agy picks for the model. */
   effort: string | null;
+  appendSystemPrompt?: string;
   originalUserMessage: string;
   images?: ImageContent[];
 };
@@ -153,12 +158,13 @@ export async function runAntigravity(opts: {
     permissionMode: mode.permissionMode,
     model: mode.model,
     effort: mode.effort,
+    appendSystemPrompt: mode.appendSystemPrompt,
   }));
 
   let desiredPermissionMode: PermissionMode = 'default';
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let desiredAppendSystemPrompt: string | null | undefined;
+  let desiredAppendSystemPrompt: string | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {
@@ -170,9 +176,7 @@ export async function runAntigravity(opts: {
       desiredModel = message.meta.model && message.meta.model !== 'default' ? message.meta.model : null;
       desiredEffort = message.meta.reasoningEffort || null;
     }
-    if (message.meta && 'appendSystemPrompt' in message.meta) {
-      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
-    }
+    desiredAppendSystemPrompt = resolveAppendSystemPromptUpdate(desiredAppendSystemPrompt, message.meta);
 
     const originalUserMessage = message.content.text;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
@@ -182,6 +186,7 @@ export async function runAntigravity(opts: {
       permissionMode: desiredPermissionMode,
       model: desiredModel,
       effort: desiredEffort,
+      appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
     }, hooks);
@@ -233,6 +238,9 @@ export async function runAntigravity(opts: {
 
   // Typed through a cast: TS would otherwise narrow it to null, since only closures assign it.
   let antigravityBackend = null as AcpBackend | null;
+  // The native system prompt currently applied to `antigravityBackend`, and whether its session has history to resume.
+  let appliedSystemPrompt: string | undefined;
+  let hasSessionHistory = false;
   // Values agy last reported for its `mode`, `model` and `thought_level` config options.
   let appliedMode: string | null = null;
   let availableAcpModes: Set<string> | null = null;
@@ -438,10 +446,13 @@ export async function runAntigravity(opts: {
    * Starts agy and its ACP session, restoring `resumeSessionId` when given.
    * Returns the history agy replayed while restoring.
    */
-  const startBackend = async (resumeSessionId?: string): Promise<SessionNotification['update'][]> => {
+  const startBackend = async (
+    resumeSessionId?: string,
+    appendSystemPrompt: string | null | undefined = desiredAppendSystemPrompt,
+  ): Promise<SessionNotification['update'][]> => {
     const replayed: SessionNotification['update'][] = [];
     const systemPrompt = composeAcpSystemPrompt({
-      appendSystemPrompt: desiredAppendSystemPrompt,
+      appendSystemPrompt,
       firstTurnInstruction,
     });
     const backend = createAntigravityBackend({
@@ -457,6 +468,7 @@ export async function runAntigravity(opts: {
     availableAcpModes = null;
     appliedModel = null;
     appliedEffort = null;
+    appliedSystemPrompt = undefined;
     contextUsage = null;
     lastPlanSignature = null;
     try {
@@ -466,11 +478,12 @@ export async function runAntigravity(opts: {
       throw error;
     }
     antigravityBackend = backend;
+    appliedSystemPrompt = systemPrompt;
     defaultModel ??= appliedModel;
     const antigravitySessionId = backend.getSessionId() ?? undefined;
     session.updateMetadata((current) => ({ ...current, antigravitySessionId }));
     usageReportedThrough = antigravityUsageAfter(antigravitySessionId ? await readAntigravityTranscript(antigravitySessionId) : [], -1).lastStep;
-    logger.debug('[Antigravity] Session started', { antigravitySessionId, resumeSessionId, appliedMode, appliedModel });
+    logger.debug('[Antigravity] Session started', { antigravitySessionId, resumeSessionId, appliedMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return replayed;
   };
 
@@ -573,6 +586,7 @@ export async function runAntigravity(opts: {
     const replayed = await startBackend(resumeSessionId);
     const restored = !!resumeSessionId && antigravityBackend!.getSessionId() === resumeSessionId;
     if (restored) {
+      hasSessionHistory = true;
       for (let i = 0; i < 150 && !session.isConnected(); i++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
@@ -610,6 +624,8 @@ export async function runAntigravity(opts: {
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await antigravityBackend?.dispose();
         antigravityBackend = null;
+        appliedSystemPrompt = undefined;
+        hasSessionHistory = false;
         lastPlanSignature = null;
         permissionHandler.reset();
         permissionHandler.clearSessionApprovals();
@@ -632,7 +648,33 @@ export async function runAntigravity(opts: {
       setThinking(true);
 
       try {
-        if (!antigravityBackend) await startBackend();
+        const targetSystemPrompt = composeAcpSystemPrompt({
+          appendSystemPrompt: batch.mode.appendSystemPrompt,
+          firstTurnInstruction,
+        });
+        const systemPromptRestart = planAcpSystemPromptRestart({
+          hasBackend: Boolean(antigravityBackend),
+          appliedSystemPrompt,
+          targetSystemPrompt,
+          hasSessionHistory,
+          currentSessionId: antigravityBackend?.getSessionId(),
+        });
+        if (systemPromptRestart.shouldRestart && antigravityBackend) {
+          logger.debug('[Antigravity] Restarting agy to apply updated system prompt', {
+            hasSessionHistory,
+            resumeSessionId: systemPromptRestart.resumeSessionId,
+          });
+          const previousBackend = antigravityBackend;
+          antigravityBackend = null;
+          appliedSystemPrompt = undefined;
+          await previousBackend.dispose();
+          await startBackend(systemPromptRestart.resumeSessionId, batch.mode.appendSystemPrompt);
+          if (systemPromptRestart.resumeSessionId && antigravityBackend!.getSessionId() !== systemPromptRestart.resumeSessionId) {
+            hasSessionHistory = false;
+            sendAgentText('The Antigravity conversation could not be continued with the updated system prompt, so it starts fresh.');
+          }
+        }
+        if (!antigravityBackend) await startBackend(undefined, batch.mode.appendSystemPrompt);
         const backend = antigravityBackend!;
         const model = batch.mode.model ?? defaultModel;
         if (model && model !== appliedModel) {
@@ -648,6 +690,7 @@ export async function runAntigravity(opts: {
         await applyPermissionMode(backend, batch.mode.permissionMode);
 
         const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
+        hasSessionHistory = true;
         await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.

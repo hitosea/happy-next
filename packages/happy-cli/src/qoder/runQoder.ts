@@ -50,7 +50,11 @@ import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING, QoderPermissionHandler } from '@/qoder/utils/permissionHandler';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
-import { composeAcpSystemPrompt } from '@/agent/acp/sessionInstructions';
+import {
+  composeAcpSystemPrompt,
+  planAcpSystemPromptRestart,
+  resolveAppendSystemPromptUpdate,
+} from '@/agent/acp/sessionInstructions';
 import { qoderTranscriptStore } from '@/qoder/transcripts';
 import { QoderSteering } from '@/qoder/steering';
 import { readQoderContextUsage } from '@/qoder/contextUsage';
@@ -72,6 +76,7 @@ type QoderMode = {
   effort: string | null;
   /** Context window in tokens; null means the one qodercli picks (the model's default, or a restored session's). */
   contextWindow: number | null;
+  appendSystemPrompt?: string;
   originalUserMessage: string;
   images?: ImageContent[];
 };
@@ -162,13 +167,14 @@ export async function runQoder(opts: {
     model: mode.model,
     effort: mode.effort,
     contextWindow: mode.contextWindow,
+    appendSystemPrompt: mode.appendSystemPrompt,
   }));
 
   let desiredPermissionMode: PermissionMode = 'default';
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredContextWindow: number | null = null;
-  let desiredAppendSystemPrompt: string | null | undefined;
+  let desiredAppendSystemPrompt: string | undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {
@@ -181,9 +187,7 @@ export async function runQoder(opts: {
       desiredEffort = message.meta.reasoningEffort || null;
       desiredContextWindow = message.meta.contextWindow ?? null;
     }
-    if (message.meta && 'appendSystemPrompt' in message.meta) {
-      desiredAppendSystemPrompt = message.meta.appendSystemPrompt;
-    }
+    desiredAppendSystemPrompt = resolveAppendSystemPromptUpdate(desiredAppendSystemPrompt, message.meta);
 
     const originalUserMessage = message.content.text;
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
@@ -194,6 +198,7 @@ export async function runQoder(opts: {
       model: desiredModel,
       effort: desiredEffort,
       contextWindow: desiredContextWindow,
+      appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
     }, hooks);
@@ -277,6 +282,9 @@ export async function runQoder(opts: {
 
   // Typed through a cast: TS would otherwise narrow it to null, since only closures assign it.
   let qoderBackend = null as AcpBackend | null;
+  // The native system prompt currently applied to `qoderBackend`, and whether its session has history to resume.
+  let appliedSystemPrompt: string | undefined;
+  let hasSessionHistory = false;
   // Values qodercli last reported for its `mode`, `model` and effort config options.
   let appliedMode: string | null = null;
   let appliedModel: string | null = null;
@@ -515,10 +523,14 @@ export async function runQoder(opts: {
    * Starts qodercli and its ACP session, restoring `resumeSessionId` when given.
    * Returns the history qodercli replayed while restoring.
    */
-  const startBackend = async (resumeSessionId?: string, launch: QoderLaunch = { model: null, contextWindow: null }): Promise<SessionNotification['update'][]> => {
+  const startBackend = async (
+    resumeSessionId?: string,
+    launch: QoderLaunch = { model: null, contextWindow: null },
+    appendSystemPrompt: string | null | undefined = desiredAppendSystemPrompt,
+  ): Promise<SessionNotification['update'][]> => {
     const replayed: SessionNotification['update'][] = [];
     const systemPrompt = composeAcpSystemPrompt({
-      appendSystemPrompt: desiredAppendSystemPrompt,
+      appendSystemPrompt,
       firstTurnInstruction,
     });
     const backend = createQoderBackend({
@@ -534,6 +546,7 @@ export async function runQoder(opts: {
     backend.onMessage(handleBackendMessage);
     appliedMode = null;
     appliedModel = null;
+    appliedSystemPrompt = undefined;
     try {
       await backend.startSession();
     } catch (error) {
@@ -541,12 +554,13 @@ export async function runQoder(opts: {
       throw error;
     }
     qoderBackend = backend;
+    appliedSystemPrompt = systemPrompt;
     launched = launch;
     // Started on a given model, qodercli reports that one rather than the account's default.
     defaultModel = launch.model ? defaultModel : appliedModel;
     const qoderSessionId = backend.getSessionId() ?? undefined;
     session.updateMetadata((current) => ({ ...current, qoderSessionId }));
-    logger.debug('[Qoder] Session started', { qoderSessionId, resumeSessionId, launch, appliedMode, appliedModel });
+    logger.debug('[Qoder] Session started', { qoderSessionId, resumeSessionId, launch, appliedMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return replayed;
   };
 
@@ -658,6 +672,7 @@ export async function runQoder(opts: {
     const replayed = await startBackend(resumeSessionId);
     const restored = !!resumeSessionId && qoderBackend!.getSessionId() === resumeSessionId;
     if (restored) {
+      hasSessionHistory = true;
       for (let i = 0; i < 150 && !session.isConnected(); i++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
@@ -695,6 +710,8 @@ export async function runQoder(opts: {
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await qoderBackend?.dispose();
         qoderBackend = null;
+        appliedSystemPrompt = undefined;
+        hasSessionHistory = false;
         permissionHandler.reset();
         lastPlanSignature = null;
         sendReady();
@@ -718,18 +735,48 @@ export async function runQoder(opts: {
         const { contextWindow } = batch.mode;
         // A picked context window starts qodercli together with its model: switching models over ACP would reset it.
         const launch: QoderLaunch = { model: contextWindow ? model : null, contextWindow };
+        const targetSystemPrompt = composeAcpSystemPrompt({
+          appendSystemPrompt: batch.mode.appendSystemPrompt,
+          firstTurnInstruction,
+        });
         const previousBackend = qoderBackend;
-        const previousSessionId = previousBackend?.getSessionId() ?? undefined;
-        if (previousBackend && contextWindow && (contextWindow !== launched.contextWindow || (!!model && model !== appliedModel))) {
-          logger.debug('[Qoder] Restarting qodercli for its context window', { from: launched, to: launch });
+        const needsContextWindowRestart = Boolean(
+          previousBackend && contextWindow && (contextWindow !== launched.contextWindow || (!!model && model !== appliedModel)),
+        );
+        const systemPromptRestart = planAcpSystemPromptRestart({
+          hasBackend: Boolean(previousBackend),
+          appliedSystemPrompt,
+          targetSystemPrompt,
+          hasSessionHistory,
+          currentSessionId: previousBackend?.getSessionId(),
+        });
+        if (previousBackend && (needsContextWindowRestart || systemPromptRestart.shouldRestart)) {
+          const previousSessionId = hasSessionHistory ? (previousBackend.getSessionId() ?? undefined) : undefined;
+          logger.debug('[Qoder] Restarting qodercli', {
+            reason: needsContextWindowRestart && systemPromptRestart.shouldRestart
+              ? 'context-window+system-prompt'
+              : needsContextWindowRestart
+                ? 'context-window'
+                : 'system-prompt',
+            from: launched,
+            to: launch,
+            hasSessionHistory,
+            resumeSessionId: previousSessionId,
+          });
           qoderBackend = null;
+          appliedSystemPrompt = undefined;
           await previousBackend.dispose();
-          await startBackend(previousSessionId, launch);
-          if (qoderBackend!.getSessionId() !== previousSessionId) {
-            sendAgentText('The Qoder conversation could not be continued with the new context window, so it starts fresh.');
+          await startBackend(previousSessionId, launch, batch.mode.appendSystemPrompt);
+          if (previousSessionId && qoderBackend!.getSessionId() !== previousSessionId) {
+            hasSessionHistory = false;
+            sendAgentText(
+              needsContextWindowRestart
+                ? 'The Qoder conversation could not be continued with the new context window, so it starts fresh.'
+                : 'The Qoder conversation could not be continued with the updated system prompt, so it starts fresh.',
+            );
           }
         }
-        if (!qoderBackend) await startBackend(undefined, launch);
+        if (!qoderBackend) await startBackend(undefined, launch, batch.mode.appendSystemPrompt);
         const backend = qoderBackend!;
         await applyPermissionMode(backend, batch.mode.permissionMode);
         if (model && model !== appliedModel) {
@@ -744,6 +791,7 @@ export async function runQoder(opts: {
 
         const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
         steerable = true;
+        hasSessionHistory = true;
         await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
