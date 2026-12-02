@@ -47,7 +47,7 @@ function AgentCliInstallModalContent({
                     accessibilityRole="button"
                 >
                     <Text style={styles.commandText} selectable>{guide.command}</Text>
-                    <Ionicons name="copy-outline" size={16} color={theme.colors.textSecondary} />
+                    <Ionicons style={styles.copyIcon} name="copy-outline" size={16} color={theme.colors.textSecondary} />
                 </Pressable>
 
                 <View style={styles.hintBox}>
@@ -123,10 +123,19 @@ const styles = StyleSheet.create((theme) => ({
     },
     commandText: {
         flex: 1,
+        flexShrink: 1,
+        minWidth: 0,
         fontSize: 13,
         lineHeight: 18,
         color: theme.colors.text,
         ...Typography.mono(),
+        _web: {
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-word',
+        },
+    },
+    copyIcon: {
+        flexShrink: 0,
     },
     hintBox: {
         borderRadius: 10,
