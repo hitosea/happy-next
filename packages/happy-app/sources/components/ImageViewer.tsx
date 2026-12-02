@@ -10,6 +10,9 @@ import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withTiming,
+  withSpring,
+  withDecay,
+  cancelAnimation,
   runOnJS,
   interpolate,
   SharedValue,
@@ -36,6 +39,31 @@ const MIN_SCALE = 1;
 const MAX_SCALE = 5;
 const DISMISS_THRESHOLD = 150;
 const IS_WEB = Platform.OS === "web";
+// How far a pinch may go past the zoom limits before snapping back
+const PINCH_UNDERSHOOT = 0.85;
+const PINCH_OVERSHOOT = 1.2;
+const SNAP_SPRING = { damping: 28, stiffness: 260, mass: 1 };
+
+function clamp(value: number, max: number) {
+  'worklet';
+  return Math.min(Math.max(value, -max), max);
+}
+
+/** iOS-style resistance once a drag passes the edge at ±max. */
+function rubberBand(value: number, max: number, dimension: number) {
+  'worklet';
+  const over = Math.abs(value) - max;
+  if (over <= 0) return value;
+  const stretched = (1 - 1 / ((over * 0.55) / dimension + 1)) * dimension;
+  return Math.sign(value) * (max + stretched);
+}
+
+/** After a drag: spring back if past an edge, otherwise coast to a stop. */
+function glide(value: number, velocity: number, max: number) {
+  'worklet';
+  if (max <= 0 || Math.abs(value) > max) return withSpring(clamp(value, max), SNAP_SPRING);
+  return withDecay({ velocity, deceleration: 0.997, clamp: [-max, max], rubberBandEffect: true, rubberBandFactor: 0.6 });
+}
 
 export function ImageViewer({ images, visible, initialIndex = 0, onClose, onIndexChange, footer }: Props) {
   const { width, height } = useWindowDimensions();
@@ -148,8 +176,9 @@ export function ImageViewer({ images, visible, initialIndex = 0, onClose, onInde
       dismissProgress={dismissProgress}
       onZoomChange={setIsZoomed}
       isActive={index === currentIndex}
+      isZoomed={isZoomed && index === currentIndex}
     />
-  ), [width, height, onClose, dismissProgress, currentIndex]);
+  ), [width, height, onClose, dismissProgress, currentIndex, isZoomed]);
 
   if (!modalVisible || images.length === 0) return null;
 
@@ -243,17 +272,24 @@ type ZoomableImageProps = {
   dismissProgress: SharedValue<number>;
   onZoomChange: (zoomed: boolean) => void;
   isActive: boolean;
+  /** While zoomed, a one-finger drag in any direction pans the picture. */
+  isZoomed: boolean;
 };
 
-function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomChange, isActive }: ZoomableImageProps) {
+function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomChange, isActive, isZoomed }: ZoomableImageProps) {
   const scale = useSharedValue(1);
-  const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
-  const savedTranslateX = useSharedValue(0);
-  const savedTranslateY = useSharedValue(0);
-  const focalX = useSharedValue(0);
-  const focalY = useSharedValue(0);
+  // Where the picture sat when the current pan or pinch began
+  const startScale = useSharedValue(1);
+  const startTranslateX = useSharedValue(0);
+  const startTranslateY = useSharedValue(0);
+  // Pinch focal point at the start, relative to the screen centre
+  const startFocalX = useSharedValue(0);
+  const startFocalY = useSharedValue(0);
+  const isPinching = useSharedValue(false);
+  // Width / height of the loaded picture; null until it loads
+  const aspect = useSharedValue<number | null>(null);
   const isMouseDragging = React.useRef(false);
   const mouseStart = React.useRef({ x: 0, y: 0 });
   const mouseStartTranslate = React.useRef({ x: 0, y: 0 });
@@ -263,17 +299,35 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
 
   const imageHeight = height * 0.8;
 
-  const clampTranslation = React.useCallback((x: number, y: number, currentScale: number) => {
-    if (currentScale <= 1) {
-      return { x, y };
+  // How far the picture may move at a scale: its drawn (contain-fitted) size
+  // against the whole screen, so a zoomed picture can reach the screen edges
+  // and never drags into black bars.
+  const getMaxTranslate = React.useCallback((currentScale: number) => {
+    'worklet';
+    let contentWidth = width;
+    let contentHeight = imageHeight;
+    const ratio = aspect.value;
+    if (ratio) {
+      if (width / imageHeight > ratio) {
+        contentWidth = imageHeight * ratio;
+      } else {
+        contentHeight = width / ratio;
+      }
     }
-    const maxX = Math.max(0, (width * currentScale - width) / 2);
-    const maxY = Math.max(0, (imageHeight * currentScale - imageHeight) / 2);
     return {
-      x: Math.min(Math.max(x, -maxX), maxX),
-      y: Math.min(Math.max(y, -maxY), maxY),
+      x: Math.max(0, (contentWidth * currentScale - width) / 2),
+      y: Math.max(0, (contentHeight * currentScale - height) / 2),
     };
-  }, [width, imageHeight]);
+  }, [width, height, imageHeight, aspect]);
+
+  const clampTranslation = React.useCallback((x: number, y: number, currentScale: number) => {
+    'worklet';
+    const max = getMaxTranslate(currentScale);
+    return {
+      x: clamp(x, max.x),
+      y: clamp(y, max.y),
+    };
+  }, [getMaxTranslate]);
 
   const getPointerPosition = React.useCallback((event: any) => {
     const nativeEvent = event?.nativeEvent ?? event;
@@ -299,14 +353,11 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
     if (!isMouseDragging.current) return;
     event?.stopPropagation?.();
     event?.preventDefault?.();
-    const currentScale = scale.value;
     const { x, y } = getPointerPosition(event);
-    const dx = x - mouseStart.current.x;
-    const dy = y - mouseStart.current.y;
     const next = clampTranslation(
-      mouseStartTranslate.current.x + dx,
-      mouseStartTranslate.current.y + dy,
-      currentScale
+      mouseStartTranslate.current.x + x - mouseStart.current.x,
+      mouseStartTranslate.current.y + y - mouseStart.current.y,
+      scale.value
     );
     translateX.value = next.x;
     translateY.value = next.y;
@@ -319,19 +370,17 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     isMouseDragging.current = false;
-    savedTranslateX.value = translateX.value;
-    savedTranslateY.value = translateY.value;
-  }, [savedTranslateX, savedTranslateY, translateX, translateY]);
+  }, []);
 
   // Reset zoom when becoming inactive
   React.useEffect(() => {
     if (!isActive) {
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
       scale.value = 1;
-      savedScale.value = 1;
       translateX.value = 0;
       translateY.value = 0;
-      savedTranslateX.value = 0;
-      savedTranslateY.value = 0;
       dismissY.value = 0;
     }
   }, [isActive]);
@@ -341,70 +390,87 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
     onZoomChange(zoomed);
   }, [onZoomChange]);
 
-  // Pinch gesture for zooming
+  const handleImageLoad = React.useCallback((event: { source: { width: number; height: number } }) => {
+    const { width: w, height: h } = event.source;
+    if (w > 0 && h > 0) aspect.value = w / h;
+  }, [aspect]);
+
+  // Pinch to zoom: the point between the fingers stays under the fingers, and
+  // moving both fingers drags the picture along.
   const pinchGesture = Gesture.Pinch()
     .onStart((e) => {
       'worklet';
-      focalX.value = e.focalX;
-      focalY.value = e.focalY;
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
+      isPinching.value = true;
+      startScale.value = scale.value;
+      startTranslateX.value = translateX.value;
+      startTranslateY.value = translateY.value;
+      startFocalX.value = e.focalX - width / 2;
+      startFocalY.value = e.focalY - height / 2;
     })
     .onUpdate((e) => {
       'worklet';
-      const newScale = Math.min(Math.max(savedScale.value * e.scale, MIN_SCALE), MAX_SCALE);
+      // A little give past the limits; snaps back on release
+      const newScale = Math.min(
+        Math.max(startScale.value * e.scale, MIN_SCALE * PINCH_UNDERSHOOT),
+        MAX_SCALE * PINCH_OVERSHOOT
+      );
+      const k = newScale / startScale.value;
+      const focalX = e.focalX - width / 2;
+      const focalY = e.focalY - height / 2;
       scale.value = newScale;
-
-      if (newScale > 1) {
-        const centerX = width / 2;
-        const centerY = height / 2;
-        const focalOffsetX = (focalX.value - centerX) * (1 - e.scale);
-        const focalOffsetY = (focalY.value - centerY) * (1 - e.scale);
-
-        const newX = savedTranslateX.value + focalOffsetX;
-        const newY = savedTranslateY.value + focalOffsetY;
-        const maxX = Math.max(0, (width * newScale - width) / 2);
-        const maxY = Math.max(0, (imageHeight * newScale - imageHeight) / 2);
-        translateX.value = Math.min(Math.max(newX, -maxX), maxX);
-        translateY.value = Math.min(Math.max(newY, -maxY), maxY);
-      }
+      translateX.value = focalX - k * (startFocalX.value - startTranslateX.value);
+      translateY.value = focalY - k * (startFocalY.value - startTranslateY.value);
     })
-    .onEnd(() => {
+    .onFinalize(() => {
       'worklet';
-      savedScale.value = scale.value;
-      savedTranslateX.value = translateX.value;
-      savedTranslateY.value = translateY.value;
+      if (!isPinching.value) return;
+      isPinching.value = false;
 
       if (scale.value < 1.1) {
-        scale.value = withTiming(1);
-        savedScale.value = 1;
-        translateX.value = withTiming(0);
-        translateY.value = withTiming(0);
-        savedTranslateX.value = 0;
-        savedTranslateY.value = 0;
+        scale.value = withSpring(1, SNAP_SPRING);
+        translateX.value = withSpring(0, SNAP_SPRING);
+        translateY.value = withSpring(0, SNAP_SPRING);
         runOnJS(notifyZoomChange)(false);
-      } else {
-        runOnJS(notifyZoomChange)(true);
+        return;
       }
+
+      const targetScale = Math.min(scale.value, MAX_SCALE);
+      // Shrinking back from overshoot happens around the screen centre
+      const k = targetScale / scale.value;
+      const target = clampTranslation(translateX.value * k, translateY.value * k, targetScale);
+      if (targetScale !== scale.value) scale.value = withSpring(targetScale, SNAP_SPRING);
+      translateX.value = withSpring(target.x, SNAP_SPRING);
+      translateY.value = withSpring(target.y, SNAP_SPRING);
+      runOnJS(notifyZoomChange)(true);
     });
 
-  // Pan gesture for zoomed image dragging and dismiss
-  // Only activate for vertical movement when not zoomed, or any movement when zoomed
-  const panGesture = Gesture.Pan()
-    .activeOffsetY([-10, 10])
-    .failOffsetX([-20, 20])
-    .enabled(!IS_WEB)
+  // Pan gesture for zoomed image dragging and dismiss.
+  // Not zoomed: only a vertical drag starts it (dismiss), so horizontal swipes
+  // still page the gallery. Zoomed: a drag in any direction pans the picture,
+  // stretches a little past the edges, and glides on after release.
+  const basePanGesture = Gesture.Pan()
+    .maxPointers(1)
+    .enabled(!IS_WEB);
+  const panGesture = (isZoomed
+    ? basePanGesture.minDistance(1)
+    : basePanGesture.activeOffsetY([-10, 10]).failOffsetX([-20, 20]))
     .onStart(() => {
       'worklet';
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
+      startTranslateX.value = translateX.value;
+      startTranslateY.value = translateY.value;
     })
     .onUpdate((e) => {
       'worklet';
+      if (isPinching.value) return;
       if (scale.value > 1) {
-        // When zoomed in, pan the image
-        const newX = savedTranslateX.value + e.translationX;
-        const newY = savedTranslateY.value + e.translationY;
-        const maxX = Math.max(0, (width * scale.value - width) / 2);
-        const maxY = Math.max(0, (imageHeight * scale.value - imageHeight) / 2);
-        translateX.value = Math.min(Math.max(newX, -maxX), maxX);
-        translateY.value = Math.min(Math.max(newY, -maxY), maxY);
+        const max = getMaxTranslate(scale.value);
+        translateX.value = rubberBand(startTranslateX.value + e.translationX, max.x, width);
+        translateY.value = rubberBand(startTranslateY.value + e.translationY, max.y, height);
       } else {
         // When not zoomed, only handle vertical dismiss gesture
         dismissY.value = e.translationY;
@@ -414,8 +480,10 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
     .onEnd((e) => {
       'worklet';
       if (scale.value > 1) {
-        savedTranslateX.value = translateX.value;
-        savedTranslateY.value = translateY.value;
+        if (isPinching.value) return;
+        const max = getMaxTranslate(scale.value);
+        translateX.value = glide(translateX.value, e.velocityX, max.x);
+        translateY.value = glide(translateY.value, e.velocityY, max.y);
       } else {
         const absY = Math.abs(e.translationY);
 
@@ -436,30 +504,19 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
       'worklet';
       if (scale.value > 1) {
         scale.value = withTiming(1);
-        savedScale.value = 1;
         translateX.value = withTiming(0);
         translateY.value = withTiming(0);
-        savedTranslateX.value = 0;
-        savedTranslateY.value = 0;
         runOnJS(notifyZoomChange)(false);
       } else {
         const newScale = 2.5;
-        const centerX = width / 2;
-        const centerY = height / 2;
-        const tapOffsetX = (e.x - centerX) * (1 - newScale);
-        const tapOffsetY = (e.y - centerY) * (1 - newScale);
-
-        const maxX = Math.max(0, (width * newScale - width) / 2);
-        const maxY = Math.max(0, (imageHeight * newScale - imageHeight) / 2);
-        const clampedX = Math.min(Math.max(tapOffsetX, -maxX), maxX);
-        const clampedY = Math.min(Math.max(tapOffsetY, -maxY), maxY);
-
+        const target = clampTranslation(
+          (e.x - width / 2) * (1 - newScale),
+          (e.y - height / 2) * (1 - newScale),
+          newScale
+        );
         scale.value = withTiming(newScale);
-        savedScale.value = newScale;
-        translateX.value = withTiming(clampedX);
-        translateY.value = withTiming(clampedY);
-        savedTranslateX.value = clampedX;
-        savedTranslateY.value = clampedY;
+        translateX.value = withTiming(target.x);
+        translateY.value = withTiming(target.y);
         runOnJS(notifyZoomChange)(true);
       }
     });
@@ -506,6 +563,7 @@ function ZoomableImage({ uri, width, height, onClose, dismissProgress, onZoomCha
               source={{ uri }}
               style={{ width, height: imageHeight }}
               contentFit="contain"
+              onLoad={handleImageLoad}
             />
           ) : (
             <View style={{ width, height: imageHeight, alignItems: 'center', justifyContent: 'center' }}>
