@@ -685,7 +685,9 @@ export async function runQoder(opts: {
     }
   } catch (error) {
     logger.debug('[Qoder] Failed to start qodercli', error);
-    sendAgentText(describeError(error));
+    if (messageQueue.size() === 0) {
+      sendAgentText(describeError(error));
+    }
   } finally {
     setThinking(false);
     if (resumeSessionId) {

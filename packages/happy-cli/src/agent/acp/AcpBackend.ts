@@ -316,6 +316,61 @@ function nodeToWebStreams(
   return { writable, readable };
 }
 
+const NON_RETRYABLE_JSON_RPC_CODES = new Set([
+  -32000, // ACP Authentication required
+  -32600, // JSON-RPC Invalid request
+  -32601, // JSON-RPC Method not found
+  -32602, // JSON-RPC Invalid params
+]);
+
+/**
+ * Normalizes thrown values from the ACP SDK into Error instances without losing
+ * JSON-RPC error metadata (`code`, `message`, `data`). The SDK rejects failed
+ * requests with plain `{ code, message, data }` objects rather than `Error`s,
+ * so `new Error(String(error))` would otherwise turn them into `[object Object]`.
+ */
+export function normalizeAcpError(error: unknown): Error {
+  if (error instanceof Error) {
+    return error;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const errObj = error as { code?: unknown; message?: unknown; data?: unknown };
+    let message: string;
+    if (typeof errObj.message === 'string' && errObj.message.trim().length > 0) {
+      message = errObj.message;
+    } else {
+      try {
+        message = JSON.stringify(error);
+      } catch {
+        message = String(error);
+      }
+    }
+    if (typeof errObj.code === 'number') {
+      return new RequestError(errObj.code, message, errObj.data);
+    }
+    const wrapped = new Error(message) as Error & { code?: unknown; data?: unknown };
+    if (errObj.code !== undefined) wrapped.code = errObj.code;
+    if (errObj.data !== undefined) wrapped.data = errObj.data;
+    return wrapped;
+  }
+  return new Error(String(error));
+}
+
+/**
+ * Returns true when an ACP startup error (spawn failure or deterministic JSON-RPC
+ * error such as `-32000` Authentication required) will not succeed on retry.
+ */
+export function isNonRetryableAcpStartupError(error: Error, startupFailure?: Error | null): boolean {
+  if (startupFailure && error === startupFailure) {
+    return true;
+  }
+  const code = (error as { code?: unknown }).code;
+  if (code === 'ENOENT' || code === 'EACCES' || code === 'EPIPE') {
+    return true;
+  }
+  return typeof code === 'number' && NON_RETRYABLE_JSON_RPC_CODES.has(code);
+}
+
 /**
  * Helper to run an async operation with retry logic
  */
@@ -336,7 +391,7 @@ async function withRetry<T>(
     try {
       return await operation();
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
+      lastError = normalizeAcpError(error);
 
       const shouldRetry = options.shouldRetry ? options.shouldRetry(lastError) : true;
       if (attempt < options.maxAttempts && shouldRetry) {
@@ -860,13 +915,8 @@ export class AcpBackend implements AgentBackend {
 
       const initTimeout = this.transport.getInitTimeout();
       logger.debug(`[AcpBackend] Initializing connection (timeout: ${initTimeout}ms)...`);
-      const isNonRetryableStartupError = (error: Error): boolean => {
-        const maybeErr = error as NodeJS.ErrnoException;
-        if (startupFailure && error === startupFailure) {
-          return true;
-        }
-        return maybeErr.code === 'ENOENT' || maybeErr.code === 'EACCES' || maybeErr.code === 'EPIPE';
-      };
+      const isNonRetryableStartupError = (error: Error): boolean =>
+        isNonRetryableAcpStartupError(error, startupFailure);
 
       await withRetry(
         async () => {
@@ -1027,25 +1077,27 @@ export class AcpBackend implements AgentBackend {
           await this.sendPrompt(sessionId, initialPrompt);
         };
         sendInitialPrompt().catch((error) => {
+          const normalizedError = normalizeAcpError(error);
           // Log to file only, not console
-          logger.debug('[AcpBackend] Error sending initial prompt:', error);
-          this.emit({ type: 'status', status: 'error', detail: String(error) });
+          logger.debug('[AcpBackend] Error sending initial prompt:', normalizedError);
+          this.emit({ type: 'status', status: 'error', detail: normalizedError.message });
         });
       }
 
       return { sessionId };
 
     } catch (error) {
+      const normalizedError = normalizeAcpError(error);
       // Log to file only, not console
-      logger.debug('[AcpBackend] Error starting session:', error);
+      logger.debug('[AcpBackend] Error starting session:', normalizedError);
       if (!startupStatusErrorEmitted) {
         this.emit({
           type: 'status',
           status: 'error',
-          detail: error instanceof Error ? error.message : String(error)
+          detail: normalizedError.message,
         });
       }
-      throw error;
+      throw normalizedError;
     }
   }
 
@@ -1351,34 +1403,22 @@ export class AcpBackend implements AgentBackend {
       // The idle timeout in handleSessionUpdate will emit 'idle' after the last chunk
 
     } catch (error) {
-      logger.debug('[AcpBackend] Error sending prompt:', error);
+      const normalizedError = normalizeAcpError(error);
+      logger.debug('[AcpBackend] Error sending prompt:', normalizedError);
       this.waitingForResponse = false;
-      
+
       // Extract error details for better error handling
-      let errorDetail: string;
-      if (error instanceof Error) {
-        errorDetail = error.message;
-      } else if (typeof error === 'object' && error !== null) {
-        const errObj = error as Record<string, unknown>;
-        // Try to extract structured error information
-        const fallbackMessage = (typeof errObj.message === 'string' ? errObj.message : undefined) || String(error);
-        if (errObj.code !== undefined) {
-          errorDetail = JSON.stringify({ code: errObj.code, message: fallbackMessage });
-        } else if (typeof errObj.message === 'string') {
-          errorDetail = errObj.message;
-        } else {
-          errorDetail = String(error);
-        }
-      } else {
-        errorDetail = String(error);
-      }
-      
-      this.emit({ 
-        type: 'status', 
-        status: 'error', 
-        detail: errorDetail
+      const code = (normalizedError as { code?: unknown }).code;
+      const errorDetail = code !== undefined
+        ? JSON.stringify({ code, message: normalizedError.message })
+        : normalizedError.message;
+
+      this.emit({
+        type: 'status',
+        status: 'error',
+        detail: errorDetail,
       });
-      throw error;
+      throw normalizedError;
     }
   }
 

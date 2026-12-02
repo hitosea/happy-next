@@ -298,10 +298,11 @@ export async function runAntigravity(opts: {
   };
 
   const describeError = (error: unknown): string => {
+    const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
     const detail = error instanceof Error
       ? [error.message, JSON.stringify((error as { data?: unknown }).data ?? '')].join(' ')
       : JSON.stringify(error);
-    if (isAntigravityAuthError(detail)) return antigravityAuthErrorMessage(antigravityCommand);
+    if (code === -32000 || isAntigravityAuthError(detail)) return antigravityAuthErrorMessage(antigravityCommand);
     if (detail.includes('ENOENT')) return antigravityNotFoundMessage(antigravityCommand);
     return error instanceof Error ? error.message : detail;
   };
@@ -629,7 +630,11 @@ export async function runAntigravity(opts: {
     }
   } catch (error) {
     logger.debug('[Antigravity] Failed to start agy', error);
-    sendAgentText(describeError(error));
+    // If a user message is already queued, the turn loop will immediately retry startup
+    // and report the failure once instead of sending duplicate error messages.
+    if (messageQueue.size() === 0) {
+      sendAgentText(describeError(error));
+    }
   } finally {
     setThinking(false);
     if (resumeSessionId) {

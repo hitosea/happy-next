@@ -889,7 +889,9 @@ export async function runDeepSeek(opts: {
     }
   } catch (error) {
     logger.debug('[DeepSeek] Failed to start dsh', error);
-    sendAgentText(describeError(error));
+    if (messageQueue.size() === 0) {
+      sendAgentText(describeError(error));
+    }
   } finally {
     setThinking(false);
     if (resumeSessionId) {
