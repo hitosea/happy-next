@@ -382,7 +382,7 @@ index 2f18f21..aca7bcc 100644
              .accessibilityIdentifier(tabData.testID ?? "")
            }
 diff --git a/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift b/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
-index 68053e1..3032bb5 100644
+index 68053e1..d8105e4 100644
 --- a/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
 +++ b/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
 @@ -10,6 +10,7 @@ struct TabViewImpl: View {
@@ -451,7 +451,7 @@ index 68053e1..3032bb5 100644
      }
    }
  
-@@ -219,12 +226,76 @@ struct TabViewImpl: View {
+@@ -219,12 +226,80 @@ struct TabViewImpl: View {
      }
    }
  
@@ -482,6 +482,10 @@ index 68053e1..3032bb5 100644
 +        if #available(iOS 15.0, *) {
 +          item.scrollEdgeAppearance = nil
 +        }
++
++        // The badge is only pixels in the image now, so VoiceOver no longer reads it from
++        // badgeValue; expose the count as the item's value ("Inbox, 5") instead.
++        item.accessibilityValue = tabData.isTextBadge ? tabData.badge : nil
 +
 +        if tabData.isDotBadge || tabData.isTextBadge {
 +          item.accessibilityLabel = tabData.title
@@ -529,7 +533,7 @@ index 68053e1..3032bb5 100644
        let tabActiveColor = tabData.activeTintColor ?? props.activeTintColor
        let assetIcon = props.icons[itemIndex]
        let icon = assetIcon ?? makeSFSymbolImage(named: tabData.sfSymbol)
-@@ -456,7 +527,7 @@ extension View {
+@@ -456,7 +531,7 @@ extension View {
  
    #if !os(macOS)
      @ViewBuilder
@@ -538,7 +542,7 @@ index 68053e1..3032bb5 100644
        self
          .onChange(of: props.barTintColor) { _ in
            updateTabBarAppearance(props: props, tabBar: tabBar)
-@@ -469,36 +540,45 @@ extension View {
+@@ -469,36 +544,45 @@ extension View {
          }
          .onChange(of: props.inactiveTintColor) { _ in
            updateTabBarAppearance(props: props, tabBar: tabBar)

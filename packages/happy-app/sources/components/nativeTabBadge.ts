@@ -1,4 +1,5 @@
 import type { SessionScopeDot } from '@/components/sessionListScope';
+import { getSessionScopeDotColor } from '@/components/sessionScopeDotColor';
 import { getScheduledTaskDotColor, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 
 /** Single space tells react-native-bottom-tabs (iOS & Android) to draw a static dot badge. */
@@ -32,22 +33,13 @@ export function getInboxTabBadge(
 }
 
 export function getSessionsTabBadge(dot: SessionScopeDot): NativeTabBadgeProps {
-    switch (dot) {
-        case 'attention':
-            return {
-                badge: NATIVE_STATIC_DOT_BADGE,
-                badgeBackgroundColor: '#FF9500',
-            };
-        case 'thinking':
-        case 'completed':
-            return {
-                badge: NATIVE_STATIC_DOT_BADGE,
-                badgeBackgroundColor: '#007AFF',
-            };
-        case 'none':
-        default:
-            return {};
+    if (dot === 'none') {
+        return {};
     }
+    return {
+        badge: NATIVE_STATIC_DOT_BADGE,
+        badgeBackgroundColor: getSessionScopeDotColor(dot),
+    };
 }
 
 export function getWorkspaceTabBadge(dot: ScheduledTaskDot): NativeTabBadgeProps {

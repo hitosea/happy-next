@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ViewStyle } from 'react-native';
 import { StatusDot } from './StatusDot';
 import type { SessionScopeDot as Dot } from './sessionListScope';
+import { getSessionScopeDotColor } from './sessionScopeDotColor';
 
 // The status dot of a machine or sharing view, as the old session-list tabs drew it:
 // orange pulse when a session needs permission, blue pulse while one is thinking,
@@ -10,7 +11,7 @@ export const SessionScopeDot = React.memo(({ dot, size = 8, style }: { dot: Dot;
     if (dot === 'none') return null;
     return (
         <StatusDot
-            color={dot === 'attention' ? '#FF9500' : '#007AFF'}
+            color={getSessionScopeDotColor(dot)}
             isPulsing={dot === 'attention' || dot === 'thinking'}
             size={size}
             style={style}

@@ -9,6 +9,7 @@ import { layout } from '@/components/layout';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
 import { StatusDot } from '@/components/StatusDot';
 import type { SessionScopeDot as SessionDot } from '@/components/sessionListScope';
+import { getSessionScopeDotColor } from '@/components/sessionScopeDotColor';
 import { getScheduledTaskDotColor, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 
 export type TabType = 'inbox' | 'sessions' | 'workspace' | 'settings';
@@ -17,8 +18,6 @@ interface TabBarProps {
     activeTab: TabType;
     onTabPress: (tab: TabType) => void;
     inboxBadgeCount?: number;
-    inboxBadgeBackgroundColor?: string;
-    inboxBadgeTextColor?: string;
     sessionsDot?: SessionDot;
     workspaceDot?: ScheduledTaskDot;
 }
@@ -96,8 +95,6 @@ export const TabBar = React.memo(({
     activeTab,
     onTabPress,
     inboxBadgeCount = 0,
-    inboxBadgeBackgroundColor,
-    inboxBadgeTextColor,
     sessionsDot = 'none',
     workspaceDot = 'none',
 }: TabBarProps) => {
@@ -133,34 +130,19 @@ export const TabBar = React.memo(({
                                     tintColor={isActive ? theme.colors.text : theme.colors.textSecondary}
                                 />
                                 {tab.key === 'inbox' && inboxBadgeCount > 0 && (
-                                    <View
-                                        style={[
-                                            styles.badge,
-                                            inboxBadgeBackgroundColor ? { backgroundColor: inboxBadgeBackgroundColor } : undefined,
-                                        ]}
-                                    >
-                                        <Text
-                                            style={[
-                                                styles.badgeText,
-                                                inboxBadgeTextColor ? { color: inboxBadgeTextColor } : undefined,
-                                            ]}
-                                        >
+                                    <View style={styles.badge}>
+                                        <Text style={styles.badgeText}>
                                             {inboxBadgeCount > 99 ? '99+' : inboxBadgeCount}
                                         </Text>
                                     </View>
                                 )}
                                 {tab.key === 'inbox' && inboxHasContent && inboxBadgeCount === 0 && (
-                                    <View
-                                        style={[
-                                            styles.indicatorDot,
-                                            inboxBadgeBackgroundColor ? { backgroundColor: inboxBadgeBackgroundColor } : undefined,
-                                        ]}
-                                    />
+                                    <View style={styles.indicatorDot} />
                                 )}
                                 {tab.key === 'sessions' && sessionsDot !== 'none' && (
                                     <View style={styles.statusDotSlot}>
                                         <StatusDot
-                                            color={sessionsDot === 'attention' ? '#FF9500' : '#007AFF'}
+                                            color={getSessionScopeDotColor(sessionsDot)}
                                             isPulsing={false}
                                             size={6}
                                         />
