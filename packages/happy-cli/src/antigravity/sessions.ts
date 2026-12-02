@@ -30,6 +30,8 @@ type Database = InstanceType<SqliteModule['DatabaseSync']>;
 
 /** `steps.step_type` of a message the user sent. */
 const USER_INPUT_STEP = 14;
+/** `steps.step_type` of an executor error step, which agy can write without a turn id. */
+const ERROR_MESSAGE_STEP = 17;
 
 /** Where each per-turn table keeps the id of the turn a row belongs to: the column, then its top-level protobuf field. */
 const TURN_ID_FIELDS = [
@@ -155,13 +157,25 @@ function truncateBeforeTurn(db: Database, turnId: string): void {
     throw new Error('The message to copy up to was not found in the Antigravity session');
   }
   const steps = TURN_ID_FIELDS[0];
-  const dropped = new Set(
-    (db.prepare(`SELECT ${steps.column} FROM ${steps.table} WHERE idx >= ?`).all(cut.idx) as Record<string, unknown>[]).map((row) => turnIdOf(row, steps.column, steps.field)),
-  );
+  const dropped = new Set<string>();
+  for (const row of db.prepare(`SELECT ${steps.column} FROM ${steps.table} WHERE idx >= ?`).all(cut.idx) as Record<string, unknown>[]) {
+    const rowTurn = turnIdOf(row, steps.column, steps.field);
+    if (rowTurn) dropped.add(rowTurn);
+  }
   for (const { table, key, column, field } of TURN_ID_FIELDS) {
-    for (const row of db.prepare(`SELECT ${key}, ${column} FROM ${table}`).all() as Record<string, unknown>[]) {
+    const select = table === 'steps'
+      ? `SELECT ${key}, ${column}, step_type FROM ${table}`
+      : `SELECT ${key}, ${column} FROM ${table}`;
+    for (const row of db.prepare(select).all() as Record<string, unknown>[]) {
       const rowTurn = turnIdOf(row, column, field);
       if (!rowTurn) {
+        // Executor error steps (e.g. auth expired mid-request) can omit turnId; cut them by step order.
+        if (table === 'steps' && row.step_type === ERROR_MESSAGE_STEP) {
+          if ((row[key] as number) >= cut.idx) {
+            db.prepare(`DELETE FROM ${table} WHERE ${key} = ?`).run(row[key] as number);
+          }
+          continue;
+        }
         throw new Error(`Unrecognized Antigravity session format (${table} ${row[key]} has no turn)`);
       }
       if (dropped.has(rowTurn)) {

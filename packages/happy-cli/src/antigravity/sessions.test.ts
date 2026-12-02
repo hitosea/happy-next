@@ -119,6 +119,37 @@ describe('Antigravity sessions', () => {
     expect(readdirSync(dir)).toEqual([`${SESSION_ID}.db`]);
   });
 
+  it('cuts turnless error steps (step_type 17) by step index instead of failing', async () => {
+    const db = new DatabaseSync(join(dir, `${SESSION_ID}.db`));
+    const metadataWithoutTurn = Buffer.concat([field(1, varintField(1, 1_700_000_050)), field(3, SESSION_ID)]);
+    const step = db.prepare('INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)');
+    // One turnless error step after the cut point (like auth expiration at the tail of a session)
+    step.run(8, 17, metadataWithoutTurn, field(20, 'Authentication expired. Please log back in.'));
+    // And shift an earlier turnless error step into the kept prefix by testing a cut at TURNS[2]
+    db.close();
+
+    const cutAtTurn2 = await forkAntigravitySession(SESSION_ID, { conversationsDir: dir, truncateBeforeUuid: TURNS[2] });
+    const copy2 = openDb(cutAtTurn2, dir);
+    expect(copy2.prepare('SELECT idx FROM steps ORDER BY idx').all()).toEqual([
+      { idx: 0 }, { idx: 1 }, { idx: 2 }, { idx: 3 }, { idx: 4 }, { idx: 5 },
+    ]);
+    copy2.close();
+
+    // Also verify a turnless error step before the cut point is preserved
+    const db2 = new DatabaseSync(join(dir, `${SESSION_ID}.db`));
+    db2.prepare('UPDATE steps SET step_type = 17, metadata = ? WHERE idx = 2').run(metadataWithoutTurn);
+    db2.close();
+
+    const cutAtTurn1 = await forkAntigravitySession(SESSION_ID, { conversationsDir: dir, truncateBeforeUuid: TURNS[1] });
+    const copy1 = openDb(cutAtTurn1, dir);
+    expect(copy1.prepare('SELECT idx, step_type FROM steps ORDER BY idx').all()).toEqual([
+      { idx: 0, step_type: 101 },
+      { idx: 1, step_type: 14 },
+      { idx: 2, step_type: 17 },
+    ]);
+    copy1.close();
+  });
+
   it('refuses to cut when a row names no turn', async () => {
     const db = new DatabaseSync(join(dir, `${SESSION_ID}.db`));
     db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(9, Buffer.from([0x01, 0x02]));
