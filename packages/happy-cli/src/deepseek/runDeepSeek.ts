@@ -48,6 +48,7 @@ import { createDeepSeekBackend, DEEPSEEK_PERMISSION_ENV } from '@/agent/factorie
 import { decodeDeepSeekModelValue, encodeDeepSeekModelValue } from '@/deepseek/models';
 import { deepSeekEventsToAcpUpdates, deepSeekUsageAfter, readDeepSeekTranscript } from '@/deepseek/transcript';
 import { DeepSeekPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/deepseek/utils/permissionHandler';
+import { DeepSeekSteerBridge } from '@/deepseek/steering';
 import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
 import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
@@ -208,6 +209,9 @@ export async function runDeepSeek(opts: {
   let permissionHandler: DeepSeekPermissionHandler | undefined;
   let isProcessingMessage = false;
   let pendingSessionSwap: ApiSessionClient | null = null;
+  // Typed through a cast: TS would otherwise narrow it to null, since only closures assign it.
+  let steerBridge = null as DeepSeekSteerBridge | null;
+  let canSteer = false;
 
   const adoptSession = (next: ApiSessionClient) => {
     session = next;
@@ -216,7 +220,7 @@ export async function runDeepSeek(opts: {
       const withBuiltins = addOrchestratorSlashCommands(addBuiltinSlashCommands(capabilities));
       const existing = withBuiltins.slashCommandMetadata ?? [];
       const hasPlan = existing.some((cmd) => cmd.name === 'plan');
-      return hasPlan
+      const base = hasPlan
         ? withBuiltins
         : {
             ...withBuiltins,
@@ -225,6 +229,7 @@ export async function runDeepSeek(opts: {
               { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
             ],
           };
+      return canSteer ? { ...base, canSteer: true } : base;
     });
   };
 
@@ -657,6 +662,12 @@ export async function runDeepSeek(opts: {
     }
   };
 
+  const closeSteerBridge = () => {
+    const current = steerBridge;
+    steerBridge = null;
+    current?.close();
+  };
+
   /**
    * Starts `dsh --profile acp`, restoring `deepSeekSessionId` when set. Returns whether that
    * conversation was restored; when it wasn't, the user is told the chat starts fresh.
@@ -672,6 +683,26 @@ export async function runDeepSeek(opts: {
       appendSystemPrompt,
       firstTurnInstruction,
     });
+    closeSteerBridge();
+    let bridge: DeepSeekSteerBridge | null = null;
+    try {
+      bridge = await DeepSeekSteerBridge.create({
+        onReady: () => {
+          if (!canSteer) {
+            canSteer = true;
+            session.updateCapabilities((capabilities) => ({ ...capabilities, canSteer: true }));
+          }
+        },
+        onResult: (pendingId, outcome) => {
+          // On the wall after what DeepSeek wrote before taking it in
+          flushResponse();
+          session.reportPendingSteer(pendingId, outcome);
+        },
+      });
+      steerBridge = bridge;
+    } catch (error) {
+      logger.debug('[DeepSeek] Failed to start steer bridge; continuing without steering', error);
+    }
     const backend = createDeepSeekBackend({
       cwd: process.cwd(),
       mcpServers,
@@ -679,6 +710,7 @@ export async function runDeepSeek(opts: {
       permissionMode,
       systemPrompt,
       resumeSessionId: targetResumeSessionId,
+      steerBridge: bridge?.config,
     });
     backend.onMessage(handleBackendMessage);
     appliedModel = null;
@@ -688,6 +720,7 @@ export async function runDeepSeek(opts: {
     try {
       await backend.startSession();
     } catch (error) {
+      closeSteerBridge();
       await backend.dispose();
       throw error;
     }
@@ -735,6 +768,7 @@ export async function runDeepSeek(opts: {
       deepSeekBackend = null;
       runningDshPermissionMode = null;
       appliedSystemPrompt = undefined;
+      closeSteerBridge();
       await previous.dispose();
     }
     await startBackend(mode, appendSystemPrompt);
@@ -770,6 +804,7 @@ export async function runDeepSeek(opts: {
       await session.close();
       stopCaffeinate();
       mcp.stop();
+      closeSteerBridge();
       await deepSeekBackend?.dispose();
       process.exit(0);
     } catch (error) {
@@ -777,6 +812,27 @@ export async function runDeepSeek(opts: {
       process.exit(1);
     }
   };
+
+  // Queued messages steered into the running turn ("插话") via the Cordis steering bridge
+  let steerable = false;
+  session.onPendingSteer(async (message, pendingId) => {
+    const text = message.content.text;
+    // Commands act on the session rather than talk to DeepSeek: they wait for their turn in the queue
+    if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'command' };
+    const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : undefined;
+    const promptForSteer = await stageAndAppendImagesToPrompt(process.cwd(), text, images);
+    const backend = deepSeekBackend;
+    const bridge = steerBridge;
+    const sessionId = backend?.getSessionId();
+    if (!steerable || abortRequested || !backend || !sessionId || !bridge?.isReady()) {
+      return { accepted: false, reason: 'not_running' };
+    }
+    const ack = await bridge.steer(sessionId, pendingId, promptForSteer);
+    if (ack.accepted) {
+      messageBuffer.addMessage(text, 'user');
+    }
+    return ack;
+  });
 
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
@@ -863,6 +919,7 @@ export async function runDeepSeek(opts: {
           appliedSystemPrompt = undefined;
           hasSessionHistory = false;
           deepSeekSessionId = undefined;
+          closeSteerBridge();
           await previous?.dispose();
         });
         permissionHandler.reset();
@@ -909,14 +966,19 @@ export async function runDeepSeek(opts: {
         }
 
         promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), promptToSend, batch.mode.images);
+        steerable = true;
         hasSessionHistory = true;
         await backend.sendPrompt(backend.getSessionId()!, promptToSend);
+        steerable = false;
         await new Promise((resolve) => setImmediate(resolve));
       } catch (error) {
         logger.debug('[DeepSeek] Turn failed', error);
         flushResponse();
         if (!abortRequested) sendAgentText(describeError(error));
       } finally {
+        steerable = false;
+        await new Promise((resolve) => setImmediate(resolve));
+        steerBridge?.dropUnread();
         flushResponse();
         permissionHandler.reset();
         permissionHandler.clearTurnFlags();
@@ -960,6 +1022,7 @@ export async function runDeepSeek(opts: {
     } catch (error) {
       logger.debug('[DeepSeek] Error while closing session', error);
     }
+    closeSteerBridge();
     await deepSeekBackend?.dispose();
     mcp.stop();
     if (hasTTY) {

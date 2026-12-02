@@ -49,6 +49,29 @@ describe('createDeepSeekBackend', () => {
     expect(opts.args).toEqual(['--profile', 'acp']);
     expect(opts.onDispose).toBeUndefined();
   });
+
+  it('writes the steer bridge plugin and --patch overlay, sets env vars, and removes them on dispose', () => {
+    createDeepSeekBackend({
+      cwd: '/work',
+      systemPrompt: 'Custom instruction',
+      steerBridge: { port: 41234, token: 'secret-token' },
+    });
+    const opts = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
+    expect(opts.args?.[0]).toBe('--profile');
+    expect(opts.args?.[1]).toBe('acp');
+    expect(opts.args?.[2]).toBe('--patch');
+    expect(opts.args?.[4]).toBe('--patch');
+    const steerPatchPath = opts.args?.[5];
+    expect(typeof steerPatchPath).toBe('string');
+    expect(existsSync(steerPatchPath!)).toBe(true);
+    expect(readFileSync(steerPatchPath!, 'utf8')).toContain('id: happy-steer-bridge');
+    expect(opts.env?.HAPPY_DSH_STEER_PORT).toBe('41234');
+    expect(opts.env?.HAPPY_DSH_STEER_TOKEN).toBe('secret-token');
+
+    const patchDir = dirname(steerPatchPath!);
+    opts.onDispose?.();
+    expect(existsSync(patchDir)).toBe(false);
+  });
 });
 
 describe('DeepSeekTransport', () => {

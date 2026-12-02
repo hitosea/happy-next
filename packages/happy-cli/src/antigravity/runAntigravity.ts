@@ -55,6 +55,7 @@ import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { parseOptionsFromText } from '@/gemini/utils/optionsParser';
 import { AntigravityPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/antigravity/utils/permissionHandler';
+import { AntigravitySteering } from '@/antigravity/steering';
 import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
 import {
   composeAcpSystemPrompt,
@@ -119,7 +120,7 @@ export async function runAntigravity(opts: {
   const adoptSession = (next: ApiSessionClient) => {
     session = next;
     permissionHandler?.updateSession(next);
-    next.updateCapabilities((capabilities) => addBuiltinSlashCommands(capabilities));
+    next.updateCapabilities((capabilities) => ({ ...addBuiltinSlashCommands(capabilities), canSteer: true }));
   };
 
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
@@ -546,6 +547,35 @@ export async function runAntigravity(opts: {
     }
   };
 
+  // Queued messages steered into the running turn ("插话")
+  let steerable = false;
+  let compacting = false;
+  const steering = new AntigravitySteering({
+    sessionId: () => antigravityBackend?.getSessionId() ?? null,
+    report: (pendingId, outcome) => {
+      // On the wall after what Antigravity wrote before taking it in
+      flushResponse();
+      session.reportPendingSteer(pendingId, outcome);
+    },
+    cancelled: () => abortRequested,
+  });
+  session.onPendingSteer(async (message, pendingId) => {
+    const text = message.content.text;
+    // Commands act on the session rather than talk to Antigravity: they wait for their turn in the queue
+    if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'command' };
+    if (compacting) return { accepted: false, reason: 'compacting' };
+    const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : undefined;
+    const promptForSteer = await stageAndAppendImagesToPrompt(process.cwd(), text, images);
+    const backend = antigravityBackend;
+    const sessionId = backend?.getSessionId();
+    if (!steerable || compacting || abortRequested || !backend || !sessionId) {
+      return { accepted: false, reason: 'not_running' };
+    }
+    await steering.add(pendingId, text, () => backend.steerPrompt(sessionId, promptForSteer));
+    messageBuffer.addMessage(text, 'user');
+    return { accepted: true };
+  });
+
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
   session.rpcHandlerManager.registerHandler<{ mode?: PermissionMode }, boolean>('permission-mode-changed', async (payload) => {
@@ -641,6 +671,7 @@ export async function runAntigravity(opts: {
         session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
       }
       isProcessingMessage = true;
+      compacting = isCompactCommand;
       abortRequested = false;
       abortFeedbackSent = false;
       taskStartedSent = false;
@@ -691,8 +722,14 @@ export async function runAntigravity(opts: {
         await applyPermissionMode(backend, batch.mode.permissionMode);
 
         const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
+        steerable = !isCompactCommand;
         hasSessionHistory = true;
-        await backend.sendPrompt(backend.getSessionId()!, promptToSend);
+        const mainPrompt = backend.sendPrompt(backend.getSessionId()!, promptToSend);
+        steering.beginTurn(mainPrompt);
+        await mainPrompt;
+        // Wait for any steered prompts that took over the turn before closing it.
+        await steering.settle();
+        steerable = false;
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
         await new Promise((resolve) => setImmediate(resolve));
@@ -701,6 +738,9 @@ export async function runAntigravity(opts: {
         flushResponse();
         if (!abortRequested) sendAgentText(describeError(error));
       } finally {
+        await steering.settle();
+        steerable = false;
+        compacting = false;
         permissionHandler.reset();
         const usageSessionId = antigravityBackend?.getSessionId();
         let shouldResetContextUsage = false;

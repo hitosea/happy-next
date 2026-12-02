@@ -11,6 +11,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { DeepSeekPermissionMode } from 'happy-wire';
 import { AcpBackend, type AcpPermissionHandler } from '../acp/AcpBackend';
 import type { AgentFactoryOptions, McpServerConfig } from '../core';
@@ -18,6 +19,12 @@ import { agentRegistry } from '../core';
 import { DefaultTransport, type IdentifiableToolCall, type IdentifiedToolCall } from '../transport';
 import { logger } from '@/ui/logger';
 import { resolveDeepSeekCommand } from '@/deepseek/constants';
+import {
+  DEEPSEEK_STEER_PORT_ENV,
+  DEEPSEEK_STEER_TOKEN_ENV,
+  renderDeepSeekSteerPluginSource,
+  type DeepSeekSteerBridgeConfig,
+} from '@/deepseek/steering';
 
 export interface DeepSeekBackendOptions extends AgentFactoryOptions {
   mcpServers?: Record<string, McpServerConfig>;
@@ -28,6 +35,8 @@ export interface DeepSeekBackendOptions extends AgentFactoryOptions {
   systemPrompt?: string;
   /** DeepSeek Harness session id to restore with `session/resume`. */
   resumeSessionId?: string;
+  /** Loopback bridge config for the Cordis steering plugin injected via `--patch`. */
+  steerBridge?: DeepSeekSteerBridgeConfig;
 }
 
 /**
@@ -50,6 +59,18 @@ export function formatDeepSeekSystemPromptPatch(systemPrompt: string): string {
     '  config:',
     `    personaPrefix: ${JSON.stringify(DEEPSEEK_ACP_DEFAULT_PERSONA_PREFIX)}`,
     `    personaSuffix: ${JSON.stringify(safeText)}`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * Builds a `dsh --patch` YAML overlay that mounts Happy's local Cordis steering plugin.
+ */
+export function formatDeepSeekSteerBridgePatch(pluginFileUrl: string): string {
+  return [
+    '- insert:',
+    '    - id: happy-steer-bridge',
+    `      name: ${JSON.stringify(pluginFileUrl)}`,
     '',
   ].join('\n');
 }
@@ -188,14 +209,27 @@ export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBacke
   const command = resolveDeepSeekCommand();
   const dshPermissionMode = DEEPSEEK_PERMISSION_ENV[options.permissionMode ?? 'default'] ?? 'workspace-write';
   const systemPrompt = options.systemPrompt?.trim() || undefined;
+  const steerBridge = options.steerBridge;
 
   let patchDir: string | undefined;
   const args = ['--profile', 'acp'];
+  const ensurePatchDir = () => {
+    patchDir ??= mkdtempSync(join(tmpdir(), 'happy-dsh-patch-'));
+    return patchDir;
+  };
   if (systemPrompt) {
-    patchDir = mkdtempSync(join(tmpdir(), 'happy-dsh-patch-'));
-    const patchPath = join(patchDir, 'system-prompt.yml');
+    const dir = ensurePatchDir();
+    const patchPath = join(dir, 'system-prompt.yml');
     writeFileSync(patchPath, formatDeepSeekSystemPromptPatch(systemPrompt), { encoding: 'utf8', mode: 0o600 });
     args.push('--patch', patchPath);
+  }
+  if (steerBridge) {
+    const dir = ensurePatchDir();
+    const pluginPath = join(dir, 'happy-steer-bridge.mjs');
+    const steerPatchPath = join(dir, 'steer-bridge.yml');
+    writeFileSync(pluginPath, renderDeepSeekSteerPluginSource(), { encoding: 'utf8', mode: 0o600 });
+    writeFileSync(steerPatchPath, formatDeepSeekSteerBridgePatch(pathToFileURL(pluginPath).href), { encoding: 'utf8', mode: 0o600 });
+    args.push('--patch', steerPatchPath);
   }
 
   const cleanupPatchDir = patchDir
@@ -203,7 +237,7 @@ export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBacke
         try {
           rmSync(patchDir!, { recursive: true, force: true });
         } catch (error) {
-          logger.debug('[DeepSeek] Failed to remove system prompt patch dir', error);
+          logger.debug('[DeepSeek] Failed to remove patch dir', error);
         }
       }
     : undefined;
@@ -213,6 +247,7 @@ export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBacke
     cwd: options.cwd,
     dshPermissionMode,
     hasSystemPrompt: Boolean(systemPrompt),
+    hasSteerBridge: Boolean(steerBridge),
     resumeSessionId: options.resumeSessionId,
     mcpServerCount: options.mcpServers ? Object.keys(options.mcpServers).length : 0,
   });
@@ -226,6 +261,12 @@ export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBacke
       env: {
         ...options.env,
         DSH_PERMISSION_MODE: dshPermissionMode,
+        ...(steerBridge
+          ? {
+              [DEEPSEEK_STEER_PORT_ENV]: String(steerBridge.port),
+              [DEEPSEEK_STEER_TOKEN_ENV]: steerBridge.token,
+            }
+          : {}),
       },
       mcpServers: options.mcpServers,
       permissionHandler: options.permissionHandler,

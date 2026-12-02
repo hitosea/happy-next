@@ -1263,6 +1263,54 @@ export class AcpBackend implements AgentBackend {
   private idleResolver: (() => void) | null = null;
   private waitingForResponse = false;
 
+  /**
+   * Builds ACP prompt content blocks (images first, then text).
+   */
+  private buildPromptContentBlocks(prompt: string, options?: SendPromptOptions): ContentBlock[] {
+    const contentBlocks: ContentBlock[] = [];
+
+    if (options?.images && options.images.length > 0) {
+      logger.debug(`[AcpBackend] Including ${options.images.length} image(s) in prompt`);
+      for (const image of options.images) {
+        contentBlocks.push({
+          type: 'image',
+          data: image.data,
+          mimeType: image.mimeType,
+        });
+      }
+    }
+
+    contentBlocks.push({
+      type: 'text',
+      text: prompt,
+    });
+
+    return contentBlocks;
+  }
+
+  /**
+   * Sends a steered prompt into an already-running turn without resetting in-flight
+   * tool call tracking or emitting a new running/error lifecycle status.
+   */
+  async steerPrompt(sessionId: SessionId, prompt: string, options?: SendPromptOptions): Promise<void> {
+    if (this.disposed) {
+      throw new Error('Backend has been disposed');
+    }
+
+    if (!this.connection || !this.acpSessionId) {
+      throw new Error('Session not started');
+    }
+
+    const promptRequest: PromptRequest = {
+      sessionId: this.acpSessionId,
+      prompt: this.buildPromptContentBlocks(prompt, options),
+    };
+
+    logger.debug(`[AcpBackend] Sending steered prompt (length: ${prompt.length}): ${prompt.substring(0, 100)}...`);
+    await this.connection.prompt(promptRequest);
+    logger.debug('[AcpBackend] Steered prompt settled');
+  }
+
   async sendPrompt(sessionId: SessionId, prompt: string, options?: SendPromptOptions): Promise<void> {
     // Check if prompt contains change_title instruction (via optional callback)
     const promptHasChangeTitle = this.options.hasChangeTitleInstruction?.(prompt) ?? false;
@@ -1290,30 +1338,9 @@ export class AcpBackend implements AgentBackend {
       logger.debug(`[AcpBackend] Sending prompt (length: ${prompt.length}): ${prompt.substring(0, 100)}...`);
       logger.debug(`[AcpBackend] Full prompt: ${prompt}`);
 
-      // Build content blocks array - images first, then text
-      const contentBlocks: ContentBlock[] = [];
-
-      // Add image content blocks if provided
-      if (options?.images && options.images.length > 0) {
-        logger.debug(`[AcpBackend] Including ${options.images.length} image(s) in prompt`);
-        for (const image of options.images) {
-          contentBlocks.push({
-            type: 'image',
-            data: image.data,
-            mimeType: image.mimeType,
-          });
-        }
-      }
-
-      // Add text content block
-      contentBlocks.push({
-        type: 'text',
-        text: prompt,
-      });
-
       const promptRequest: PromptRequest = {
         sessionId: this.acpSessionId,
-        prompt: contentBlocks,
+        prompt: this.buildPromptContentBlocks(prompt, options),
       };
 
       logger.debug(`[AcpBackend] Prompt request:`, JSON.stringify(promptRequest, null, 2).substring(0, 1000));

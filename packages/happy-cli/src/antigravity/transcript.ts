@@ -97,14 +97,22 @@ export async function readAntigravityCompactSummary(
 /** agy wraps what the user sent in <USER_REQUEST> and appends context of its own after it. */
 const USER_REQUEST = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/;
 
+/** Extracts the plain user prompt text from an Antigravity `USER_INPUT` transcript step. */
+export function antigravityUserInputText(step: AntigravityTranscriptStep): string | null {
+  if (step.type !== 'USER_INPUT') return null;
+  const content = step.content?.trim();
+  if (!content) return null;
+  const sent = userPromptText(stripAcpSessionInstructions(content.match(USER_REQUEST)?.[1] ?? content));
+  return sent || null;
+}
+
 /** The last `limit` messages of the conversation: what the user sent and the model's replies. */
 export function antigravityPreviewMessages(steps: AntigravityTranscriptStep[], limit: number): SessionPreviewMessage[] {
   const messages = steps.flatMap((step): SessionPreviewMessage[] => {
     const content = step.content?.trim();
     if (!content) return [];
     if (step.type === 'PLANNER_RESPONSE') return [{ role: 'assistant', content, timestamp: step.created_at }];
-    if (step.type !== 'USER_INPUT') return [];
-    const sent = userPromptText(stripAcpSessionInstructions(content.match(USER_REQUEST)?.[1] ?? content));
+    const sent = antigravityUserInputText(step);
     return sent ? [{ role: 'user', content: sent, timestamp: step.created_at }] : [];
   });
   return messages.slice(-limit);
