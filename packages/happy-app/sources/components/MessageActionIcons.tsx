@@ -7,10 +7,11 @@ import Svg, { Circle, Path } from 'react-native-svg';
 // pause and queued, drawn to match.
 
 type IconProps = { size: number; color: string };
+const ICON_STYLE = { flexShrink: 0 } as const;
 
 function FilledIcon(props: IconProps & { d: string; evenOdd?: boolean }) {
     return (
-        <Svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none">
+        <Svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" style={ICON_STYLE}>
             <Path
                 d={props.d}
                 fill={props.color}
@@ -32,6 +33,7 @@ function StrokedIcon(props: IconProps & { children: React.ReactNode }) {
             strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
+            style={ICON_STYLE}
         >
             {props.children}
         </Svg>

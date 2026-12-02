@@ -793,7 +793,7 @@ function ForkedHistoryNotice(props: { event: Extract<AgentEvent, { type: 'forked
           <View style={styles.forkedHistoryRule} />
           <Pressable style={styles.forkedHistorySource} onPress={handleOpenSource} disabled={!source}>
             <ForkIcon size={14} color={theme.colors.agentEventText} />
-            <Text style={[styles.agentEventText, source && styles.forkedHistorySourceLink]} numberOfLines={1}>
+            <Text style={[styles.agentEventText, styles.forkedHistorySourceText, source && styles.forkedHistorySourceLink]} numberOfLines={1}>
               {t('message.forkedFrom', { title })}
             </Text>
           </Pressable>
@@ -1025,7 +1025,12 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 1,
+    minWidth: 0,
     gap: 6,
+  },
+  forkedHistorySourceText: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   forkedHistorySourceLink: {
     color: theme.colors.textLink,
