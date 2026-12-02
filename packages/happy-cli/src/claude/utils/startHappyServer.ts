@@ -494,6 +494,8 @@ function createMcpServer(
                     prompt: args.prompt,
                     scheduleSpec,
                     timezone: args.timezone,
+                    modelMode: args.modelMode,
+                    permissionMode: args.permissionMode,
                     sessionMode: args.sessionMode,
                     useWorktree: args.useWorktree,
                     offlinePolicy: args.offlinePolicy,

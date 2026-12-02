@@ -40,7 +40,9 @@ export const SCHEDULED_TASK_CREATE_TOOL_SCHEMA = {
         directory: z.string().min(1).max(4096).optional().describe('Working directory on target machine (defaults to current session directory)'),
         agent: ScheduledTaskAgentSchema.optional().describe('AI agent to run (defaults to current session agent)'),
         qoderBuild: ScheduledTaskQoderBuildSchema.optional().describe('For qoder agent: intl or cn'),
-        modelMode: z.string().max(128).optional().describe('Optional model mode'),
+        modelMode: z.string().max(128).optional().describe(
+            'Optional model mode encoding model and optional reasoning effort (e.g. "model" or "model:high"; call orchestrator_get_context to see available modelModes per provider). Defaults to the current session model and reasoning effort when targeting the same agent; pass "default" for the agent default.',
+        ),
         permissionMode: z.string().max(64).optional().describe('Permission mode (defaults to unattended mode for the chosen agent)'),
         sessionMode: ScheduledTaskSessionModeSchema.optional().describe('Session mode: "new" creates a fresh session per run (default); "reuse" continues the same conversation'),
         reuseCurrentSession: z.boolean().optional().describe('When true, sets sessionMode="reuse" and binds this scheduled task to continue the current chat session'),
@@ -82,6 +84,10 @@ export const SCHEDULED_TASK_UPDATE_TOOL_SCHEMA = {
         cronExpression: z.string().min(9).max(128).optional(),
         runAt: z.string().optional(),
         timezone: z.string().min(1).max(64).optional().describe('New IANA timezone'),
+        modelMode: z.string().max(128).optional().describe(
+            'New model mode encoding model and optional reasoning effort (e.g. "model" or "model:high", or "default" to reset to the agent default)',
+        ),
+        permissionMode: z.string().max(64).optional().describe('New permission mode for scheduled runs'),
         sessionMode: ScheduledTaskSessionModeSchema.optional().describe('"new" or "reuse"'),
         useWorktree: z.boolean().optional().describe('Whether to create an isolated Git worktree per run'),
         offlinePolicy: ScheduledTaskOfflinePolicySchema.optional(),

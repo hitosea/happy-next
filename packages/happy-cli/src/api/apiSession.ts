@@ -31,11 +31,13 @@ import { shareMarkdownImages, shareSendFileInput } from '../modules/common/share
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
+    buildModelMode,
     extractSearchableMessage,
     isSendFileToolName,
     isThinkingOnly,
     messageKind,
     messageLandmark,
+    MODEL_MODE_DEFAULT,
     PENDING_STEER_HANDSHAKE_FLAG,
     PendingSteerRequestSchema,
     ScheduledTaskAgentSchema,
@@ -277,6 +279,7 @@ export class ApiSessionClient extends EventEmitter {
     private scheduledTaskLastText = '';
     private scheduledTaskRunningPromise: Promise<void> | null = null;
     private lastScheduledTaskActivityNotifyAt = 0;
+    private lastUserContextWindow: number | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
@@ -845,6 +848,11 @@ export class ApiSessionClient extends EventEmitter {
         this.pendingMessageCallback = (message, hooks) => {
             this.notifyScheduledTaskActivity();
             this.applyThinkingPolicy(message);
+            if (message.meta && 'contextWindow' in message.meta) {
+                this.lastUserContextWindow = typeof message.meta.contextWindow === 'number' && message.meta.contextWindow > 0
+                    ? message.meta.contextWindow
+                    : null;
+            }
             callback(message, hooks);
         };
         while (this.pendingMessages.length > 0) {
@@ -1082,9 +1090,34 @@ export class ApiSessionClient extends EventEmitter {
         }
         const parsed = ScheduledTaskAgentSchema.safeParse(flavor);
         if (parsed.success) {
+            if (parsed.data === 'qoder') {
+                return { agent: 'qoder', qoderBuild: this.metadata?.qoderBuild ?? 'intl' };
+            }
             return { agent: parsed.data };
         }
         return { agent: 'claude' };
+    }
+
+    /**
+     * Resolves the current session's active model + reasoning effort (+ context window) as a
+     * ModelMode when the scheduled task targets the same agent as this session.
+     */
+    private resolveDefaultScheduledModelMode(agent: ScheduledTaskAgent, qoderBuild?: 'intl' | 'cn'): string | undefined {
+        const defaults = this.resolveDefaultScheduledAgent();
+        if (agent !== defaults.agent) {
+            return undefined;
+        }
+        if (agent === 'qoder' && qoderBuild && defaults.qoderBuild && qoderBuild !== defaults.qoderBuild) {
+            return undefined;
+        }
+        const model = this.metadata?.currentModelCode?.trim() || this.metadata?.model?.trim();
+        if (!model || model === MODEL_MODE_DEFAULT) {
+            return undefined;
+        }
+        const effort = this.metadata?.currentThoughtLevelCode?.trim()
+            || this.metadata?.reasoningEffort?.trim()
+            || null;
+        return buildModelMode(model, effort, this.lastUserContextWindow);
     }
 
     async scheduledTaskCreate(input: {
@@ -1118,6 +1151,10 @@ export class ApiSessionClient extends EventEmitter {
         const defaults = this.resolveDefaultScheduledAgent();
         const agent = input.agent ?? defaults.agent;
         const qoderBuild = input.qoderBuild ?? (agent === 'qoder' ? defaults.qoderBuild : undefined);
+        const explicitModelMode = input.modelMode?.trim();
+        const modelMode = explicitModelMode !== undefined && explicitModelMode !== ''
+            ? explicitModelMode
+            : this.resolveDefaultScheduledModelMode(agent, qoderBuild);
         const permissionMode = input.permissionMode ?? (agent === 'claude' ? 'bypassPermissions' : 'yolo');
         const timezone = input.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
         const sessionMode: ScheduledTaskSessionMode = input.reuseCurrentSession
@@ -1146,7 +1183,7 @@ export class ApiSessionClient extends EventEmitter {
             useWorktree,
             agent,
             ...(qoderBuild ? { qoderBuild } : {}),
-            ...(input.modelMode ? { modelMode: input.modelMode } : {}),
+            ...(modelMode ? { modelMode } : {}),
             permissionMode,
             sessionMode,
             timeoutSec,
@@ -1189,6 +1226,8 @@ export class ApiSessionClient extends EventEmitter {
             machineId: raw.machineId ?? machineId,
             directory: envelope.directory,
             agent: envelope.agent,
+            modelMode: envelope.modelMode ?? null,
+            permissionMode: envelope.permissionMode,
             sessionMode: raw.sessionMode ?? sessionMode,
             reuseSessionId: raw.reuseSessionId ?? reuseSessionId,
             useWorktree: envelope.useWorktree,
@@ -1228,6 +1267,8 @@ export class ApiSessionClient extends EventEmitter {
                     machineId: t.machineId,
                     directory: env?.directory ?? null,
                     agent: env?.agent ?? null,
+                    modelMode: env?.modelMode ?? null,
+                    permissionMode: env?.permissionMode ?? null,
                     sessionMode: t.sessionMode,
                     reuseSessionId: t.reuseSessionId,
                     useWorktree: env?.useWorktree ?? false,
@@ -1242,6 +1283,8 @@ export class ApiSessionClient extends EventEmitter {
         prompt?: string;
         scheduleSpec?: ScheduleSpec;
         timezone?: string;
+        modelMode?: string;
+        permissionMode?: string;
         sessionMode?: ScheduledTaskSessionMode;
         useWorktree?: boolean;
         offlinePolicy?: ScheduledTaskOfflinePolicy;
@@ -1272,6 +1315,12 @@ export class ApiSessionClient extends EventEmitter {
         const nextOfflinePolicy = input.offlinePolicy ?? currentEnv.offlinePolicy;
         const nextTimeoutSec = input.timeoutSec ?? currentEnv.timeoutSec;
         const nextVersion = (typeof existing.payloadVersion === 'number' ? existing.payloadVersion : currentEnv.version) + 1;
+        const nextModelMode = input.modelMode !== undefined
+            ? (input.modelMode.trim() || MODEL_MODE_DEFAULT)
+            : currentEnv.modelMode;
+        const nextPermissionMode = input.permissionMode !== undefined
+            ? input.permissionMode
+            : currentEnv.permissionMode;
 
         const nextEnv: ScheduledTaskEnvelope = ScheduledTaskEnvelopeSchema.parse({
             ...currentEnv,
@@ -1281,6 +1330,8 @@ export class ApiSessionClient extends EventEmitter {
             offlinePolicy: nextOfflinePolicy,
             title: input.title ?? currentEnv.title,
             prompt: input.prompt ?? currentEnv.prompt,
+            ...(nextModelMode ? { modelMode: nextModelMode } : {}),
+            permissionMode: nextPermissionMode,
             useWorktree: input.useWorktree ?? currentEnv.useWorktree,
             sessionMode: nextSessionMode,
             timeoutSec: nextTimeoutSec,
@@ -1315,6 +1366,8 @@ export class ApiSessionClient extends EventEmitter {
             scheduleSpec: updated.scheduleSpec ?? nextSchedule,
             timezone: updated.timezone ?? nextTimezone,
             nextRunAt: updated.nextRunAt ?? null,
+            modelMode: nextEnv.modelMode ?? null,
+            permissionMode: nextEnv.permissionMode,
             sessionMode: updated.sessionMode ?? nextSessionMode,
             useWorktree: nextEnv.useWorktree,
         };

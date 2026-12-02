@@ -14,9 +14,10 @@ import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
 import { showToast } from '@/components/Toast';
-import { agentDisplayName } from '@/utils/agentChoice';
+import { agentChoiceOf, agentDisplayName } from '@/utils/agentChoice';
+import { useAgentModels } from '@/hooks/useAgentModels';
 import { formatPathRelativeToHome, getSessionName } from '@/utils/sessionUtils';
-import { isScheduledTaskRunActive } from 'happy-wire';
+import { formatModelDisplay, isScheduledTaskRunActive, parseModelMode } from 'happy-wire';
 import {
     formatNextRunFromIso,
     formatScheduleSummary,
@@ -234,6 +235,18 @@ export default React.memo(function ScheduledTaskDetailScreen() {
     }, [task, runs, router]);
 
     const env = task?.envelope ?? null;
+    const envAgentChoice = env ? agentChoiceOf(env.agent, env.qoderBuild) : null;
+    const { models: agentModels } = useAgentModels(task?.machineId, envAgentChoice);
+    const formattedModel = React.useMemo(() => {
+        if (!env?.modelMode || env.modelMode === 'default') return null;
+        const parsed = parseModelMode(env.modelMode, env.agent);
+        const base = formatModelDisplay(parsed.model, parsed.reasoningEffort, agentModels) ?? env.modelMode;
+        if (!parsed.contextWindow) return base;
+        const windowLabel = parsed.contextWindow >= 1_000_000
+            ? `${Math.round(parsed.contextWindow / 1_000_000)}M`
+            : `${Math.round(parsed.contextWindow / 1_000)}K`;
+        return `${base} · ${windowLabel}`;
+    }, [env?.modelMode, env?.agent, agentModels]);
     const title = env?.title?.trim() || env?.prompt?.slice(0, 28) || t('scheduledTasks.title');
     const machineLabel = machine?.metadata?.displayName || machine?.metadata?.host || task?.machineId || '';
     const displayPath = env
@@ -340,15 +353,13 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                 title={t('scheduledTasks.agentAndMode')}
                                 detail={[
                                     agentDisplayName(env.agent, env.qoderBuild),
-                                    env.modelMode && env.modelMode !== 'default' ? env.modelMode : null,
+                                    formattedModel,
                                     env.permissionMode,
                                 ].filter(Boolean).join(' · ')}
                                 tooltipLabel={[
                                     t('scheduledTasks.tipAgent', { value: agentDisplayName(env.agent, env.qoderBuild) }),
                                     t('scheduledTasks.tipModel', {
-                                        value: env.modelMode && env.modelMode !== 'default'
-                                            ? env.modelMode
-                                            : t('scheduledTasks.modelDefault'),
+                                        value: formattedModel ?? t('scheduledTasks.modelDefault'),
                                     }),
                                     t('scheduledTasks.tipPermission', { value: env.permissionMode }),
                                 ].join('\n')}

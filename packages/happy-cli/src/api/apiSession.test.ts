@@ -1158,3 +1158,116 @@ describe('ApiSessionClient archived elsewhere', () => {
         expect(client.getMetadataSnapshot()?.lifecycleState).toBe('running');
     });
 });
+
+describe('ApiSessionClient scheduledTaskCreate and scheduledTaskUpdate modelMode', () => {
+    const key = new Uint8Array(32).fill(7);
+
+    beforeEach(() => {
+        mockIo.mockReturnValue({
+            connect: vi.fn(), on: vi.fn(), off: vi.fn(), close: vi.fn(), disconnect: vi.fn(),
+            emit: vi.fn(), connected: true, volatile: { emit: vi.fn() },
+        });
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    function createClient(metadataOverrides: Record<string, unknown> = {}) {
+        return new ApiSessionClient('fake-token', {
+            id: 'sess-current',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'mac',
+                machineId: 'machine-1',
+                flavor: 'antigravity',
+                currentModelCode: 'gemini-4-neon',
+                currentThoughtLevelCode: 'high',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+                ...metadataOverrides,
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'legacy',
+        } as any, async () => key);
+    }
+
+    it('inherits current session model and reasoning effort when modelMode is omitted for the same agent', async () => {
+        let postedBody: any = null;
+        vi.spyOn(axios, 'post').mockImplementation(async (_url: string, body: any) => {
+            postedBody = body;
+            return { data: { task: { id: body.id, enabled: true, scheduleSpec: body.scheduleSpec, timezone: body.timezone, machineId: body.machineId, sessionMode: body.sessionMode, reuseSessionId: body.reuseSessionId } } };
+        });
+
+        const client = createClient();
+        const result = await client.scheduledTaskCreate({
+            title: 'Check build',
+            prompt: 'Check build status',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+            reuseCurrentSession: true,
+        });
+
+        expect(result.modelMode).toBe('gemini-4-neon:high');
+        expect(postedBody.reuseSessionId).toBe('sess-current');
+    });
+
+    it('does not inherit current session model when targeting a different agent or passing explicit default', async () => {
+        vi.spyOn(axios, 'post').mockImplementation(async (_url: string, body: any) => ({
+            data: { task: { id: body.id, enabled: true, scheduleSpec: body.scheduleSpec, timezone: body.timezone, machineId: body.machineId, sessionMode: body.sessionMode, reuseSessionId: body.reuseSessionId } },
+        }));
+
+        const client = createClient({ flavor: 'claude', model: 'claude-opus-4-6', reasoningEffort: 'high', currentModelCode: undefined, currentThoughtLevelCode: undefined });
+
+        const differentAgent = await client.scheduledTaskCreate({
+            title: 'Codex task',
+            prompt: 'Run check',
+            scheduleSpec: { kind: 'interval', everyMinutes: 30 },
+            agent: 'codex',
+        });
+        expect(differentAgent.modelMode).toBeNull();
+
+        const explicitDefault = await client.scheduledTaskCreate({
+            title: 'Default model task',
+            prompt: 'Run check',
+            scheduleSpec: { kind: 'interval', everyMinutes: 30 },
+            modelMode: 'default',
+        });
+        expect(explicitDefault.modelMode).toBe('default');
+    });
+
+    it('updates modelMode and permissionMode in scheduledTaskUpdate', async () => {
+        let storedPayload = '';
+        vi.spyOn(axios, 'post').mockImplementation(async (_url: string, body: any) => {
+            storedPayload = body.sealedPayload;
+            return { data: { task: { id: body.id, enabled: true, scheduleSpec: body.scheduleSpec, timezone: body.timezone, machineId: body.machineId, sessionMode: body.sessionMode, reuseSessionId: body.reuseSessionId } } };
+        });
+        vi.spyOn(axios, 'get').mockImplementation(async () => ({
+            data: { task: { id: 'task-1', timezone: 'UTC', payloadVersion: 1, sealedPayload: storedPayload } },
+        }));
+        vi.spyOn(axios, 'patch').mockImplementation(async (_url: string, body: any) => ({
+            data: { task: { id: 'task-1', enabled: true, scheduleSpec: body.scheduleSpec, timezone: body.timezone, sessionMode: body.sessionMode } },
+        }));
+
+        const client = createClient();
+        await client.scheduledTaskCreate({
+            title: 'Check build',
+            prompt: 'Check build status',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+        });
+
+        const updated = await client.scheduledTaskUpdate({
+            taskId: 'task-1',
+            modelMode: 'claude-opus-4-6:medium',
+            permissionMode: 'auto',
+        });
+
+        expect(updated.modelMode).toBe('claude-opus-4-6:medium');
+        expect(updated.permissionMode).toBe('auto');
+    });
+});
