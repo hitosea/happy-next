@@ -174,7 +174,7 @@ export function scheduledTaskRoutes(app: Fastify) {
         schema: {
             params: z.object({ id: z.string().min(1) }),
             querystring: z.object({
-                runsLimit: z.coerce.number().int().min(1).max(100).default(20),
+                runsLimit: z.coerce.number().int().min(1).max(100).default(10),
             }),
         },
     }, async (request, reply) => {
@@ -186,8 +186,11 @@ export function scheduledTaskRoutes(app: Fastify) {
             where: { id, accountId },
             include: {
                 runs: {
-                    orderBy: { createdAt: 'desc' },
-                    take: runsLimit,
+                    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                    take: runsLimit + 1,
+                },
+                _count: {
+                    select: { runs: true },
                 },
             },
         });
@@ -195,9 +198,15 @@ export function scheduledTaskRoutes(app: Fastify) {
             return reply.code(404).send({ error: 'Scheduled task not found' });
         }
 
+        const hasMore = task.runs.length > runsLimit;
+        const page = hasMore ? task.runs.slice(0, runsLimit) : task.runs;
+
         return reply.send({
             task: serializeScheduledTask(task),
-            runs: task.runs.map(serializeScheduledTaskRun),
+            runs: page.map(serializeScheduledTaskRun),
+            runsHasMore: hasMore,
+            runsNextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+            runsTotalCount: task._count.runs,
         });
     });
 
@@ -396,7 +405,7 @@ export function scheduledTaskRoutes(app: Fastify) {
         schema: {
             params: z.object({ id: z.string().min(1) }),
             querystring: z.object({
-                limit: z.coerce.number().int().min(1).max(100).default(20),
+                limit: z.coerce.number().int().min(1).max(100).default(10),
                 beforeId: z.string().min(1).optional(),
             }),
         },
@@ -415,7 +424,7 @@ export function scheduledTaskRoutes(app: Fastify) {
 
         const runs = await db.scheduledTaskRun.findMany({
             where: { taskId: task.id },
-            orderBy: { createdAt: 'desc' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             take: limit + 1,
             ...(beforeId ? { cursor: { id: beforeId }, skip: 1 } : {}),
         });

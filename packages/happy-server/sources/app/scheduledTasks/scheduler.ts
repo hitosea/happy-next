@@ -3,11 +3,12 @@ import { db } from "@/storage/db";
 import { hasUserRpcMethod, invokeUserRpc } from "@/app/api/socket/rpcRegistry";
 import { delay } from "@/utils/delay";
 import { forever } from "@/utils/forever";
-import { warn } from "@/utils/log";
+import { log, warn } from "@/utils/log";
 import { shutdownSignal } from "@/utils/shutdown";
 import {
     computeNextRunAt,
     SCHEDULED_TASK_ACTIVE_RUN_STATUSES,
+    SCHEDULED_TASK_TERMINAL_RUN_STATUSES,
     type ScheduledTaskDispatchPayload,
     type ScheduledTaskCancelPayload,
     type ScheduledTaskNotifyPolicy,
@@ -25,7 +26,51 @@ import {
 export const SCHEDULED_TASK_SCAN_INTERVAL_MS = 5_000;
 export const SCHEDULED_TASK_RPC_TIMEOUT_MS = 15_000;
 export const SCHEDULED_TASK_DISPATCH_STALE_MS = 60_000;
+export const SCHEDULED_TASK_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+export const SCHEDULED_TASK_RUN_MAX_PER_TASK_DEFAULT = 200;
+export const SCHEDULED_TASK_RUN_MIN_KEEP_PER_TASK_DEFAULT = 20;
+export const SCHEDULED_TASK_RUN_RETENTION_DAYS_DEFAULT = 90;
 const CLAIM_BATCH_LIMIT = 50;
+const PRUNE_DELETE_BATCH_LIMIT = 500;
+const PRUNE_MAX_DELETES_PER_SWEEP = 5_000;
+
+export type ScheduledTaskRunRetentionOptions = {
+    maxPerTask?: number;
+    minKeepPerTask?: number;
+    retentionDays?: number;
+    deleteBatchLimit?: number;
+    maxDeletesPerSweep?: number;
+};
+
+function parseEnvInt(name: string, fallback: number, min: number): number {
+    const raw = process.env[name];
+    if (!raw) return fallback;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < min) return fallback;
+    return parsed;
+}
+
+export function resolveScheduledTaskRunRetentionOptions(
+    overrides?: ScheduledTaskRunRetentionOptions,
+): Required<ScheduledTaskRunRetentionOptions> {
+    const maxPerTask = overrides?.maxPerTask
+        ?? parseEnvInt('SCHEDULED_TASK_RUN_MAX_PER_TASK', SCHEDULED_TASK_RUN_MAX_PER_TASK_DEFAULT, 1);
+    const rawMinKeep = overrides?.minKeepPerTask
+        ?? parseEnvInt('SCHEDULED_TASK_RUN_MIN_KEEP_PER_TASK', SCHEDULED_TASK_RUN_MIN_KEEP_PER_TASK_DEFAULT, 0);
+    const minKeepPerTask = Math.min(Math.max(0, rawMinKeep), maxPerTask);
+    const retentionDays = overrides?.retentionDays
+        ?? parseEnvInt('SCHEDULED_TASK_RUN_RETENTION_DAYS', SCHEDULED_TASK_RUN_RETENTION_DAYS_DEFAULT, 0);
+    const deleteBatchLimit = Math.max(1, overrides?.deleteBatchLimit ?? PRUNE_DELETE_BATCH_LIMIT);
+    const maxDeletesPerSweep = Math.max(1, overrides?.maxDeletesPerSweep ?? PRUNE_MAX_DELETES_PER_SWEEP);
+
+    return {
+        maxPerTask,
+        minKeepPerTask,
+        retentionDays,
+        deleteBatchLimit,
+        maxDeletesPerSweep,
+    };
+}
 
 export type DispatchRunAction = {
     accountId: string;
@@ -561,6 +606,130 @@ async function sweepStaleAndTimedOutRuns(now: Date): Promise<void> {
     }
 }
 
+/**
+ * Prunes old terminal runs per task so `ScheduledTaskRun` does not grow unboundedly:
+ *  1. Caps each task to at most `maxPerTask` newest terminal runs (default 200).
+ *  2. Removes terminal runs older than `retentionDays` (default 90), while still
+ *     preserving at least the newest `minKeepPerTask` terminal runs (default 20).
+ * Active (`queued` / `dispatching` / `running`) runs are never touched.
+ */
+export async function pruneOldScheduledTaskRuns(
+    now: Date = new Date(),
+    overrides?: ScheduledTaskRunRetentionOptions,
+): Promise<number> {
+    const {
+        maxPerTask,
+        minKeepPerTask,
+        retentionDays,
+        deleteBatchLimit,
+        maxDeletesPerSweep,
+    } = resolveScheduledTaskRunRetentionOptions(overrides);
+
+    const terminalStatuses = [...SCHEDULED_TASK_TERMINAL_RUN_STATUSES];
+    const retentionCutoff = retentionDays > 0
+        ? new Date(now.getTime() - retentionDays * 86_400_000)
+        : null;
+
+    const tasks = await db.scheduledTask.findMany({
+        select: { id: true },
+    });
+
+    let totalDeleted = 0;
+
+    for (const task of tasks) {
+        if (totalDeleted >= maxDeletesPerSweep) break;
+
+        // 1. Delete terminal runs beyond `maxPerTask`
+        while (totalDeleted < maxDeletesPerSweep) {
+            const take = Math.min(deleteBatchLimit, maxDeletesPerSweep - totalDeleted);
+            const overflowRows = await db.scheduledTaskRun.findMany({
+                where: {
+                    taskId: task.id,
+                    status: { in: terminalStatuses },
+                },
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                skip: maxPerTask,
+                take,
+                select: { id: true },
+            });
+            if (overflowRows.length === 0) break;
+
+            const deleted = await db.scheduledTaskRun.deleteMany({
+                where: {
+                    id: { in: overflowRows.map((row) => row.id) },
+                    status: { in: terminalStatuses },
+                },
+            });
+            totalDeleted += deleted.count;
+            if (deleted.count === 0 || overflowRows.length < take) break;
+        }
+
+        if (!retentionCutoff || totalDeleted >= maxDeletesPerSweep) continue;
+
+        // 2. Delete terminal runs older than `retentionDays`, protecting the newest `minKeepPerTask`
+        let ageWhere: Record<string, unknown>;
+        if (minKeepPerTask > 0) {
+            const protectedTail = await db.scheduledTaskRun.findMany({
+                where: {
+                    taskId: task.id,
+                    status: { in: terminalStatuses },
+                },
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                skip: minKeepPerTask - 1,
+                take: 1,
+                select: { id: true, createdAt: true },
+            });
+            if (protectedTail.length === 0) continue;
+
+            const tail = protectedTail[0];
+            if (retentionCutoff.getTime() <= tail.createdAt.getTime()) {
+                ageWhere = {
+                    taskId: task.id,
+                    status: { in: terminalStatuses },
+                    createdAt: { lt: retentionCutoff },
+                };
+            } else {
+                ageWhere = {
+                    taskId: task.id,
+                    status: { in: terminalStatuses },
+                    OR: [
+                        { createdAt: { lt: tail.createdAt } },
+                        { createdAt: tail.createdAt, id: { lt: tail.id } },
+                    ],
+                };
+            }
+        } else {
+            ageWhere = {
+                taskId: task.id,
+                status: { in: terminalStatuses },
+                createdAt: { lt: retentionCutoff },
+            };
+        }
+
+        while (totalDeleted < maxDeletesPerSweep) {
+            const take = Math.min(deleteBatchLimit, maxDeletesPerSweep - totalDeleted);
+            const expiredRows = await db.scheduledTaskRun.findMany({
+                where: ageWhere,
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                take,
+                select: { id: true },
+            });
+            if (expiredRows.length === 0) break;
+
+            const deleted = await db.scheduledTaskRun.deleteMany({
+                where: {
+                    id: { in: expiredRows.map((row) => row.id) },
+                    status: { in: terminalStatuses },
+                },
+            });
+            totalDeleted += deleted.count;
+            if (deleted.count === 0 || expiredRows.length < take) break;
+        }
+    }
+
+    return totalDeleted;
+}
+
 export async function runScheduledTaskTick(now: Date = new Date()): Promise<void> {
     await claimDueTasks(now);
     const dispatchActions = await processQueuedRuns(now);
@@ -571,14 +740,33 @@ export async function runScheduledTaskTick(now: Date = new Date()): Promise<void
 }
 
 export function startScheduledTaskWorker(): void {
+    let lastPruneAtMs = 0;
     forever("scheduled-task-worker", async () => {
+        const now = new Date();
         try {
-            await runScheduledTaskTick();
+            await runScheduledTaskTick(now);
         } catch (error) {
             warn(
                 { module: "scheduled-task-worker" },
                 `Tick failed: ${error instanceof Error ? error.message : String(error)}`,
             );
+        }
+        if (now.getTime() - lastPruneAtMs >= SCHEDULED_TASK_PRUNE_INTERVAL_MS) {
+            lastPruneAtMs = now.getTime();
+            try {
+                const pruned = await pruneOldScheduledTaskRuns(now);
+                if (pruned > 0) {
+                    log(
+                        { module: "scheduled-task-worker", pruned },
+                        `Pruned ${pruned} old scheduled task runs`,
+                    );
+                }
+            } catch (error) {
+                warn(
+                    { module: "scheduled-task-worker" },
+                    `Prune failed: ${error instanceof Error ? error.message : String(error)}`,
+                );
+            }
         }
         await delay(SCHEDULED_TASK_SCAN_INTERVAL_MS, shutdownSignal);
     });

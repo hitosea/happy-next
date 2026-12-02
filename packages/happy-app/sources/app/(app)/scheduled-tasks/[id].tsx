@@ -9,7 +9,7 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
-import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns, useSession } from '@/sync/storage';
+import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns, useScheduledTaskRunsMeta, useSession } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
@@ -26,9 +26,42 @@ import {
 import { TruncatedDetailItem } from '@/components/scheduledTasks/TruncatedDetailItem';
 import { confirmDeleteScheduledTask, confirmResetReuseSession } from '@/components/scheduledTasks/DeleteScheduledTaskConfirmModal';
 import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
+import { formatScheduledTaskRunsCount } from '@/utils/scheduledTaskRuns';
 import { getArchivableReuseSession, getArchivableScheduledTaskSessions } from '@/utils/scheduledTaskSessions';
 
 const HEADER_LEADING_ACTION_MARGIN = Platform.OS === 'web' ? 8 : 4;
+
+const LoadMoreRunsRow = React.memo(function LoadMoreRunsRow({
+    loading,
+    label,
+    onPress,
+}: {
+    loading: boolean;
+    label: string;
+    onPress: () => void;
+    showDivider?: boolean;
+}) {
+    const { theme } = useUnistyles();
+    const styles = stylesheet;
+    return (
+        <Pressable
+            onPress={onPress}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            style={({ pressed }) => [
+                styles.loadMoreRow,
+                pressed && !loading && styles.loadMoreRowPressed,
+            ]}
+        >
+            {loading ? (
+                <ActivityIndicator size="small" color={theme.colors.textLink} />
+            ) : (
+                <Text style={styles.loadMoreText}>{label}</Text>
+            )}
+        </Pressable>
+    );
+});
 
 export default React.memo(function ScheduledTaskDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
@@ -38,11 +71,14 @@ export default React.memo(function ScheduledTaskDetailScreen() {
     const isFocused = useIsFocused();
     const task = useScheduledTask(id ?? '');
     const runs = useScheduledTaskRuns(id ?? '');
+    const runsMeta = useScheduledTaskRunsMeta(id ?? '');
     const reuseSession = useSession(task?.reuseSessionId ?? '');
     const machines = useAllMachines();
 
     const [loading, setLoading] = React.useState(!task);
     const [refreshing, setRefreshing] = React.useState(false);
+    const [loadingMore, setLoadingMore] = React.useState(false);
+    const loadingMoreRef = React.useRef(false);
     const [triggering, setTriggering] = React.useState(false);
     const [toggling, setToggling] = React.useState(false);
     const [resettingReuse, setResettingReuse] = React.useState(false);
@@ -77,6 +113,20 @@ export default React.memo(function ScheduledTaskDetailScreen() {
             setRefreshing(false);
         }
     }, [loadDetail]);
+
+    const handleLoadMore = React.useCallback(async () => {
+        if (!id || loadingMoreRef.current || !runsMeta.hasMore) return;
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
+        try {
+            await sync.loadMoreScheduledTaskRuns(id);
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        } finally {
+            loadingMoreRef.current = false;
+            setLoadingMore(false);
+        }
+    }, [id, runsMeta.hasMore]);
 
     const machine = React.useMemo(
         () => machines.find((m) => m.id === task?.machineId),
@@ -364,7 +414,7 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                     </ItemGroup>
 
                     {/* Run history */}
-                    <ItemGroup title={t('scheduledTasks.runsSection', { count: runs.length })}>
+                    <ItemGroup title={t('scheduledTasks.runsSection', { count: formatScheduledTaskRunsCount(runs.length, runsMeta) })}>
                         {runs.length === 0 ? (
                             <View style={styles.emptyRuns}>
                                 <Text style={styles.emptyRunsText}>{t('scheduledTasks.noRunsYet')}</Text>
@@ -402,6 +452,13 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                     />
                                 );
                             })
+                        )}
+                        {runs.length > 0 && runsMeta.hasMore && (
+                            <LoadMoreRunsRow
+                                loading={loadingMore}
+                                label={t('scheduledTasks.loadMoreRuns')}
+                                onPress={() => void handleLoadMore()}
+                            />
                         )}
                     </ItemGroup>
 
@@ -464,6 +521,21 @@ const stylesheet = StyleSheet.create((theme) => ({
         fontSize: 13.5,
         color: theme.colors.textSecondary,
         ...Typography.default(),
+    },
+    loadMoreRow: {
+        minHeight: 46,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+    },
+    loadMoreRowPressed: {
+        backgroundColor: theme.colors.surfacePressed,
+    },
+    loadMoreText: {
+        fontSize: 14.5,
+        color: theme.colors.textLink,
+        ...Typography.default('semiBold'),
     },
     statusDot: {
         width: 9,

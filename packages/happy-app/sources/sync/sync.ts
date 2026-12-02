@@ -46,14 +46,18 @@ import { getServerUrl, onServerUrlChanged } from './serverConfig';
 import {
     cancelScheduledTaskRun as apiCancelScheduledTaskRun,
     createScheduledTask as apiCreateScheduledTask,
+    DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE,
     deleteScheduledTask as apiDeleteScheduledTask,
     fetchScheduledTaskDetail as apiFetchScheduledTaskDetail,
+    fetchScheduledTaskRuns as apiFetchScheduledTaskRuns,
     fetchScheduledTasks as apiFetchScheduledTasks,
     triggerScheduledTaskNow as apiTriggerScheduledTaskNow,
     updateScheduledTask as apiUpdateScheduledTask,
     type DecryptedScheduledTask,
     type DecryptedScheduledTaskRun,
+    type ScheduledTaskDetailResponse,
     type ScheduledTaskInput,
+    type ScheduledTaskRunsPage,
 } from './apiScheduledTasks';
 import { setNativeCredentials } from './nativeCredentials';
 import { clearGithubSession } from './github/client';
@@ -2429,12 +2433,44 @@ class Sync {
         }
     }
 
-    public refreshScheduledTaskDetail = async (taskId: string): Promise<{ task: DecryptedScheduledTask; runs: DecryptedScheduledTaskRun[] } | null> => {
+    public refreshScheduledTaskDetail = async (
+        taskId: string,
+        options?: { preserveOlderRuns?: boolean; runsLimit?: number },
+    ): Promise<ScheduledTaskDetailResponse | null> => {
         if (!this.credentials || !this.encryption) return null;
-        const detail = await apiFetchScheduledTaskDetail(this.credentials, this.encryption, taskId);
+        const detail = await apiFetchScheduledTaskDetail(
+            this.credentials,
+            this.encryption,
+            taskId,
+            options?.runsLimit ?? DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE,
+        );
+        const meta = {
+            hasMore: detail.runsHasMore,
+            nextCursor: detail.runsNextCursor,
+            totalCount: detail.runsTotalCount,
+        };
         storage.getState().upsertScheduledTask(detail.task);
-        storage.getState().setScheduledTaskRuns(taskId, detail.runs);
+        if (options?.preserveOlderRuns) {
+            storage.getState().mergeScheduledTaskRunsHead(taskId, detail.runs, meta);
+        } else {
+            storage.getState().setScheduledTaskRuns(taskId, detail.runs, meta);
+        }
         return detail;
+    }
+
+    public loadMoreScheduledTaskRuns = async (
+        taskId: string,
+        limit = DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE,
+    ): Promise<ScheduledTaskRunsPage | null> => {
+        if (!this.credentials || !this.encryption) return null;
+        const meta = storage.getState().scheduledTaskRunsMetaByTaskId[taskId];
+        if (!meta?.hasMore || !meta.nextCursor) return null;
+        const page = await apiFetchScheduledTaskRuns(this.credentials, this.encryption, taskId, {
+            limit,
+            beforeId: meta.nextCursor,
+        });
+        storage.getState().appendScheduledTaskRuns(taskId, page);
+        return page;
     }
 
     public createScheduledTask = async (input: ScheduledTaskInput): Promise<DecryptedScheduledTask> => {
@@ -2463,8 +2499,7 @@ class Sync {
     public triggerScheduledTaskNow = async (taskId: string, machineId: string): Promise<DecryptedScheduledTaskRun> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const run = await apiTriggerScheduledTaskNow(this.credentials, this.encryption, taskId, machineId);
-        const existingRuns = storage.getState().scheduledTaskRunsByTaskId[taskId] ?? [];
-        storage.getState().setScheduledTaskRuns(taskId, [run, ...existingRuns.filter((r) => r.id !== run.id)]);
+        storage.getState().prependScheduledTaskRun(taskId, run);
         void this.refreshScheduledTasks();
         return run;
     }
@@ -5784,7 +5819,7 @@ class Sync {
         if (updateData.type === 'scheduled-task-run-updated') {
             void this.refreshScheduledTasks();
             if (storage.getState().scheduledTaskRunsByTaskId[updateData.taskId] !== undefined) {
-                void this.refreshScheduledTaskDetail(updateData.taskId).catch(() => {});
+                void this.refreshScheduledTaskDetail(updateData.taskId, { preserveOlderRuns: true }).catch(() => {});
             }
         }
 

@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
-import type { DecryptedScheduledTask, DecryptedScheduledTaskRun } from "./apiScheduledTasks";
+import type { DecryptedScheduledTask, DecryptedScheduledTaskRun, ScheduledTaskRunsPage } from "./apiScheduledTasks";
+import {
+    appendScheduledTaskRunsPage,
+    EMPTY_SCHEDULED_TASK_RUNS_PAGINATION,
+    mergeScheduledTaskRunsHead,
+    prependScheduledTaskRun,
+    type ScheduledTaskRunsPagination,
+} from '@/utils/scheduledTaskRuns';
 import { AskUserQuestionDraftMap, writeAskUserQuestionDraft } from "./askUserQuestionDraft";
 import { createReducer, reducer, ReducerState } from "./reducer/reducer";
 import { Message } from "./typesMessage";
@@ -207,6 +214,7 @@ interface StorageState {
     scheduledTasks: DecryptedScheduledTask[];
     scheduledTasksLoaded: boolean;
     scheduledTaskRunsByTaskId: Record<string, DecryptedScheduledTaskRun[]>;
+    scheduledTaskRunsMetaByTaskId: Record<string, ScheduledTaskRunsPagination>;
     scheduledTaskLastViewedAt: Record<string, number>;
     socketLastConnectedAt: number | null;
     socketLastDisconnectedAt: number | null;
@@ -270,7 +278,10 @@ interface StorageState {
     setScheduledTasks: (tasks: DecryptedScheduledTask[]) => void;
     upsertScheduledTask: (task: DecryptedScheduledTask) => void;
     removeScheduledTask: (taskId: string) => void;
-    setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => void;
+    setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[], meta?: ScheduledTaskRunsPagination) => void;
+    mergeScheduledTaskRunsHead: (taskId: string, runs: DecryptedScheduledTaskRun[], meta: ScheduledTaskRunsPagination) => void;
+    appendScheduledTaskRuns: (taskId: string, page: ScheduledTaskRunsPage) => void;
+    prependScheduledTaskRun: (taskId: string, run: DecryptedScheduledTaskRun) => void;
     markScheduledTaskViewed: (taskId: string, viewedAt?: number) => void;
     getActiveSessions: () => Session[];
     applyCachedSessions: (sessions: Record<string, Session>, sharedSessions: Record<string, Session>) => void;
@@ -560,6 +571,7 @@ export const storage = create<StorageState>()((set, get) => {
         scheduledTasks: [],
         scheduledTasksLoaded: false,
         scheduledTaskRunsByTaskId: {},
+        scheduledTaskRunsMetaByTaskId: {},
         scheduledTaskLastViewedAt: loadScheduledTaskLastViewedAt(),
         socketLastConnectedAt: null,
         socketLastDisconnectedAt: null,
@@ -1566,6 +1578,8 @@ export const storage = create<StorageState>()((set, get) => {
         removeScheduledTask: (taskId: string) => set((state) => {
             const nextRuns = { ...state.scheduledTaskRunsByTaskId };
             delete nextRuns[taskId];
+            const nextMeta = { ...state.scheduledTaskRunsMetaByTaskId };
+            delete nextMeta[taskId];
             let nextViewed = state.scheduledTaskLastViewedAt;
             if (taskId in nextViewed) {
                 nextViewed = { ...nextViewed };
@@ -1576,16 +1590,78 @@ export const storage = create<StorageState>()((set, get) => {
                 ...state,
                 scheduledTasks: state.scheduledTasks.filter((t) => t.id !== taskId),
                 scheduledTaskRunsByTaskId: nextRuns,
+                scheduledTaskRunsMetaByTaskId: nextMeta,
                 scheduledTaskLastViewedAt: nextViewed,
             };
         }),
-        setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => set((state) => ({
+        setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[], meta?: ScheduledTaskRunsPagination) => set((state) => ({
             ...state,
             scheduledTaskRunsByTaskId: {
                 ...state.scheduledTaskRunsByTaskId,
                 [taskId]: runs,
             },
+            ...(meta ? {
+                scheduledTaskRunsMetaByTaskId: {
+                    ...state.scheduledTaskRunsMetaByTaskId,
+                    [taskId]: meta,
+                },
+            } : {}),
         })),
+        mergeScheduledTaskRunsHead: (taskId: string, runs: DecryptedScheduledTaskRun[], meta: ScheduledTaskRunsPagination) => set((state) => {
+            const merged = mergeScheduledTaskRunsHead(
+                state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS,
+                state.scheduledTaskRunsMetaByTaskId[taskId],
+                runs,
+                meta,
+            );
+            return {
+                ...state,
+                scheduledTaskRunsByTaskId: {
+                    ...state.scheduledTaskRunsByTaskId,
+                    [taskId]: merged.runs,
+                },
+                scheduledTaskRunsMetaByTaskId: {
+                    ...state.scheduledTaskRunsMetaByTaskId,
+                    [taskId]: merged.meta,
+                },
+            };
+        }),
+        appendScheduledTaskRuns: (taskId: string, page: ScheduledTaskRunsPage) => set((state) => {
+            const appended = appendScheduledTaskRunsPage(
+                state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS,
+                state.scheduledTaskRunsMetaByTaskId[taskId],
+                page,
+            );
+            return {
+                ...state,
+                scheduledTaskRunsByTaskId: {
+                    ...state.scheduledTaskRunsByTaskId,
+                    [taskId]: appended.runs,
+                },
+                scheduledTaskRunsMetaByTaskId: {
+                    ...state.scheduledTaskRunsMetaByTaskId,
+                    [taskId]: appended.meta,
+                },
+            };
+        }),
+        prependScheduledTaskRun: (taskId: string, run: DecryptedScheduledTaskRun) => set((state) => {
+            const prepended = prependScheduledTaskRun(
+                state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS,
+                state.scheduledTaskRunsMetaByTaskId[taskId],
+                run,
+            );
+            return {
+                ...state,
+                scheduledTaskRunsByTaskId: {
+                    ...state.scheduledTaskRunsByTaskId,
+                    [taskId]: prepended.runs,
+                },
+                scheduledTaskRunsMetaByTaskId: {
+                    ...state.scheduledTaskRunsMetaByTaskId,
+                    [taskId]: prepended.meta,
+                },
+            };
+        }),
         markScheduledTaskViewed: (taskId: string, viewedAt?: number) => set((state) => {
             const prev = state.scheduledTaskLastViewedAt[taskId] ?? 0;
             const nextTs = Math.max(prev, viewedAt ?? Date.now());
@@ -2809,6 +2885,10 @@ export function useScheduledTask(taskId: string): DecryptedScheduledTask | null 
 
 export function useScheduledTaskRuns(taskId: string): DecryptedScheduledTaskRun[] {
     return storage((state) => state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS);
+}
+
+export function useScheduledTaskRunsMeta(taskId: string): ScheduledTaskRunsPagination {
+    return storage((state) => state.scheduledTaskRunsMetaByTaskId[taskId] ?? EMPTY_SCHEDULED_TASK_RUNS_PAGINATION);
 }
 
 const EMPTY_SCHEDULED_RUNS: DecryptedScheduledTaskRun[] = [];

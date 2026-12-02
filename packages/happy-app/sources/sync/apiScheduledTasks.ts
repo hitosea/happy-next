@@ -202,13 +202,35 @@ export async function fetchScheduledTasks(
     return openTaskList(data.tasks ?? [], encryption);
 }
 
+export const DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE = 10;
+
+export interface ScheduledTaskRunsPage {
+    runs: DecryptedScheduledTaskRun[];
+    hasMore: boolean;
+    nextCursor: string | null;
+}
+
+export interface ScheduledTaskDetailResponse {
+    task: DecryptedScheduledTask;
+    runs: DecryptedScheduledTaskRun[];
+    runsHasMore: boolean;
+    runsNextCursor: string | null;
+    runsTotalCount: number | null;
+}
+
 export async function fetchScheduledTaskDetail(
     credentials: AuthCredentials,
     encryption: Encryption,
     taskId: string,
-    runsLimit = 30,
-): Promise<{ task: DecryptedScheduledTask; runs: DecryptedScheduledTaskRun[] }> {
-    const data = await apiRequest<{ task: RawScheduledTask; runs: RawScheduledTaskRun[] }>(
+    runsLimit = DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE,
+): Promise<ScheduledTaskDetailResponse> {
+    const data = await apiRequest<{
+        task: RawScheduledTask;
+        runs: RawScheduledTaskRun[];
+        runsHasMore?: boolean;
+        runsNextCursor?: string | null;
+        runsTotalCount?: number;
+    }>(
         credentials,
         `/v1/scheduled-tasks/${encodeURIComponent(taskId)}?runsLimit=${runsLimit}`,
     );
@@ -216,7 +238,48 @@ export async function fetchScheduledTaskDetail(
         openTaskList([data.task], encryption),
         openRunList(data.runs ?? [], encryption),
     ]);
-    return { task: tasks[0], runs };
+    const runsHasMore = typeof data.runsHasMore === 'boolean'
+        ? data.runsHasMore
+        : runs.length >= runsLimit;
+    const runsNextCursor = typeof data.runsNextCursor === 'string'
+        ? data.runsNextCursor
+        : (runsHasMore ? runs[runs.length - 1]?.id ?? null : null);
+    const runsTotalCount = typeof data.runsTotalCount === 'number' ? data.runsTotalCount : null;
+    return {
+        task: tasks[0],
+        runs,
+        runsHasMore,
+        runsNextCursor,
+        runsTotalCount,
+    };
+}
+
+export async function fetchScheduledTaskRuns(
+    credentials: AuthCredentials,
+    encryption: Encryption,
+    taskId: string,
+    options?: { limit?: number; beforeId?: string },
+): Promise<ScheduledTaskRunsPage> {
+    const limit = options?.limit ?? DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE;
+    const qs = new URLSearchParams();
+    qs.set('limit', String(limit));
+    if (options?.beforeId) {
+        qs.set('beforeId', options.beforeId);
+    }
+    const data = await apiRequest<{
+        runs: RawScheduledTaskRun[];
+        hasMore?: boolean;
+        nextCursor?: string | null;
+    }>(
+        credentials,
+        `/v1/scheduled-tasks/${encodeURIComponent(taskId)}/runs?${qs.toString()}`,
+    );
+    const runs = await openRunList(data.runs ?? [], encryption);
+    const hasMore = Boolean(data.hasMore);
+    const nextCursor = typeof data.nextCursor === 'string'
+        ? data.nextCursor
+        : (hasMore ? runs[runs.length - 1]?.id ?? null : null);
+    return { runs, hasMore, nextCursor };
 }
 
 export async function createScheduledTask(

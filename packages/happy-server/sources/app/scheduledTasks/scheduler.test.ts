@@ -39,6 +39,54 @@ const {
         return true;
     };
 
+    const matchesDateFilter = (value: Date | null, filter: any): boolean => {
+        if (!filter) return true;
+        if (filter instanceof Date) return value !== null && value.getTime() === filter.getTime();
+        if (filter.lte && (!value || value.getTime() > filter.lte.getTime())) return false;
+        if (filter.lt && (!value || value.getTime() >= filter.lt.getTime())) return false;
+        if (filter.not === null && value === null) return false;
+        return true;
+    };
+
+    const matchesIdFilter = (id: string, filter: any): boolean => {
+        if (!filter) return true;
+        if (typeof filter === 'string') return id === filter;
+        if (filter.not && id === filter.not) return false;
+        if (filter.lt && !(id < filter.lt)) return false;
+        if (Array.isArray(filter.in) && !filter.in.includes(id)) return false;
+        return true;
+    };
+
+    const matchesRunWhere = (r: any, where: any): boolean => {
+        if (!where) return true;
+        if (where.taskId && r.taskId !== where.taskId) return false;
+        if (!matchesIdFilter(r.id, where.id)) return false;
+        if (!matchesStatus(r.status, where.status)) return false;
+        if (!matchesDateFilter(r.createdAt, where.createdAt)) return false;
+        if (!matchesDateFilter(r.updatedAt, where.updatedAt)) return false;
+        if (!matchesDateFilter(r.startedAt, where.startedAt)) return false;
+        if (Array.isArray(where.OR) && !where.OR.some((branch: any) => matchesRunWhere(r, branch))) {
+            return false;
+        }
+        return true;
+    };
+
+    const sortRuns = (list: any[], orderBy: any): any[] => {
+        if (!orderBy) return list;
+        const specs = Array.isArray(orderBy) ? orderBy : [orderBy];
+        return [...list].sort((a, b) => {
+            for (const spec of specs) {
+                const [field, dir] = Object.entries(spec)[0] as [string, 'asc' | 'desc'];
+                const av = a[field] instanceof Date ? a[field].getTime() : a[field];
+                const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
+                if (av === bv) continue;
+                const cmp = av < bv ? -1 : 1;
+                return dir === 'desc' ? -cmp : cmp;
+            }
+            return 0;
+        });
+    };
+
     const dbMock = {
         scheduledTask: {
             findMany: vi.fn(async (args: any) => {
@@ -75,17 +123,25 @@ const {
                 )) ?? null;
             }),
             findMany: vi.fn(async (args: any) => {
-                return runs
-                    .filter((r) => {
-                        if (!matchesStatus(r.status, args?.where?.status)) return false;
-                        if (args?.where?.updatedAt?.lte && r.updatedAt.getTime() > args.where.updatedAt.lte.getTime()) return false;
-                        if (args?.where?.startedAt?.not === null && r.startedAt === null) return false;
-                        return true;
-                    })
-                    .map((r) => ({
-                        ...r,
-                        task: tasks.find((t) => t.id === r.taskId),
-                    }));
+                let result = runs.filter((r) => matchesRunWhere(r, args?.where));
+                result = sortRuns(result, args?.orderBy);
+                const skip = args?.skip ?? 0;
+                const take = args?.take;
+                result = take !== undefined ? result.slice(skip, skip + take) : result.slice(skip);
+                return result.map((r) => ({
+                    ...r,
+                    task: tasks.find((t) => t.id === r.taskId),
+                }));
+            }),
+            deleteMany: vi.fn(async (args: any) => {
+                let count = 0;
+                for (let i = runs.length - 1; i >= 0; i -= 1) {
+                    if (matchesRunWhere(runs[i], args?.where)) {
+                        runs.splice(i, 1);
+                        count += 1;
+                    }
+                }
+                return { count };
             }),
             create: vi.fn(async (args: any) => {
                 const ts = args.data.scheduledFor instanceof Date ? args.data.scheduledFor : new Date();
@@ -152,7 +208,7 @@ vi.mock('@/app/events/eventRouter', () => ({
     }),
 }));
 
-import { runScheduledTaskTick } from './scheduler';
+import { pruneOldScheduledTaskRuns, runScheduledTaskTick } from './scheduler';
 
 function makeTask(overrides: Record<string, unknown> = {}) {
     return {
@@ -518,5 +574,159 @@ describe('scheduledTaskWorker scheduler tick', () => {
             expect.objectContaining({ reuseSessionId: 'sess_gone' }),
             expect.any(Number),
         );
+    });
+});
+
+describe('pruneOldScheduledTaskRuns', () => {
+    beforeEach(() => {
+        resetState();
+    });
+
+    function makeRunRow(id: string, createdAt: Date, status = 'succeeded', taskId = 'task_1') {
+        return {
+            id,
+            taskId,
+            accountId: 'acc_1',
+            machineId: 'machine_1',
+            triggerType: 'scheduled',
+            scheduledFor: createdAt,
+            status,
+            dispatchToken: `tok_${id}`,
+            sessionId: null,
+            startedAt: createdAt,
+            finishedAt: status === 'running' || status === 'queued' || status === 'dispatching' ? null : createdAt,
+            errorCode: null,
+            sealedResult: null,
+            createdAt,
+            updatedAt: createdAt,
+        };
+    }
+
+    it('caps terminal runs per task to maxPerTask while keeping active runs untouched', async () => {
+        const now = new Date('2026-12-02T12:00:00.000Z');
+        tasks.push(makeTask({ id: 'task_1' }));
+
+        // 7 recent terminal runs + 1 very old active run
+        for (let i = 1; i <= 7; i += 1) {
+            runs.push(makeRunRow(`run_${String(i).padStart(2, '0')}`, new Date(now.getTime() - (8 - i) * 60_000)));
+        }
+        runs.push(makeRunRow('run_active_old', new Date(now.getTime() - 200 * 86_400_000), 'running'));
+
+        const deleted = await pruneOldScheduledTaskRuns(now, {
+            maxPerTask: 4,
+            minKeepPerTask: 2,
+            retentionDays: 90,
+            deleteBatchLimit: 2,
+        });
+
+        expect(deleted).toBe(3);
+        expect(runs.map((r) => r.id).sort()).toEqual([
+            'run_04',
+            'run_05',
+            'run_06',
+            'run_07',
+            'run_active_old',
+        ]);
+    });
+
+    it('prunes runs older than retentionDays while preserving at least minKeepPerTask newest terminal runs', async () => {
+        const now = new Date('2026-12-02T12:00:00.000Z');
+        tasks.push(makeTask({ id: 'task_low_freq' }));
+        tasks.push(makeTask({ id: 'task_mixed' }));
+
+        // Low-frequency task: 5 old runs (> 90 days ago). With minKeepPerTask=3, keep newest 3 and drop oldest 2.
+        for (let i = 1; i <= 5; i += 1) {
+            runs.push(makeRunRow(
+                `low_${i}`,
+                new Date(now.getTime() - (150 - i * 5) * 86_400_000),
+                'succeeded',
+                'task_low_freq',
+            ));
+        }
+
+        // Mixed task: 4 recent runs (within 30 days) + 3 expired runs (> 100 days). Keep all 4 recent, drop 3 expired.
+        for (let i = 1; i <= 4; i += 1) {
+            runs.push(makeRunRow(
+                `mix_recent_${i}`,
+                new Date(now.getTime() - i * 86_400_000),
+                'succeeded',
+                'task_mixed',
+            ));
+        }
+        for (let i = 1; i <= 3; i += 1) {
+            runs.push(makeRunRow(
+                `mix_old_${i}`,
+                new Date(now.getTime() - (100 + i) * 86_400_000),
+                'failed',
+                'task_mixed',
+            ));
+        }
+
+        const deleted = await pruneOldScheduledTaskRuns(now, {
+            maxPerTask: 20,
+            minKeepPerTask: 3,
+            retentionDays: 90,
+        });
+
+        expect(deleted).toBe(5);
+        expect(runs.filter((r) => r.taskId === 'task_low_freq').map((r) => r.id).sort()).toEqual([
+            'low_3',
+            'low_4',
+            'low_5',
+        ]);
+        expect(runs.filter((r) => r.taskId === 'task_mixed').map((r) => r.id).sort()).toEqual([
+            'mix_recent_1',
+            'mix_recent_2',
+            'mix_recent_3',
+            'mix_recent_4',
+        ]);
+    });
+
+    it('breaks ties deterministically by id when runs share the same createdAt timestamp', async () => {
+        const now = new Date('2026-12-02T12:00:00.000Z');
+        const oldTs = new Date(now.getTime() - 120 * 86_400_000);
+        tasks.push(makeTask({ id: 'task_1' }));
+
+        for (const id of ['run_a', 'run_b', 'run_c', 'run_d']) {
+            runs.push(makeRunRow(id, oldTs));
+        }
+
+        const deleted = await pruneOldScheduledTaskRuns(now, {
+            maxPerTask: 10,
+            minKeepPerTask: 2,
+            retentionDays: 90,
+        });
+
+        expect(deleted).toBe(2);
+        expect(runs.map((r) => r.id).sort()).toEqual(['run_c', 'run_d']);
+    });
+
+    it('respects maxDeletesPerSweep to bound work per pass', async () => {
+        const now = new Date('2026-12-02T12:00:00.000Z');
+        tasks.push(makeTask({ id: 'task_1' }));
+
+        for (let i = 1; i <= 10; i += 1) {
+            runs.push(makeRunRow(`run_${String(i).padStart(2, '0')}`, new Date(now.getTime() - (20 - i) * 60_000)));
+        }
+
+        const firstPass = await pruneOldScheduledTaskRuns(now, {
+            maxPerTask: 2,
+            minKeepPerTask: 2,
+            retentionDays: 90,
+            deleteBatchLimit: 3,
+            maxDeletesPerSweep: 5,
+        });
+        expect(firstPass).toBe(5);
+        expect(runs).toHaveLength(5);
+
+        const secondPass = await pruneOldScheduledTaskRuns(now, {
+            maxPerTask: 2,
+            minKeepPerTask: 2,
+            retentionDays: 90,
+            deleteBatchLimit: 3,
+            maxDeletesPerSweep: 5,
+        });
+        expect(secondPass).toBe(3);
+        expect(runs.map((r) => r.id).sort()).toEqual(['run_09', 'run_10']);
     });
 });
