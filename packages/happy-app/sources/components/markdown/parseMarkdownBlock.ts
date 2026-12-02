@@ -2,9 +2,20 @@ import type { MarkdownBlock, MarkdownSpan, OptionItem } from "./parseMarkdown";
 import { parseMarkdownSpans } from "./parseMarkdownSpans";
 
 const EMPTY_TABLE_CELL_PLACEHOLDER = '\u200B';
+const TABLE_CELL_LINE_BREAK_PATTERN = /[ \t]*<br\s*\/?>[ \t]*/gi;
+
+function replaceTableCellLineBreaks(spans: MarkdownSpan[]): MarkdownSpan[] {
+    return spans.map((span) => {
+        if (span.styles.includes('code') || span.imageUrl) {
+            return span;
+        }
+        const text = span.text.replace(TABLE_CELL_LINE_BREAK_PATTERN, '\n');
+        return text === span.text ? span : { ...span, text };
+    });
+}
 
 function parseTableCell(cell: string) {
-    const spans = parseMarkdownSpans(cell, false);
+    const spans = replaceTableCellLineBreaks(parseMarkdownSpans(cell, false));
     if (spans.length > 0) {
         return spans;
     }

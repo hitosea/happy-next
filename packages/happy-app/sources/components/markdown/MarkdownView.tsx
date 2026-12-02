@@ -717,7 +717,8 @@ function RenderSpans(props: { spans: MarkdownSpan[], baseStyle?: any, isHeader?:
 }
 
 // Table rendering: column-first layout for natural column widths, with synchronized row heights.
-// First pass measures each row's max height across columns, second render applies uniform heights.
+// Each cell measures its inner text container's natural height independently of the synced minHeight,
+// so row alignment works regardless of parent/child onLayout ordering and adapts during streaming.
 function RenderTableBlock(props: {
     headers: MarkdownSpan[][],
     rows: MarkdownSpan[][][],
@@ -728,62 +729,52 @@ function RenderTableBlock(props: {
     const rowCount = props.rows.length;
     const totalRows = 1 + rowCount; // header + data rows
 
-    // Track measured heights: rowHeights[rowIndex] = max height across all columns
+    // Track measured natural content heights: rowHeights[rowIndex] = max content height across columns
     const [rowHeights, setRowHeights] = React.useState<(number | undefined)[]>(() => new Array(totalRows).fill(undefined));
     const measuredRef = React.useRef<number[][]>(
         Array.from({ length: totalRows }, () => new Array(columnCount).fill(0))
     );
-    const rowLockedRef = React.useRef<boolean[]>(new Array(totalRows).fill(false));
-    const containerWidthRef = React.useRef(0);
 
-    const resetMeasurements = React.useCallback(() => {
-        const arr: number[][] = [];
-        for (let i = 0; i < totalRows; i++) arr.push(new Array(columnCount).fill(0));
-        measuredRef.current = arr;
-        rowLockedRef.current = new Array(totalRows).fill(false);
-        setRowHeights(new Array(totalRows).fill(undefined));
+    if (measuredRef.current.length !== totalRows || (measuredRef.current[0]?.length ?? 0) !== columnCount) {
+        measuredRef.current = Array.from({ length: totalRows }, (_, rowIndex) =>
+            Array.from({ length: columnCount }, (_, colIndex) => measuredRef.current[rowIndex]?.[colIndex] ?? 0)
+        );
+    }
+
+    React.useEffect(() => {
+        setRowHeights((old) => {
+            const next = Array.from({ length: totalRows }, (_, rowIndex) => {
+                const row = measuredRef.current[rowIndex];
+                if (!row || row.length === 0) return undefined;
+                const maxH = Math.max(...row);
+                return maxH > 0 ? maxH : undefined;
+            });
+            if (old.length === next.length && old.every((h, i) => h === next[i])) {
+                return old;
+            }
+            return next;
+        });
     }, [totalRows, columnCount]);
 
-    // Reset measurement state whenever table shape changes
-    React.useEffect(() => {
-        resetMeasurements();
-    }, [resetMeasurements]);
-
-    const handleContainerLayout = React.useCallback((e: any) => {
-        const width = Math.round(e.nativeEvent.layout.width || 0);
-        if (width <= 0) {
-            containerWidthRef.current = 0;
-            return;
-        }
-
-        // A width change indicates a new layout pass context; re-measure from scratch.
-        if (containerWidthRef.current !== width) {
-            containerWidthRef.current = width;
-            resetMeasurements();
-        }
-    }, [resetMeasurements]);
-
-    const handleCellLayout = React.useCallback((rowIndex: number, colIndex: number, height: number) => {
-        if (containerWidthRef.current <= 0) return;
-        if (rowLockedRef.current[rowIndex]) return;
+    const handleCellContentLayout = React.useCallback((rowIndex: number, colIndex: number, height: number) => {
         const normalizedHeight = Math.ceil(height);
         if (normalizedHeight <= 1) return;
 
         const grid = measuredRef.current;
-        if (!grid[rowIndex]) return;
+        if (!grid[rowIndex] || colIndex >= grid[rowIndex].length) return;
+        if (grid[rowIndex][colIndex] === normalizedHeight) return;
         grid[rowIndex][colIndex] = normalizedHeight;
 
-        // Lock row height after we have one valid measurement from every column.
-        if (!grid[rowIndex].every((h) => h > 0)) return;
         const maxH = Math.max(...grid[rowIndex]);
-        rowLockedRef.current[rowIndex] = true;
-        setRowHeights(old => {
-            if (old[rowIndex] === maxH) return old;
-            const next = [...old];
+        if (maxH <= 0) return;
+
+        setRowHeights((old) => {
+            if (old.length === totalRows && old[rowIndex] === maxH) return old;
+            const next = Array.from({ length: totalRows }, (_, i) => old[i]);
             next[rowIndex] = maxH;
             return next;
         });
-    }, []);
+    }, [totalRows]);
 
     const isLastRow = (rowIndex: number) => rowIndex === rowCount - 1;
     const { scrollViewProps, wheelProps } = useWebHorizontalScroll();
@@ -791,7 +782,6 @@ function RenderTableBlock(props: {
     return (
         <View
             style={[style.tableContainer, props.first && style.first, props.last && style.last]}
-            onLayout={handleContainerLayout}
             {...wheelProps}
         >
             <ScrollView
@@ -815,13 +805,23 @@ function RenderTableBlock(props: {
                                 style={[
                                     style.tableCell,
                                     style.tableHeaderCell,
-                                    rowHeights[0] != null ? { height: rowHeights[0] } : undefined,
                                 ]}
-                                onLayout={(e) => handleCellLayout(0, colIndex, e.nativeEvent.layout.height)}
                             >
-                                <Text style={style.tableHeaderText}>
-                                    <RenderSpans spans={headerSpans} baseStyle={style.tableHeaderText} disableCodeLineHeight={true} />
-                                </Text>
+                                <View
+                                    style={[
+                                        style.tableCellInner,
+                                        rowHeights[0] != null ? { minHeight: rowHeights[0] } : undefined,
+                                    ]}
+                                >
+                                    <View
+                                        collapsable={false}
+                                        onLayout={(e) => handleCellContentLayout(0, colIndex, e.nativeEvent.layout.height)}
+                                    >
+                                        <Text style={style.tableHeaderText}>
+                                            <RenderSpans spans={headerSpans} baseStyle={style.tableHeaderText} disableCodeLineHeight={true} />
+                                        </Text>
+                                    </View>
+                                </View>
                             </View>
                             {/* Data cells */}
                             {props.rows.map((row, rowIndex) => (
@@ -830,13 +830,23 @@ function RenderTableBlock(props: {
                                     style={[
                                         style.tableCell,
                                         isLastRow(rowIndex) && style.tableCellLast,
-                                        rowHeights[rowIndex + 1] != null ? { height: rowHeights[rowIndex + 1] } : undefined,
                                     ]}
-                                    onLayout={(e) => handleCellLayout(rowIndex + 1, colIndex, e.nativeEvent.layout.height)}
                                 >
-                                    <Text style={style.tableCellText}>
-                                        <RenderSpans spans={row[colIndex] ?? []} baseStyle={style.tableCellText} disableCodeLineHeight={true} />
-                                    </Text>
+                                    <View
+                                        style={[
+                                            style.tableCellInner,
+                                            rowHeights[rowIndex + 1] != null ? { minHeight: rowHeights[rowIndex + 1] } : undefined,
+                                        ]}
+                                    >
+                                        <View
+                                            collapsable={false}
+                                            onLayout={(e) => handleCellContentLayout(rowIndex + 1, colIndex, e.nativeEvent.layout.height)}
+                                        >
+                                            <Text style={style.tableCellText}>
+                                                <RenderSpans spans={row[colIndex] ?? []} baseStyle={style.tableCellText} disableCodeLineHeight={true} />
+                                            </Text>
+                                        </View>
+                                    </View>
                                 </View>
                             ))}
                         </View>
@@ -1144,6 +1154,9 @@ const style = StyleSheet.create((theme) => ({
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.divider,
         alignItems: 'flex-start',
+        justifyContent: 'center',
+    },
+    tableCellInner: {
         justifyContent: 'center',
     },
     tableCellRightBorder: {

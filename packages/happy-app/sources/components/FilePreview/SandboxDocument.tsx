@@ -2,6 +2,16 @@ import * as React from 'react';
 import { Platform, View } from 'react-native';
 import { DARK_DOCUMENT_BACKGROUND } from './staticDocument';
 
+function parseMermaidExpandIndex(data: unknown): number | null {
+    if (!data || typeof data !== 'object') return null;
+    const record = data as { type?: unknown; index?: unknown };
+    if (record.type !== 'preview-mermaid-expand') return null;
+    if (typeof record.index !== 'number' || !Number.isInteger(record.index) || record.index < 0) {
+        return null;
+    }
+    return record.index;
+}
+
 /**
  * The frame paints the document's own reading background, so the gap before the document loads is
  * the color the document will be rather than white.
@@ -12,12 +22,14 @@ export function SandboxDocument({
     dark = false,
     title,
     onError,
+    onMermaidExpand,
 }: {
     html: string;
     scripts?: boolean;
     dark?: boolean;
     title: string;
     onError: () => void;
+    onMermaidExpand?: (index: number) => void;
 }) {
     const frame = React.useRef<HTMLIFrameElement>(null);
     const native = React.useRef<{ injectJavaScript: (script: string) => void }>(null);
@@ -32,8 +44,41 @@ export function SandboxDocument({
         }
     }, [scripts, dark]);
     React.useEffect(updateTheme, [updateTheme]);
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !scripts || !onMermaidExpand || typeof window === 'undefined') {
+            return;
+        }
+        const handleMessage = (event: MessageEvent) => {
+            if (!frame.current?.contentWindow || event.source !== frame.current.contentWindow) {
+                return;
+            }
+            const index = parseMermaidExpandIndex(event.data);
+            if (index !== null) {
+                onMermaidExpand(index);
+            }
+        };
+        window.addEventListener('message', handleMessage);
+        return () => window.removeEventListener('message', handleMessage);
+    }, [scripts, onMermaidExpand]);
+    const handleNativeMessage = React.useCallback(
+        (event: { nativeEvent?: { data?: string } }) => {
+            if (!scripts || !onMermaidExpand) return;
+            const raw = event.nativeEvent?.data;
+            if (!raw) return;
+            try {
+                const index = parseMermaidExpandIndex(JSON.parse(raw));
+                if (index !== null) {
+                    onMermaidExpand(index);
+                }
+            } catch {
+                // Ignore non-JSON or unrelated messages.
+            }
+        },
+        [scripts, onMermaidExpand]
+    );
     if (Platform.OS === 'web') {
         return React.createElement('iframe', {
+            key: scripts ? 'scripts' : 'static',
             ref: frame,
             onLoad: updateTheme,
             title,
@@ -54,9 +99,11 @@ export function SandboxDocument({
     return (
         <View style={{ flex: 1 }}>
             <WebView
+                key={scripts ? 'scripts' : 'static'}
                 ref={native}
                 source={source}
                 onLoadEnd={updateTheme}
+                onMessage={scripts && onMermaidExpand ? handleNativeMessage : undefined}
                 originWhitelist={['*']}
                 onShouldStartLoadWithRequest={(request: { url: string }) =>
                     request.url === 'about:blank' ||

@@ -84,6 +84,43 @@ describe('parseMarkdownBlock', () => {
         ]);
     });
 
+    it('converts <br> tags to newlines in table cells while preserving inline code and non-table text', () => {
+        const markdown = [
+            '正文里的<br>不换行',
+            '',
+            '| 列一<br>副标题 | 说明 |',
+            '| --- | --- |',
+            '| **第一行<br/>第二行** | 1. foo <br /> 2. bar `<br>` <BR>3. baz |',
+        ].join('\n');
+
+        const blocks = parseMarkdownBlock(markdown);
+
+        expect(blocks).toHaveLength(2);
+
+        const paragraph = blocks[0];
+        expect(paragraph.type).toBe('text');
+        if (paragraph.type !== 'text') throw new Error('Expected text block');
+        expect(paragraph.content).toEqual([
+            { styles: [], text: '正文里的<br>不换行', url: null },
+        ]);
+
+        const table = blocks[1];
+        expect(table.type).toBe('table');
+        if (table.type !== 'table') throw new Error('Expected table block');
+
+        expect(table.headers[0]).toEqual([
+            { styles: [], text: '列一\n副标题', url: null },
+        ]);
+        expect(table.rows[0][0]).toEqual([
+            { styles: ['bold'], text: '第一行\n第二行', url: null },
+        ]);
+        expect(table.rows[0][1]).toEqual([
+            { styles: [], text: '1. foo\n2. bar ', url: null },
+            { styles: ['code'], text: '<br>', url: null },
+            { styles: [], text: '\n3. baz', url: null },
+        ]);
+    });
+
     it('keeps nested markdown fences with an explicit inner language', () => {
         const markdown = [
             '```md',

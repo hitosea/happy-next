@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable, useWindowDimensions, Platform } from 'react-native';
+import { ActivityIndicator, View, Text, Pressable, useWindowDimensions, Platform } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,7 +15,16 @@ import { SelectableTextView } from '@/components/SelectableTextView';
 import { getNativeHeaderTitleWidth } from '@/utils/nativeHeaderTitleWidth';
 import { FileViewTabs, type FileViewTab } from '@/components/FilePreview/FileViewTabs';
 import { SandboxDocument } from '@/components/FilePreview/SandboxDocument';
-import { buildHtmlDocument, buildMarkdownDocument } from '@/components/FilePreview/staticDocument';
+import {
+    buildHtmlDocument,
+    buildMarkdownDocument,
+    extractMarkdownMermaidBlocks,
+} from '@/components/FilePreview/staticDocument';
+import {
+    getCachedMermaidScriptSync,
+    loadMermaidScript,
+} from '@/components/markdown/mermaidAsset';
+import { MermaidFullscreenModal } from '@/components/markdown/MermaidFullscreenModal';
 import { NativeMenu } from '@/components/NativeMenu';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import {
@@ -70,17 +79,63 @@ export default function TextSelectionScreen() {
         () => documentMode === 'auto' ? automaticDocument : resolveTextDocument({ text: fullText, mode: documentMode }),
         [fullText, documentMode, automaticDocument]
     );
+    const mermaidBlocks = React.useMemo(
+        () =>
+            document.format === 'markdown'
+                ? extractMarkdownMermaidBlocks(fullText)
+                : [],
+        [document.format, fullText]
+    );
+    const hasMarkdownMermaid = mermaidBlocks.length > 0;
+    const [mermaidScript, setMermaidScript] = React.useState<string | null>(
+        () => getCachedMermaidScriptSync()
+    );
+    const [mermaidLoadFailed, setMermaidLoadFailed] = React.useState(false);
+    const [fullscreenMermaidContent, setFullscreenMermaidContent] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        if (!hasMarkdownMermaid || mermaidScript) return;
+        let cancelled = false;
+        setMermaidLoadFailed(false);
+        void loadMermaidScript()
+            .then((script) => {
+                if (!cancelled) setMermaidScript(script);
+            })
+            .catch(() => {
+                // Fall back to static code blocks if offline Mermaid asset fails to load.
+                if (!cancelled) setMermaidLoadFailed(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [hasMarkdownMermaid, mermaidScript, attempt]);
+    const waitingForMermaid =
+        hasMarkdownMermaid && !mermaidScript && !mermaidLoadFailed;
+    const handleMermaidExpand = React.useCallback(
+        (index: number) => {
+            const content = mermaidBlocks[index];
+            if (content) {
+                setFullscreenMermaidContent(content);
+            }
+        },
+        [mermaidBlocks]
+    );
     const documentHtml = React.useMemo(
         () => document.format === 'html'
             ? buildHtmlDocument(fullText, rt.themeName === 'dark')
             : document.format === 'markdown'
-                ? buildMarkdownDocument(fullText, rt.themeName === 'dark')
+                ? waitingForMermaid
+                    ? ''
+                    : buildMarkdownDocument(fullText, rt.themeName === 'dark', {
+                        mermaidScript: hasMarkdownMermaid ? mermaidScript : null,
+                        mermaidExpandable: hasMarkdownMermaid && Boolean(mermaidScript),
+                    })
                 : '',
-        [fullText, document.format, rt.themeName]
+        [fullText, document.format, rt.themeName, hasMarkdownMermaid, mermaidScript, waitingForMermaid]
     );
 
     React.useEffect(() => {
         setRenderError(false);
+        setFullscreenMermaidContent(null);
     }, [fullText, document.format, attempt]);
 
     const handleCopyAll = React.useCallback(async () => {
@@ -246,18 +301,34 @@ export default function TextSelectionScreen() {
                             <Text style={{ color: theme.colors.text, fontSize: 14 }}>{t('files.preview.retry')}</Text>
                         </Pressable>
                     </View>
+                ) : waitingForMermaid ? (
+                    <View style={{ flex: 1, justifyContent: 'center' }}>
+                        <ActivityIndicator />
+                    </View>
                 ) : (
                     <SandboxDocument
                         key={`${document.format}-${attempt}`}
                         html={documentHtml}
-                        scripts={document.format === 'html'}
+                        scripts={document.format === 'html' || (hasMarkdownMermaid && Boolean(mermaidScript))}
                         dark={rt.themeName === 'dark'}
                         title={t('textSelection.title')}
                         onError={() => setRenderError(true)}
+                        onMermaidExpand={
+                            hasMarkdownMermaid && Boolean(mermaidScript)
+                                ? handleMermaidExpand
+                                : undefined
+                        }
                     />
                 )
             ) : (
                 source
+            )}
+            {fullscreenMermaidContent !== null && (
+                <MermaidFullscreenModal
+                    visible={true}
+                    content={fullscreenMermaidContent}
+                    onClose={() => setFullscreenMermaidContent(null)}
+                />
             )}
         </View>
     );

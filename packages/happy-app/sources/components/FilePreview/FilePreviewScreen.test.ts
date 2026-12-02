@@ -7,6 +7,7 @@ import type { LoadedFilePreview } from './loadFilePreview';
 const state = vi.hoisted(() => ({
     dark: false,
     loaded: null as LoadedFilePreview | null,
+    loadMermaidScript: vi.fn(async () => 'window.mermaid={};'),
 }));
 
 vi.mock('react-native', () => ({
@@ -95,6 +96,13 @@ vi.mock('./FileViewTabs', () => ({
         React.createElement('FileViewTabs', props, props.trailing),
 }));
 vi.mock('./SandboxDocument', () => ({ SandboxDocument: 'SandboxDocument' }));
+vi.mock('@/components/markdown/mermaidAsset', () => ({
+    getCachedMermaidScriptSync: () => null,
+    loadMermaidScript: () => state.loadMermaidScript(),
+}));
+vi.mock('@/components/markdown/MermaidFullscreenModal', () => ({
+    MermaidFullscreenModal: 'MermaidFullscreenModal',
+}));
 vi.mock('./loadFilePreview', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./loadFilePreview')>();
     return {
@@ -105,7 +113,7 @@ vi.mock('./loadFilePreview', async (importOriginal) => {
 
 import { FilePreviewScreen } from './FilePreviewScreen';
 
-function makeLoaded(kind: 'markdown' | 'svg'): LoadedFilePreview {
+function makeLoaded(kind: 'markdown' | 'svg', textOverride?: string): LoadedFilePreview {
     if (kind === 'svg') {
         const base64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64');
         return {
@@ -127,7 +135,7 @@ function makeLoaded(kind: 'markdown' | 'svg'): LoadedFilePreview {
             text: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
         };
     }
-    const text = '# Report';
+    const text = textOverride ?? '# Report';
     return {
         metadata: {
             success: true,
@@ -162,6 +170,7 @@ beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     state.dark = false;
     state.loaded = makeLoaded('markdown');
+    state.loadMermaidScript.mockClear();
 });
 
 afterEach(() => {
@@ -222,5 +231,78 @@ describe('FilePreviewScreen theme', () => {
         const doc = tree.root.findByType('SandboxDocument');
         expect(doc.props.dark).toBe(true);
         expect(doc.props.html).toContain('background:#202124');
+    });
+
+    it('loads offline Mermaid script before mounting preview and supports fullscreen expand', async () => {
+        state.dark = true;
+        state.loaded = makeLoaded('markdown', '# Plain markdown');
+        const plainTree = await renderScreen('/repo/plain.md');
+        const plainDoc = plainTree.root.findByType('SandboxDocument');
+        expect(plainDoc.props.scripts).toBe(false);
+        expect(plainDoc.props.onMermaidExpand).toBeUndefined();
+        expect(state.loadMermaidScript).not.toHaveBeenCalled();
+
+        act(() => {
+            plainTree.unmount();
+        });
+
+        let resolveScript!: (script: string) => void;
+        state.loadMermaidScript.mockImplementationOnce(
+            () =>
+                new Promise<string>((resolve) => {
+                    resolveScript = resolve;
+                })
+        );
+
+        state.loaded = makeLoaded(
+            'markdown',
+            '# Diagram\n\n```mermaid\ngraph TD\n  A --> B\n```'
+        );
+        const mermaidTree = await renderScreen('/repo/diagram.md');
+
+        // Waits for offline Mermaid asset instead of mounting static preview and refreshing once.
+        expect(mermaidTree.root.findAllByType('SandboxDocument')).toHaveLength(0);
+        expect(state.loadMermaidScript).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+            resolveScript('window.mermaid={};');
+            await Promise.resolve();
+        });
+
+        const mermaidDoc = mermaidTree.root.findByType('SandboxDocument');
+        expect(mermaidDoc.props.scripts).toBe(true);
+        expect(mermaidDoc.props.html).toContain("script-src 'nonce-happy-md-mermaid'");
+        expect(mermaidDoc.props.html).toContain("theme:'dark'");
+        expect(mermaidDoc.props.html).toContain('class="mermaid-expand"');
+        expect(typeof mermaidDoc.props.onMermaidExpand).toBe('function');
+
+        act(() => {
+            mermaidDoc.props.onMermaidExpand(0);
+        });
+
+        const modal = mermaidTree.root.findByType('MermaidFullscreenModal');
+        expect(modal.props.visible).toBe(true);
+        expect(modal.props.content).toBe('graph TD\n  A --> B');
+
+        act(() => {
+            modal.props.onClose();
+        });
+        expect(mermaidTree.root.findAllByType('MermaidFullscreenModal')).toHaveLength(0);
+    });
+
+    it('falls back to static Markdown preview when offline Mermaid script fails to load', async () => {
+        state.loadMermaidScript.mockRejectedValueOnce(new Error('asset failed'));
+        state.loaded = makeLoaded(
+            'markdown',
+            '# Diagram\n\n```mermaid\ngraph TD\n  A --> B\n```'
+        );
+        const tree = await renderScreen('/repo/diagram.md');
+        await act(async () => {
+            await Promise.resolve();
+        });
+
+        const doc = tree.root.findByType('SandboxDocument');
+        expect(doc.props.scripts).toBe(false);
+        expect(doc.props.html).toContain("script-src 'none'");
     });
 });

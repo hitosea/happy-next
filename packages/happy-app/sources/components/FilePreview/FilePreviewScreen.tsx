@@ -47,7 +47,13 @@ import {
     buildHtmlDocument,
     buildMarkdownDocument,
     buildSvgDocument,
+    extractMarkdownMermaidBlocks,
 } from './staticDocument';
+import {
+    getCachedMermaidScriptSync,
+    loadMermaidScript,
+} from '@/components/markdown/mermaidAsset';
+import { MermaidFullscreenModal } from '@/components/markdown/MermaidFullscreenModal';
 import { SandboxDocument } from './SandboxDocument';
 import { FileViewTabs, type FileViewTab } from './FileViewTabs';
 import { fileRouteNotice } from './fileNotice';
@@ -99,6 +105,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     const [svgZoom, setSvgZoom] = React.useState(1);
     const [menuVisible, setMenuVisible] = React.useState(false);
     const [pdfTemplate, setPdfTemplate] = React.useState<string | null>(null);
+    const [fullscreenMermaidContent, setFullscreenMermaidContent] = React.useState<string | null>(null);
     const download = useFileDownload(sessionId, {
         path: filePath,
         repoPath,
@@ -116,6 +123,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         setRenderError(false);
         setFullscreen(false);
         setImageVisible(false);
+        setFullscreenMermaidContent(null);
         void loadFilePreview(
             {
                 path: filePath,
@@ -253,6 +261,45 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     });
 
     const kind = loaded?.metadata.kind;
+    const mermaidBlocks = React.useMemo(
+        () =>
+            kind === 'markdown'
+                ? extractMarkdownMermaidBlocks(loaded?.text || '')
+                : [],
+        [kind, loaded?.text]
+    );
+    const hasMarkdownMermaid = mermaidBlocks.length > 0;
+    const [mermaidScript, setMermaidScript] = React.useState<string | null>(
+        () => getCachedMermaidScriptSync()
+    );
+    const [mermaidLoadFailed, setMermaidLoadFailed] = React.useState(false);
+    React.useEffect(() => {
+        if (!hasMarkdownMermaid || mermaidScript) return;
+        let cancelled = false;
+        setMermaidLoadFailed(false);
+        void loadMermaidScript()
+            .then((script) => {
+                if (!cancelled) setMermaidScript(script);
+            })
+            .catch(() => {
+                // Fall back to static code blocks if offline Mermaid asset fails to load.
+                if (!cancelled) setMermaidLoadFailed(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [hasMarkdownMermaid, mermaidScript, attempt]);
+    const waitingForMermaid =
+        hasMarkdownMermaid && !mermaidScript && !mermaidLoadFailed;
+    const handleMermaidExpand = React.useCallback(
+        (index: number) => {
+            const content = mermaidBlocks[index];
+            if (content) {
+                setFullscreenMermaidContent(content);
+            }
+        },
+        [mermaidBlocks]
+    );
     React.useEffect(() => {
         if (kind !== 'pdf' || pdfTemplate) return;
         let cancelled = false;
@@ -286,11 +333,17 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         try {
             if (loaded.metadata.kind === 'html')
                 return buildHtmlDocument(loaded.text || '', darkBackground);
-            if (loaded.metadata.kind === 'markdown')
+            if (loaded.metadata.kind === 'markdown') {
+                if (waitingForMermaid) return null;
                 return buildMarkdownDocument(
                     loaded.text || '',
-                    darkBackground
+                    darkBackground,
+                    {
+                        mermaidScript: hasMarkdownMermaid ? mermaidScript : null,
+                        mermaidExpandable: hasMarkdownMermaid && Boolean(mermaidScript),
+                    }
                 );
+            }
             if (loaded.metadata.kind === 'pdf') {
                 if (!pdfTemplate) return null;
                 const labels = {
@@ -319,7 +372,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
             return null;
         }
         return null;
-    }, [loaded, pdfTemplate, darkBackground]);
+    }, [loaded, pdfTemplate, darkBackground, hasMarkdownMermaid, mermaidScript, waitingForMermaid]);
 
     function icon(
         name: React.ComponentProps<typeof Ionicons>['name'],
@@ -425,17 +478,26 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                 />
             </Pressable>
         </View>
-    ) : kind === 'pdf' && !pdfTemplate ? (
+    ) : (kind === 'pdf' && !pdfTemplate) || waitingForMermaid ? (
         <View style={{ flex: 1, justifyContent: 'center' }}>
             <ActivityIndicator />
         </View>
     ) : documentHtml ? (
         <SandboxDocument
             html={documentHtml}
-            scripts={kind === 'pdf' || kind === 'html'}
+            scripts={
+                kind === 'pdf' ||
+                kind === 'html' ||
+                (hasMarkdownMermaid && Boolean(mermaidScript))
+            }
             dark={darkBackground}
             title={fileName}
             onError={() => setRenderError(true)}
+            onMermaidExpand={
+                hasMarkdownMermaid && Boolean(mermaidScript)
+                    ? handleMermaidExpand
+                    : undefined
+            }
         />
     ) : loaded ? (
         <View style={{ padding: 24 }}>
@@ -695,6 +757,13 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                     </View>
                     {fullscreen && preview}
                     {fullscreen && <FileDownloadProgress progress={download.progress} onCancel={download.cancel} />}
+                    {fullscreen && fullscreenMermaidContent !== null && (
+                        <MermaidFullscreenModal
+                            visible={true}
+                            content={fullscreenMermaidContent}
+                            onClose={() => setFullscreenMermaidContent(null)}
+                        />
+                    )}
                 </View>
             </NativeModal>
             {imageUri && kind === 'image' && (
@@ -703,6 +772,13 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                     initialIndex={0}
                     visible={imageVisible}
                     onClose={() => setImageVisible(false)}
+                />
+            )}
+            {!fullscreen && fullscreenMermaidContent !== null && (
+                <MermaidFullscreenModal
+                    visible={true}
+                    content={fullscreenMermaidContent}
+                    onClose={() => setFullscreenMermaidContent(null)}
                 />
             )}
         </View>

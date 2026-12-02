@@ -3,6 +3,8 @@ import {
     buildHtmlDocument,
     buildMarkdownDocument,
     buildSvgDocument,
+    extractMarkdownMermaidBlocks,
+    markdownHasMermaidBlocks,
     markdownPreviewHtml,
 } from './staticDocument';
 
@@ -72,19 +74,26 @@ describe('static file previews', () => {
         expect(result).toContain('<h1>Title</h1>');
         expect(result).toContain('<li');
         expect(result).toContain('<table>');
-        expect(result).toContain('<td><div class="table-cell">One</div></td>');
+        expect(result).toContain('<td>One</td>');
         expect(result).toContain('&lt;script&gt;');
         expect(result).not.toContain('<script>');
     });
-    it('lets Markdown tables expand horizontally while capping long cell widths', () => {
-        const document = buildMarkdownDocument('| 列1 | 说明 |\n| --- | --- |\n| 正常 | 长文本 |');
+    it('keeps Markdown table cells unwrapped except for explicit <br> breaks', () => {
+        const document = buildMarkdownDocument(
+            '段落<br>原样\n\n| 列1<br>标题 | 说明 |\n| --- | --- |\n| 正常 | 第一行<br>第二行 `<br>` <br/>**第三行** <script>x</script> |'
+        );
         expect(document).toContain('-webkit-text-size-adjust:100%;text-size-adjust:100%');
         expect(document).toContain('table{border-collapse:collapse;width:max-content;');
-        expect(document).toContain('th{background:#f3f4f5;font-weight:600;white-space:nowrap}');
-        expect(document).toContain('.table-cell{max-width:960px;white-space:normal;overflow-wrap:anywhere}');
-        expect(document).toContain('<td><div class="table-cell">正常</div></td>');
+        expect(document).toContain('td,th{padding:8px 12px;border:1px solid #d9dcdf;text-align:left;vertical-align:top;white-space:nowrap}');
+        expect(document).not.toContain('.table-cell');
+        expect(document).toContain('<p>段落&lt;br&gt;原样</p>');
+        expect(document).toContain('<th>列1<br>标题</th>');
+        expect(document).toContain('<td>正常</td>');
+        expect(document).toContain(
+            '<td>第一行<br>第二行 <code>&lt;br&gt;</code><br><strong>第三行</strong> &lt;script&gt;x&lt;/script&gt;</td>'
+        );
     });
-    it('does not activate Mermaid, chat options, links or remote images', () => {
+    it('does not activate Mermaid, chat options, links or remote images by default', () => {
         const result = markdownPreviewHtml(
             '```mermaid\ngraph TD; A-->B\n```\n\n![remote](https://example.com/a.png)\n\n[link](javascript:alert(1))'
         );
@@ -92,6 +101,42 @@ describe('static file previews', () => {
         expect(result).not.toContain('<img');
         expect(result).not.toContain('href=');
         expect(result).not.toContain('<script');
+    });
+    it('enables nonce-gated offline Mermaid rendering only when Mermaid blocks and script are present', () => {
+        const plainDoc = buildMarkdownDocument('# Plain', true, {
+            mermaidScript: 'window.mermaid={};',
+        });
+        expect(markdownHasMermaidBlocks('# Plain')).toBe(false);
+        expect(plainDoc).toContain("script-src 'none'");
+        expect(plainDoc).not.toContain('<script');
+
+        const source = '```mermaid\ngraph TD;\n  A["<script>x</script>"] --> B\n```';
+        expect(markdownHasMermaidBlocks(source)).toBe(true);
+        expect(extractMarkdownMermaidBlocks(source)).toEqual([
+            'graph TD;\n  A["<script>x</script>"] --> B',
+        ]);
+
+        const lightDoc = buildMarkdownDocument(source, false, {
+            mermaidScript: 'window.mermaid={/*</script>*/};',
+            mermaidExpandable: true,
+        });
+        expect(lightDoc).toContain("script-src 'nonce-happy-md-mermaid'");
+        expect(lightDoc).toContain("connect-src 'none'");
+        expect(lightDoc).toContain('<div class="mermaid-block mermaid-pending" data-mermaid-index="0">');
+        expect(lightDoc).toContain('class="mermaid-expand"');
+        expect(lightDoc).toContain('<div class="mermaid-diagram" hidden></div><pre class="mermaid-source" hidden><code>');
+        expect(lightDoc).toContain('&lt;script&gt;x&lt;/script&gt;');
+        expect(lightDoc).toContain("theme:'default'");
+        expect(lightDoc).toContain("securityLevel:'strict'");
+        expect(lightDoc).toContain('preview-mermaid-expand');
+        expect(lightDoc).toContain('<\\/script>');
+
+        const darkDoc = buildMarkdownDocument(source, true, {
+            mermaidScript: 'window.mermaid={};',
+            mermaidExpandable: true,
+        });
+        expect(darkDoc).toContain("theme:'dark'");
+        expect(darkDoc).toContain(':not(.mermaid-diagram):not(.mermaid-diagram *):not(.mermaid-expand):not(.mermaid-expand *)');
     });
     it('keeps SVG inside an image context without inserting its markup', () => {
         const source = Buffer.from(

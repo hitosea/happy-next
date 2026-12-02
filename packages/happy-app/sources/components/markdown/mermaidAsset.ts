@@ -4,6 +4,28 @@ import { File } from 'expo-file-system';
 
 let cachedHtml: string | null = null;
 let cachedHtmlPromise: Promise<string> | null = null;
+let cachedScript: string | null = null;
+
+const MERMAID_SCRIPT_OPEN_TAG = '<script nonce="happy-mermaid">';
+const MERMAID_SCRIPT_CLOSE_TAG = '</script>';
+
+/**
+ * Extracts the embedded offline `mermaid.min.js` bundle from the generated renderer HTML.
+ * Reuses the single bundled asset without shipping a duplicate copy.
+ */
+export function extractMermaidScriptFromRendererHtml(html: string): string | null {
+    const startIndex = html.indexOf(MERMAID_SCRIPT_OPEN_TAG);
+    if (startIndex === -1) {
+        return null;
+    }
+    const contentStart = startIndex + MERMAID_SCRIPT_OPEN_TAG.length;
+    const endIndex = html.indexOf(MERMAID_SCRIPT_CLOSE_TAG, contentStart);
+    if (endIndex === -1) {
+        return null;
+    }
+    const script = html.slice(contentStart, endIndex);
+    return script.length > 0 ? script : null;
+}
 
 /**
  * Returns the already-loaded offline Mermaid HTML synchronously if available,
@@ -11,6 +33,36 @@ let cachedHtmlPromise: Promise<string> | null = null;
  */
 export function getCachedMermaidRendererHtmlSync(): string | null {
     return cachedHtml;
+}
+
+/**
+ * Returns the cached offline `mermaid.min.js` source synchronously if already loaded.
+ */
+export function getCachedMermaidScriptSync(): string | null {
+    if (cachedScript !== null) {
+        return cachedScript;
+    }
+    if (cachedHtml !== null) {
+        cachedScript = extractMermaidScriptFromRendererHtml(cachedHtml);
+    }
+    return cachedScript;
+}
+
+/**
+ * Loads the embedded offline `mermaid.min.js` source once per app session.
+ */
+export async function loadMermaidScript(): Promise<string> {
+    const syncScript = getCachedMermaidScriptSync();
+    if (syncScript !== null) {
+        return syncScript;
+    }
+    const html = await loadMermaidRendererHtml();
+    const script = extractMermaidScriptFromRendererHtml(html);
+    if (!script) {
+        throw new Error('Mermaid script unavailable in offline renderer asset');
+    }
+    cachedScript = script;
+    return script;
 }
 
 /**
