@@ -229,7 +229,8 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
             applyVisuals();
             recenterIfNeeded();
 
-            // If parent clamped/rejected the scrolled value (e.g. minDate), smoothly roll back to it.
+            // Only roll back if the caller enforces disabled/clamped slots (e.g. DatePicker minDate).
+            if (!isItemDisabledRef.current) return;
             const el = scrollerRef.current;
             if (!el) return;
             const snapped = Math.max(0, Math.min(totalLength - 1, Math.round(el.scrollTop / itemHeight)));

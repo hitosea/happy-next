@@ -958,14 +958,19 @@ function NewSessionWizard() {
                     dootaskActions,
                 };
 
-                const saved = editScheduledTaskId && editingScheduledTask
-                    ? await sync.updateScheduledTask(editScheduledTaskId, {
+                const isEditing = Boolean(editScheduledTaskId && editingScheduledTask);
+                const saved = isEditing
+                    ? await sync.updateScheduledTask(editScheduledTaskId!, {
                         fullInput: input,
-                        nextPayloadVersion: (editingScheduledTask.payloadVersion ?? 1) + 1,
+                        nextPayloadVersion: (editingScheduledTask!.payloadVersion ?? 1) + 1,
                     })
                     : await sync.createScheduledTask(input);
 
-                router.replace(`/scheduled-tasks/${saved.id}`);
+                if (isEditing && router.canGoBack()) {
+                    router.back();
+                } else {
+                    router.replace(`/scheduled-tasks/${saved.id}`);
+                }
             } catch (error) {
                 Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
             } finally {

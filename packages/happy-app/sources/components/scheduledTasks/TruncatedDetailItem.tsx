@@ -8,6 +8,8 @@ import { Typography } from '@/constants/Typography';
 export interface TruncatedDetailItemProps {
     title: string;
     detail: string;
+    /** Optional formatted text shown inside the Tooltip bubble when `detail` is truncated. Defaults to `detail`. */
+    tooltipLabel?: string;
     detailEllipsizeMode?: 'head' | 'middle' | 'tail' | 'clip';
     showDivider?: boolean;
 }
@@ -19,6 +21,7 @@ export interface TruncatedDetailItemProps {
 export const TruncatedDetailItem = React.memo(function TruncatedDetailItem({
     title,
     detail,
+    tooltipLabel,
     detailEllipsizeMode = 'tail',
     showDivider = true,
 }: TruncatedDetailItemProps) {
@@ -71,7 +74,7 @@ export const TruncatedDetailItem = React.memo(function TruncatedDetailItem({
                 </View>
             )}
             <Tooltip
-                label={detail}
+                label={tooltipLabel ?? detail}
                 placement="above"
                 triggerOnPress
                 multiline

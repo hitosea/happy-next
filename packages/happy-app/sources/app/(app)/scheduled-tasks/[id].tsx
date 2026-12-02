@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, RefreshControl, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +24,8 @@ import {
     getRunStatusDisplay,
 } from '@/components/scheduledTasks/scheduleDisplay';
 import { TruncatedDetailItem } from '@/components/scheduledTasks/TruncatedDetailItem';
+
+const HEADER_LEADING_ACTION_MARGIN = Platform.OS === 'web' ? 8 : 4;
 
 export default React.memo(function ScheduledTaskDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
@@ -167,23 +169,25 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                             <Pressable
                                 onPress={() => void handleRunNow()}
                                 disabled={triggering}
-                                hitSlop={8}
+                                hitSlop={10}
+                                accessibilityRole="button"
                                 accessibilityLabel={t('scheduledTasks.runNow')}
-                                style={styles.headerActionBtn}
+                                style={[styles.headerActionBtn, styles.headerLeadingActionBtn]}
                             >
                                 {triggering ? (
-                                    <ActivityIndicator size="small" color={theme.colors.textLink} />
+                                    <ActivityIndicator size="small" color={theme.colors.header.tint} />
                                 ) : (
-                                    <Ionicons name="play-outline" size={21} color={theme.colors.textLink} />
+                                    <Ionicons name="play-outline" size={24} color={theme.colors.header.tint} />
                                 )}
                             </Pressable>
                             <Pressable
                                 onPress={() => router.push(`/new?mode=schedule&editScheduledTaskId=${encodeURIComponent(task.id)}`)}
-                                hitSlop={8}
+                                hitSlop={10}
+                                accessibilityRole="button"
                                 accessibilityLabel={t('scheduledTasks.editTask')}
                                 style={styles.headerActionBtn}
                             >
-                                <Ionicons name="create-outline" size={20} color={theme.colors.textLink} />
+                                <Ionicons name="create-outline" size={24} color={theme.colors.header.tint} />
                             </Pressable>
                         </View>
                     ) : undefined,
@@ -229,6 +233,10 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                         <TruncatedDetailItem
                             title={t('scheduledTasks.schedule')}
                             detail={`${formatScheduleSummary(task.scheduleSpec)} · ${formatNextRunFromIso(task.nextRunAt, task.enabled)}`}
+                            tooltipLabel={[
+                                t('scheduledTasks.tipSchedule', { value: formatScheduleSummary(task.scheduleSpec) }),
+                                t('scheduledTasks.tipNextRun', { value: formatNextRunFromIso(task.nextRunAt, task.enabled) }),
+                            ].join('\n')}
                         />
                         <Item
                             title={t('scheduledTasks.machineAndPath')}
@@ -244,6 +252,15 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                     env.modelMode && env.modelMode !== 'default' ? env.modelMode : null,
                                     env.permissionMode,
                                 ].filter(Boolean).join(' · ')}
+                                tooltipLabel={[
+                                    t('scheduledTasks.tipAgent', { value: agentDisplayName(env.agent, env.qoderBuild) }),
+                                    t('scheduledTasks.tipModel', {
+                                        value: env.modelMode && env.modelMode !== 'default'
+                                            ? env.modelMode
+                                            : t('scheduledTasks.modelDefault'),
+                                    }),
+                                    t('scheduledTasks.tipPermission', { value: env.permissionMode }),
+                                ].join('\n')}
                             />
                         )}
                         {env?.externalContext?.source === 'dootask' && (
@@ -318,13 +335,15 @@ const stylesheet = StyleSheet.create((theme) => ({
     headerActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
     },
     headerActionBtn: {
-        width: 32,
-        height: 32,
+        width: 38,
+        height: 38,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    headerLeadingActionBtn: {
+        marginRight: HEADER_LEADING_ACTION_MARGIN,
     },
     center: {
         flex: 1,

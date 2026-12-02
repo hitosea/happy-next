@@ -166,6 +166,8 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     onSelectRef.current = onSelectIndex;
     const selectedIndexRef = React.useRef(selectedIndex);
     selectedIndexRef.current = selectedIndex;
+    const isItemDisabledRef = React.useRef(isItemDisabled);
+    isItemDisabledRef.current = isItemDisabled;
 
     const lastSnappedRef = React.useRef(initialVirtualIndex);
     const lastEmittedRef = React.useRef(positiveMod(selectedIndex, count));
@@ -263,22 +265,26 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
         onSelectRef.current(mod);
         recenterIfNeeded(snapped);
 
-        // If parent clamped/rejected the value (e.g. minDate), smoothly roll back to the allowed slot.
-        setTimeout(() => {
-            if (isScrollingRef.current) return;
-            const allowedMod = positiveMod(selectedIndexRef.current, count);
-            if (allowedMod !== positiveMod(lastSnappedRef.current, count)) {
-                let delta = allowedMod - positiveMod(lastSnappedRef.current, count);
-                if (circular && delta > count / 2) delta -= count;
-                if (circular && delta < -count / 2) delta += count;
-                const targetVirtual = Math.max(0, Math.min(totalLength - 1, lastSnappedRef.current + delta));
-                lastEmittedRef.current = allowedMod;
-                listRef.current?.scrollToOffset({
-                    offset: targetVirtual * itemHeight,
-                    animated: true,
-                });
-            }
-        }, 40);
+        // Only roll back if the caller enforces disabled/clamped slots (e.g. DatePicker minDate).
+        // Uncontrolled draft pickers keep `selectedIndex` at the initial value while spinning
+        // and must not be snapped back after settling.
+        if (isItemDisabledRef.current) {
+            setTimeout(() => {
+                if (isScrollingRef.current) return;
+                const allowedMod = positiveMod(selectedIndexRef.current, count);
+                if (allowedMod !== positiveMod(lastSnappedRef.current, count)) {
+                    let delta = allowedMod - positiveMod(lastSnappedRef.current, count);
+                    if (circular && delta > count / 2) delta -= count;
+                    if (circular && delta < -count / 2) delta += count;
+                    const targetVirtual = Math.max(0, Math.min(totalLength - 1, lastSnappedRef.current + delta));
+                    lastEmittedRef.current = allowedMod;
+                    listRef.current?.scrollToOffset({
+                        offset: targetVirtual * itemHeight,
+                        animated: true,
+                    });
+                }
+            }, 40);
+        }
     }, [totalLength, itemHeight, count, circular, recenterIfNeeded]);
 
     const handleScrollEndDrag = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -292,12 +298,17 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     }, [finishSettle]);
 
     const handleRowPress = React.useCallback((virtualIndex: number) => {
+        const mod = positiveMod(virtualIndex, count);
+        if (isItemDisabledRef.current?.(mod)) return;
         suppressHapticsRef.current = false;
+        lastSnappedRef.current = virtualIndex;
+        lastEmittedRef.current = mod;
+        onSelectRef.current(mod);
         listRef.current?.scrollToOffset({
             offset: virtualIndex * itemHeight,
             animated: true,
         });
-    }, [itemHeight]);
+    }, [count, itemHeight]);
 
     const getItemLayout = React.useCallback(
         (_data: ArrayLike<number> | null | undefined, index: number) => ({
@@ -387,8 +398,16 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
     const { theme } = useUnistyles();
     const hourRef = React.useRef(hour);
     const minuteRef = React.useRef(minute);
-    hourRef.current = hour;
-    minuteRef.current = minute;
+    const lastHourPropRef = React.useRef(hour);
+    const lastMinutePropRef = React.useRef(minute);
+    if (hour !== lastHourPropRef.current) {
+        lastHourPropRef.current = hour;
+        hourRef.current = hour;
+    }
+    if (minute !== lastMinutePropRef.current) {
+        lastMinutePropRef.current = minute;
+        minuteRef.current = minute;
+    }
 
     const handleHourSelect = React.useCallback((nextHour: number) => {
         if (nextHour === hourRef.current) return;

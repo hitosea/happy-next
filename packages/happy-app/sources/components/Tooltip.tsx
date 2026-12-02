@@ -164,7 +164,8 @@ export function Tooltip({
     const roomRight = anchor ? windowWidth - EDGE - (anchor.x + anchor.width + GAP) : 0;
     const roomLeft = anchor ? anchor.x - GAP - EDGE : 0;
     const onRight = roomRight >= MAX_WIDTH || (roomLeft < MAX_WIDTH && roomRight >= roomLeft);
-    const maxWidth = side === 'side' ? Math.min(SIDE_MAX_WIDTH, onRight ? roomRight : roomLeft) : MAX_WIDTH;
+    const aboveMaxWidth = multiline ? Math.min(300, Math.max(MAX_WIDTH, windowWidth - EDGE * 2)) : MAX_WIDTH;
+    const maxWidth = side === 'side' ? Math.min(SIDE_MAX_WIDTH, onRight ? roomRight : roomLeft) : aboveMaxWidth;
 
     // Measured at first with the bubble unseen, then placed: to the side, its first line centred on the
     // anchor's height, so more lines grow it downward (moved up only as far as the window needs); or
@@ -194,14 +195,14 @@ export function Tooltip({
             {anchor && (
                 <TooltipLayer>
                     <View
-                        style={[styles.bubble, { maxWidth }, placement ?? styles.bubbleMeasuring]}
+                        style={[styles.bubble, multiline && styles.bubbleMultiline, { maxWidth }, placement ?? styles.bubbleMeasuring]}
                         onLayout={(event) => {
                             const { width, height } = event.nativeEvent.layout;
                             if (!size || size.width !== width || size.height !== height) setSize({ width, height });
                             if (!expanded && oneLineHeight !== height) setOneLineHeight(height);
                         }}
                     >
-                        <Text style={styles.label} numberOfLines={expanded ? undefined : 1}>{label}</Text>
+                        <Text style={[styles.label, multiline && styles.labelMultiline]} numberOfLines={expanded ? undefined : 1}>{label}</Text>
                     </View>
                 </TooltipLayer>
             )}
@@ -231,10 +232,17 @@ const styles = StyleSheet.create((theme) => ({
         top: 0,
         opacity: 0,
     },
+    bubbleMultiline: {
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+    },
     label: {
         fontSize: 12,
         lineHeight: 16,
         color: theme.colors.text,
         ...Typography.default(),
+    },
+    labelMultiline: {
+        lineHeight: 18,
     },
 }));

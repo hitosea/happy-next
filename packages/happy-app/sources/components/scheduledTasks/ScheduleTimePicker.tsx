@@ -32,16 +32,19 @@ export const ScheduleTimePicker = React.memo(function ScheduleTimePicker({
     const sheetRef = React.useRef<BottomSheetModal>(null);
     const [initialTime, setInitialTime] = React.useState({ hour, minute });
     const draftRef = React.useRef({ hour, minute });
+    const latestPropTimeRef = React.useRef({ hour, minute });
+    latestPropTimeRef.current = { hour, minute };
 
     React.useEffect(() => {
         if (visible) {
-            draftRef.current = { hour, minute };
-            setInitialTime({ hour, minute });
+            const next = latestPropTimeRef.current;
+            draftRef.current = { ...next };
+            setInitialTime({ ...next });
             sheetRef.current?.present();
         } else {
             sheetRef.current?.dismiss();
         }
-    }, [visible, hour, minute]);
+    }, [visible]);
 
     const handleDraftChange = React.useCallback((nextHour: number, nextMinute: number) => {
         draftRef.current = { hour: nextHour, minute: nextMinute };
