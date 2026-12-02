@@ -66,7 +66,7 @@ import { AsyncLock } from '@/utils/lock';
 import { voiceHooks } from '@/realtime/hooks/voiceHooks';
 import { ASK_USER_QUESTION_TOOL, AskUserQuestionMessage, buildAskUserQuestionMessage, buildPreviewHtmlMessage, Message, MinimapMessage, normalizePreviewHtmlToolName, PREVIEW_HTML_TOOL, PreviewHtmlMessage, UserTextMessage } from './typesMessage';
 import { EncryptionCache } from './encryption/encryptionCache';
-import { systemPrompt, buildDootaskSystemPrompt } from './prompt/systemPrompt';
+import { buildAppendSystemPrompt } from './prompt/systemPrompt';
 import { getDootaskFromServer } from './dootask/api';
 import type { SessionEncryption } from './encryption/sessionEncryption';
 import { getFriendsList, getUserProfile } from './apiFriends';
@@ -1025,12 +1025,7 @@ class Sync {
 
 
     private buildSystemPrompt(sessionId: string): string {
-        const session = storage.getState().sessions[sessionId];
-        const ctx = session?.metadata?.externalContext;
-        if (ctx?.source === 'dootask' && ctx.resourceId) {
-            return systemPrompt + '\n\n' + buildDootaskSystemPrompt(ctx.resourceId);
-        }
-        return systemPrompt;
+        return buildAppendSystemPrompt(storage.getState().sessions[sessionId]?.metadata?.externalContext);
     }
 
     private buildPendingPreview(rawContent: unknown): { previewText: string; imageCount: number; fileCount: number } {

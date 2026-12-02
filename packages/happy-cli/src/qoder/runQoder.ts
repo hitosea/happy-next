@@ -54,6 +54,7 @@ import {
   composeAcpSystemPrompt,
   planAcpSystemPromptRestart,
   resolveAppendSystemPromptUpdate,
+  takeSpawnAppendSystemPrompt,
 } from '@/agent/acp/sessionInstructions';
 import { qoderTranscriptStore } from '@/qoder/transcripts';
 import { QoderSteering } from '@/qoder/steering';
@@ -174,7 +175,7 @@ export async function runQoder(opts: {
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredContextWindow: number | null = null;
-  let desiredAppendSystemPrompt: string | undefined;
+  let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {

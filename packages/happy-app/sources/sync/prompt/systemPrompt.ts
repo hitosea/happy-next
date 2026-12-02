@@ -23,3 +23,11 @@ export function buildDootaskSystemPrompt(taskId: string): string {
         2. When all work is done, update the task status accordingly.
     `);
 }
+
+/** The appendSystemPrompt the app sends with each message of a session with this external context. */
+export function buildAppendSystemPrompt(externalContext?: { source?: string; resourceId?: string } | null): string {
+    if (externalContext?.source === 'dootask' && externalContext.resourceId) {
+        return systemPrompt + '\n\n' + buildDootaskSystemPrompt(externalContext.resourceId);
+    }
+    return systemPrompt;
+}

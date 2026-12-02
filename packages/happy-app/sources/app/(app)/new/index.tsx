@@ -56,6 +56,7 @@ import { handleFilePasteEvent } from '@/utils/filePaste';
 import { splitComposerFiles } from '@/utils/fileDrop';
 import { getDooTaskProjectId, getRecentDooTaskProjectConfig } from '@/utils/dootaskSessionDefaults';
 import { AGENT_CHOICES, isAgentChoice, resolveAgentChoice, type AgentChoice, type AgentType } from '@/utils/agentChoice';
+import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 
 // Simple temporary state for passing selections back from picker screens
 let onMachineSelected: (machineId: string) => void = () => { };
@@ -1085,6 +1086,8 @@ function NewSessionWizard() {
                 // Pass through external MCP servers and session title
                 ...(activeTempData?.mcpServers ? { mcpServers: activeTempData.mcpServers } : {}),
                 ...(activeTempData?.sessionTitle ? { sessionTitle: activeTempData.sessionTitle } : {}),
+                // Written to metadata only after the spawn, so the DooTask prompt is passed along here
+                appendSystemPrompt: buildAppendSystemPrompt(activeTempData?.externalContext),
             });
 
             if (result.type === 'error') {

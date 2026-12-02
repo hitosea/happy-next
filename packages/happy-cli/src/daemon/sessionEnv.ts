@@ -2,6 +2,7 @@ import { ORCHESTRATOR_ENV_KEYS } from '@/orchestrator/common';
 import { ANTIGRAVITY_RESUME_SESSION_ID_ENV } from '@/antigravity/constants';
 import { DEEPSEEK_RESUME_SESSION_ID_ENV } from '@/deepseek/constants';
 import { QODER_RESUME_SESSION_ID_ENV } from '@/qoder/constants';
+import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
 
 // Variables that belong to one session: the daemon sets them for the session it spawns, and the
 // agent running in it (Claude Code) adds its own. A daemon started from inside a session — `happy
@@ -20,6 +21,7 @@ const sessionEnvKeys = [
   'HAPPY_CODEX_RESUME_FILE',
   'HAPPY_CODEX_BACKFILL',
   'HAPPY_SESSION_TITLE',
+  APPEND_SYSTEM_PROMPT_ENV,
   'HAPPY_FORKED_FROM_SESSION_ID',
   'HAPPY_FORKED_FROM_TITLE',
   'HAPPY_FORKED_FROM_CONTEXT_WINDOW_SIZE',

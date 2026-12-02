@@ -2,6 +2,7 @@ import { getBaseSystemPrompt } from './prompt';
 
 export type FirstTurnInstructionOptions = {
   includeOrchestrator?: boolean;
+  includeChatTitle?: boolean;
 };
 
 /**
@@ -15,5 +16,5 @@ export function getFirstTurnInstruction(
   env: NodeJS.ProcessEnv = process.env,
   options: FirstTurnInstructionOptions = {},
 ): string {
-  return getBaseSystemPrompt(env, { includeOrchestrator: options.includeOrchestrator }) ?? '';
+  return getBaseSystemPrompt(env, options) ?? '';
 }

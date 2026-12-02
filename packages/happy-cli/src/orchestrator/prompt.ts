@@ -55,6 +55,8 @@ export function buildFirstTurnToolingInstruction(
 
 export type BaseSystemPromptOptions = {
   includeOrchestrator?: boolean;
+  /** Leave out the chat-title guidance, e.g. for a new backend session that continues an existing chat. */
+  includeChatTitle?: boolean;
 };
 
 export function getBaseSystemPrompt(
@@ -67,7 +69,9 @@ export function getBaseSystemPrompt(
   // claude/codex discover the orchestrator via the synced skill, so their system prompt stays lean
   // (chat title only). Gemini has no skill sync, and Qoder's skill is only synced when ~/.qoder exists,
   // so both opt in to keep orchestrator guidance here.
-  const base = `${CHAT_TITLE_INSTRUCTION}\n\n${FILE_SHARING_INSTRUCTION}`;
+  const base = options.includeChatTitle === false
+    ? FILE_SHARING_INSTRUCTION
+    : `${CHAT_TITLE_INSTRUCTION}\n\n${FILE_SHARING_INSTRUCTION}`;
   if (!options.includeOrchestrator) {
     return base;
   }

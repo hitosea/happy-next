@@ -12,6 +12,7 @@ import type { OpenFileDownloadRequest, OpenFileDownloadResponse } from 'happy-wi
 import type { OpenFileUploadRequest, OpenFileUploadResponse, FileUploadChunkResponse, CloseFileUploadResponse } from 'happy-wire';
 import { AgentModelListSchema, type AgentModel, type ModelListingAgent } from 'happy-wire';
 import type { AgentChoice, QoderBuild } from '@/utils/agentChoice';
+import { buildAppendSystemPrompt } from './prompt/systemPrompt';
 
 export async function sessionOpenFileDownload(sessionId: string, request: OpenFileDownloadRequest) {
     return apiSocket.sessionRPC<OpenFileDownloadResponse, OpenFileDownloadRequest>(sessionId, 'openFileDownload', request, 65000);
@@ -192,6 +193,9 @@ export interface SpawnSessionOptions {
     qoderBuild?: QoderBuild;
     resumeSessionId?: string;
     sessionTitle?: string;
+    // The appendSystemPrompt this session's messages will carry (defaults to the plain app prompt), so agents
+    // that start their CLI before the first message (Antigravity, Qoder, DeepSeek) start it with that prompt
+    appendSystemPrompt?: string;
     // The session this one is a copy of, named at the top of its backfilled history; its context
     // window lets the copy's usage bar read right before the copy has run a turn of its own
     forkedFrom?: { sessionId?: string; title?: string; contextWindowSize?: number };
@@ -285,12 +289,12 @@ export type SessionPreviewMessage = ClaudeSessionPreviewMessage;
  */
 export async function machineSpawnNewSession(options: SpawnSessionOptions): Promise<SpawnSessionResult> {
 
-    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, qoderBuild, resumeSessionId, sessionTitle, forkedFrom, skipForkSession, environmentVariables, worktreeBasePath, worktreeBranchName, mcpServers, workspaceRepos, workspacePath, repoScripts } = options;
+    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, qoderBuild, resumeSessionId, sessionTitle, appendSystemPrompt = buildAppendSystemPrompt(), forkedFrom, skipForkSession, environmentVariables, worktreeBasePath, worktreeBranchName, mcpServers, workspaceRepos, workspacePath, repoScripts } = options;
 
     try {
         const result = await apiSocket.machineSpawnHTTP<SpawnSessionResult | { error: string }>(
             machineId,
-            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, qoderBuild, resumeSessionId, sessionTitle, forkedFrom, skipForkSession, environmentVariables, worktreeBasePath, worktreeBranchName, mcpServers, workspaceRepos, workspacePath, repoScripts }
+            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, qoderBuild, resumeSessionId, sessionTitle, appendSystemPrompt, forkedFrom, skipForkSession, environmentVariables, worktreeBasePath, worktreeBranchName, mcpServers, workspaceRepos, workspacePath, repoScripts }
         );
         if ('error' in result) {
             return { type: 'error', errorMessage: result.error };

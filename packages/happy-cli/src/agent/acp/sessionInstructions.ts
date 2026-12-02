@@ -23,6 +23,19 @@ export function composeAcpSystemPrompt(opts: {
 }
 
 /**
+ * Environment variable carrying the `appendSystemPrompt` the app will send with its messages, set by
+ * the daemon at spawn so a backend started before the first message already runs with it.
+ */
+export const APPEND_SYSTEM_PROMPT_ENV = 'HAPPY_APPEND_SYSTEM_PROMPT';
+
+/** Reads (and removes, so agent tools don't inherit it) the spawn-time `appendSystemPrompt`. */
+export function takeSpawnAppendSystemPrompt(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const value = env[APPEND_SYSTEM_PROMPT_ENV];
+  delete env[APPEND_SYSTEM_PROMPT_ENV];
+  return resolveAppendSystemPromptUpdate(value);
+}
+
+/**
  * Resolves the effective `appendSystemPrompt` after receiving a message.
  * - If `meta` explicitly carries `appendSystemPrompt`, a non-blank string replaces it and null/blank resets it.
  * - If `meta` omits `appendSystemPrompt` (e.g. orchestrator callback or scheduled task turn), the current value is kept.

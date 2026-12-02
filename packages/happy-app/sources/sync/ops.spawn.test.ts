@@ -4,6 +4,7 @@ vi.mock('./apiSocket', () => ({ apiSocket: mocks }));
 vi.mock('./sync', () => ({ sync: {} }));
 vi.mock('./storage', () => ({ storage: {} }));
 import { machineSpawnNewSession } from './ops';
+import { buildAppendSystemPrompt } from './prompt/systemPrompt';
 
 const options = { machineId: 'machine-1', directory: '/repo', agent: 'codex' as const };
 const reason = 'ANTHROPIC_AUTH_TOKEN references ${DEEPSEEK_AUTH_TOKEN} which is not defined';
@@ -38,5 +39,18 @@ describe('spawn environment variables', () => {
         const environmentVariables = { GITHUB_PERSONAL_ACCESS_TOKEN: 'github-token' };
         await machineSpawnNewSession({ ...options, environmentVariables });
         expect(mocks.machineSpawnHTTP).toHaveBeenLastCalledWith(options.machineId, expect.objectContaining({ environmentVariables }));
+    });
+});
+
+describe('spawn appendSystemPrompt', () => {
+    it('sends the plain app prompt by default and a given one as is', async () => {
+        mocks.machineSpawnHTTP.mockResolvedValue({ type: 'success', sessionId: 'session-1' });
+        await machineSpawnNewSession(options);
+        expect(mocks.machineSpawnHTTP).toHaveBeenLastCalledWith(options.machineId, expect.objectContaining({ appendSystemPrompt: buildAppendSystemPrompt() }));
+
+        const dootaskPrompt = buildAppendSystemPrompt({ source: 'dootask', resourceId: '42' });
+        expect(dootaskPrompt).toContain('task_id: 42');
+        await machineSpawnNewSession({ ...options, appendSystemPrompt: dootaskPrompt });
+        expect(mocks.machineSpawnHTTP).toHaveBeenLastCalledWith(options.machineId, expect.objectContaining({ appendSystemPrompt: dootaskPrompt }));
     });
 });

@@ -3,8 +3,10 @@ import {
   buildAcpFirstTurnPrompt,
   composeAcpSystemPrompt,
   planAcpSystemPromptRestart,
+  APPEND_SYSTEM_PROMPT_ENV,
   resolveAppendSystemPromptUpdate,
   stripAcpSessionInstructions,
+  takeSpawnAppendSystemPrompt,
 } from './sessionInstructions';
 
 describe('composeAcpSystemPrompt', () => {
@@ -36,6 +38,19 @@ describe('resolveAppendSystemPromptUpdate', () => {
     expect(resolveAppendSystemPromptUpdate('# Options', {})).toBe('# Options');
     expect(resolveAppendSystemPromptUpdate('# Options', undefined)).toBe('# Options');
     expect(resolveAppendSystemPromptUpdate(undefined, {})).toBeUndefined();
+  });
+});
+
+describe('takeSpawnAppendSystemPrompt', () => {
+  it('returns the spawn-time prompt and removes it from the environment', () => {
+    const env: NodeJS.ProcessEnv = { [APPEND_SYSTEM_PROMPT_ENV]: '# Options' };
+    expect(takeSpawnAppendSystemPrompt(env)).toBe('# Options');
+    expect(env[APPEND_SYSTEM_PROMPT_ENV]).toBeUndefined();
+  });
+
+  it('returns undefined when the variable is missing or blank', () => {
+    expect(takeSpawnAppendSystemPrompt({})).toBeUndefined();
+    expect(takeSpawnAppendSystemPrompt({ [APPEND_SYSTEM_PROMPT_ENV]: '  ' })).toBeUndefined();
   });
 });
 

@@ -60,6 +60,7 @@ import {
   composeAcpSystemPrompt,
   planAcpSystemPromptRestart,
   resolveAppendSystemPromptUpdate,
+  takeSpawnAppendSystemPrompt,
 } from '@/agent/acp/sessionInstructions';
 import {
   ANTIGRAVITY_RESUME_SESSION_ID_ENV,
@@ -164,7 +165,7 @@ export async function runAntigravity(opts: {
   let desiredPermissionMode: PermissionMode = 'default';
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let desiredAppendSystemPrompt: string | undefined;
+  let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   session.onUserMessage((message, hooks) => {

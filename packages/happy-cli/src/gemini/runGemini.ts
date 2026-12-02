@@ -284,6 +284,9 @@ export async function runGemini(opts: {
   // so `/clear`, model/mode restarts, and App takeover after scheduled runs all receive it.
   let currentAppendSystemPrompt: string | undefined = undefined;
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
+  // A model/mode restart opens a new ACP session mid-chat: it needs the guidance again, but not the
+  // "on your first response, set a title" instruction, which would retitle the chat on every switch.
+  const continuedSessionInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true, includeChatTitle: false });
 
   session.onUserMessage((message, hooks) => {
     // Resolve permission mode (validate) - same as Codex
@@ -1099,6 +1102,7 @@ export async function runGemini(opts: {
 
   let first = true;
   let needsSessionGuidance = true;
+  let sessionGuidance = firstTurnInstruction;
   let appliedAppendSystemPrompt: string | undefined = undefined;
 
   try {
@@ -1145,6 +1149,7 @@ export async function runGemini(opts: {
         currentModeHash = null;
         first = true;
         needsSessionGuidance = true;
+        sessionGuidance = firstTurnInstruction;
         appliedAppendSystemPrompt = undefined;
 
         // Clear conversation history
@@ -1229,8 +1234,9 @@ export async function runGemini(opts: {
         wasSessionCreated = true;
         currentModeHash = message.hash;
         first = false; // Not first message anymore
-        // Brand-new ACP session after model/mode restart needs session guidance again.
+        // Brand-new ACP session after model/mode restart needs session guidance again (minus the title).
         needsSessionGuidance = true;
+        sessionGuidance = continuedSessionInstruction;
         appliedAppendSystemPrompt = undefined;
       }
 
@@ -1338,7 +1344,7 @@ export async function runGemini(opts: {
           needsSessionGuidance,
           appliedAppendSystemPrompt,
           appendSystemPrompt: message.mode.appendSystemPrompt,
-          firstTurnInstruction,
+          firstTurnInstruction: sessionGuidance,
           resumeContextPrefix: activeResumeContext,
           historyContext: activeHistoryContext,
         });

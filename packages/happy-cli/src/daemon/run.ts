@@ -52,6 +52,7 @@ import { dropSessionEnv } from './sessionEnv';
 import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import { UsageSyncer } from '@/usage/syncer';
+import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
 
 const ORCHESTRATOR_WATCHDOG_GRACE_MS = 5_000;
 const ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT = 64_000;
@@ -650,6 +651,11 @@ export async function startDaemon(): Promise<void> {
         // Session title - passed to all agents (Claude, Codex, Gemini)
         if (sessionTitle) {
           extraEnv.HAPPY_SESSION_TITLE = sessionTitle;
+        }
+        // ACP agents start their CLI before the first message arrives; with the app's appendSystemPrompt
+        // they start it with the right native system prompt instead of restarting on that message
+        if (options.appendSystemPrompt && (options.agent === 'antigravity' || options.agent === 'qoder' || options.agent === 'deepseek')) {
+          extraEnv[APPEND_SYSTEM_PROMPT_ENV] = options.appendSystemPrompt;
         }
         // The session this one was copied or resumed from, which its backfill names at its top
         if (options.forkedFrom?.sessionId) {

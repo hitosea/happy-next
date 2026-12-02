@@ -40,6 +40,11 @@ describe('orchestrator prompt helpers', () => {
     expect(withOrchestrator).toContain('# Chat title');
     expect(withOrchestrator).toContain('# Orchestrator');
 
+    const withoutTitle = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeOrchestrator: true, includeChatTitle: false });
+    expect(withoutTitle).not.toContain('# Chat title');
+    expect(withoutTitle).toContain('# Showing images and files');
+    expect(withoutTitle).toContain('# Orchestrator');
+
     const worker = getBaseSystemPrompt({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
     expect(worker).toBeNull();
   });

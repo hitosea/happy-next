@@ -57,6 +57,7 @@ import { buildAcpBackfillMessages } from '@/agent/acp/backfill';
 import {
   composeAcpSystemPrompt,
   resolveAppendSystemPromptUpdate,
+  takeSpawnAppendSystemPrompt,
 } from '@/agent/acp/sessionInstructions';
 import {
   DEEPSEEK_RESUME_SESSION_ID_ENV,
@@ -272,7 +273,7 @@ export async function runDeepSeek(opts: {
   let planGuidanceActive = false;
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
-  let desiredAppendSystemPrompt: string | undefined;
+  let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
   const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
 
   const setDesiredPermissionMode = (next: DeepSeekPermissionMode) => {
