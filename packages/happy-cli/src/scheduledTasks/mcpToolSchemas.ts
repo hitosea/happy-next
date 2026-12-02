@@ -48,7 +48,7 @@ export const SCHEDULED_TASK_CREATE_TOOL_SCHEMA = {
         hideFromMainList: z.boolean().optional().describe('Hide scheduled run sessions from the main sessions list (defaults to true)'),
         offlinePolicy: ScheduledTaskOfflinePolicySchema.optional().describe('Behavior when target machine is offline: "catch_up" (default) or "skip"'),
         overlapPolicy: ScheduledTaskOverlapPolicySchema.optional().describe('Behavior if previous run is still active: "skip" (default) or "queue"'),
-        timeoutSec: z.number().int().min(60).max(86_400).optional().describe('Execution timeout in seconds (default 1800)'),
+        timeoutSec: z.number().int().min(60).max(86_400).optional().describe('Inactivity timeout in seconds with no new session messages while running (default 3600)'),
         enabled: z.boolean().optional().describe('Whether the task is enabled immediately (default true)'),
     },
 };

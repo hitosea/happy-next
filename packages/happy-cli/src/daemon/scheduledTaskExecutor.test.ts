@@ -380,4 +380,247 @@ describe('scheduledTaskExecutor', () => {
         expect(second.branchName).toBe('sched-daily-check-20261201-0930-2');
         expect(existsSync(second.worktreePath)).toBe(true);
     });
+
+    it('clears the watchdog timer on markSettled so completed sessions are not killed at timeoutSec', async () => {
+        vi.useFakeTimers();
+        try {
+            const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_ok' }));
+            const reportRun = vi.fn(async () => {});
+            const stopSession = vi.fn(() => true);
+
+            const executor = createScheduledTaskExecutor({
+                opener: createScheduledTaskEnvelopeOpener({
+                    loadKey: async () => key,
+                    machineId: 'machine_1',
+                    seenFile: join(tempDir, 'seen.json'),
+                }),
+                loadKey: async () => key,
+                spawnSession,
+                stopSession,
+                reportRun,
+                fetchDooTaskProfile: async () => null,
+                bootstrapDir: join(tempDir, 'boot'),
+            });
+
+            const payload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+            await executor.dispatch(payload);
+
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'running',
+                    sessionId: 'sess_ok',
+                }));
+            });
+
+            // Wrong dispatchToken must not disarm the watchdog
+            expect(executor.markSettled(payload.runId, 'wrong_token')).toBe(false);
+            // Matching token disarms the watchdog
+            expect(executor.markSettled(payload.runId, payload.dispatchToken)).toBe(true);
+            // Idempotent after already cleared
+            expect(executor.markSettled(payload.runId, payload.dispatchToken)).toBe(false);
+
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(stopSession).not.toHaveBeenCalled();
+            expect(reportRun).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'timed_out' }));
+            executor.stopAll();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('still stops session and reports timed_out when run does not settle before timeoutSec', async () => {
+        vi.useFakeTimers();
+        try {
+            const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_hung' }));
+            const reportRun = vi.fn(async () => {});
+            const stopSession = vi.fn(() => true);
+
+            const executor = createScheduledTaskExecutor({
+                opener: createScheduledTaskEnvelopeOpener({
+                    loadKey: async () => key,
+                    machineId: 'machine_1',
+                    seenFile: join(tempDir, 'seen.json'),
+                }),
+                loadKey: async () => key,
+                spawnSession,
+                stopSession,
+                reportRun,
+                fetchDooTaskProfile: async () => null,
+                bootstrapDir: join(tempDir, 'boot'),
+            });
+
+            const payload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+            await executor.dispatch(payload);
+
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'running',
+                }));
+            });
+
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            expect(stopSession).toHaveBeenCalledWith('sess_hung');
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'timed_out',
+                    sessionId: 'sess_hung',
+                    errorCode: 'TIMEOUT',
+                }));
+            });
+            executor.stopAll();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not kill a session settled before watchdog is armed, while cancel still stops it', async () => {
+        let resolveSpawn!: (value: { type: 'success'; sessionId: string }) => void;
+        const spawnSession = vi.fn(() => new Promise<{ type: 'success'; sessionId: string }>((resolve) => {
+            resolveSpawn = resolve;
+        }));
+        const reportRun = vi.fn(async () => {});
+        const stopSession = vi.fn(() => true);
+
+        const executor = createScheduledTaskExecutor({
+            opener: createScheduledTaskEnvelopeOpener({
+                loadKey: async () => key,
+                machineId: 'machine_1',
+                seenFile: join(tempDir, 'seen.json'),
+            }),
+            loadKey: async () => key,
+            spawnSession,
+            stopSession,
+            reportRun,
+            fetchDooTaskProfile: async () => null,
+            bootstrapDir: join(tempDir, 'boot'),
+        });
+
+        const settledPayload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+        await executor.dispatch(settledPayload);
+        await vi.waitFor(() => expect(spawnSession).toHaveBeenCalledTimes(1));
+
+        expect(executor.markSettled(settledPayload.runId, settledPayload.dispatchToken)).toBe(true);
+        resolveSpawn({ type: 'success', sessionId: 'sess_fast' });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(stopSession).not.toHaveBeenCalled();
+
+        // Now verify cancel during spawn DOES stop the spawned session
+        const cancelPayload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+        await executor.dispatch(cancelPayload);
+        await vi.waitFor(() => expect(spawnSession).toHaveBeenCalledTimes(2));
+
+        await executor.cancel({
+            runId: cancelPayload.runId,
+            taskId: cancelPayload.taskId,
+            dispatchToken: cancelPayload.dispatchToken,
+        });
+        resolveSpawn({ type: 'success', sessionId: 'sess_cancelled' });
+        await vi.waitFor(() => {
+            expect(stopSession).toHaveBeenCalledWith('sess_cancelled');
+        });
+        executor.stopAll();
+    });
+
+    it('clears the watchdog timer when the tracked session exits early', async () => {
+        vi.useFakeTimers();
+        try {
+            const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_exited' }));
+            const reportRun = vi.fn(async () => {});
+            const stopSession = vi.fn(() => true);
+
+            const executor = createScheduledTaskExecutor({
+                opener: createScheduledTaskEnvelopeOpener({
+                    loadKey: async () => key,
+                    machineId: 'machine_1',
+                    seenFile: join(tempDir, 'seen.json'),
+                }),
+                loadKey: async () => key,
+                spawnSession,
+                stopSession,
+                reportRun,
+                fetchDooTaskProfile: async () => null,
+                bootstrapDir: join(tempDir, 'boot'),
+            });
+
+            const payload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+            await executor.dispatch(payload);
+
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'running',
+                }));
+            });
+
+            executor.onSessionExited('sess_exited');
+
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(stopSession).not.toHaveBeenCalled();
+            expect(reportRun).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'timed_out' }));
+            executor.stopAll();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('extends the inactivity watchdog via touchRun and only times out after continuous inactivity', async () => {
+        vi.useFakeTimers();
+        try {
+            const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_long' }));
+            const reportRun = vi.fn(async () => {});
+            const stopSession = vi.fn(() => true);
+
+            const executor = createScheduledTaskExecutor({
+                opener: createScheduledTaskEnvelopeOpener({
+                    loadKey: async () => key,
+                    machineId: 'machine_1',
+                    seenFile: join(tempDir, 'seen.json'),
+                }),
+                loadKey: async () => key,
+                spawnSession,
+                stopSession,
+                reportRun,
+                fetchDooTaskProfile: async () => null,
+                bootstrapDir: join(tempDir, 'boot'),
+            });
+
+            const payload = makeDispatch(baseEnvelope({ timeoutSec: 60 }));
+            await executor.dispatch(payload);
+
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'running',
+                }));
+            });
+
+            // 45s pass -> new message arrives -> watchdog resets
+            await vi.advanceTimersByTimeAsync(45_000);
+            expect(executor.touchRun(payload.runId, 'wrong_token')).toBe(false);
+            expect(executor.touchRun(payload.runId, payload.dispatchToken)).toBe(true);
+
+            // Another 45s pass (90s total > 60s timeout) -> still alive because idle is only 45s
+            await vi.advanceTimersByTimeAsync(45_000);
+            expect(stopSession).not.toHaveBeenCalled();
+
+            // Another 20s pass with no activity (65s idle > 60s) -> times out
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(stopSession).toHaveBeenCalledWith('sess_long');
+            await vi.waitFor(() => {
+                expect(reportRun).toHaveBeenCalledWith(expect.objectContaining({
+                    runId: payload.runId,
+                    status: 'timed_out',
+                    sessionId: 'sess_long',
+                    errorCode: 'TIMEOUT',
+                }));
+            });
+            executor.stopAll();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

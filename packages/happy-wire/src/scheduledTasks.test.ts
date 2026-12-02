@@ -105,5 +105,6 @@ describe('scheduledTasks schedule calculator', () => {
         expect(env.useWorktree).toBe(false);
         expect(env.sessionMode).toBe('new');
         expect(env.hideFromMainList).toBe(true);
+        expect(env.timeoutSec).toBe(3600);
     });
 });

@@ -71,6 +71,26 @@ export async function notifyDaemonSessionStarted(
   });
 }
 
+export async function notifyDaemonScheduledRunActivity(
+  runId: string,
+  dispatchToken: string
+): Promise<{ status?: 'ok'; refreshed?: boolean; error?: string }> {
+  return await daemonPost('/scheduled-run-activity', {
+    runId,
+    dispatchToken
+  });
+}
+
+export async function notifyDaemonScheduledRunSettled(
+  runId: string,
+  dispatchToken: string
+): Promise<{ status?: 'ok'; cleared?: boolean; error?: string }> {
+  return await daemonPost('/scheduled-run-settled', {
+    runId,
+    dispatchToken
+  });
+}
+
 export async function listDaemonSessions(): Promise<any[]> {
   const result = await daemonPost('/list');
   return result.children || [];

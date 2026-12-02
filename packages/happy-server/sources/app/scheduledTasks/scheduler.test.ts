@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {
     tasks,
     runs,
+    sessions,
     rpcMethods,
     invokeUserRpcMock,
     hasUserRpcMethodMock,
@@ -12,6 +13,7 @@ const {
 } = vi.hoisted(() => {
     const tasks: any[] = [];
     const runs: any[] = [];
+    const sessions: any[] = [];
     const rpcMethods = new Set<string>();
 
     const invokeUserRpcMock = vi.fn(async () => ({ accepted: true }));
@@ -23,6 +25,7 @@ const {
     const resetState = () => {
         tasks.length = 0;
         runs.length = 0;
+        sessions.length = 0;
         rpcMethods.clear();
         runSeq = 1;
         invokeUserRpcMock.mockReset().mockResolvedValue({ accepted: true });
@@ -111,11 +114,18 @@ const {
                 return { count };
             }),
         },
+        session: {
+            findMany: vi.fn(async (args: any) => {
+                const ids: string[] | undefined = args?.where?.id?.in;
+                return sessions.filter((s) => !ids || ids.includes(s.id));
+            }),
+        },
     };
 
     return {
         tasks,
         runs,
+        sessions,
         rpcMethods,
         invokeUserRpcMock,
         hasUserRpcMethodMock,
@@ -296,6 +306,83 @@ describe('scheduledTaskWorker scheduler tick', () => {
             { runId: 'run_timed', taskId: 'task_1', dispatchToken: 'tok_timed' },
             expect.any(Number),
         );
+    });
+
+    it('keeps a long-running run alive when its session has recent message activity within timeoutSec', async () => {
+        const now = new Date('2026-12-01T11:30:00.000Z');
+        tasks.push(makeTask({
+            nextRunAt: new Date('2026-12-02T09:00:00.000Z'),
+            timeoutSec: 3600, // 60 min inactivity timeout
+        }));
+        runs.push({
+            id: 'run_active_long',
+            taskId: 'task_1',
+            accountId: 'acc_1',
+            machineId: 'machine_1',
+            triggerType: 'scheduled',
+            scheduledFor: new Date('2026-12-01T09:00:00.000Z'),
+            status: 'running',
+            dispatchToken: 'tok_active',
+            sessionId: 'sess_active',
+            startedAt: new Date('2026-12-01T09:00:00.000Z'), // 2.5h elapsed total
+            finishedAt: null,
+            updatedAt: new Date('2026-12-01T09:00:00.000Z'),
+            createdAt: new Date('2026-12-01T09:00:00.000Z'),
+        });
+        sessions.push({
+            id: 'sess_active',
+            lastMessageAt: new Date('2026-12-01T11:05:00.000Z'), // 25 min ago <= 60 min
+        });
+        rpcMethods.add('machine_1:scheduled-task-cancel');
+
+        await runScheduledTaskTick(now);
+
+        expect(runs[0].status).toBe('running');
+        expect(invokeUserRpcMock).not.toHaveBeenCalled();
+
+        // Once 61 min pass with no new messages, it times out
+        await runScheduledTaskTick(new Date('2026-12-01T12:06:00.000Z'));
+        expect(runs[0].status).toBe('timed_out');
+        expect(invokeUserRpcMock).toHaveBeenCalledWith(
+            'acc_1',
+            'machine_1:scheduled-task-cancel',
+            { runId: 'run_active_long', taskId: 'task_1', dispatchToken: 'tok_active' },
+            expect.any(Number),
+        );
+    });
+
+    it('measures inactivity from startedAt rather than older messages on reused sessions', async () => {
+        const now = new Date('2026-12-01T09:10:00.000Z');
+        tasks.push(makeTask({
+            nextRunAt: new Date('2026-12-02T09:00:00.000Z'),
+            timeoutSec: 3600,
+            sessionMode: 'reuse',
+            reuseSessionId: 'sess_reused',
+        }));
+        runs.push({
+            id: 'run_reused',
+            taskId: 'task_1',
+            accountId: 'acc_1',
+            machineId: 'machine_1',
+            triggerType: 'scheduled',
+            scheduledFor: new Date('2026-12-01T09:00:00.000Z'),
+            status: 'running',
+            dispatchToken: 'tok_reused',
+            sessionId: 'sess_reused',
+            startedAt: new Date('2026-12-01T09:00:00.000Z'), // 10 min ago
+            finishedAt: null,
+            updatedAt: new Date('2026-12-01T09:00:00.000Z'),
+            createdAt: new Date('2026-12-01T09:00:00.000Z'),
+        });
+        sessions.push({
+            id: 'sess_reused',
+            lastMessageAt: new Date('2026-11-30T09:00:00.000Z'), // yesterday (older than startedAt)
+        });
+
+        await runScheduledTaskTick(now);
+
+        expect(runs[0].status).toBe('running');
+        expect(invokeUserRpcMock).not.toHaveBeenCalled();
     });
 
     it('dispatches directly to live reuse session via scheduled-task-followup when online', async () => {

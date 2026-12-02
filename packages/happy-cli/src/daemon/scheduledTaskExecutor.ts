@@ -70,8 +70,11 @@ interface ActiveScheduledRun {
     taskId: string;
     dispatchToken: string;
     sessionId: string | null;
+    timeoutMs: number;
     watchdogTimer: NodeJS.Timeout | null;
+    onWatchdogTimeout: (() => void) | null;
     settled: boolean;
+    cancelled: boolean;
 }
 
 export async function defaultCheckDooTaskTaskCompleted(
@@ -209,6 +212,17 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
         }
     };
 
+    const resetWatchdog = (active: ActiveScheduledRun) => {
+        if (active.settled || !active.onWatchdogTimeout || active.timeoutMs <= 0) return;
+        if (active.watchdogTimer) {
+            clearTimeout(active.watchdogTimer);
+        }
+        active.watchdogTimer = setTimeout(() => {
+            active.onWatchdogTimeout?.();
+        }, active.timeoutMs);
+        active.watchdogTimer.unref();
+    };
+
     const cleanupRun = (runId: string) => {
         const active = activeRuns.get(runId);
         if (!active) return;
@@ -216,6 +230,7 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
             clearTimeout(active.watchdogTimer);
             active.watchdogTimer = null;
         }
+        active.onWatchdogTimeout = null;
         active.settled = true;
         activeRuns.delete(runId);
     };
@@ -249,8 +264,11 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
             taskId: envelope.taskId,
             dispatchToken: payload.dispatchToken,
             sessionId: null,
+            timeoutMs: 0,
             watchdogTimer: null,
+            onWatchdogTimeout: null,
             settled: false,
+            cancelled: false,
         };
         activeRuns.set(payload.runId, runRecord);
 
@@ -423,9 +441,13 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     return;
                 }
 
-                if (runRecord.settled) {
+                if (runRecord.cancelled) {
                     // Cancelled while spawning
                     deps.stopSession(spawnResult.sessionId);
+                    return;
+                }
+                if (runRecord.settled) {
+                    // Already completed before the watchdog was armed
                     return;
                 }
 
@@ -437,33 +459,43 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     sessionId: spawnResult.sessionId,
                 });
 
-                // Local watchdog matching the sealed timeoutSec
+                if (runRecord.cancelled) {
+                    deps.stopSession(spawnResult.sessionId);
+                    return;
+                }
+                if (runRecord.settled) {
+                    return;
+                }
+
+                // Local inactivity watchdog matching the sealed timeoutSec (refreshed on new session messages)
                 const effectiveTimeoutMs = Math.min(envelope.timeoutSec, payload.timeoutSec) * 1000;
-                runRecord.watchdogTimer = setTimeout(() => {
+                runRecord.timeoutMs = effectiveTimeoutMs;
+                runRecord.onWatchdogTimeout = () => {
                     if (runRecord.settled) return;
-                    if (runRecord.sessionId) {
-                        deps.stopSession(runRecord.sessionId);
+                    const timedOutSessionId = runRecord.sessionId;
+                    cleanupRun(payload.runId);
+                    if (timedOutSessionId) {
+                        deps.stopSession(timedOutSessionId);
                     }
                     void (async () => {
                         const sealedResult = await sealError(
                             envelope.taskId,
                             payload.runId,
-                            `Scheduled task timed out after ${Math.round(effectiveTimeoutMs / 1000)}s`,
+                            `Scheduled task timed out after ${Math.round(effectiveTimeoutMs / 1000)}s of inactivity`,
                         );
                         await deps.reportRun({
                             runId: payload.runId,
                             dispatchToken: payload.dispatchToken,
                             status: 'timed_out',
-                            sessionId: runRecord.sessionId ?? undefined,
+                            sessionId: timedOutSessionId ?? undefined,
                             errorCode: 'TIMEOUT',
                             sealedResult,
                         }).catch((err) => {
                             logger.debug(`[SCHEDULED TASK] Failed to report timeout for ${payload.runId}`, err);
                         });
-                        cleanupRun(payload.runId);
                     })();
-                }, effectiveTimeoutMs);
-                runRecord.watchdogTimer.unref();
+                };
+                resetWatchdog(runRecord);
             } catch (error) {
                 if (bootstrapPath) {
                     try { unlinkSync(bootstrapPath); } catch { /* ignore */ }
@@ -493,6 +525,7 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
         if (active.dispatchToken !== payload.dispatchToken) {
             throw new Error(`Invalid dispatchToken for scheduled run ${payload.runId}`);
         }
+        active.cancelled = true;
         const sessionId = active.sessionId;
         cleanupRun(payload.runId);
         if (sessionId) {
@@ -501,11 +534,47 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
         return { accepted: true };
     };
 
+    const touchRun = (runId: string, dispatchToken: string): boolean => {
+        const active = activeRuns.get(runId);
+        if (!active || active.settled) {
+            return false;
+        }
+        if (active.dispatchToken !== dispatchToken) {
+            logger.debug(`[SCHEDULED TASK] Ignoring touchRun for run ${runId}: dispatchToken mismatch`);
+            return false;
+        }
+        resetWatchdog(active);
+        return true;
+    };
+
+    const markSettled = (runId: string, dispatchToken: string): boolean => {
+        const active = activeRuns.get(runId);
+        if (!active) {
+            return false;
+        }
+        if (active.dispatchToken !== dispatchToken) {
+            logger.debug(`[SCHEDULED TASK] Ignoring markSettled for run ${runId}: dispatchToken mismatch`);
+            return false;
+        }
+        logger.debug(`[SCHEDULED TASK] Run ${runId} settled; clearing watchdog timer`);
+        cleanupRun(runId);
+        return true;
+    };
+
+    const onSessionExited = (sessionId: string): void => {
+        for (const active of [...activeRuns.values()]) {
+            if (active.sessionId === sessionId) {
+                logger.debug(`[SCHEDULED TASK] Session ${sessionId} exited; clearing watchdog timer for run ${active.runId}`);
+                cleanupRun(active.runId);
+            }
+        }
+    };
+
     const stopAll = () => {
         for (const runId of [...activeRuns.keys()]) {
             cleanupRun(runId);
         }
     };
 
-    return { dispatch, cancel, stopAll };
+    return { dispatch, cancel, touchRun, markSettled, onSessionExited, stopAll };
 }

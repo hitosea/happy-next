@@ -945,6 +945,7 @@ function NewSessionWizard() {
                     offlinePolicy: schedulePolicies.offlinePolicy,
                     sessionMode: schedulePolicies.sessionMode,
                     hideFromMainList: schedulePolicies.hideFromMainList,
+                    ...(editingScheduledTask?.timeoutSec !== undefined ? { timeoutSec: editingScheduledTask.timeoutSec } : {}),
                     title: taskTitle,
                     prompt: combinedPrompt,
                     directory: selectedPath,

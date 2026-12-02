@@ -1,3 +1,4 @@
+import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled } from '@/daemon/controlClient';
 import { recordSessionBinding } from '@/daemon/sessionBinding';
 import { logger } from '@/ui/logger'
 import { EventEmitter } from 'node:events'
@@ -266,6 +267,8 @@ export class ApiSessionClient extends EventEmitter {
     private scheduledTaskCompleted = false;
     private scheduledTaskLastText = '';
     private scheduledTaskRunningPromise: Promise<void> | null = null;
+    private lastScheduledTaskActivityNotifyAt = 0;
+    private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
         super()
@@ -827,6 +830,7 @@ export class ApiSessionClient extends EventEmitter {
         // Every message handed to the agent passes through here, so the turn's upload preference
         // follows the message that opened it no matter how long it waited in the queue.
         this.pendingMessageCallback = (message, hooks) => {
+            this.notifyScheduledTaskActivity();
             this.applyThinkingPolicy(message);
             callback(message, hooks);
         };
@@ -876,6 +880,25 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     /**
+     * Notifies the local daemon (throttled) whenever a new message flows through this
+     * scheduled task session so the daemon's inactivity watchdog resets on active progress.
+     */
+    private notifyScheduledTaskActivity() {
+        const bootstrap = this.scheduledTaskBootstrap;
+        if (!bootstrap || !this.scheduledTaskPromptDispatched || this.scheduledTaskCompleted) {
+            return;
+        }
+        const now = Date.now();
+        if (now - this.lastScheduledTaskActivityNotifyAt < ApiSessionClient.SCHEDULED_TASK_ACTIVITY_THROTTLE_MS) {
+            return;
+        }
+        this.lastScheduledTaskActivityNotifyAt = now;
+        void notifyDaemonScheduledRunActivity(bootstrap.runId, bootstrap.dispatchToken).catch((error) => {
+            logger.debug(`[SCHEDULED TASK] Failed to notify daemon of activity for run ${bootstrap.runId}:`, error);
+        });
+    }
+
+    /**
      * Handles a `scheduled-task-followup` RPC from the server when a `sessionMode === 'reuse'`
      * scheduled task fires while this session process is still online.
      * Re-verifies the sealed envelope with the account orchestrator key before injecting the turn.
@@ -922,6 +945,7 @@ export class ApiSessionClient extends EventEmitter {
         this.scheduledTaskPromptDispatched = false;
         this.scheduledTaskCompleted = false;
         this.scheduledTaskLastText = '';
+        this.lastScheduledTaskActivityNotifyAt = 0;
 
         // Report `running` immediately (serialized ahead of completion reporting)
         this.scheduledTaskRunningPromise = axios.post(
@@ -952,6 +976,10 @@ export class ApiSessionClient extends EventEmitter {
             return;
         }
         this.scheduledTaskCompleted = true;
+        // Clear the daemon's local timeout watchdog immediately so the completed session is not killed at timeoutSec
+        void notifyDaemonScheduledRunSettled(bootstrap.runId, bootstrap.dispatchToken).catch((error) => {
+            logger.debug(`[SCHEDULED TASK] Failed to notify daemon of settled run ${bootstrap.runId}:`, error);
+        });
         const outputSummary = this.scheduledTaskLastText || null;
         const runningPromise = this.scheduledTaskRunningPromise;
         this.scheduledTaskRunningPromise = null;
@@ -1044,7 +1072,7 @@ export class ApiSessionClient extends EventEmitter {
         const reuseSessionId = input.reuseCurrentSession ? this.sessionId : null;
         const offlinePolicy: ScheduledTaskOfflinePolicy = input.offlinePolicy ?? 'catch_up';
         const overlapPolicy: ScheduledTaskOverlapPolicy = input.overlapPolicy ?? 'skip';
-        const timeoutSec = input.timeoutSec ?? 1800;
+        const timeoutSec = input.timeoutSec ?? 3600;
         const hideFromMainList = input.hideFromMainList ?? true;
         const useWorktree = input.useWorktree ?? false;
         const taskId = randomUUID();
@@ -1638,6 +1666,7 @@ export class ApiSessionClient extends EventEmitter {
         if (this.suppressThinkingUpload && isThinkingOnly(content)) {
             return;
         }
+        this.notifyScheduledTaskActivity();
         if (this.heldText && isTurnBookkeeping(content)) {
             this.heldText.trailing.push(content);
             return;

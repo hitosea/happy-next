@@ -17,13 +17,17 @@ export function startDaemonControlServer({
   stopSession,
   spawnSession,
   requestShutdown,
-  onHappySessionWebhook
+  onHappySessionWebhook,
+  onScheduledRunActivity,
+  onScheduledRunSettled
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   requestShutdown: () => void;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata) => void;
+  onScheduledRunActivity?: (runId: string, dispatchToken: string) => boolean;
+  onScheduledRunSettled?: (runId: string, dispatchToken: string) => boolean;
 }): Promise<{ port: number; server: Server; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
     const app = fastify({
@@ -55,6 +59,47 @@ export function startDaemonControlServer({
       onHappySessionWebhook(sessionId, metadata);
 
       return { status: 'ok' as const };
+    });
+
+    // Session reports new message activity so daemon refreshes the scheduled run inactivity watchdog
+    typed.post('/scheduled-run-activity', {
+      schema: {
+        body: z.object({
+          runId: z.string().min(1),
+          dispatchToken: z.string().min(1)
+        }),
+        response: {
+          200: z.object({
+            status: z.literal('ok'),
+            refreshed: z.boolean()
+          })
+        }
+      }
+    }, async (request) => {
+      const { runId, dispatchToken } = request.body;
+      const refreshed = onScheduledRunActivity ? onScheduledRunActivity(runId, dispatchToken) : false;
+      return { status: 'ok' as const, refreshed };
+    });
+
+    // Session reports that a scheduled task run has finished so daemon can clear its timeout watchdog
+    typed.post('/scheduled-run-settled', {
+      schema: {
+        body: z.object({
+          runId: z.string().min(1),
+          dispatchToken: z.string().min(1)
+        }),
+        response: {
+          200: z.object({
+            status: z.literal('ok'),
+            cleared: z.boolean()
+          })
+        }
+      }
+    }, async (request) => {
+      const { runId, dispatchToken } = request.body;
+      const cleared = onScheduledRunSettled ? onScheduledRunSettled(runId, dispatchToken) : false;
+      logger.debug(`[CONTROL SERVER] Scheduled run settled: ${runId} (cleared=${cleared})`);
+      return { status: 'ok' as const, cleared };
     });
 
     // List all tracked sessions

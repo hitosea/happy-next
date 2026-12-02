@@ -996,6 +996,8 @@ export async function startDaemon(): Promise<void> {
       }
     };
 
+    let scheduledTaskExecutor: ReturnType<typeof createScheduledTaskExecutor> | null = null;
+
     // Stop a session by sessionId or PID fallback
     const stopSession = (sessionId: string): boolean => {
       logger.debug(`[DAEMON RUN] Attempting to stop session ${sessionId}`);
@@ -1004,6 +1006,10 @@ export async function startDaemon(): Promise<void> {
       for (const [pid, session] of pidToTrackedSession.entries()) {
         if (session.happySessionId === sessionId ||
           (sessionId.startsWith('PID-') && pid === parseInt(sessionId.replace('PID-', '')))) {
+
+          if (session.happySessionId) {
+            scheduledTaskExecutor?.onSessionExited(session.happySessionId);
+          }
 
           if (session.startedBy === 'daemon' && session.childProcess) {
             try {
@@ -1062,6 +1068,9 @@ export async function startDaemon(): Promise<void> {
       logger.debug(`[DAEMON RUN] Removing exited process PID ${pid} from tracking`);
       const session = pidToTrackedSession.get(pid);
       if (session) {
+        if (session.happySessionId) {
+          scheduledTaskExecutor?.onSessionExited(session.happySessionId);
+        }
         runCleanupScripts(session);
       }
       pidToTrackedSession.delete(pid);
@@ -1073,7 +1082,9 @@ export async function startDaemon(): Promise<void> {
       stopSession,
       spawnSession,
       requestShutdown: () => requestShutdown('happy-cli'),
-      onHappySessionWebhook
+      onHappySessionWebhook,
+      onScheduledRunActivity: (runId, dispatchToken) => scheduledTaskExecutor?.touchRun(runId, dispatchToken) ?? false,
+      onScheduledRunSettled: (runId, dispatchToken) => scheduledTaskExecutor?.markSettled(runId, dispatchToken) ?? false
     });
 
     // Write initial daemon state (no lock needed for state file)
@@ -1110,7 +1121,7 @@ export async function startDaemon(): Promise<void> {
       loadKey: () => api.orchestratorKey(),
       machineId,
     });
-    const scheduledTaskExecutor = createScheduledTaskExecutor({
+    scheduledTaskExecutor = createScheduledTaskExecutor({
       opener: scheduledTaskOpener,
       loadKey: () => api.orchestratorKey(),
       spawnSession,
@@ -1334,7 +1345,7 @@ export async function startDaemon(): Promise<void> {
 
       cliUpdater.stop();
       agentCliUpdater.stop();
-      scheduledTaskExecutor.stopAll();
+      scheduledTaskExecutor?.stopAll();
       clearTimeout(usageInitialSyncTimer);
       clearInterval(usageSyncInterval);
 

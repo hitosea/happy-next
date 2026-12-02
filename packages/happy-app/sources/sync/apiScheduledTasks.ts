@@ -159,7 +159,7 @@ function buildEnvelope(taskId: string, version: number, input: ScheduledTaskInpu
         permissionMode: input.permissionMode,
         sessionMode: input.sessionMode ?? 'new',
         hideFromMainList: input.hideFromMainList ?? true,
-        timeoutSec: input.timeoutSec ?? 1800,
+        timeoutSec: input.timeoutSec ?? 3600,
         ...(input.externalContext ? { externalContext: input.externalContext } : {}),
         ...(input.dootaskActions ? { dootaskActions: input.dootaskActions } : {}),
     });
@@ -243,7 +243,7 @@ export async function createScheduledTask(
                 overlapPolicy: input.overlapPolicy ?? 'skip',
                 offlinePolicy: input.offlinePolicy ?? 'catch_up',
                 offlineGraceSec: input.offlineGraceSec ?? 3600,
-                timeoutSec: input.timeoutSec ?? 1800,
+                timeoutSec: input.timeoutSec ?? 3600,
                 notifyPolicy: input.notifyPolicy ?? 'on_error',
                 sessionMode: input.sessionMode ?? 'new',
                 externalSource: input.externalContext?.source ?? null,
@@ -280,7 +280,7 @@ export async function updateScheduledTask(
         body.overlapPolicy = patch.fullInput.overlapPolicy ?? 'skip';
         body.offlinePolicy = patch.fullInput.offlinePolicy ?? 'catch_up';
         body.offlineGraceSec = patch.fullInput.offlineGraceSec ?? 3600;
-        body.timeoutSec = patch.fullInput.timeoutSec ?? 1800;
+        body.timeoutSec = patch.fullInput.timeoutSec ?? 3600;
         body.notifyPolicy = patch.fullInput.notifyPolicy ?? 'on_error';
         body.sessionMode = patch.fullInput.sessionMode ?? 'new';
         body.externalSource = patch.fullInput.externalContext?.source ?? null;

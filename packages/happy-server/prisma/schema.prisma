@@ -772,7 +772,7 @@ model ScheduledTask {
   overlapPolicy      String             @default("skip")
   offlinePolicy      String             @default("skip")
   offlineGraceSec    Int                @default(3600)
-  timeoutSec         Int                @default(1800)
+  timeoutSec         Int                @default(3600)
   notifyPolicy       String             @default("on_error")
   sessionMode        String             @default("new")
   reuseSessionId     String?

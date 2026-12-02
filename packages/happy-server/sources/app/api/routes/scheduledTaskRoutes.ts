@@ -105,7 +105,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 overlapPolicy: ScheduledTaskOverlapPolicySchema.default('skip'),
                 offlinePolicy: ScheduledTaskOfflinePolicySchema.default('skip'),
                 offlineGraceSec: z.number().int().min(60).max(86_400).default(3600),
-                timeoutSec: z.number().int().min(60).max(86_400).default(1800),
+                timeoutSec: z.number().int().min(60).max(86_400).default(3600),
                 notifyPolicy: ScheduledTaskNotifyPolicySchema.default('on_error'),
                 sessionMode: ScheduledTaskSessionModeSchema.default('new'),
                 reuseSessionId: z.string().min(1).max(128).nullable().optional(),

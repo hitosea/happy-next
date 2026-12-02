@@ -158,7 +158,7 @@ export const ScheduledTaskEnvelopeSchema = z.object({
     permissionMode: z.string().max(64).default('auto'),
     sessionMode: ScheduledTaskSessionModeSchema.default('new'),
     hideFromMainList: z.boolean().default(true),
-    timeoutSec: z.number().int().min(60).max(86_400).default(1800),
+    timeoutSec: z.number().int().min(60).max(86_400).default(3600),
     externalContext: ScheduledTaskExternalContextSchema.optional(),
     dootaskActions: ScheduledTaskDooTaskActionsSchema.optional(),
 });

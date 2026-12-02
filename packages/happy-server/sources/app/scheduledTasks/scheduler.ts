@@ -353,7 +353,7 @@ async function processQueuedRuns(now: Date): Promise<DispatchRunAction[]> {
 
 /**
  * Step 3: Fail stale `dispatching` runs (> 60s without daemon ack) and time out
- * `running` runs that exceeded `task.timeoutSec`.
+ * `running` runs whose session has had no new messages for `task.timeoutSec`.
  */
 async function sweepStaleAndTimedOutRuns(now: Date): Promise<void> {
     const staleCutoff = new Date(now.getTime() - SCHEDULED_TASK_DISPATCH_STALE_MS);
@@ -396,10 +396,35 @@ async function sweepStaleAndTimedOutRuns(now: Date): Promise<void> {
         take: CLAIM_BATCH_LIMIT,
     });
 
+    const sessionIds = Array.from(new Set(
+        activeRunning
+            .map((run) => run.sessionId)
+            .filter((sid): sid is string => typeof sid === 'string' && sid.length > 0),
+    ));
+    const lastMessageAtBySessionId = new Map<string, Date>();
+    if (sessionIds.length > 0) {
+        const sessions = await db.session.findMany({
+            where: { id: { in: sessionIds } },
+            select: { id: true, lastMessageAt: true },
+        });
+        for (const s of sessions) {
+            if (s.lastMessageAt) {
+                lastMessageAtBySessionId.set(s.id, s.lastMessageAt);
+            }
+        }
+    }
+
     for (const run of activeRunning) {
         if (!run.startedAt) continue;
-        const elapsedMs = now.getTime() - run.startedAt.getTime();
-        if (elapsedMs <= run.task.timeoutSec * 1000) continue;
+        const sessionLastMsgAt = run.sessionId ? lastMessageAtBySessionId.get(run.sessionId) : undefined;
+        // Measure continuous inactivity since the later of run start and newest session message
+        // so long-running active tasks stay alive while stuck runs time out after timeoutSec.
+        const lastActivityMs = Math.max(
+            run.startedAt.getTime(),
+            sessionLastMsgAt ? sessionLastMsgAt.getTime() : 0,
+        );
+        const idleMs = now.getTime() - lastActivityMs;
+        if (idleMs <= run.task.timeoutSec * 1000) continue;
 
         const res = await db.scheduledTaskRun.updateMany({
             where: { id: run.id, status: 'running' },
