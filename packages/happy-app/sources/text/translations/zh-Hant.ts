@@ -2577,6 +2577,8 @@ export const zhHant: TranslationStructure = {
         runNowConfirmTitle: "立即執行排程任務",
         runNowConfirmMessage: "確定要立即在目標機器上執行一次此排程任務嗎？",
         selectTime: "選擇時間",
+        dateLabel: "日期",
+        timeLabel: "時間",
         hour: "時",
         minute: "分",
         triggeredToast: "已觸發排程任務",

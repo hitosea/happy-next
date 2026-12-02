@@ -21,6 +21,7 @@ interface WheelItemsListProps {
     items: readonly string[];
     totalLength: number;
     itemHeight: number;
+    fontSize: number;
     textColor: string;
     itemRefs: React.MutableRefObject<Array<HTMLDivElement | null>>;
 }
@@ -33,6 +34,7 @@ const WheelItemsList = React.memo(function WheelItemsList({
     items,
     totalLength,
     itemHeight,
+    fontSize,
     textColor,
     itemRefs,
 }: WheelItemsListProps) {
@@ -56,7 +58,7 @@ const WheelItemsList = React.memo(function WheelItemsList({
                         alignItems: 'center',
                         justifyContent: 'center',
                         fontFamily: 'inherit',
-                        fontSize: 14,
+                        fontSize,
                         fontWeight: 500,
                         fontVariantNumeric: 'tabular-nums',
                         color: textColor,
@@ -83,6 +85,8 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     circular = true,
     itemHeight = DEFAULT_ITEM_HEIGHT,
     width = 50,
+    fontSize = 14,
+    isItemDisabled,
 }: IosWheelPickerProps) {
     const { theme } = useUnistyles();
     const count = items.length;
@@ -93,6 +97,10 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     const itemRefs = React.useRef<Array<HTMLDivElement | null>>([]);
     const onSelectRef = React.useRef(onSelectIndex);
     onSelectRef.current = onSelectIndex;
+    const selectedIndexRef = React.useRef(selectedIndex);
+    selectedIndexRef.current = selectedIndex;
+    const isItemDisabledRef = React.useRef(isItemDisabled);
+    isItemDisabledRef.current = isItemDisabled;
 
     const lastEmittedRef = React.useRef(positiveMod(selectedIndex, count));
     const lastPropRef = React.useRef(selectedIndex);
@@ -142,12 +150,13 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
 
             const angleDeg = Math.max(-64, Math.min(64, -offset * 21));
             const scale = 1 - Math.min(absOffset, 3.8) * 0.05;
-            const opacity = Math.max(0, 1 - absOffset * 0.27);
+            const disabled = isItemDisabledRef.current ? isItemDisabledRef.current(positiveMod(i, count)) : false;
+            const opacity = Math.max(0, 1 - absOffset * 0.27) * (disabled ? 0.35 : 1);
             // Keep translate3d on every row including center so GPU layer promotion never flips on stop
             node.style.opacity = opacity.toFixed(3);
             node.style.transform = `translate3d(0, ${translateY.toFixed(2)}px, 0) perspective(460px) rotateX(${angleDeg.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
         }
-    }, [itemHeight, totalLength]);
+    }, [count, itemHeight, totalLength]);
 
     const recenterIfNeeded = React.useCallback(() => {
         if (!circular) return;
@@ -171,6 +180,11 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
         lastPropRef.current = selectedIndex;
         applyVisuals();
     }, [baseOffsetIndex, count, itemHeight, applyVisuals]);
+
+    // Re-apply visuals whenever disabled state predicate updates (e.g. switching calendar day)
+    React.useEffect(() => {
+        applyVisuals();
+    }, [isItemDisabled, applyVisuals]);
 
     // Sync only genuine external prop changes (never overwrite user scrolling with stale props)
     React.useEffect(() => {
@@ -214,8 +228,23 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
             isScrollingRef.current = false;
             applyVisuals();
             recenterIfNeeded();
+
+            // If parent clamped/rejected the scrolled value (e.g. minDate), smoothly roll back to it.
+            const el = scrollerRef.current;
+            if (!el) return;
+            const snapped = Math.max(0, Math.min(totalLength - 1, Math.round(el.scrollTop / itemHeight)));
+            const currentMod = positiveMod(snapped, count);
+            const allowedMod = positiveMod(selectedIndexRef.current, count);
+            if (currentMod !== allowedMod) {
+                let delta = allowedMod - currentMod;
+                if (circular && delta > count / 2) delta -= count;
+                if (circular && delta < -count / 2) delta += count;
+                const targetIdx = Math.max(0, Math.min(totalLength - 1, snapped + delta));
+                lastEmittedRef.current = allowedMod;
+                el.scrollTo({ top: targetIdx * itemHeight, behavior: 'smooth' });
+            }
         }, 140);
-    }, [applyVisuals, count, itemHeight, recenterIfNeeded, totalLength]);
+    }, [applyVisuals, circular, count, itemHeight, recenterIfNeeded, totalLength]);
 
     const handlePointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
         if (event.button !== 0 || event.pointerType !== 'mouse') return;
@@ -310,6 +339,7 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
                 items={items}
                 totalLength={totalLength}
                 itemHeight={itemHeight}
+                fontSize={fontSize}
                 textColor={theme.colors.text}
                 itemRefs={itemRefs}
             />
@@ -326,6 +356,10 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
     onChange,
     circular = true,
     itemHeight = DEFAULT_ITEM_HEIGHT,
+    fontSize = 14,
+    columnWidth = 48,
+    isHourDisabled,
+    isMinuteDisabled,
 }: IosWheelTimePickerProps) {
     const { theme } = useUnistyles();
     const hourRef = React.useRef(hour);
@@ -380,7 +414,9 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
                     onSelectIndex={handleHourSelect}
                     circular={circular}
                     itemHeight={itemHeight}
-                    width={48}
+                    width={columnWidth}
+                    fontSize={fontSize}
+                    isItemDisabled={isHourDisabled}
                 />
                 <IosWheelPicker
                     items={MINUTES}
@@ -388,7 +424,9 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
                     onSelectIndex={handleMinuteSelect}
                     circular={circular}
                     itemHeight={itemHeight}
-                    width={48}
+                    width={columnWidth}
+                    fontSize={fontSize}
+                    isItemDisabled={isMinuteDisabled}
                 />
             </div>
         </div>

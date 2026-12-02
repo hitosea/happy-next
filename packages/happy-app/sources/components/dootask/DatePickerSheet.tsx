@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { BottomSheetModal, BottomSheetView } from '@gorhom/bottom-sheet';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBottomSheet } from '@/components/AppBottomSheet';
+import { sheetSafeAreaBottom } from '@/components/glassSheet';
 import { useUnistyles } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
@@ -18,8 +20,10 @@ interface DatePickerSheetProps {
 export const DatePickerSheet = React.memo(React.forwardRef<BottomSheetModal, DatePickerSheetProps>(
     ({ date, onChange, minDate, timePicker = true, title }, ref) => {
         const { theme } = useUnistyles();
+        const insets = useSafeAreaInsets();
         const innerRef = React.useRef<BottomSheetModal>(null);
         const [draft, setDraft] = React.useState(date);
+        const [sessionKey, setSessionKey] = React.useState(0);
 
         // Store latest date prop in a ref so the onChange callback can read it without re-creating
         const dateRef = React.useRef(date);
@@ -28,7 +32,7 @@ export const DatePickerSheet = React.memo(React.forwardRef<BottomSheetModal, Dat
         // Sync draft when the date prop changes (e.g. switching between start/end)
         React.useEffect(() => { setDraft(date); }, [date]);
 
-        // Wrap present() to reset draft before the sheet opens
+        // Wrap present() to reset draft and DatePicker view mode before the sheet opens
         React.useImperativeHandle(ref, () => {
             const modal = innerRef.current!;
             return new Proxy(modal, {
@@ -36,6 +40,7 @@ export const DatePickerSheet = React.memo(React.forwardRef<BottomSheetModal, Dat
                     if (prop === 'present') {
                         return (...args: any[]) => {
                             setDraft(dateRef.current);
+                            setSessionKey((k) => k + 1);
                             return target.present(...args);
                         };
                     }
@@ -49,24 +54,24 @@ export const DatePickerSheet = React.memo(React.forwardRef<BottomSheetModal, Dat
             innerRef.current?.dismiss();
         }, [draft, onChange]);
 
-
         return (
             <AppBottomSheet
                 ref={innerRef}
-                snapPoints={['60%']}
-                enableDynamicSizing={false}
+                enableDynamicSizing={true}
                 // The time wheels are plain FlatLists; with content panning on, the sheet's pan
                 // gesture wins the vertical drag on Android and the wheels never scroll. The
                 // handle and backdrop still close the sheet.
                 enableContentPanningGesture={false}
             >
-                <BottomSheetView style={{ paddingHorizontal: 20 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <BottomSheetView style={{ paddingHorizontal: 20, paddingBottom: sheetSafeAreaBottom(insets.bottom) + 12 }}>
+                    <View style={{ position: 'relative', flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', minHeight: 28, marginBottom: 8 }}>
                         {title ? (
-                            <Text style={{ ...Typography.default(), fontSize: 14, color: theme.colors.text }}>
-                                {title}
-                            </Text>
-                        ) : <View />}
+                            <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }}>
+                                <Text style={{ ...Typography.default('semiBold'), fontSize: 16, color: theme.colors.text, textAlign: 'center' }}>
+                                    {title}
+                                </Text>
+                            </View>
+                        ) : null}
                         <Pressable onPress={handleConfirm} hitSlop={8}>
                             <Text style={{ ...Typography.default('semiBold'), fontSize: 16, color: theme.colors.button.primary.background }}>
                                 {t('common.ok')}
@@ -74,6 +79,7 @@ export const DatePickerSheet = React.memo(React.forwardRef<BottomSheetModal, Dat
                         </Pressable>
                     </View>
                     <DatePicker
+                        key={sessionKey}
                         date={draft}
                         onChange={setDraft}
                         minDate={minDate}

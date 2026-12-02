@@ -2575,6 +2575,8 @@ export const it: TranslationStructure = {
         runNowConfirmTitle: "Run Scheduled Task",
         runNowConfirmMessage: "Run this scheduled task immediately on the target machine?",
         selectTime: "Select Time",
+        dateLabel: "Date",
+        timeLabel: "Time",
         hour: "Hour",
         minute: "Minute",
         triggeredToast: "Scheduled task triggered",

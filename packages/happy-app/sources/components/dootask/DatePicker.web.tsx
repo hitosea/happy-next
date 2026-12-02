@@ -1,15 +1,34 @@
 import * as React from 'react';
-import { DayPicker } from 'react-day-picker';
+import { DayPicker, type ChevronProps } from 'react-day-picker';
 import { ca, enUS, es, it, ja, pl, pt, ru, zhCN, zhTW } from 'react-day-picker/locale';
 import type { Locale } from 'react-day-picker';
+import { Ionicons } from '@expo/vector-icons';
 import { useUnistyles } from 'react-native-unistyles';
 import { getCurrentLanguage, type SupportedLanguage } from '@/text';
+import { IosWheelTimePicker } from '@/components/IosWheelPicker';
 import type { DatePickerProps } from './DatePicker';
 import 'react-day-picker/style.css';
 import './DatePicker.web.css';
 
-// Web: the native picker's wheels are made for touch, so on web the calendar is react-day-picker
-// and the time is two lists of hours and minutes that scroll with the mouse wheel and pick on click.
+function DayPickerChevron({ orientation = 'left' }: ChevronProps): React.JSX.Element {
+    const name: React.ComponentProps<typeof Ionicons>['name'] = orientation === 'right'
+        ? 'chevron-forward'
+        : orientation === 'up'
+            ? 'chevron-up'
+            : orientation === 'down'
+                ? 'chevron-down'
+                : 'chevron-back';
+    return (
+        <span className="dp-nav-icon" aria-hidden="true">
+            <Ionicons name={name} size={18} color="currentColor" />
+        </span>
+    );
+}
+
+const DAY_PICKER_COMPONENTS = { Chevron: DayPickerChevron };
+
+// Web: react-day-picker on the left and the circular iOS 3D wheel time picker vertically
+// centered in a full-height divider column on the right.
 
 const LOCALES: Record<SupportedLanguage, Locale> = {
     en: enUS,
@@ -24,11 +43,6 @@ const LOCALES: Record<SupportedLanguage, Locale> = {
     'zh-Hant': zhTW,
 };
 
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
-const MINUTES = Array.from({ length: 60 }, (_, i) => i);
-
-const pad = (value: number) => String(value).padStart(2, '0');
-
 /** `minDate` rounded up to the next whole minute, the earliest time the picker can hold. */
 function earliestOf(minDate?: Date): Date | null {
     if (!minDate) return null;
@@ -41,59 +55,6 @@ function earliestOf(minDate?: Date): Date | null {
 }
 
 const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-
-type TimeColumnProps = {
-    values: number[];
-    selected: number;
-    isDisabled: (value: number) => boolean;
-    onSelect: (value: number) => void;
-};
-
-/** A scrollable list that opens on the selected value; the wheel scrolls it and a click picks. */
-const TimeColumn = React.memo(function TimeColumn({ values, selected, isDisabled, onSelect }: TimeColumnProps) {
-    const columnRef = React.useRef<HTMLDivElement>(null);
-    const placed = React.useRef(false);
-    // Set by a click on this list: the clicked value is already under the pointer, so the list
-    // must not scroll it away. Only changes made elsewhere (a day pick, clamping) re-center it.
-    const pickedHere = React.useRef(false);
-
-    // Center the selected value: instantly the first time, smoothly after that.
-    React.useLayoutEffect(() => {
-        if (pickedHere.current) {
-            pickedHere.current = false;
-            return;
-        }
-        const column = columnRef.current;
-        const item = column?.querySelector<HTMLElement>('[aria-selected="true"]');
-        if (!column || !item) return;
-        column.scrollTo({
-            top: item.offsetTop - (column.clientHeight - item.offsetHeight) / 2,
-            behavior: placed.current ? 'smooth' : 'auto',
-        });
-        placed.current = true;
-    }, [selected]);
-
-    return (
-        <div ref={columnRef} className="dp-time-col" role="listbox">
-            {values.map((value) => (
-                <button
-                    key={value}
-                    type="button"
-                    role="option"
-                    className="dp-time-item"
-                    aria-selected={value === selected}
-                    disabled={isDisabled(value)}
-                    onClick={() => {
-                        pickedHere.current = value !== selected;
-                        onSelect(value);
-                    }}
-                >
-                    {pad(value)}
-                </button>
-            ))}
-        </div>
-    );
-});
 
 export const DatePicker = React.memo(function DatePicker({ date, onChange, minDate, timePicker = true }: DatePickerProps) {
     const { theme } = useUnistyles();
@@ -112,15 +73,9 @@ export const DatePicker = React.memo(function DatePicker({ date, onChange, minDa
         commit(next);
     }, [date, commit]);
 
-    const handleHour = React.useCallback((hour: number) => {
+    const handleTimeChange = React.useCallback((hour: number, minute: number) => {
         const next = new Date(date);
-        next.setHours(hour, date.getMinutes(), 0, 0);
-        commit(next);
-    }, [date, commit]);
-
-    const handleMinute = React.useCallback((minute: number) => {
-        const next = new Date(date);
-        next.setHours(date.getHours(), minute, 0, 0);
+        next.setHours(hour, minute, 0, 0);
         commit(next);
     }, [date, commit]);
 
@@ -153,22 +108,22 @@ export const DatePicker = React.memo(function DatePicker({ date, onChange, minDa
                     onSelect={handleDay}
                     defaultMonth={date}
                     disabled={earliest ? { before: earliest } : undefined}
+                    components={DAY_PICKER_COMPONENTS}
                     animate
                 />
             </div>
             {timePicker && (
                 <div className="dp-time">
-                    <TimeColumn
-                        values={HOURS}
-                        selected={date.getHours()}
-                        isDisabled={isHourDisabled}
-                        onSelect={handleHour}
-                    />
-                    <TimeColumn
-                        values={MINUTES}
-                        selected={date.getMinutes()}
-                        isDisabled={isMinuteDisabled}
-                        onSelect={handleMinute}
+                    <IosWheelTimePicker
+                        hour={date.getHours()}
+                        minute={date.getMinutes()}
+                        onChange={handleTimeChange}
+                        isHourDisabled={isHourDisabled}
+                        isMinuteDisabled={isMinuteDisabled}
+                        fontSize={16}
+                        itemHeight={36}
+                        columnWidth={54}
+                        circular
                     />
                 </div>
             )}

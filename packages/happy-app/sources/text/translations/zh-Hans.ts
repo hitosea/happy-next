@@ -2578,6 +2578,8 @@ export const zhHans: TranslationStructure = {
         runNowConfirmTitle: "立即运行定时任务",
         runNowConfirmMessage: "确定要立即在目标机器上执行一次该定时任务吗？",
         selectTime: "选择时间",
+        dateLabel: "日期",
+        timeLabel: "时间",
         hour: "时",
         minute: "分",
         triggeredToast: "已触发定时任务",

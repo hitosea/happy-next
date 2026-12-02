@@ -17,7 +17,7 @@ const DEFAULT_ITEM_HEIGHT = 36;
 // Matches Apple's native 216pt UIDatePicker wheel cylinder diameter (6 * 36pt) so outer rows
 // fill cleanly to the top/bottom edges with zero dead whitespace.
 const WHEEL_HEIGHT_RATIO = 6;
-const LOOP_COUNT = 21;
+const LOOP_COUNT = 9;
 const MID_LOOP = Math.floor(LOOP_COUNT / 2);
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
@@ -34,6 +34,10 @@ export interface IosWheelPickerProps {
     circular?: boolean;
     itemHeight?: number;
     width?: number;
+    fontSize?: number;
+    isItemDisabled?: (index: number) => boolean;
+    /** When true, only invoke `onSelectIndex` once scrolling settles (avoids parent re-renders mid-fling). */
+    commitOnEnd?: boolean;
 }
 
 interface WheelRowProps {
@@ -43,6 +47,7 @@ interface WheelRowProps {
     scrollY: Animated.Value;
     onPress: (index: number) => void;
     textColor: string;
+    disabled?: boolean;
 }
 
 const WheelRow = React.memo(function WheelRow({
@@ -52,6 +57,7 @@ const WheelRow = React.memo(function WheelRow({
     scrollY,
     onPress,
     textColor,
+    disabled = false,
 }: WheelRowProps) {
     const center = index * itemHeight;
     const stepRad = (22 * Math.PI) / 180;
@@ -123,7 +129,7 @@ const WheelRow = React.memo(function WheelRow({
                     transform: [{ translateY }, { perspective: 520 }, { rotateX }, { scale }],
                 }}
             >
-                <Text style={[styles.rowText, { color: textColor }]}>
+                <Text style={[styles.rowText, { color: textColor }, disabled && styles.rowTextDisabled]}>
                     {label}
                 </Text>
             </Animated.View>
@@ -145,6 +151,8 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     circular = true,
     itemHeight = DEFAULT_ITEM_HEIGHT,
     width = 82,
+    isItemDisabled,
+    commitOnEnd = false,
 }: IosWheelPickerProps) {
     const { theme } = useUnistyles();
     const count = items.length;
@@ -156,6 +164,8 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
     const scrollY = React.useRef(new Animated.Value(initialVirtualIndex * itemHeight)).current;
     const onSelectRef = React.useRef(onSelectIndex);
     onSelectRef.current = onSelectIndex;
+    const selectedIndexRef = React.useRef(selectedIndex);
+    selectedIndexRef.current = selectedIndex;
 
     const lastSnappedRef = React.useRef(initialVirtualIndex);
     const lastEmittedRef = React.useRef(positiveMod(selectedIndex, count));
@@ -198,7 +208,7 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
 
     const recenterIfNeeded = React.useCallback((virtualIndex: number) => {
         if (!circular) return;
-        if (Math.abs(virtualIndex - baseOffsetIndex) > count * 5) {
+        if (Math.abs(virtualIndex - baseOffsetIndex) > count * 2) {
             const recentered = baseOffsetIndex + positiveMod(virtualIndex, count);
             suppressHapticsRef.current = true;
             lastSnappedRef.current = recentered;
@@ -221,13 +231,15 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
             if (!suppressHapticsRef.current && Platform.OS === 'ios') {
                 hapticsSelection();
             }
-            const mod = positiveMod(snapped, count);
-            if (mod !== lastEmittedRef.current) {
-                lastEmittedRef.current = mod;
-                onSelectRef.current(mod);
+            if (!commitOnEnd) {
+                const mod = positiveMod(snapped, count);
+                if (mod !== lastEmittedRef.current) {
+                    lastEmittedRef.current = mod;
+                    onSelectRef.current(mod);
+                }
             }
         }
-    }, [totalLength, itemHeight, count]);
+    }, [totalLength, itemHeight, count, commitOnEnd]);
 
     const onScrollEvent = React.useMemo(
         () => Animated.event(
@@ -242,27 +254,42 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
         suppressHapticsRef.current = false;
     }, []);
 
+    const finishSettle = React.useCallback((offsetY: number) => {
+        isScrollingRef.current = false;
+        const snapped = Math.max(0, Math.min(totalLength - 1, Math.round(offsetY / itemHeight)));
+        const mod = positiveMod(snapped, count);
+        lastSnappedRef.current = snapped;
+        lastEmittedRef.current = mod;
+        onSelectRef.current(mod);
+        recenterIfNeeded(snapped);
+
+        // If parent clamped/rejected the value (e.g. minDate), smoothly roll back to the allowed slot.
+        setTimeout(() => {
+            if (isScrollingRef.current) return;
+            const allowedMod = positiveMod(selectedIndexRef.current, count);
+            if (allowedMod !== positiveMod(lastSnappedRef.current, count)) {
+                let delta = allowedMod - positiveMod(lastSnappedRef.current, count);
+                if (circular && delta > count / 2) delta -= count;
+                if (circular && delta < -count / 2) delta += count;
+                const targetVirtual = Math.max(0, Math.min(totalLength - 1, lastSnappedRef.current + delta));
+                lastEmittedRef.current = allowedMod;
+                listRef.current?.scrollToOffset({
+                    offset: targetVirtual * itemHeight,
+                    animated: true,
+                });
+            }
+        }, 40);
+    }, [totalLength, itemHeight, count, circular, recenterIfNeeded]);
+
     const handleScrollEndDrag = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
         const velocityY = event.nativeEvent.velocity?.y ?? 0;
         if (Math.abs(velocityY) >= 0.05) return;
-        isScrollingRef.current = false;
-        const offsetY = event.nativeEvent.contentOffset.y;
-        const snapped = Math.max(0, Math.min(totalLength - 1, Math.round(offsetY / itemHeight)));
-        const mod = positiveMod(snapped, count);
-        lastEmittedRef.current = mod;
-        onSelectRef.current(mod);
-        recenterIfNeeded(snapped);
-    }, [totalLength, itemHeight, count, recenterIfNeeded]);
+        finishSettle(event.nativeEvent.contentOffset.y);
+    }, [finishSettle]);
 
     const handleMomentumScrollEnd = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-        isScrollingRef.current = false;
-        const offsetY = event.nativeEvent.contentOffset.y;
-        const snapped = Math.max(0, Math.min(totalLength - 1, Math.round(offsetY / itemHeight)));
-        const mod = positiveMod(snapped, count);
-        lastEmittedRef.current = mod;
-        onSelectRef.current(mod);
-        recenterIfNeeded(snapped);
-    }, [totalLength, itemHeight, count, recenterIfNeeded]);
+        finishSettle(event.nativeEvent.contentOffset.y);
+    }, [finishSettle]);
 
     const handleRowPress = React.useCallback((virtualIndex: number) => {
         suppressHapticsRef.current = false;
@@ -281,16 +308,20 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
         [itemHeight],
     );
 
-    const renderItem = React.useCallback(({ item: virtualIndex }: { item: number }) => (
-        <WheelRow
-            label={items[positiveMod(virtualIndex, count)] ?? ''}
-            index={virtualIndex}
-            itemHeight={itemHeight}
-            scrollY={scrollY}
-            onPress={handleRowPress}
-            textColor={theme.colors.text}
-        />
-    ), [items, count, itemHeight, scrollY, handleRowPress, theme.colors.text]);
+    const renderItem = React.useCallback(({ item: virtualIndex }: { item: number }) => {
+        const mod = positiveMod(virtualIndex, count);
+        return (
+            <WheelRow
+                label={items[mod] ?? ''}
+                index={virtualIndex}
+                itemHeight={itemHeight}
+                scrollY={scrollY}
+                onPress={handleRowPress}
+                textColor={theme.colors.text}
+                disabled={isItemDisabled ? isItemDisabled(mod) : false}
+            />
+        );
+    }, [items, count, itemHeight, scrollY, handleRowPress, theme.colors.text, isItemDisabled]);
 
     const wheelHeight = itemHeight * WHEEL_HEIGHT_RATIO;
     const padY = (wheelHeight - itemHeight) / 2;
@@ -313,9 +344,9 @@ export const IosWheelPicker = React.memo(function IosWheelPicker({
                 overScrollMode="never"
                 nestedScrollEnabled
                 scrollEventThrottle={16}
-                windowSize={11}
-                initialNumToRender={16}
-                maxToRenderPerBatch={24}
+                windowSize={7}
+                initialNumToRender={11}
+                maxToRenderPerBatch={14}
                 removeClippedSubviews={false}
                 contentContainerStyle={{ paddingVertical: padY }}
                 onScroll={onScrollEvent}
@@ -333,6 +364,11 @@ export interface IosWheelTimePickerProps {
     onChange: (hour: number, minute: number) => void;
     circular?: boolean;
     itemHeight?: number;
+    fontSize?: number;
+    columnWidth?: number;
+    isHourDisabled?: (hour: number) => boolean;
+    isMinuteDisabled?: (minute: number) => boolean;
+    commitOnEnd?: boolean;
 }
 
 /**
@@ -344,6 +380,9 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
     onChange,
     circular = true,
     itemHeight = DEFAULT_ITEM_HEIGHT,
+    isHourDisabled,
+    isMinuteDisabled,
+    commitOnEnd = false,
 }: IosWheelTimePickerProps) {
     const { theme } = useUnistyles();
     const hourRef = React.useRef(hour);
@@ -388,6 +427,8 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
                     circular={circular}
                     itemHeight={itemHeight}
                     width={82}
+                    isItemDisabled={isHourDisabled}
+                    commitOnEnd={commitOnEnd}
                 />
                 <IosWheelPicker
                     items={MINUTES}
@@ -396,6 +437,8 @@ export const IosWheelTimePicker = React.memo(function IosWheelTimePicker({
                     circular={circular}
                     itemHeight={itemHeight}
                     width={82}
+                    isItemDisabled={isMinuteDisabled}
+                    commitOnEnd={commitOnEnd}
                 />
             </View>
         </View>
@@ -430,5 +473,8 @@ const styles = StyleSheet.create(() => ({
         fontSize: 21,
         fontVariant: ['tabular-nums'],
         ...Typography.default('regular'),
+    },
+    rowTextDisabled: {
+        opacity: 0.3,
     },
 }));

@@ -1,11 +1,11 @@
 /* Web date/time picker: react-day-picker keeps its own layout and sizes, with its colors taken
-   from the active theme; the hour and minute lists are ours. The --dp-* variables are set by
-   the component from the theme. */
+   from the active theme; the right-hand time panel hosts the circular iOS wheel picker vertically
+   centered inside a full-height divider column. */
 
 .dp-root {
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: stretch;
     color: var(--dp-text);
     user-select: none;
 }
@@ -23,8 +23,28 @@
     --rdp-day_button-border-radius: 8px;
 }
 
-.dp-calendar .rdp-chevron {
-    fill: var(--dp-text);
+.dp-calendar .dp-nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dp-text-secondary);
+    transition: color 0.15s;
+}
+
+.dp-calendar .rdp-button_previous,
+.dp-calendar .rdp-button_next {
+    border-radius: 7px;
+    transition: background-color 0.15s;
+}
+
+.dp-calendar .rdp-button_previous:hover:not(:disabled),
+.dp-calendar .rdp-button_next:hover:not(:disabled) {
+    background-color: var(--dp-accent-bg);
+}
+
+.dp-calendar .rdp-button_previous:hover:not(:disabled) .dp-nav-icon,
+.dp-calendar .rdp-button_next:hover:not(:disabled) .dp-nav-icon {
+    color: var(--dp-text);
 }
 
 .dp-calendar .rdp-day_button:hover:not(:disabled) {
@@ -43,59 +63,16 @@
     font-weight: 700;
 }
 
+.dp-calendar .rdp-disabled .rdp-day_button {
+    color: var(--dp-text-secondary);
+    opacity: 0.35;
+    cursor: default;
+}
+
 .dp-time {
     display: flex;
-    gap: 4px;
-    padding: 12px;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 10px;
     border-left: 1px solid var(--dp-border);
-}
-
-/* The lists are as tall as the calendar. */
-.dp-time-col {
-    --dp-item-height: 32px;
-    --dp-col-height: 334px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    height: var(--dp-col-height);
-    width: 40px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    box-sizing: border-box;
-    scrollbar-width: none;
-}
-
-.dp-time-col::-webkit-scrollbar {
-    display: none;
-}
-
-.dp-time-item {
-    flex: none;
-    width: 100%;
-    height: var(--dp-item-height);
-    border: none;
-    border-radius: 6px;
-    background: none;
-    padding: 0;
-    color: var(--dp-text);
-    font: inherit;
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-    cursor: pointer;
-    transition: background-color 0.15s;
-}
-
-.dp-time-item:hover:not(:disabled):not([aria-selected="true"]) {
-    background-color: var(--dp-accent-bg);
-}
-
-.dp-time-item[aria-selected="true"] {
-    background-color: var(--dp-primary);
-    color: var(--dp-primary-text);
-}
-
-.dp-time-item:disabled {
-    opacity: 0.4;
-    cursor: default;
 }
