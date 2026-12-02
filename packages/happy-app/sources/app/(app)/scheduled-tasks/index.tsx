@@ -124,7 +124,7 @@ export default React.memo(function ScheduledTasksScreen() {
                                         <View style={styles.iconBox}>
                                             <Ionicons
                                                 name="alarm-outline"
-                                                size={22}
+                                                size={24}
                                                 color={task.enabled ? theme.colors.text : theme.colors.textSecondary}
                                             />
                                             {statusDot !== 'none' && (
@@ -208,8 +208,8 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     statusDotSlot: {
         position: 'absolute',
-        top: 1,
-        right: 1,
+        top: -4,
+        right: -4,
     },
     rightRow: {
         flexDirection: 'row',

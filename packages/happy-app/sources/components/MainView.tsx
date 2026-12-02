@@ -5,7 +5,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import TabView from './NativeBottomTabs';
 import { useFriendRequests, useSocketStatus, useRealtimeStatus, useDootaskProfile, useProfile, useScheduledTasksDot } from '@/sync/storage';
 import { sync } from '@/sync/sync';
-import { getScheduledTaskDotColor } from '@/utils/scheduledTaskDot';
+import { getInboxTabBadge, getSessionsTabBadge, getWorkspaceTabBadge } from './nativeTabBadge';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
 import { useIsTablet } from '@/utils/responsive';
 import { useRouter, Stack } from 'expo-router';
@@ -537,9 +537,14 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     }, [activeTab]);
 
     // Native tab routes for react-native-bottom-tabs
-    const inboxBadge = friendRequests.length > 0
-        ? (friendRequests.length > 99 ? '99+' : String(friendRequests.length))
-        : (inboxHasContent ? ' ' : undefined);
+    const sessionsDot = React.useMemo(
+        () => getSwitcherDot({
+            groups: sessionScope.groups,
+            sharedDot: sessionScope.sharedDot,
+            sharedByMeDot: sessionScope.sharedByMeDot,
+        }),
+        [sessionScope.groups, sessionScope.sharedDot, sessionScope.sharedByMeDot],
+    );
 
     type NativeTabRoute = {
         key: TabType;
@@ -547,29 +552,33 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
         focusedIcon: any;
         badge?: string;
         badgeBackgroundColor?: string;
+        badgeTextColor?: string;
     };
-    const workspaceBadge = scheduledTasksDot !== 'none' ? ' ' : undefined;
-    const workspaceBadgeColor = scheduledTasksDot !== 'none'
-        ? getScheduledTaskDotColor(scheduledTasksDot)
-        : undefined;
+    const inboxTabBadge = getInboxTabBadge(
+        friendRequests.length,
+        inboxHasContent,
+        theme.colors.status.error,
+    );
+    const sessionsTabBadge = getSessionsTabBadge(sessionsDot);
+    const workspaceTabBadge = getWorkspaceTabBadge(scheduledTasksDot);
     const nativeTabRoutes: NativeTabRoute[] = [
         {
             key: 'inbox',
             title: t('tabs.inbox'),
             focusedIcon: require('@/assets/images/navigation/inbox.png'),
-            badge: inboxBadge,
+            ...inboxTabBadge,
         },
         {
             key: 'sessions',
             title: t('tabs.sessions'),
             focusedIcon: require('@/assets/images/navigation/session.png'),
+            ...sessionsTabBadge,
         },
         {
             key: 'workspace',
             title: t('tabs.workspace'),
             focusedIcon: require('@/assets/images/navigation/workspace.png'),
-            badge: workspaceBadge,
-            badgeBackgroundColor: workspaceBadgeColor,
+            ...workspaceTabBadge,
         },
         {
             key: 'settings',
@@ -728,6 +737,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                     activeTab={activeTab}
                     onTabPress={handleTabPress}
                     inboxBadgeCount={friendRequests.length}
+                    sessionsDot={sessionsDot}
                     workspaceDot={scheduledTasksDot}
                 />
                 {dootaskSheet}

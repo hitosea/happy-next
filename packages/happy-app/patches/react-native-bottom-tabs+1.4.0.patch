@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-bottom-tabs/android/src/main/java/com/rcttabview/RCTTabView.kt b/node_modules/react-native-bottom-tabs/android/src/main/java/com/rcttabview/RCTTabView.kt
-index 3c3d4bd..d97ede4 100644
+index 3c3d4bd..9abc85e 100644
 --- a/node_modules/react-native-bottom-tabs/android/src/main/java/com/rcttabview/RCTTabView.kt
 +++ b/node_modules/react-native-bottom-tabs/android/src/main/java/com/rcttabview/RCTTabView.kt
 @@ -16,6 +16,7 @@ import android.view.Choreographer
@@ -41,11 +41,57 @@ index 3c3d4bd..d97ede4 100644
  }
  
  class ReactBottomNavigationView(context: Context) : LinearLayout(context) {
+@@ -60,6 +78,8 @@ class ReactBottomNavigationView(context: Context) : LinearLayout(context) {
+   var items: MutableList<TabInfo> = mutableListOf()
+   private val iconSources: MutableMap<Int, ImageSource> = mutableMapOf()
+   private val drawableCache: MutableMap<ImageSource, Drawable> = mutableMapOf()
++  private var defaultBadgeBackgroundColor: Int? = null
++  private var defaultBadgeTextColor: Int? = null
+ 
+   private var isLayoutEnqueued = false
+   private var selectedItem: String? = null
+@@ -261,15 +281,23 @@ class ReactBottomNavigationView(context: Context) : LinearLayout(context) {
+ 
+       if (item.badge?.isNotEmpty() == true) {
+         val badge = bottomNavigation.getOrCreateBadge(index)
++        if (defaultBadgeBackgroundColor == null) {
++          defaultBadgeBackgroundColor = badge.backgroundColor
++        }
++        if (defaultBadgeTextColor == null) {
++          defaultBadgeTextColor = badge.badgeTextColor
++        }
+         badge.isVisible = true
+         // Set the badge text only if it's different than an empty space to show a small badge.
+         // More context: https://github.com/callstackincubator/react-native-bottom-tabs/issues/422
+-        if (item.badge != " ") {
++        if (item.badge == " ") {
++          badge.clearText()
++        } else {
+           badge.text = item.badge
+         }
+-        // Apply badge colors if provided (Material will use its default theme colors otherwise)
+-        item.badgeBackgroundColor?.let { badge.backgroundColor = it }
+-        item.badgeTextColor?.let { badge.badgeTextColor = it }
++        // Apply custom badge colors, or restore Material defaults when omitted.
++        (item.badgeBackgroundColor ?: defaultBadgeBackgroundColor)?.let { badge.backgroundColor = it }
++        (item.badgeTextColor ?: defaultBadgeTextColor)?.let { badge.badgeTextColor = it }
+       } else {
+         bottomNavigation.removeBadge(index)
+       }
+@@ -522,6 +550,8 @@ class ReactBottomNavigationView(context: Context) : LinearLayout(context) {
+     // If appearance wasn't changed re-create the bottom navigation view when configuration changes.
+     // React Native opts out ouf Activity re-creation when configuration changes, this workarounds that.
+     // We also opt-out of this recreation when custom styles are used.
++    defaultBadgeBackgroundColor = null
++    defaultBadgeTextColor = null
+     removeView(bottomNavigation)
+     bottomNavigation = ExtendedBottomNavigationView(context)
+     addView(bottomNavigation)
 diff --git a/node_modules/react-native-bottom-tabs/ios/Extensions.swift b/node_modules/react-native-bottom-tabs/ios/Extensions.swift
-index fed3dd2..447643e 100644
+index fed3dd2..785fa21 100644
 --- a/node_modules/react-native-bottom-tabs/ios/Extensions.swift
 +++ b/node_modules/react-native-bottom-tabs/ios/Extensions.swift
-@@ -53,6 +53,47 @@ extension PlatformImage {
+@@ -53,6 +53,151 @@ extension PlatformImage {
    }
  }
  
@@ -56,9 +102,9 @@ index fed3dd2..447643e 100644
 +  /// vibrant label color, so an icon whose dot badge is baked into the bitmap has to
 +  /// use that same color to keep looking like its neighbours. Older systems respect
 +  /// the tint colors, so there the app provided tint stays in charge.
-+  static func systemTabItemTint(for colorScheme: ColorScheme) -> UIColor? {
++  static func systemTabItemTint(for userInterfaceStyle: UIUserInterfaceStyle) -> UIColor? {
 +    if #available(iOS 26.0, *) {
-+      let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
++      let style: UIUserInterfaceStyle = userInterfaceStyle == .dark ? .dark : .light
 +      return UIColor.label
 +        .resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
 +        .withAlphaComponent(0.9)
@@ -66,24 +112,128 @@ index fed3dd2..447643e 100644
 +    return nil
 +  }
 +
-+  func addingDotBadge(tintColor: UIColor?, colorScheme: ColorScheme) -> UIImage {
++  static func systemTabItemTint(for colorScheme: ColorScheme) -> UIColor? {
++    let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
++    return systemTabItemTint(for: style)
++  }
++
++  func addingDotBadge(
++    tintColor: UIColor?,
++    colorScheme: ColorScheme,
++    badgeColor: UIColor? = nil
++  ) -> UIImage {
++    let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
++    return addingDotBadge(
++      tintColor: tintColor,
++      userInterfaceStyle: style,
++      badgeColor: badgeColor
++    )
++  }
++
++  func addingDotBadge(
++    tintColor: UIColor?,
++    userInterfaceStyle: UIUserInterfaceStyle,
++    badgeColor: UIColor? = nil
++  ) -> UIImage {
 +    let verticalInset: CGFloat = 6
-+    let horizontalInset: CGFloat = 6
++    let horizontalInset: CGFloat = 9
 +    let canvasSize = CGSize(
 +      width: size.width + horizontalInset * 2,
 +      height: size.height + verticalInset * 2
 +    )
 +    let renderer = UIGraphicsImageRenderer(size: canvasSize)
 +    let rendered = renderer.image { _ in
-+      let baseImage = (UIImage.systemTabItemTint(for: colorScheme) ?? tintColor).map {
++      let baseImage = (UIImage.systemTabItemTint(for: userInterfaceStyle) ?? tintColor).map {
 +        withTintColor($0, renderingMode: .alwaysOriginal)
 +      } ?? self
 +      baseImage.draw(at: CGPoint(x: horizontalInset, y: verticalInset))
 +
-+      UIColor.systemRed.setFill()
++      // Shared badge center relative to the 27x27pt icon center (+18pt right, -12pt up).
++      let diameter: CGFloat = 8
++      let iconCenterX = horizontalInset + size.width / 2
++      let iconCenterY = verticalInset + size.height / 2
++      let centerX = iconCenterX + 18
++      let centerY = iconCenterY - 12
++      (badgeColor ?? UIColor.systemRed).setFill()
 +      UIBezierPath(
-+        ovalIn: CGRect(x: horizontalInset + size.width - 2, y: 0, width: 8, height: 8)
++        ovalIn: CGRect(
++          x: centerX - diameter / 2,
++          y: centerY - diameter / 2,
++          width: diameter,
++          height: diameter
++        )
 +      ).fill()
++    }
++    return rendered.withRenderingMode(.alwaysOriginal)
++  }
++
++  func addingTextBadge(
++    _ text: String,
++    tintColor: UIColor?,
++    colorScheme: ColorScheme,
++    badgeColor: UIColor? = nil,
++    textColor: UIColor? = nil
++  ) -> UIImage {
++    let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
++    return addingTextBadge(
++      text,
++      tintColor: tintColor,
++      userInterfaceStyle: style,
++      badgeColor: badgeColor,
++      textColor: textColor
++    )
++  }
++
++  func addingTextBadge(
++    _ text: String,
++    tintColor: UIColor?,
++    userInterfaceStyle: UIUserInterfaceStyle,
++    badgeColor: UIColor? = nil,
++    textColor: UIColor? = nil
++  ) -> UIImage {
++    let font = UIFont.systemFont(ofSize: 11, weight: .semibold)
++    let attributes: [NSAttributedString.Key: Any] = [
++      .font: font,
++      .foregroundColor: textColor ?? UIColor.white,
++    ]
++    let textSize = (text as NSString).size(withAttributes: attributes)
++    let pillHeight: CGFloat = 16
++    let horizontalTextPadding: CGFloat = 4.5
++    let pillWidth = max(pillHeight, ceil(textSize.width) + horizontalTextPadding * 2)
++
++    let offsetX: CGFloat = 18
++    let offsetY: CGFloat = -12
++    let horizontalInset = max(9, ceil(offsetX + pillWidth / 2 - size.width / 2))
++    let verticalInset = max(6, ceil(abs(offsetY) + pillHeight / 2 - size.height / 2))
++
++    let canvasSize = CGSize(
++      width: size.width + horizontalInset * 2,
++      height: size.height + verticalInset * 2
++    )
++    let renderer = UIGraphicsImageRenderer(size: canvasSize)
++    let rendered = renderer.image { _ in
++      let baseImage = (UIImage.systemTabItemTint(for: userInterfaceStyle) ?? tintColor).map {
++        withTintColor($0, renderingMode: .alwaysOriginal)
++      } ?? self
++      baseImage.draw(at: CGPoint(x: horizontalInset, y: verticalInset))
++
++      let iconCenterX = horizontalInset + size.width / 2
++      let iconCenterY = verticalInset + size.height / 2
++      let pillRect = CGRect(
++        x: iconCenterX + offsetX - pillWidth / 2,
++        y: iconCenterY + offsetY - pillHeight / 2,
++        width: pillWidth,
++        height: pillHeight
++      )
++
++      (badgeColor ?? UIColor.systemRed).setFill()
++      UIBezierPath(roundedRect: pillRect, cornerRadius: pillHeight / 2).fill()
++
++      let textOrigin = CGPoint(
++        x: pillRect.midX - textSize.width / 2,
++        y: pillRect.midY - textSize.height / 2
++      )
++      (text as NSString).draw(at: textOrigin, withAttributes: attributes)
 +    }
 +    return rendered.withRenderingMode(.alwaysOriginal)
 +  }
@@ -93,8 +243,30 @@ index fed3dd2..447643e 100644
  extension View {
  #if os(macOS)
    @MainActor
+diff --git a/node_modules/react-native-bottom-tabs/ios/RCTTabViewComponentView.mm b/node_modules/react-native-bottom-tabs/ios/RCTTabViewComponentView.mm
+index 09ab604..8ba9263 100644
+--- a/node_modules/react-native-bottom-tabs/ios/RCTTabViewComponentView.mm
++++ b/node_modules/react-native-bottom-tabs/ios/RCTTabViewComponentView.mm
+@@ -37,6 +37,8 @@ bool operator==(const RNCTabViewItemsStruct& lhs, const RNCTabViewItemsStruct& r
+   lhs.sfSymbol == rhs.sfSymbol &&
+   lhs.focusedSfSymbol == rhs.focusedSfSymbol &&
+   lhs.badge == rhs.badge &&
++  lhs.badgeBackgroundColor == rhs.badgeBackgroundColor &&
++  lhs.badgeTextColor == rhs.badgeTextColor &&
+   lhs.activeTintColor == rhs.activeTintColor &&
+   lhs.iconRenderingMode == rhs.iconRenderingMode &&
+   lhs.hidden == rhs.hidden &&
+@@ -207,6 +209,8 @@ NSArray* convertItemsToArray(const std::vector<RNCTabViewItemsStruct>& items) {
+     auto tabInfo = [[TabInfo alloc] initWithKey:RCTNSStringFromString(item.key)
+                                           title:RCTNSStringFromString(item.title)
+                                           badge:RCTNSStringFromStringNilIfEmpty(item.badge)
++                           badgeBackgroundColor:RCTUIColorFromSharedColor(item.badgeBackgroundColor)
++                                 badgeTextColor:RCTUIColorFromSharedColor(item.badgeTextColor)
+                                        sfSymbol:RCTNSStringFromStringNilIfEmpty(item.sfSymbol)
+                                  focusedSfSymbol:RCTNSStringFromStringNilIfEmpty(item.focusedSfSymbol)
+                                 activeTintColor:RCTUIColorFromSharedColor(item.activeTintColor)
 diff --git a/node_modules/react-native-bottom-tabs/ios/TabView/LegacyTabView.swift b/node_modules/react-native-bottom-tabs/ios/TabView/LegacyTabView.swift
-index 188ddfd..a33bfee 100644
+index 188ddfd..f86420c 100644
 --- a/node_modules/react-native-bottom-tabs/ios/TabView/LegacyTabView.swift
 +++ b/node_modules/react-native-bottom-tabs/ios/TabView/LegacyTabView.swift
 @@ -3,6 +3,9 @@ import SwiftUI
@@ -107,36 +279,52 @@ index 188ddfd..a33bfee 100644
    var onLayout: (CGSize) -> Void
    var onSelect: (String) -> Void
    var updateTabBarAppearance: () -> Void
-@@ -39,7 +42,18 @@ struct LegacyTabView: AnyTabView {
+@@ -39,7 +42,32 @@ struct LegacyTabView: AnyTabView {
        let isFocused = props.selectedPage == tabData.key
  
        if !tabData.hidden || isFocused {
 +        #if os(iOS)
-+        let icon = tabData.badge == " "
-+          ? props.icons[index]?.addingDotBadge(
-+              tintColor: isFocused
-+                ? (tabData.activeTintColor ?? props.activeTintColor)
-+                : props.inactiveTintColor,
-+              colorScheme: colorScheme
++        let itemTintColor = isFocused
++          ? (tabData.activeTintColor ?? props.activeTintColor)
++          : props.inactiveTintColor
++        let icon: UIImage? = {
++          if tabData.isDotBadge {
++            return props.icons[index]?.addingDotBadge(
++              tintColor: itemTintColor,
++              colorScheme: colorScheme,
++              badgeColor: tabData.badgeBackgroundColor
 +            )
-+          : props.icons[index]
++          }
++          if tabData.isTextBadge, let badgeText = tabData.badge {
++            return props.icons[index]?.addingTextBadge(
++              badgeText,
++              tintColor: itemTintColor,
++              colorScheme: colorScheme,
++              badgeColor: tabData.badgeBackgroundColor,
++              textColor: tabData.badgeTextColor
++            )
++          }
++          return props.icons[index]
++        }()
 +        #else
          let icon = props.icons[index]
 +        #endif
          let child = props.children[safe: index]?.view ?? PlatformView()
          let context = TabAppearContext(
            index: index,
-@@ -62,7 +76,7 @@ struct LegacyTabView: AnyTabView {
+@@ -62,7 +90,9 @@ struct LegacyTabView: AnyTabView {
              .accessibilityIdentifier(tabData.testID ?? "")
            }
            .tag(tabData.key)
 -          .tabBadge(tabData.badge)
-+          .tabBadge(tabData.badge == " " ? nil : tabData.badge)
++          #if !os(iOS)
++          .tabBadge(tabData.isDotBadge ? nil : tabData.badge)
++          #endif
            .tabAppear(using: context)
        }
      }
 diff --git a/node_modules/react-native-bottom-tabs/ios/TabView/NewTabView.swift b/node_modules/react-native-bottom-tabs/ios/TabView/NewTabView.swift
-index 2f18f21..a5336f8 100644
+index 2f18f21..aca7bcc 100644
 --- a/node_modules/react-native-bottom-tabs/ios/TabView/NewTabView.swift
 +++ b/node_modules/react-native-bottom-tabs/ios/TabView/NewTabView.swift
 @@ -5,6 +5,9 @@ import SwiftUI
@@ -149,46 +337,323 @@ index 2f18f21..a5336f8 100644
    var onLayout: (CGSize) -> Void
    var onSelect: (String) -> Void
    var updateTabBarAppearance: () -> Void
-@@ -28,7 +31,18 @@ struct NewTabView: AnyTabView {
+@@ -28,7 +31,32 @@ struct NewTabView: AnyTabView {
            let isFocused = props.selectedPage == tabData.key
  
            if !tabData.hidden || isFocused {
 +            #if os(iOS)
-+            let icon = tabData.badge == " "
-+              ? props.icons[index]?.addingDotBadge(
-+                  tintColor: isFocused
-+                    ? (tabData.activeTintColor ?? props.activeTintColor)
-+                    : props.inactiveTintColor,
-+                  colorScheme: colorScheme
++            let itemTintColor = isFocused
++              ? (tabData.activeTintColor ?? props.activeTintColor)
++              : props.inactiveTintColor
++            let icon: UIImage? = {
++              if tabData.isDotBadge {
++                return props.icons[index]?.addingDotBadge(
++                  tintColor: itemTintColor,
++                  colorScheme: colorScheme,
++                  badgeColor: tabData.badgeBackgroundColor
 +                )
-+              : props.icons[index]
++              }
++              if tabData.isTextBadge, let badgeText = tabData.badge {
++                return props.icons[index]?.addingTextBadge(
++                  badgeText,
++                  tintColor: itemTintColor,
++                  colorScheme: colorScheme,
++                  badgeColor: tabData.badgeBackgroundColor,
++                  textColor: tabData.badgeTextColor
++                )
++              }
++              return props.icons[index]
++            }()
 +            #else
              let icon = props.icons[index]
 +            #endif
  
              let context = TabAppearContext(
                index: index,
-@@ -53,7 +67,7 @@ struct NewTabView: AnyTabView {
+@@ -52,8 +80,8 @@ struct NewTabView: AnyTabView {
+                 iconRenderingMode: tabData.iconRenderingMode
                )
              }
-             #if !os(tvOS)
+-            #if !os(tvOS)
 -            .badge(tabData.badge.flatMap { !$0.isEmpty ? Text($0) : nil })
-+            .badge(tabData.badge.flatMap { $0 == " " ? nil : Text($0) })
++            #if !os(tvOS) && !os(iOS)
++            .badge(tabData.isDotBadge ? nil : tabData.badge.flatMap { !$0.isEmpty ? Text($0) : nil })
              #endif
              .accessibilityIdentifier(tabData.testID ?? "")
            }
 diff --git a/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift b/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
-index 68053e1..1a4207a 100644
+index 68053e1..3032bb5 100644
 --- a/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
 +++ b/node_modules/react-native-bottom-tabs/ios/TabViewImpl.swift
-@@ -225,6 +225,10 @@ struct TabViewImpl: View {
+@@ -10,6 +10,7 @@ struct TabViewImpl: View {
+     @Weak var tabBar: NSTabView?
+   #else
+     @Weak var tabBar: UITabBar?
++    @Environment(\.colorScheme) private var colorScheme
+   #endif
+ 
+   @ViewBuilder
+@@ -22,6 +23,7 @@ struct TabViewImpl: View {
+       ) {
+         #if !os(macOS)
+           updateTabBarAppearance(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         #endif
+       }
+     } else {
+@@ -32,6 +34,7 @@ struct TabViewImpl: View {
+       ) {
+         #if !os(macOS)
+           updateTabBarAppearance(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         #endif
+       }
+     }
+@@ -71,7 +74,7 @@ struct TabViewImpl: View {
+         #else
+           tabBar = tabController.tabBar
+           updateTabBarAppearance(props: props, tabBar: tabController.tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabController.tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabController.tabBar, colorScheme: colorScheme)
+           if !props.tabBarHidden {
+             onTabBarMeasured(
+               Int(tabController.tabBar.frame.size.height)
+@@ -80,7 +83,7 @@ struct TabViewImpl: View {
+         #endif
+       }
+       #if !os(macOS)
+-        .configureAppearance(props: props, tabBar: tabBar)
++        .configureAppearance(props: props, tabBar: tabBar, colorScheme: colorScheme)
+       #endif
+       .tintColor(props.selectedActiveTintColor)
+       .getSidebarAdaptable(enabled: props.sidebarAdaptable ?? false)
+@@ -115,16 +118,20 @@ struct TabViewImpl: View {
+ }
+ 
+ #if !os(macOS)
+-  private func updateTabBarItemImages(props: TabViewProps, tabBar: UITabBar?) {
++  private func updateTabBarItemImages(
++    props: TabViewProps,
++    tabBar: UITabBar?,
++    colorScheme: ColorScheme? = nil
++  ) {
+     guard let tabBar,
+       let items = tabBar.items
+     else { return }
+ 
+-    configureTabBarItemImages(items: items, props: props)
++    configureTabBarItemImages(items: items, props: props, tabBar: tabBar, colorScheme: colorScheme)
+ 
+     DispatchQueue.main.async { [weak tabBar] in
+       guard let tabBar, let items = tabBar.items else { return }
+-      configureTabBarItemImages(items: items, props: props)
++      configureTabBarItemImages(items: items, props: props, tabBar: tabBar, colorScheme: colorScheme)
+     }
+   }
+ 
+@@ -219,12 +226,76 @@ struct TabViewImpl: View {
+     }
+   }
+ 
+-  private func configureTabBarItemImages(items: [UITabBarItem], props: TabViewProps) {
++  private func configureTabBarItemImages(
++    items: [UITabBarItem],
++    props: TabViewProps,
++    tabBar: UITabBar,
++    colorScheme: ColorScheme?
++  ) {
++    #if os(iOS)
++      let style: UIUserInterfaceStyle = colorScheme.map { $0 == .dark ? .dark : .light }
++        ?? tabBar.traitCollection.userInterfaceStyle
++    #endif
++
+     for (tabBarIndex, item) in items.enumerated() {
+       guard let tabData = props.filteredItems[safe: tabBarIndex],
          let itemIndex = props.items.firstIndex(where: { $0.key == tabData.key })
        else { continue }
  
-+      // Dot badges are baked into the SwiftUI label image. Preserve that image
-+      // instead of replacing it with the unbadged asset from props.icons.
-+      if tabData.badge == " " { continue }
++      #if os(iOS)
++        // Both dot badges and text/numeric badges are baked into item.image and item.selectedImage
++        // on iOS so custom background/text colors, exact shared center alignment, and active-tab
++        // persistence all work reliably on iOS 26 Liquid Glass as well as earlier iOS versions.
++        item.badgeValue = nil
++        item.badgeColor = nil
++        item.standardAppearance = nil
++        if #available(iOS 15.0, *) {
++          item.scrollEdgeAppearance = nil
++        }
++
++        if tabData.isDotBadge || tabData.isTextBadge {
++          item.accessibilityLabel = tabData.title
++          item.title = props.labeled ? tabData.title : nil
++          item.titlePositionAdjustment = UIOffset(horizontal: 0, vertical: 0)
++          let tabActiveColor = tabData.activeTintColor ?? props.activeTintColor
++          let assetIcon = props.icons[itemIndex]
++          let icon = assetIcon ?? makeSFSymbolImage(named: tabData.sfSymbol)
++          let focusedIcon =
++            props.focusedIcons[itemIndex] ?? makeSFSymbolImage(named: tabData.focusedSfSymbol) ?? icon
++          if let icon {
++            let selectedIcon = focusedIcon ?? icon
++            if tabData.isTextBadge, let badgeText = tabData.badge {
++              item.image = icon.addingTextBadge(
++                badgeText,
++                tintColor: props.inactiveTintColor,
++                userInterfaceStyle: style,
++                badgeColor: tabData.badgeBackgroundColor,
++                textColor: tabData.badgeTextColor
++              )
++              item.selectedImage = selectedIcon.addingTextBadge(
++                badgeText,
++                tintColor: tabActiveColor,
++                userInterfaceStyle: style,
++                badgeColor: tabData.badgeBackgroundColor,
++                textColor: tabData.badgeTextColor
++              )
++            } else {
++              item.image = icon.addingDotBadge(
++                tintColor: props.inactiveTintColor,
++                userInterfaceStyle: style,
++                badgeColor: tabData.badgeBackgroundColor
++              )
++              item.selectedImage = selectedIcon.addingDotBadge(
++                tintColor: tabActiveColor,
++                userInterfaceStyle: style,
++                badgeColor: tabData.badgeBackgroundColor
++              )
++            }
++          }
++          continue
++        }
++      #endif
 +
        let tabActiveColor = tabData.activeTintColor ?? props.activeTintColor
        let assetIcon = props.icons[itemIndex]
        let icon = assetIcon ?? makeSFSymbolImage(named: tabData.sfSymbol)
+@@ -456,7 +527,7 @@ extension View {
+ 
+   #if !os(macOS)
+     @ViewBuilder
+-    func configureAppearance(props: TabViewProps, tabBar: UITabBar?) -> some View {
++    func configureAppearance(props: TabViewProps, tabBar: UITabBar?, colorScheme: ColorScheme) -> some View {
+       self
+         .onChange(of: props.barTintColor) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+@@ -469,36 +540,45 @@ extension View {
+         }
+         .onChange(of: props.inactiveTintColor) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.activeTintColor) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.selectedActiveTintColor) { newValue in
+           tabBar?.tintColor = newValue
+         }
+         .onChange(of: props.iconsRevision) { _ in
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
++        }
++        .onChange(of: props.itemsRevision) { _ in
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
++        }
++        .onChange(of: props.selectedPage) { _ in
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
++        }
++        .onChange(of: colorScheme) { newScheme in
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: newScheme)
+         }
+         .onChange(of: props.labeled) { _ in
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.fontSize) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.fontFamily) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.fontWeight) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.experimentalBakedTintColors) { _ in
+           updateTabBarAppearance(props: props, tabBar: tabBar)
+-          updateTabBarItemImages(props: props, tabBar: tabBar)
++          updateTabBarItemImages(props: props, tabBar: tabBar, colorScheme: colorScheme)
+         }
+         .onChange(of: props.tabBarHidden) { newValue in
+           tabBar?.isHidden = newValue
+diff --git a/node_modules/react-native-bottom-tabs/ios/TabViewProps.swift b/node_modules/react-native-bottom-tabs/ios/TabViewProps.swift
+index dd4c3c8..6ec1e82 100644
+--- a/node_modules/react-native-bottom-tabs/ios/TabViewProps.swift
++++ b/node_modules/react-native-bottom-tabs/ios/TabViewProps.swift
+@@ -53,6 +53,7 @@ struct IdentifiablePlatformView: Identifiable, Equatable {
+ class TabViewProps: ObservableObject {
+   @Published var children: [IdentifiablePlatformView] = []
+   @Published var items: [TabInfo] = []
++  @Published var itemsRevision: Int = 0
+   @Published var selectedPage: String?
+   @Published var icons: [Int: PlatformImage] = [:]
+   @Published var focusedIcons: [Int: PlatformImage] = [:]
+diff --git a/node_modules/react-native-bottom-tabs/ios/TabViewProvider.swift b/node_modules/react-native-bottom-tabs/ios/TabViewProvider.swift
+index e566345..4d697a9 100644
+--- a/node_modules/react-native-bottom-tabs/ios/TabViewProvider.swift
++++ b/node_modules/react-native-bottom-tabs/ios/TabViewProvider.swift
+@@ -7,6 +7,8 @@ public final class TabInfo: NSObject {
+   public let key: String
+   public let title: String
+   public let badge: String?
++  public let badgeBackgroundColor: PlatformColor?
++  public let badgeTextColor: PlatformColor?
+   public let sfSymbol: String
+   public let focusedSfSymbol: String?
+   public let activeTintColor: PlatformColor?
+@@ -16,10 +18,22 @@ public final class TabInfo: NSObject {
+   public let role: TabBarRole?
+   public let preventsDefault: Bool
+ 
++  /// Single space renders a dot badge; any other non-empty text renders a text/numeric pill badge.
++  public var isDotBadge: Bool {
++    badge == " "
++  }
++
++  public var isTextBadge: Bool {
++    guard let badge, !badge.isEmpty else { return false }
++    return !isDotBadge
++  }
++
+   public init(
+     key: String,
+     title: String,
+     badge: String?,
++    badgeBackgroundColor: PlatformColor?,
++    badgeTextColor: PlatformColor?,
+     sfSymbol: String,
+     focusedSfSymbol: String?,
+     activeTintColor: PlatformColor?,
+@@ -32,6 +46,8 @@ public final class TabInfo: NSObject {
+     self.key = key
+     self.title = title
+     self.badge = badge
++    self.badgeBackgroundColor = badgeBackgroundColor
++    self.badgeTextColor = badgeTextColor
+     self.sfSymbol = sfSymbol
+     self.focusedSfSymbol = focusedSfSymbol
+     self.activeTintColor = activeTintColor
+@@ -181,6 +197,7 @@ public final class TabInfo: NSObject {
+   @objc public var itemsData: [TabInfo] = [] {
+     didSet {
+       props.items = itemsData
++      props.itemsRevision += 1
+     }
+   }
+ 

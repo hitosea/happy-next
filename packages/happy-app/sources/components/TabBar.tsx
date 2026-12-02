@@ -7,8 +7,9 @@ import { t } from '@/text';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
-import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
-import type { ScheduledTaskDot } from '@/utils/scheduledTaskDot';
+import { StatusDot } from '@/components/StatusDot';
+import type { SessionScopeDot as SessionDot } from '@/components/sessionListScope';
+import { getScheduledTaskDotColor, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 
 export type TabType = 'inbox' | 'sessions' | 'workspace' | 'settings';
 
@@ -16,6 +17,9 @@ interface TabBarProps {
     activeTab: TabType;
     onTabPress: (tab: TabType) => void;
     inboxBadgeCount?: number;
+    inboxBadgeBackgroundColor?: string;
+    inboxBadgeTextColor?: string;
+    sessionsDot?: SessionDot;
     workspaceDot?: ScheduledTaskDot;
 }
 
@@ -57,7 +61,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     badge: {
         position: 'absolute',
-        top: -4,
+        top: -8,
         right: -8,
         backgroundColor: theme.colors.status.error,
         borderRadius: 8,
@@ -74,21 +78,29 @@ const styles = StyleSheet.create((theme) => ({
     },
     indicatorDot: {
         position: 'absolute',
-        top: 0,
-        right: -2,
+        top: -3,
+        right: -3,
         width: 6,
         height: 6,
         borderRadius: 3,
-        backgroundColor: theme.colors.text,
+        backgroundColor: theme.colors.status.error,
     },
-    workspaceDotSlot: {
+    statusDotSlot: {
         position: 'absolute',
-        top: 0,
-        right: -2,
+        top: -3,
+        right: -3,
     },
 }));
 
-export const TabBar = React.memo(({ activeTab, onTabPress, inboxBadgeCount = 0, workspaceDot = 'none' }: TabBarProps) => {
+export const TabBar = React.memo(({
+    activeTab,
+    onTabPress,
+    inboxBadgeCount = 0,
+    inboxBadgeBackgroundColor,
+    inboxBadgeTextColor,
+    sessionsDot = 'none',
+    workspaceDot = 'none',
+}: TabBarProps) => {
     const { theme } = useUnistyles();
     const insets = useSafeAreaInsets();
     const inboxHasContent = useInboxHasContent();
@@ -121,18 +133,46 @@ export const TabBar = React.memo(({ activeTab, onTabPress, inboxBadgeCount = 0, 
                                     tintColor={isActive ? theme.colors.text : theme.colors.textSecondary}
                                 />
                                 {tab.key === 'inbox' && inboxBadgeCount > 0 && (
-                                    <View style={styles.badge}>
-                                        <Text style={styles.badgeText}>
+                                    <View
+                                        style={[
+                                            styles.badge,
+                                            inboxBadgeBackgroundColor ? { backgroundColor: inboxBadgeBackgroundColor } : undefined,
+                                        ]}
+                                    >
+                                        <Text
+                                            style={[
+                                                styles.badgeText,
+                                                inboxBadgeTextColor ? { color: inboxBadgeTextColor } : undefined,
+                                            ]}
+                                        >
                                             {inboxBadgeCount > 99 ? '99+' : inboxBadgeCount}
                                         </Text>
                                     </View>
                                 )}
                                 {tab.key === 'inbox' && inboxHasContent && inboxBadgeCount === 0 && (
-                                    <View style={styles.indicatorDot} />
+                                    <View
+                                        style={[
+                                            styles.indicatorDot,
+                                            inboxBadgeBackgroundColor ? { backgroundColor: inboxBadgeBackgroundColor } : undefined,
+                                        ]}
+                                    />
+                                )}
+                                {tab.key === 'sessions' && sessionsDot !== 'none' && (
+                                    <View style={styles.statusDotSlot}>
+                                        <StatusDot
+                                            color={sessionsDot === 'attention' ? '#FF9500' : '#007AFF'}
+                                            isPulsing={false}
+                                            size={6}
+                                        />
+                                    </View>
                                 )}
                                 {tab.key === 'workspace' && workspaceDot !== 'none' && (
-                                    <View style={styles.workspaceDotSlot}>
-                                        <ScheduledTaskStatusDot dot={workspaceDot} size={6} />
+                                    <View style={styles.statusDotSlot}>
+                                        <StatusDot
+                                            color={getScheduledTaskDotColor(workspaceDot)}
+                                            isPulsing={false}
+                                            size={6}
+                                        />
                                     </View>
                                 )}
                             </View>
