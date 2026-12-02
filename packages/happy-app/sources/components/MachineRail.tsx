@@ -6,7 +6,6 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
-import { isTauriDesktop } from '@/utils/tauri';
 import { SessionScopeDot } from './SessionScopeDot';
 import { ScheduledTaskStatusDot } from './scheduledTasks/ScheduledTaskStatusDot';
 import type { ScheduledTaskDot } from '@/utils/scheduledTaskDot';
@@ -19,8 +18,9 @@ import { getMachineInitials, type SessionListSelection, type SessionMachineGroup
 
 export const MACHINE_RAIL_BUTTON_SIZE = 34;
 const BUTTON_SIZE = MACHINE_RAIL_BUTTON_SIZE;
+const ISLAND_BUTTON_SIZE = 32;
 // A machine button plus the gap under it: one place in the order while dragging.
-const MACHINE_PITCH = BUTTON_SIZE + 12;
+const MACHINE_PITCH = BUTTON_SIZE + 10;
 export const MACHINE_RAIL_WIDTH = 56;
 
 type RailButtonProps = {
@@ -30,12 +30,11 @@ type RailButtonProps = {
     online?: boolean;
     dot?: Dot;
     customDot?: React.ReactNode;
-    // An action rather than a scope: no tile behind it until hovered or shown, and only the plain tile
-    // when shown, so it never reads as a second scope picked beside the machine.
+    // An action inside the bottom floating island: transparent at rest, subtle circle highlight on hover/active.
     plain?: boolean;
     slotStyle?: StyleProp<ViewStyle>;
-    // A machine's avatar color, filling the tile in place of the surface; picked, it keeps its color
-    // rather than taking the primary fill, and the side indicator alone marks it.
+    // A machine's avatar color, filling the circular tile without a border; picked, it keeps its color
+    // and tints the side indicator to match.
     tint?: string;
     onContextMenu?: (event: ContextMenuEvent) => void;
     // Reordering (web): the slot is grabbed with the mouse, and the tile shows the grab cursor.
@@ -55,10 +54,12 @@ const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', c
     const styles = stylesheet;
     return (
         <View
-            style={[styles.buttonSlot, slotStyle]}
+            style={[plain ? styles.islandButtonSlot : styles.buttonSlot, slotStyle]}
             {...(onPointerDown ? { onPointerDown } : {})}
         >
-            {active && !plain && <View style={styles.activeIndicator} />}
+            {active && !plain && (
+                <View style={[styles.activeIndicator, tint !== undefined && { backgroundColor: tint }]} />
+            )}
             <Pressable
                 ref={setTooltip(label)}
                 accessibilityRole="button"
@@ -68,9 +69,11 @@ const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', c
                 // Spread rather than written inline: `onContextMenu` is a DOM prop the React Native types do not carry.
                 {...(onContextMenu ? { onContextMenu } : {})}
                 style={({ hovered, pressed }: any) => [
-                    styles.button,
-                    plain && !active && !hovered && !pressed && styles.buttonPlain,
-                    active && !plain && !tint && styles.buttonActive,
+                    plain ? styles.islandButton : styles.button,
+                    plain && !active && (hovered || pressed) && styles.islandButtonHovered,
+                    plain && active && styles.islandButtonActive,
+                    !plain && !active && !tint && (hovered || pressed) && styles.buttonHovered,
+                    !plain && active && !tint && styles.buttonActive,
                     tint !== undefined && { backgroundColor: tint },
                     // An offline machine steps back so the online ones stand out, unless it is the one shown.
                     online === false && !active && !hovered && styles.buttonOffline,
@@ -79,7 +82,7 @@ const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', c
             >
                 {children}
                 {(customDot || dot !== 'none') && (
-                    <View style={styles.statusDotSlot}>
+                    <View style={plain ? styles.islandStatusDotSlot : styles.statusDotSlot}>
                         {customDot ?? <SessionScopeDot dot={dot} size={8} />}
                     </View>
                 )}
@@ -119,7 +122,7 @@ const ClockIcon = ({ size, color }: { size: number; color: string }) => (
     </Svg>
 );
 
-const FOOTER_GAP = 8;
+const FOOTER_ISLAND_GAP = 4;
 
 export const MachineRail = React.memo(({
     groups,
@@ -144,6 +147,8 @@ export const MachineRail = React.memo(({
     onReorderMachines,
     onReorderingChange,
     header,
+    allMachinesIcon,
+    topPadding,
 }: {
     groups: SessionMachineGroup[];
     selection: SessionListSelection;
@@ -172,14 +177,23 @@ export const MachineRail = React.memo(({
     // Reordering began, was kept (Done, a click elsewhere), or was cancelled with Escape, which
     // puts back the order it began with.
     onReorderingChange: (change: 'start' | 'done' | 'cancel') => void;
-    // Sits above the rail's buttons, where the web sidebar keeps the app logo.
+    // Sits above the rail's buttons, used to clear system window controls (iPad Stage Manager / Catalyst).
     header?: React.ReactNode;
+    // Custom icon for the top "All machines" button (e.g. the app logo on browser web).
+    allMachinesIcon?: React.ReactNode;
+    // Optional top padding when no header is present, to align the top button with the adjacent header row.
+    topPadding?: number;
 }) => {
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const machineAvatars = useSetting('machineAvatars');
     const machines = groups.filter(group => !group.unknown);
-    const iconColor = (active: boolean) => active ? theme.colors.button.primary.tint : theme.colors.text;
+    const scopeIconColor = (active: boolean) => active
+        ? theme.colors.text
+        : (theme.dark ? 'rgba(255, 255, 255, 0.72)' : 'rgba(0, 0, 0, 0.62)');
+    const toolIconColor = (active: boolean) => active
+        ? theme.colors.text
+        : (theme.dark ? 'rgba(255, 255, 255, 0.68)' : 'rgba(0, 0, 0, 0.62)');
     // Tapping the machine already shown, or All machines when shown, reveals the next session that
     // wants a look, like double-tapping the phone's sessions tab; any other tap switches to it.
     const selectOrJump = (next: SessionListSelection) => {
@@ -247,18 +261,21 @@ export const MachineRail = React.memo(({
 
     return (
         <View
-            style={[styles.rail, !!header && styles.railWithHeader]}
+            style={[
+                styles.rail,
+                !header && topPadding !== undefined && { paddingTop: topPadding },
+                !!header && styles.railWithHeader,
+            ]}
         >
             {header}
             <RailButton
                 label={`${t('sessionScope.allMachines')} · ${t('sessionScope.sessionCount', { count: sessionCount })}`}
                 active={selection === 'all'}
                 onPress={() => selectOrJump('all')}
-                // Browser only: this lines the button up with the search field beside it. The desktop app
-                // (also web) keeps the default position.
-                slotStyle={Platform.OS === 'web' && !isTauriDesktop() ? { marginTop: -2 } : undefined}
             >
-                <Ionicons name="grid-outline" size={16} color={iconColor(selection === 'all')} />
+                {allMachinesIcon ?? (
+                    <Ionicons name="grid-outline" size={16} color={scopeIconColor(selection === 'all')} />
+                )}
             </RailButton>
             <View style={styles.separator} />
             <ScrollView
@@ -294,11 +311,11 @@ export const MachineRail = React.memo(({
                                 buttonStyle={reordering ? (reorder.drag ? styles.buttonGrabbing : styles.buttonGrab) : undefined}
                             >
                                 {avatar ? (
-                                    <Ionicons name={MACHINE_AVATAR_ICONS[avatar.icon]} size={19} color="#FFFFFF" />
+                                    <Ionicons name={MACHINE_AVATAR_ICONS[avatar.icon]} size={18} color="#FFFFFF" />
                                 ) : (
                                     <Text
                                         numberOfLines={1}
-                                        style={[styles.initials, { color: iconColor(active) }]}
+                                        style={[styles.initials, { color: scopeIconColor(active) }]}
                                     >
                                         {getMachineInitials(group.name)}
                                     </Text>
@@ -315,7 +332,7 @@ export const MachineRail = React.memo(({
                         dot={sharedDot}
                         onPress={() => onSelect('shared')}
                     >
-                        <Ionicons name="people-outline" size={16} color={iconColor(selection === 'shared')} />
+                        <Ionicons name="people-outline" size={16} color={scopeIconColor(selection === 'shared')} />
                     </RailButton>
                 )}
                 {hasSharedByMe && (
@@ -325,23 +342,22 @@ export const MachineRail = React.memo(({
                         dot={sharedByMeDot}
                         onPress={() => onSelect('sharedByMe')}
                     >
-                        <Ionicons name="share-outline" size={16} color={iconColor(selection === 'sharedByMe')} />
+                        <Ionicons name="share-outline" size={16} color={scopeIconColor(selection === 'sharedByMe')} />
                     </RailButton>
                 )}
             </ScrollView>
-            <View style={styles.footer}>
-                <View style={styles.separator} />
+            <View style={styles.footerIsland}>
                 {onScheduledTasks && (
                     <RailButton
                         label={t('scheduledTasks.title')}
                         active={!!scheduledTasksActive}
                         customDot={scheduledTasksDot !== 'none'
-                            ? <ScheduledTaskStatusDot dot={scheduledTasksDot} size={8} />
+                            ? <ScheduledTaskStatusDot dot={scheduledTasksDot} size={6} />
                             : undefined}
                         plain
                         onPress={onScheduledTasks}
                     >
-                        <ClockIcon size={20} color={theme.colors.text} />
+                        <ClockIcon size={20} color={toolIconColor(!!scheduledTasksActive)} />
                     </RailButton>
                 )}
                 {onToggleTerminalPanel && (
@@ -351,7 +367,7 @@ export const MachineRail = React.memo(({
                         plain
                         onPress={onToggleTerminalPanel}
                     >
-                        <TerminalIcon size={20} color={theme.colors.text} />
+                        <TerminalIcon size={18} color={toolIconColor(false)} />
                     </RailButton>
                 )}
                 <RailButton
@@ -360,7 +376,7 @@ export const MachineRail = React.memo(({
                     plain
                     onPress={onSettings}
                 >
-                    <SettingsIcon size={20} color={theme.colors.text} />
+                    <SettingsIcon size={18} color={toolIconColor(settingsActive)} />
                 </RailButton>
             </View>
             <MachineRailContextMenu menu={menu} onClose={closeMenu} />
@@ -376,7 +392,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         paddingTop: 10,
         paddingBottom: 12,
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
         borderRightWidth: StyleSheet.hairlineWidth,
         borderRightColor: theme.colors.divider,
     },
@@ -389,7 +405,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     machinesContent: {
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
         paddingVertical: 2,
     },
     // Spelled out at rest, so reordering eases in from and back to these. The border is always
@@ -397,12 +413,12 @@ const stylesheet = StyleSheet.create((theme) => ({
     machineList: {
         alignSelf: 'stretch',
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
         marginHorizontal: -1,
         marginTop: -1,
         marginBottom: -1,
         paddingVertical: 0,
-        borderRadius: 12,
+        borderRadius: 14,
         borderWidth: 1,
         borderStyle: 'dashed',
         borderColor: 'transparent',
@@ -439,17 +455,48 @@ const stylesheet = StyleSheet.create((theme) => ({
     buttonGrabbing: {
         cursor: 'grabbing',
     } as any,
-    footer: {
+    // Bottom floating glass pill island: anchors the visual weight of the rail so the top machines
+    // never feel top-heavy, while scaling vertically as utility entries grow.
+    // 42px outer - 2px border = 40px inner (r=20); 32px button (r=16) + 4px padding keeps them strictly concentric.
+    footerIsland: {
+        width: 42,
+        paddingVertical: 4,
+        borderRadius: 21,
         alignItems: 'center',
-        gap: FOOTER_GAP,
+        gap: FOOTER_ISLAND_GAP,
+        borderWidth: 1,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.92)',
+        borderColor: theme.dark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.08)',
+        ...Platform.select({
+            web: {
+                backgroundImage: theme.dark
+                    ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.03) 100%)'
+                    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.86) 100%)',
+                boxShadow: theme.dark
+                    ? '0 8px 22px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
+                    : '0 6px 18px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 1px 0 #ffffff',
+            } as any,
+            default: {
+                shadowColor: '#000000',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: theme.dark ? 0.32 : 0.08,
+                shadowRadius: 10,
+                elevation: 3,
+            },
+        }),
     },
     separator: {
-        width: 24,
+        width: 20,
         height: StyleSheet.hairlineWidth,
         backgroundColor: theme.colors.divider,
     },
     buttonSlot: {
         width: MACHINE_RAIL_WIDTH,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    islandButtonSlot: {
+        width: ISLAND_BUTTON_SIZE,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -460,25 +507,38 @@ const stylesheet = StyleSheet.create((theme) => ({
         height: 16,
         borderTopRightRadius: 3,
         borderBottomRightRadius: 3,
-        backgroundColor: theme.colors.button.primary.background,
+        backgroundColor: theme.colors.text,
     },
     button: {
         width: BUTTON_SIZE,
         height: BUTTON_SIZE,
-        borderRadius: 10,
+        borderRadius: BUTTON_SIZE / 2,
         alignItems: 'center',
         justifyContent: 'center',
-        // The dark surface is the sidebar's own color, so the buttons take the next step up there.
-        backgroundColor: theme.dark ? theme.colors.surfaceHighest : theme.colors.surface,
+        backgroundColor: theme.dark ? theme.colors.surfaceHighest : 'rgba(0, 0, 0, 0.06)',
     },
-    buttonPlain: {
-        backgroundColor: 'transparent',
+    buttonHovered: {
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.09)',
     },
     buttonActive: {
-        backgroundColor: theme.colors.button.primary.background,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.12)',
+    },
+    islandButton: {
+        width: ISLAND_BUTTON_SIZE,
+        height: ISLAND_BUTTON_SIZE,
+        borderRadius: ISLAND_BUTTON_SIZE / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'transparent',
+    },
+    islandButtonHovered: {
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.055)',
+    },
+    islandButtonActive: {
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.1)',
     },
     buttonOffline: {
-        opacity: 0.45,
+        opacity: 0.4,
     },
     initials: {
         fontSize: 11,
@@ -486,10 +546,24 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     statusDotSlot: {
         position: 'absolute',
-        right: -3,
-        top: -3,
-        padding: 2,
+        right: -2,
+        top: -2,
+        width: 12,
+        height: 12,
         borderRadius: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
         backgroundColor: theme.colors.groupped.background,
+    },
+    islandStatusDotSlot: {
+        position: 'absolute',
+        right: 2,
+        top: 2,
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: theme.dark ? '#232327' : '#ffffff',
     },
 }));

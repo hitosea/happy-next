@@ -48,16 +48,6 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    // The logo sits in a tile the size, shape and resting color of the rail's buttons, so it reads
-    // as one of the rail's own rather than a loose glyph beside them.
-    railLogoTile: {
-        width: MACHINE_RAIL_BUTTON_SIZE,
-        height: MACHINE_RAIL_BUTTON_SIZE,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: theme.dark ? theme.colors.surfaceHighest : theme.colors.surface,
-    },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -153,7 +143,15 @@ type SidebarViewProps = {
 };
 
 // The machine rail down the sidebar's left edge, always shown in the sidebar layout.
-const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode }) => {
+const SidebarMachineRail = React.memo(({
+    header,
+    allMachinesIcon,
+    topPadding,
+}: {
+    header?: React.ReactNode;
+    allMachinesIcon?: React.ReactNode;
+    topPadding?: number;
+}) => {
     const scope = useSessionListScope();
     const router = useRouter();
     const pathname = usePathname();
@@ -213,6 +211,8 @@ const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode })
             onReorderMachines={handleReorderMachines}
             onReorderingChange={handleReorderingChange}
             header={header}
+            allMachinesIcon={allMachinesIcon}
+            topPadding={topPadding}
         />
     );
 });
@@ -306,14 +306,6 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
     const isWindowedIos = Platform.OS === 'ios' && (windowWidth < screenWidth - 1 || windowHeight < screenHeight - 1);
     const hasWindowControls = isWindowedIos || isRunningOnMac();
 
-    const handleGoHome = React.useCallback(() => {
-        try {
-            router.dismissAll();
-        } catch (_) {
-            // Already at root of the current stack.
-        }
-    }, [router]);
-
     const navigationButtons = (
         <>
             <Pressable
@@ -376,25 +368,30 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
         </>
     );
 
-    // The app logo heads the rail, level with the list column's title. Where the system draws window
-    // controls over the top-left corner, the cell stays empty so the controls cover nothing.
-    const railHeader = isDesktop ? undefined : (
-        <View style={[styles.railLogoCell, { height: headerHeight }]}>
-            {!hasWindowControls && (
-                <Pressable accessibilityLabel={t('tabs.sessions')} onPress={handleGoHome} hitSlop={6} style={styles.railLogoTile}>
-                    <Image
-                        source={theme.dark ? require('@/assets/images/logo-white.svg') : require('@/assets/images/logo-black.svg')}
-                        contentFit="contain"
-                        style={{ width: 22, height: 22 }}
-                    />
-                </Pressable>
-            )}
-        </View>
-    );
+    // Where the system draws window controls over the top-left corner (iPad Stage Manager / Catalyst),
+    // reserve a blank header cell so the top rail button clears them. Otherwise the browser web rail
+    // places the app logo directly inside the top "All machines" button and aligns it with the header row.
+    const railHeader = !isDesktop && hasWindowControls ? (
+        <View style={[styles.railLogoCell, { height: headerHeight }]} />
+    ) : undefined;
+    const railAllMachinesIcon = !isDesktop ? (
+        <Image
+            source={theme.dark ? require('@/assets/images/logo-white.svg') : require('@/assets/images/logo-black.svg')}
+            contentFit="contain"
+            style={{ width: 18, height: 18 }}
+        />
+    ) : undefined;
+    const railTopPadding = !isDesktop && !hasWindowControls
+        ? Math.max(10, Math.round((headerHeight - MACHINE_RAIL_BUTTON_SIZE) / 2))
+        : undefined;
 
     return (
         <View style={[styles.container, isDesktop && styles.containerDesktop, { paddingTop: safeArea.top }]}>
-            <SidebarMachineRail header={railHeader} />
+            <SidebarMachineRail
+                header={railHeader}
+                allMachinesIcon={railAllMachinesIcon}
+                topPadding={railTopPadding}
+            />
             <View style={styles.listColumn}>
                 {!isDesktop && (
                     <View style={[styles.header, { height: headerHeight }]}>
