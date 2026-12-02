@@ -118,7 +118,7 @@ Agent tasks that run on a schedule on your own machines.
 - **Isolation and follow-ups**: optional Git worktree per run, or follow-ups into an existing session
 - **DooTask context**: tasks can carry DooTask context and pause automatically
 - **In-chat tools**: agents create and manage scheduled tasks with `scheduled_task_*` tools
-- **Inactivity timeout and visibility**: runs time out after a period of inactivity (60 minutes by default); tasks that start new sessions hide idle runs from the Active list by default, and the detail page shows the offline policy, session mode and hide setting
+- **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy and session mode
 
 ## Multi-Agent Support
 

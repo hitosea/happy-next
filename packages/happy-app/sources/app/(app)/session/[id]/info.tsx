@@ -8,7 +8,8 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Avatar } from '@/components/Avatar';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, useScheduledTask, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, getSessionAvatarId, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
@@ -85,6 +86,9 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const machineId = session.metadata?.machineId;
     const machine = useMachine(machineId ?? '');
     const isUpgradeAvailable = !!getSessionCliUpgrade(session.metadata?.version, machine);
+    const scheduledTaskMeta = session.metadata?.scheduledTask;
+    const linkedScheduledTask = useScheduledTask(scheduledTaskMeta?.taskId ?? '');
+    const scheduledTasksLoaded = useScheduledTasksLoaded();
 
     const copyValue = useCallback(async (value: string) => {
         await Clipboard.setStringAsync(value);
@@ -923,6 +927,33 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={handleCleanupWorktree}
                             loading={cleaningUp}
                             disabled={cleaningUp}
+                        />
+                    </ItemGroup>
+                )}
+
+                {/* Related scheduled task - show when session was created by a scheduled task */}
+                {scheduledTaskMeta && (
+                    <ItemGroup title={t('scheduledTasks.title')}>
+                        <Item
+                            title={
+                                linkedScheduledTask?.envelope?.title?.trim()
+                                || scheduledTaskMeta.taskTitle
+                                || t('scheduledTasks.untitled')
+                            }
+                            subtitle={
+                                linkedScheduledTask
+                                    ? formatScheduleSummary(linkedScheduledTask.scheduleSpec)
+                                    : scheduledTasksLoaded
+                                        ? t('scheduledTasks.deletedLabel')
+                                        : undefined
+                            }
+                            icon={<Ionicons name="alarm-outline" size={29} color="#007AFF" />}
+                            showChevron={Boolean(linkedScheduledTask || !scheduledTasksLoaded)}
+                            onPress={
+                                linkedScheduledTask || !scheduledTasksLoaded
+                                    ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
+                                    : undefined
+                            }
                         />
                     </ItemGroup>
                 )}

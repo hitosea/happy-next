@@ -258,12 +258,17 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         logger.debug('[START] Failed to report to daemon (may not be running):', error);
     }
 
+    // Create realtime session first so background SDK metadata updates reuse the same
+    // client socket instead of opening a duplicate socket that hijacks session RPC handlers
+    // (such as `scheduled-task-followup`).
+    const session = api.sessionSyncClient(response);
+
     // Extract SDK metadata in background and update session when ready
     extractSDKMetadataAsync(async (sdkMetadata) => {
         logger.debug('[start] SDK metadata extracted, updating session:', sdkMetadata);
         try {
             // Update large autocomplete/capability data separately from session metadata.
-            api.sessionSyncClient(response).updateCapabilities((currentCapabilities) => ({
+            session.updateCapabilities((currentCapabilities) => ({
                 ...currentCapabilities,
                 tools: sdkMetadata.tools,
                 slashCommands: sdkMetadata.slashCommands,
@@ -274,9 +279,6 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             logger.debug('[start] Failed to update session capabilities:', error);
         }
     });
-
-    // Create realtime session
-    const session = api.sessionSyncClient(response);
     const sessionTitle = process.env.HAPPY_SESSION_TITLE?.trim();
     const initialClaudeSessionId = process.env.HAPPY_CLAUDE_RESUME_SESSION_ID?.trim();
     const skipForkSession = process.env.HAPPY_CLAUDE_SKIP_FORK_SESSION === '1';

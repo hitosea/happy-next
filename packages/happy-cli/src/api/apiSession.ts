@@ -1,5 +1,6 @@
 import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled } from '@/daemon/controlClient';
 import { recordSessionBinding } from '@/daemon/sessionBinding';
+import { reportWithRetry } from '@/daemon/orchestratorShell';
 import { logger } from '@/ui/logger'
 import { EventEmitter } from 'node:events'
 import { io, Socket } from 'socket.io-client'
@@ -38,9 +39,10 @@ import {
     PENDING_STEER_HANDSHAKE_FLAG,
     PendingSteerRequestSchema,
     ScheduledTaskAgentSchema,
+    ScheduledTaskCancelPayloadSchema,
     ScheduledTaskDispatchPayloadSchema,
     ScheduledTaskEnvelopeSchema,
-    defaultHideFromMainList,
+    resolveModelSelectionForFlavor,
     type MessageKind,
     type MessageLandmark,
     type MessageSearchRole,
@@ -54,7 +56,13 @@ import {
     type SharedImage,
 } from 'happy-wire';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
-import { buildScheduledEffectivePrompt, readScheduledTaskBootstrap, type ScheduledTaskBootstrap } from '@/scheduledTasks/bootstrap';
+import {
+    buildScheduledEffectivePrompt,
+    getScheduledTaskInitialMetadata,
+    readScheduledTaskBootstrap,
+    setScheduledTaskCompletionPushPolicy,
+    type ScheduledTaskBootstrap,
+} from '@/scheduledTasks/bootstrap';
 import {
     createScheduledTaskEnvelopeOpener,
     openScheduledTask,
@@ -288,6 +296,7 @@ export class ApiSessionClient extends EventEmitter {
         const bootstrap = readScheduledTaskBootstrap();
         if (bootstrap && (!session.metadata?.scheduledTask || session.metadata.scheduledTask.runId === bootstrap.runId)) {
             this.scheduledTaskBootstrap = bootstrap;
+            setScheduledTaskCompletionPushPolicy(bootstrap.notifyPolicy ?? null);
         }
 
         // Initialize RPC handler manager
@@ -300,6 +309,9 @@ export class ApiSessionClient extends EventEmitter {
         registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, this.sessionId);
         this.rpcHandlerManager.registerHandler('scheduled-task-followup', async (params: unknown) => {
             return this.handleScheduledTaskFollowup(params);
+        });
+        this.rpcHandlerManager.registerHandler('scheduled-task-cancel', async (params: unknown) => {
+            return this.handleScheduledTaskCancel(params);
         });
 
         // Initialize HTTP outbox sync for reliable message delivery
@@ -851,10 +863,13 @@ export class ApiSessionClient extends EventEmitter {
      */
     private dispatchScheduledTaskPrompt() {
         const bootstrap = this.scheduledTaskBootstrap;
-        if (!bootstrap || !this.pendingMessageCallback || this.scheduledTaskPromptDispatched) {
+        if (!bootstrap || !this.pendingMessageCallback || this.scheduledTaskPromptDispatched || this.scheduledTaskCompleted) {
             return;
         }
         this.scheduledTaskPromptDispatched = true;
+        const modelSelection = bootstrap.modelMode
+            ? resolveModelSelectionForFlavor(this.metadata?.flavor, bootstrap.modelMode)
+            : null;
         const userMessage: UserMessage = {
             role: 'user',
             content: {
@@ -864,7 +879,11 @@ export class ApiSessionClient extends EventEmitter {
             meta: {
                 sentFrom: 'cli',
                 ...(bootstrap.permissionMode ? { permissionMode: bootstrap.permissionMode as any } : {}),
-                ...(bootstrap.modelMode && bootstrap.modelMode !== 'default' ? { model: bootstrap.modelMode } : {}),
+                ...(modelSelection ? {
+                    model: modelSelection.model,
+                    reasoningEffort: modelSelection.reasoningEffort,
+                    ...(modelSelection.contextWindow !== undefined ? { contextWindow: modelSelection.contextWindow } : {}),
+                } : {}),
             },
         };
         this.maybeSetInitialTitleFromUserText(bootstrap.title || bootstrap.prompt);
@@ -903,8 +922,14 @@ export class ApiSessionClient extends EventEmitter {
      * Handles a `scheduled-task-followup` RPC from the server when a `sessionMode === 'reuse'`
      * scheduled task fires while this session process is still online.
      * Re-verifies the sealed envelope with the account orchestrator key before injecting the turn.
+     *
+     * A session that is online but busy (still starting, mid-turn, or on an unfinished run) answers
+     * `accepted: false, reason: 'busy'` so the server skips this run instead of spawning a second
+     * process on the same agent conversation (or requeues it). Accepting the run rewrites `metadata.scheduledTask`
+     * so the app shows this run's permission/model mode, and points the completion-push policy
+     * at this run's `notifyPolicy`.
      */
-    private async handleScheduledTaskFollowup(rawParams: unknown): Promise<{ accepted: boolean; sessionId: string }> {
+    private async handleScheduledTaskFollowup(rawParams: unknown): Promise<{ accepted: boolean; sessionId: string; reason?: 'busy' }> {
         const parsed = ScheduledTaskDispatchPayloadSchema.safeParse(rawParams);
         if (!parsed.success) {
             throw new Error(`Invalid scheduled-task-followup payload: ${parsed.error.message}`);
@@ -914,11 +939,9 @@ export class ApiSessionClient extends EventEmitter {
         if (!machineId) {
             throw new Error('Session has no machineId metadata; cannot verify scheduled task seal');
         }
-        if (!this.pendingMessageCallback) {
-            throw new Error('Session message callback is not ready for follow-up');
-        }
-        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted) {
-            throw new Error(`Session is still running scheduled run ${this.scheduledTaskBootstrap.runId}`);
+        const runningScheduledRun = this.scheduledTaskBootstrap && !this.scheduledTaskCompleted;
+        if (!this.pendingMessageCallback || this.thinking || runningScheduledRun) {
+            return { accepted: false, sessionId: this.sessionId, reason: 'busy' };
         }
 
         const opener = createScheduledTaskEnvelopeOpener({
@@ -939,7 +962,7 @@ export class ApiSessionClient extends EventEmitter {
             title: envelope.title || undefined,
             permissionMode: envelope.permissionMode,
             modelMode: envelope.modelMode,
-            hideFromMainList: envelope.hideFromMainList,
+            notifyPolicy: payload.notifyPolicy,
             externalContext: envelope.externalContext,
             sessionIcon: envelope.externalContext?.source === 'dootask' ? 'dootask' : undefined,
         };
@@ -947,9 +970,12 @@ export class ApiSessionClient extends EventEmitter {
         this.scheduledTaskCompleted = false;
         this.scheduledTaskLastText = '';
         this.lastScheduledTaskActivityNotifyAt = 0;
+        setScheduledTaskCompletionPushPolicy(payload.notifyPolicy ?? null);
+        const { scheduledTask } = getScheduledTaskInitialMetadata(this.scheduledTaskBootstrap);
+        this.updateMetadata((current) => ({ ...current, scheduledTask }));
 
         // Report `running` immediately (serialized ahead of completion reporting)
-        this.scheduledTaskRunningPromise = axios.post(
+        this.scheduledTaskRunningPromise = reportWithRetry(`running of scheduled run ${payload.runId}`, () => axios.post(
             `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(payload.runId)}/report`,
             {
                 dispatchToken: payload.dispatchToken,
@@ -963,12 +989,39 @@ export class ApiSessionClient extends EventEmitter {
                 },
                 timeout: 30_000,
             },
-        ).then(() => undefined).catch((error) => {
-            logger.debug(`[SCHEDULED TASK] Failed to report running for followup run ${payload.runId}:`, error);
-        });
+        ).then(() => undefined), Date.now() + 60_000);
 
         this.dispatchScheduledTaskPrompt();
         return { accepted: true, sessionId: this.sessionId };
+    }
+
+    /**
+     * Handles a `scheduled-task-cancel` RPC from the server when it cancels or times out the run this
+     * session is executing. The daemon only tracks runs it spawned, so a follow-up run in a reuse
+     * session is stopped here: the run is closed locally without a `succeeded` report (the server
+     * already settled it) and a turn still in progress is aborted, so the session stops answering
+     * busy to the task's next runs. The session itself stays up for the next run.
+     */
+    private async handleScheduledTaskCancel(rawParams: unknown): Promise<{ accepted: boolean; notFound?: boolean }> {
+        const parsed = ScheduledTaskCancelPayloadSchema.safeParse(rawParams);
+        if (!parsed.success) {
+            throw new Error(`Invalid scheduled-task-cancel payload: ${parsed.error.message}`);
+        }
+        const bootstrap = this.scheduledTaskBootstrap;
+        if (!bootstrap || bootstrap.runId !== parsed.data.runId) {
+            return { accepted: true, notFound: true };
+        }
+        if (bootstrap.dispatchToken !== parsed.data.dispatchToken) {
+            throw new Error(`Invalid dispatchToken for scheduled run ${parsed.data.runId}`);
+        }
+        if (this.scheduledTaskCompleted) {
+            return { accepted: true };
+        }
+        this.scheduledTaskCompleted = true;
+        if (this.thinking) {
+            await this.rpcHandlerManager.invokeLocal('abort');
+        }
+        return { accepted: true };
     }
 
     private reportScheduledTaskCompleted() {
@@ -996,7 +1049,8 @@ export class ApiSessionClient extends EventEmitter {
                     runId: bootstrap.runId,
                     outputSummary,
                 }, key);
-                await axios.post(
+                // Retried so a network blip does not leave a finished run to be timed out by the server
+                await reportWithRetry(`completion of scheduled run ${bootstrap.runId}`, () => axios.post(
                     `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(bootstrap.runId)}/report`,
                     {
                         dispatchToken: bootstrap.dispatchToken,
@@ -1011,7 +1065,7 @@ export class ApiSessionClient extends EventEmitter {
                         },
                         timeout: 30_000,
                     },
-                );
+                ).then(() => undefined), Date.now() + 5 * 60_000);
             } catch (error) {
                 logger.debug(`[SCHEDULED TASK] Failed to report completion for run ${bootstrap.runId}:`, error);
             }
@@ -1047,7 +1101,6 @@ export class ApiSessionClient extends EventEmitter {
         sessionMode?: ScheduledTaskSessionMode;
         reuseCurrentSession?: boolean;
         useWorktree?: boolean;
-        hideFromMainList?: boolean;
         offlinePolicy?: ScheduledTaskOfflinePolicy;
         overlapPolicy?: ScheduledTaskOverlapPolicy;
         timeoutSec?: number;
@@ -1074,7 +1127,6 @@ export class ApiSessionClient extends EventEmitter {
         const offlinePolicy: ScheduledTaskOfflinePolicy = input.offlinePolicy ?? 'catch_up';
         const overlapPolicy: ScheduledTaskOverlapPolicy = input.overlapPolicy ?? 'skip';
         const timeoutSec = input.timeoutSec ?? 3600;
-        const hideFromMainList = input.hideFromMainList ?? defaultHideFromMainList(sessionMode);
         const useWorktree = input.useWorktree ?? false;
         const taskId = randomUUID();
 
@@ -1097,7 +1149,6 @@ export class ApiSessionClient extends EventEmitter {
             ...(input.modelMode ? { modelMode: input.modelMode } : {}),
             permissionMode,
             sessionMode,
-            hideFromMainList,
             timeoutSec,
         });
 
@@ -1141,7 +1192,6 @@ export class ApiSessionClient extends EventEmitter {
             sessionMode: raw.sessionMode ?? sessionMode,
             reuseSessionId: raw.reuseSessionId ?? reuseSessionId,
             useWorktree: envelope.useWorktree,
-            hideFromMainList: envelope.hideFromMainList,
         };
     }
 
@@ -1181,7 +1231,6 @@ export class ApiSessionClient extends EventEmitter {
                     sessionMode: t.sessionMode,
                     reuseSessionId: t.reuseSessionId,
                     useWorktree: env?.useWorktree ?? false,
-                    hideFromMainList: env?.hideFromMainList ?? defaultHideFromMainList(t.sessionMode),
                 };
             });
     }
@@ -1195,7 +1244,6 @@ export class ApiSessionClient extends EventEmitter {
         timezone?: string;
         sessionMode?: ScheduledTaskSessionMode;
         useWorktree?: boolean;
-        hideFromMainList?: boolean;
         offlinePolicy?: ScheduledTaskOfflinePolicy;
         overlapPolicy?: ScheduledTaskOverlapPolicy;
         timeoutSec?: number;
@@ -1235,7 +1283,6 @@ export class ApiSessionClient extends EventEmitter {
             prompt: input.prompt ?? currentEnv.prompt,
             useWorktree: input.useWorktree ?? currentEnv.useWorktree,
             sessionMode: nextSessionMode,
-            hideFromMainList: input.hideFromMainList ?? currentEnv.hideFromMainList,
             timeoutSec: nextTimeoutSec,
         });
 
@@ -1270,7 +1317,6 @@ export class ApiSessionClient extends EventEmitter {
             nextRunAt: updated.nextRunAt ?? null,
             sessionMode: updated.sessionMode ?? nextSessionMode,
             useWorktree: nextEnv.useWorktree,
-            hideFromMainList: nextEnv.hideFromMainList,
         };
     }
 
@@ -2025,6 +2071,9 @@ export class ApiSessionClient extends EventEmitter {
      */
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
         const turnEnded = this.thinking && !thinking;
+        if (thinking && !this.thinking && this.scheduledTaskCompleted) {
+            setScheduledTaskCompletionPushPolicy(null);
+        }
         this.thinking = thinking;
         if (turnEnded) {
             this.pullOrchestratorCallbacks();

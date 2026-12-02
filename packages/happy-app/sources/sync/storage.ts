@@ -741,8 +741,16 @@ export const storage = create<StorageState>()((set, get) => {
                     thinkingAt: useExistingThinking ? existing.thinkingAt : (session.thinkingAt ?? 0),
                     awaitingResponseSince: mergedAwaitingResponseSince,
                     presence: resolvedPresence,
-                    permissionMode: cloudSessionMode?.permissionMode ?? existing?.permissionMode ?? session.permissionMode ?? 'default',
-                    modelMode: cloudSessionMode?.modelMode ?? existing?.modelMode ?? session.modelMode ?? 'default',
+                    permissionMode: cloudSessionMode?.permissionMode
+                        ?? existing?.permissionMode
+                        ?? session.permissionMode
+                        ?? (mergedMetadata?.scheduledTask?.permissionMode as Session['permissionMode'])
+                        ?? 'default',
+                    modelMode: cloudSessionMode?.modelMode
+                        ?? existing?.modelMode
+                        ?? session.modelMode
+                        ?? (mergedMetadata?.scheduledTask?.modelMode as Session['modelMode'])
+                        ?? 'default',
                     fastMode: cloudSessionMode?.fastMode ?? existing?.fastMode ?? session.fastMode,
                     messageSyncing: existingMessageSyncing ?? session.messageSyncing
                 };
@@ -751,6 +759,25 @@ export const storage = create<StorageState>()((set, get) => {
                 mergedSessions[session.id] = existing && areSessionsShallowEqual(existing, mergedSession)
                     ? existing
                     : mergedSession;
+
+                // A reuse-mode scheduled task that hands a new run to a known session rewrites
+                // metadata.scheduledTask; the CLI runs that turn in the task's modes, so adopt them
+                // (locally and in the cloud mode config) or the app keeps sending the old ones.
+                // Queued after this set() so the local patch applies on top of the merged state.
+                const previousScheduledRunId = existing?.metadata?.scheduledTask?.runId;
+                const scheduledTask = mergedMetadata?.scheduledTask;
+                if (previousScheduledRunId && scheduledTask && scheduledTask.runId !== previousScheduledRunId
+                    && (scheduledTask.permissionMode || scheduledTask.modelMode)) {
+                    queueMicrotask(() => sync.queueSessionModeConfigUpdate({
+                        sessionId: session.id,
+                        agentType: resolveSessionModeAgentType(mergedMetadata),
+                        permissionMode: (scheduledTask.permissionMode ?? mergedSession.permissionMode ?? 'default') as PermissionMode,
+                        modelMode: scheduledTask.modelMode ?? mergedSession.modelMode ?? 'default',
+                        fastMode: mergedSession.fastMode,
+                        includeSessionEntry: true,
+                        includeLastUsed: false,
+                    }));
+                }
             });
 
             // Process AgentState updates for sessions that already have messages loaded
@@ -1287,8 +1314,12 @@ export const storage = create<StorageState>()((set, get) => {
             const updatedSessions: Record<string, Session> = {};
             Object.entries(state.sessions).forEach(([id, sess]) => {
                 const mode = getSessionModeForSession(doc, id);
-                const permissionMode = mode?.permissionMode ?? 'default';
-                const modelMode = mode?.modelMode ?? 'default';
+                const permissionMode = mode?.permissionMode
+                    ?? (sess.metadata?.scheduledTask?.permissionMode as Session['permissionMode'])
+                    ?? 'default';
+                const modelMode = mode?.modelMode
+                    ?? (sess.metadata?.scheduledTask?.modelMode as Session['modelMode'])
+                    ?? 'default';
                 const fastMode = mode?.fastMode;
                 if (sess.permissionMode !== permissionMode || sess.modelMode !== modelMode || sess.fastMode !== fastMode) {
                     sessionsChanged = true;
@@ -1302,8 +1333,12 @@ export const storage = create<StorageState>()((set, get) => {
             const updatedSharedSessions: Record<string, Session> = {};
             Object.entries(state.sharedSessions).forEach(([id, sess]) => {
                 const mode = getSessionModeForSession(doc, id);
-                const permissionMode = mode?.permissionMode ?? 'default';
-                const modelMode = mode?.modelMode ?? 'default';
+                const permissionMode = mode?.permissionMode
+                    ?? (sess.metadata?.scheduledTask?.permissionMode as Session['permissionMode'])
+                    ?? 'default';
+                const modelMode = mode?.modelMode
+                    ?? (sess.metadata?.scheduledTask?.modelMode as Session['modelMode'])
+                    ?? 'default';
                 const fastMode = mode?.fastMode;
                 if (sess.permissionMode !== permissionMode || sess.modelMode !== modelMode || sess.fastMode !== fastMode) {
                     sharedChanged = true;

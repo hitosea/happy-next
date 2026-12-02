@@ -17,6 +17,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { machineBash, machineSpawnNewSession, sessionUpdateMetadataFields } from '@/sync/ops';
 import { Modal } from '@/modal';
 import { sync } from '@/sync/sync';
+import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
+import { showToast } from '@/components/Toast';
+import { confirmUnbindReuseSessionOnEdit } from '@/components/scheduledTasks/DeleteScheduledTaskConfirmModal';
+import { getArchivableReuseSession } from '@/utils/scheduledTaskSessions';
 import { SessionTypeSelector } from '@/components/SessionTypeSelector';
 import { createWorktree } from '@/utils/createWorktree';
 import { createWorkspace, type WorkspaceRepoInput } from '@/utils/createWorkspace';
@@ -46,7 +50,7 @@ import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
-import { MODEL_MODE_DEFAULT, defaultHideFromMainList, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
+import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
 import { ScheduleRuleBar, type SchedulePolicyDraft } from '@/components/scheduledTasks/ScheduleRuleBar';
 import { getDeviceTimezone } from '@/components/scheduledTasks/scheduleDisplay';
 import { agentChoiceOf } from '@/utils/agentChoice';
@@ -143,23 +147,31 @@ function NewSessionWizard() {
     const [scheduleTimezone, setScheduleTimezone] = React.useState<string>(() =>
         editingScheduledTask?.timezone || getDeviceTimezone(),
     );
-    const [schedulePolicies, setSchedulePolicies] = React.useState<SchedulePolicyDraft>(() => ({
-        sessionMode: editingScheduledTask?.sessionMode ?? 'new',
-        offlinePolicy: editingScheduledTask?.offlinePolicy ?? 'catch_up',
-        overlapPolicy: editingScheduledTask?.overlapPolicy ?? 'skip',
-        hideFromMainList: editingScheduledTask?.envelope?.hideFromMainList
-            ?? defaultHideFromMainList(editingScheduledTask?.sessionMode ?? 'new'),
-    }));
-    // The hide switch follows the session mode's default until the user sets it to something else.
-    const handleSchedulePoliciesChange = React.useCallback((next: SchedulePolicyDraft) => {
-        setSchedulePolicies((prev) => {
-            const followsDefault = next.sessionMode !== prev.sessionMode
-                && next.hideFromMainList === defaultHideFromMainList(prev.sessionMode);
-            return followsDefault
-                ? { ...next, hideFromMainList: defaultHideFromMainList(next.sessionMode) }
-                : next;
-        });
-    }, []);
+    const [schedulePolicies, setSchedulePolicies] = React.useState<SchedulePolicyDraft>(() => {
+        const initialSpec = editingScheduledTask?.scheduleSpec
+            ?? { kind: 'daily' as const, hour: 9, minute: 0, weekdaysOnly: true };
+        return {
+            sessionMode: editingScheduledTask?.sessionMode ?? 'new',
+            offlinePolicy: editingScheduledTask?.offlinePolicy ?? 'catch_up',
+            overlapPolicy: editingScheduledTask?.overlapPolicy ?? 'skip',
+            notifyPolicy: editingScheduledTask?.notifyPolicy
+                ?? (initialSpec.kind === 'once' ? 'always' : 'on_error'),
+        };
+    });
+    // Notify policy defaults to 'always' for one-shot tasks and 'on_error' for recurring tasks,
+    // following the schedule kind until the user explicitly chooses a different value.
+    const handleScheduleSpecChange = React.useCallback((nextSpec: ScheduleSpec) => {
+        if (scheduleSpec.kind !== nextSpec.kind) {
+            const prevDefault = scheduleSpec.kind === 'once' ? 'always' : 'on_error';
+            const nextDefault = nextSpec.kind === 'once' ? 'always' : 'on_error';
+            setSchedulePolicies((prev) => (
+                prev.notifyPolicy === prevDefault
+                    ? { ...prev, notifyPolicy: nextDefault }
+                    : prev
+            ));
+        }
+        setScheduleSpec(nextSpec);
+    }, [scheduleSpec.kind]);
     const [linkedDooTaskContext, setLinkedDooTaskContext] = React.useState<ScheduledTaskExternalContext | null>(() => {
         const ctx = editingScheduledTask?.envelope?.externalContext;
         return ctx?.source === 'dootask' ? ctx : null;
@@ -861,23 +873,28 @@ function NewSessionWizard() {
             return;
         }
         hydratedEditTaskRef.current = editScheduledTaskId;
+        const targetAgentChoice = agentChoiceOf(env.agent, env.qoderBuild);
+        const targetPermissionMode = (env.permissionMode || 'default') as PermissionMode;
+        const targetModelMode = (env.modelMode || MODEL_MODE_DEFAULT) as ModelMode;
+        hasManualMachineOrPathSelectionRef.current = true;
+        tabDefaultSelectionRef.current = false;
+        manualPermissionModeByAgentRef.current[targetAgentChoice] = targetPermissionMode;
+        manualModelModeByAgentRef.current[targetAgentChoice] = targetModelMode;
         setComposerMode('schedule');
         setSessionPrompt(env.prompt);
         setSelectedMachineId(editingScheduledTask.machineId);
         setSelectedPath(env.directory);
         setSessionType(env.useWorktree ? 'worktree' : 'simple');
-        setAgentChoice(agentChoiceOf(env.agent, env.qoderBuild));
-        setPermissionMode(env.permissionMode as PermissionMode);
-        if (env.modelMode) {
-            setModelMode(env.modelMode as ModelMode);
-        }
+        setAgentChoice(targetAgentChoice);
+        setPermissionMode(targetPermissionMode);
+        setModelMode(targetModelMode);
         setScheduleSpec(editingScheduledTask.scheduleSpec);
         setScheduleTimezone(editingScheduledTask.timezone || getDeviceTimezone());
         setSchedulePolicies({
             sessionMode: editingScheduledTask.sessionMode,
             offlinePolicy: editingScheduledTask.offlinePolicy,
             overlapPolicy: editingScheduledTask.overlapPolicy,
-            hideFromMainList: env.hideFromMainList,
+            notifyPolicy: editingScheduledTask.notifyPolicy,
         });
         setLinkedDooTaskContext(env.externalContext?.source === 'dootask' ? env.externalContext : null);
         setDooTaskActionsDraft({
@@ -955,8 +972,8 @@ function NewSessionWizard() {
                     timezone: scheduleTimezone,
                     overlapPolicy: schedulePolicies.overlapPolicy,
                     offlinePolicy: schedulePolicies.offlinePolicy,
+                    notifyPolicy: schedulePolicies.notifyPolicy,
                     sessionMode: schedulePolicies.sessionMode,
-                    hideFromMainList: schedulePolicies.hideFromMainList,
                     ...(editingScheduledTask?.timeoutSec !== undefined ? { timeoutSec: editingScheduledTask.timeoutSec } : {}),
                     title: taskTitle,
                     prompt: combinedPrompt,
@@ -971,12 +988,35 @@ function NewSessionWizard() {
                 };
 
                 const isEditing = Boolean(editScheduledTaskId && editingScheduledTask);
+                const reuseTargetChanged = isEditing && Boolean(editingScheduledTask!.reuseSessionId) && (
+                    input.sessionMode !== 'reuse'
+                    || input.machineId !== editingScheduledTask!.machineId
+                    || !editingScheduledTask!.envelope
+                    || agentChoiceOf(input.agent, input.qoderBuild)
+                        !== agentChoiceOf(editingScheduledTask!.envelope.agent, editingScheduledTask!.envelope.qoderBuild)
+                    || input.directory !== editingScheduledTask!.envelope?.directory
+                );
+                // Releasing a still-running bound session would leave it running unbound in the
+                // session list, so offer to archive it with the save.
+                const releasedSession = reuseTargetChanged
+                    ? getArchivableReuseSession(editingScheduledTask!, storage.getState().sessions)
+                    : null;
+                const unbindChoice = releasedSession
+                    ? await confirmUnbindReuseSessionOnEdit()
+                    : { confirmed: true, archiveSessions: false };
+                if (!unbindChoice.confirmed) return;
                 const saved = isEditing
                     ? await sync.updateScheduledTask(editScheduledTaskId!, {
                         fullInput: input,
                         nextPayloadVersion: (editingScheduledTask!.payloadVersion ?? 1) + 1,
+                        ...(reuseTargetChanged ? { reuseSessionId: null } : {}),
                     })
                     : await sync.createScheduledTask(input);
+                if (releasedSession && unbindChoice.archiveSessions) {
+                    await archiveSessionFromApp(releasedSession).catch(() => {
+                        showToast(t('scheduledTasks.editUnbindReuseSessionArchiveFailed'));
+                    });
+                }
 
                 if (isEditing && router.canGoBack()) {
                     router.back();
@@ -1455,8 +1495,8 @@ function NewSessionWizard() {
                                     spec={scheduleSpec}
                                     timezone={scheduleTimezone}
                                     policies={schedulePolicies}
-                                    onSpecChange={setScheduleSpec}
-                                    onPoliciesChange={handleSchedulePoliciesChange}
+                                    onSpecChange={handleScheduleSpecChange}
+                                    onPoliciesChange={setSchedulePolicies}
                                 />
                             )}
                             {externalContextCard}

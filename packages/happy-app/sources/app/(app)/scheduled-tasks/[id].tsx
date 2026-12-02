@@ -9,13 +9,13 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
-import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns } from '@/sync/storage';
+import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns, useSession } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
 import { showToast } from '@/components/Toast';
 import { agentDisplayName } from '@/utils/agentChoice';
-import { formatPathRelativeToHome } from '@/utils/sessionUtils';
+import { formatPathRelativeToHome, getSessionName } from '@/utils/sessionUtils';
 import { isScheduledTaskRunActive } from 'happy-wire';
 import {
     formatNextRunFromIso,
@@ -24,6 +24,9 @@ import {
     getRunStatusDisplay,
 } from '@/components/scheduledTasks/scheduleDisplay';
 import { TruncatedDetailItem } from '@/components/scheduledTasks/TruncatedDetailItem';
+import { confirmDeleteScheduledTask, confirmResetReuseSession } from '@/components/scheduledTasks/DeleteScheduledTaskConfirmModal';
+import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
+import { getArchivableReuseSession, getArchivableScheduledTaskSessions } from '@/utils/scheduledTaskSessions';
 
 const HEADER_LEADING_ACTION_MARGIN = Platform.OS === 'web' ? 8 : 4;
 
@@ -35,12 +38,14 @@ export default React.memo(function ScheduledTaskDetailScreen() {
     const isFocused = useIsFocused();
     const task = useScheduledTask(id ?? '');
     const runs = useScheduledTaskRuns(id ?? '');
+    const reuseSession = useSession(task?.reuseSessionId ?? '');
     const machines = useAllMachines();
 
     const [loading, setLoading] = React.useState(!task);
     const [refreshing, setRefreshing] = React.useState(false);
     const [triggering, setTriggering] = React.useState(false);
     const [toggling, setToggling] = React.useState(false);
+    const [resettingReuse, setResettingReuse] = React.useState(false);
 
     const loadDetail = React.useCallback(async () => {
         if (!id) return;
@@ -122,25 +127,61 @@ export default React.memo(function ScheduledTaskDetailScreen() {
         }
     }, [task]);
 
+    const handleResetReuseSession = React.useCallback(async () => {
+        if (!task || !task.reuseSessionId || resettingReuse) return;
+        const boundSession = getArchivableReuseSession(task, storage.getState().sessions);
+        const { confirmed, archiveSessions } = await confirmResetReuseSession(Boolean(boundSession));
+        if (!confirmed) return;
+        setResettingReuse(true);
+        try {
+            await sync.updateScheduledTask(task.id, { reuseSessionId: null });
+            if (archiveSessions && boundSession) {
+                try {
+                    await archiveSessionFromApp(boundSession);
+                } catch {
+                    showToast(t('scheduledTasks.resetReuseSessionArchiveFailed'));
+                    return;
+                }
+            }
+            showToast(t('scheduledTasks.resetReuseSessionToast'));
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        } finally {
+            setResettingReuse(false);
+        }
+    }, [task, resettingReuse]);
+
     const handleDelete = React.useCallback(async () => {
         if (!task) return;
-        const confirmed = await Modal.confirm(
-            t('scheduledTasks.deleteTitle'),
-            t('scheduledTasks.deleteConfirm'),
-            {
-                cancelText: t('common.cancel'),
-                confirmText: t('common.delete'),
-                destructive: true,
-            },
+        const sessions = storage.getState().sessions;
+        const reuseSession = getArchivableReuseSession(task, sessions);
+        const runSessions = getArchivableScheduledTaskSessions(task, sessions, runs)
+            .filter((session) => session.id !== reuseSession?.id);
+        const { confirmed, archiveSessions, archiveReuseSession } = await confirmDeleteScheduledTask(
+            runSessions.length,
+            reuseSession !== null,
         );
         if (!confirmed) return;
         try {
             await sync.deleteScheduledTask(task.id);
+            const toArchive = [
+                ...(archiveSessions ? runSessions : []),
+                ...(archiveReuseSession && reuseSession ? [reuseSession] : []),
+            ];
+            if (toArchive.length > 0) {
+                const results = await Promise.allSettled(
+                    toArchive.map((session) => archiveSessionFromApp(session)),
+                );
+                const failedCount = results.filter((result) => result.status === 'rejected').length;
+                if (failedCount > 0) {
+                    showToast(t('scheduledTasks.deleteArchivePartialFailed', { count: failedCount }));
+                }
+            }
             router.back();
         } catch (error) {
             Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
         }
-    }, [task, router]);
+    }, [task, runs, router]);
 
     const env = task?.envelope ?? null;
     const title = env?.title?.trim() || env?.prompt?.slice(0, 28) || t('scheduledTasks.title');
@@ -264,26 +305,54 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                             />
                         )}
                         <Item
-                            title={t('scheduledTasks.offlinePolicy')}
-                            detail={task.offlinePolicy === 'catch_up'
-                                ? t('scheduledTasks.offlineCatchUp')
-                                : t('scheduledTasks.offlineSkip')}
-                            showChevron={false}
-                        />
-                        <Item
                             title={t('scheduledTasks.sessionMode')}
                             detail={task.sessionMode === 'reuse'
                                 ? t('scheduledTasks.sessionModeReuse')
                                 : t('scheduledTasks.sessionModeNew')}
                             showChevron={false}
                         />
-                        {env && (
+                        {task.sessionMode === 'reuse' && (
                             <Item
-                                title={t('scheduledTasks.hideFromMainList')}
-                                detail={env.hideFromMainList ? t('common.yes') : t('common.no')}
-                                showChevron={false}
+                                title={t('scheduledTasks.reuseSessionBound')}
+                                subtitle={task.reuseSessionId
+                                    ? (reuseSession ? getSessionName(reuseSession) : task.reuseSessionId.slice(0, 12))
+                                    : undefined}
+                                detail={task.reuseSessionId ? undefined : t('scheduledTasks.reuseSessionUnbound')}
+                                rightElement={task.reuseSessionId ? (
+                                    <Pressable
+                                        onPress={(e) => {
+                                            e.stopPropagation?.();
+                                            void handleResetReuseSession();
+                                        }}
+                                        disabled={resettingReuse}
+                                        hitSlop={8}
+                                        style={styles.cancelChip}
+                                    >
+                                        <Text style={styles.cancelChipText}>
+                                            {t('scheduledTasks.resetReuseSessionAction')}
+                                        </Text>
+                                    </Pressable>
+                                ) : undefined}
+                                showChevron={Boolean(task.reuseSessionId)}
+                                onPress={task.reuseSessionId ? () => router.push(`/session/${task.reuseSessionId}`) : undefined}
                             />
                         )}
+                        <Item
+                            title={t('scheduledTasks.notifyPolicy')}
+                            detail={task.notifyPolicy === 'always'
+                                ? t('scheduledTasks.notifyAlways')
+                                : task.notifyPolicy === 'never'
+                                    ? t('scheduledTasks.notifyNever')
+                                    : t('scheduledTasks.notifyOnError')}
+                            showChevron={false}
+                        />
+                        <Item
+                            title={t('scheduledTasks.offlinePolicy')}
+                            detail={task.offlinePolicy === 'catch_up'
+                                ? t('scheduledTasks.offlineCatchUp')
+                                : t('scheduledTasks.offlineSkip')}
+                            showChevron={false}
+                        />
                         {env?.externalContext?.source === 'dootask' && (
                             <Item
                                 title={t('dootask.title')}

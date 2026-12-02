@@ -275,6 +275,8 @@ export async function claudeRemote(opts: {
                 mode = next.mode;
                 try {
                     const messageContent = await toClaudeMessageContent(next.message);
+                    turnFinishing = false;
+                    updateThinking(true);
                     messages.push({
                         type: 'user',
                         uuid: randomUUID(),

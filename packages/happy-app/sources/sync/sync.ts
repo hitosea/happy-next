@@ -2446,7 +2446,7 @@ class Sync {
 
     public updateScheduledTask = async (
         taskId: string,
-        patch: { enabled?: boolean; fullInput?: ScheduledTaskInput; nextPayloadVersion?: number },
+        patch: { enabled?: boolean; reuseSessionId?: string | null; fullInput?: ScheduledTaskInput; nextPayloadVersion?: number },
     ): Promise<DecryptedScheduledTask> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const updated = await apiUpdateScheduledTask(this.credentials, this.encryption, taskId, patch);

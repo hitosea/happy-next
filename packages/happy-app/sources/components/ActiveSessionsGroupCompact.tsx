@@ -593,6 +593,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const { theme } = useUnistyles();
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
@@ -691,6 +692,15 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                         }
                         return null;
                     })()}
+                    {/* Session created by a scheduled task */}
+                    {isScheduledTask && (
+                        <Ionicons
+                            name="alarm-outline"
+                            size={14}
+                            color={theme.colors.textSecondary}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -4 }]}
+                        />
+                    )}
                     {/* Scheduled messages waiting to go out: after whatever mark the row has, so
                         after the draft icon, and shown whatever state the session is in. */}
                     {hasScheduled && (

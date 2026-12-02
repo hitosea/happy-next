@@ -1,0 +1,60 @@
+import type { Session } from '@/sync/storageTypes';
+import type { DecryptedScheduledTask, DecryptedScheduledTaskRun } from '@/sync/apiScheduledTasks';
+import { isSessionDisconnected } from '@/utils/sessionLifecycle';
+
+/** An own, non-archived session that is still running or sits in the disconnected list. */
+function isArchivableSession(session: Session | undefined, now: number): session is Session {
+    if (!session || session.accessLevel) return false;
+    if (session.metadata?.lifecycleState === 'archived') return false;
+    return session.active || isSessionDisconnected(session, now);
+}
+
+/**
+ * Returns the reuse-mode task's bound session when unbinding it would leave it behind
+ * (still running or disconnected), so the caller can offer to archive it; otherwise null.
+ */
+export function getArchivableReuseSession(
+    task: Pick<DecryptedScheduledTask, 'reuseSessionId'>,
+    sessions: Record<string, Session>,
+    now: number = Date.now(),
+): Session | null {
+    const session = task.reuseSessionId ? sessions[task.reuseSessionId] : undefined;
+    return isArchivableSession(session, now) ? session : null;
+}
+
+/**
+ * Returns non-archived sessions associated with a scheduled task that are either
+ * currently active or sitting in the disconnected list, deduplicated by session ID.
+ */
+export function getArchivableScheduledTaskSessions(
+    task: Pick<DecryptedScheduledTask, 'id' | 'reuseSessionId'>,
+    sessions: Record<string, Session>,
+    runs: readonly Pick<DecryptedScheduledTaskRun, 'sessionId'>[] = [],
+    now: number = Date.now(),
+): Session[] {
+    const matched = new Map<string, Session>();
+
+    const consider = (session: Session | undefined) => {
+        if (isArchivableSession(session, now) && !matched.has(session.id)) {
+            matched.set(session.id, session);
+        }
+    };
+
+    for (const session of Object.values(sessions)) {
+        if (session.metadata?.scheduledTask?.taskId === task.id) {
+            consider(session);
+        }
+    }
+
+    if (task.reuseSessionId) {
+        consider(sessions[task.reuseSessionId]);
+    }
+
+    for (const run of runs) {
+        if (run.sessionId) {
+            consider(sessions[run.sessionId]);
+        }
+    }
+
+    return Array.from(matched.values());
+}

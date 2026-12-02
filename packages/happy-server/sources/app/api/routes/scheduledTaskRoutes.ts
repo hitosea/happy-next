@@ -6,6 +6,7 @@ import { hasUserRpcMethod } from "@/app/api/socket/rpcRegistry";
 import {
     computeNextRunAt,
     isScheduledTaskRunTerminal,
+    SCHEDULED_TASK_TERMINAL_RUN_STATUSES,
     isValidTimezone,
     parseCronExpression,
     ScheduleSpecSchema,
@@ -19,6 +20,7 @@ import {
     dispatchScheduledTaskRun,
     sendScheduledTaskCancelRpc,
 } from "@/app/scheduledTasks/scheduler";
+import { sendScheduledTaskErrorPush } from "@/app/scheduledTasks/notify";
 import {
     emitScheduledTaskRunUpdated,
     emitScheduledTaskUpdated,
@@ -370,6 +372,7 @@ export function scheduledTaskRoutes(app: Fastify) {
             taskId: task.id,
             runId: run.id,
             dispatchToken,
+            overlapPolicy: task.overlapPolicy,
             payload: {
                 runId: run.id,
                 taskId: task.id,
@@ -380,6 +383,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 manualTriggerSeal,
                 reuseSessionId: task.sessionMode === 'reuse' ? task.reuseSessionId : null,
                 timeoutSec: task.timeoutSec,
+                notifyPolicy: task.notifyPolicy as 'always' | 'on_error' | 'never',
             },
         });
 
@@ -465,7 +469,7 @@ export function scheduledTaskRoutes(app: Fastify) {
         emitScheduledTaskRunUpdated(accountId, run.taskId, run.id, 'cancelled', run.sessionId);
         emitScheduledTaskUpdated(accountId, run.taskId, 'updated');
 
-        await sendScheduledTaskCancelRpc(accountId, run.machineId, {
+        await sendScheduledTaskCancelRpc(accountId, run.machineId, run.sessionId, {
             runId: run.id,
             taskId: run.taskId,
             dispatchToken: run.dispatchToken,
@@ -517,8 +521,14 @@ export function scheduledTaskRoutes(app: Fastify) {
 
         const now = new Date();
         const terminal = isScheduledTaskRunTerminal(body.status);
-        const updated = await db.scheduledTaskRun.update({
-            where: { id: run.id },
+        // A `running` report is guarded on the status read above, so the daemon's late `running` cannot
+        // move a run the session already settled back to running. A terminal report only requires the
+        // run not to be settled yet: it must still land when a concurrent `running` moved it meanwhile.
+        const transitioned = await db.scheduledTaskRun.updateMany({
+            where: {
+                id: run.id,
+                status: terminal ? { notIn: [...SCHEDULED_TASK_TERMINAL_RUN_STATUSES] } : run.status,
+            },
             data: {
                 status: body.status,
                 ...(body.sessionId ? { sessionId: body.sessionId } : {}),
@@ -528,12 +538,20 @@ export function scheduledTaskRoutes(app: Fastify) {
                 ...(body.sealedResult !== undefined ? { sealedResult: body.sealedResult } : {}),
             },
         });
+        const updated = await db.scheduledTaskRun.findUniqueOrThrow({ where: { id: run.id } });
+        if (transitioned.count === 0) {
+            return reply.send({ run: serializeScheduledTaskRun(updated), ignored: true });
+        }
 
         const taskUpdate: Record<string, unknown> = {
             lastRunAt: now,
             lastRunStatus: body.status,
         };
-        if (body.sessionId && run.task.sessionMode === 'reuse' && run.task.reuseSessionId !== body.sessionId) {
+        // A reuse task follows its run into a new session (e.g. the daemon resumed it in a new process).
+        // An empty binding (the user reset or unbound it) is only claimed by a run's first reported
+        // session, so a run started before the reset cannot rebind the task to the old session.
+        const claimsBinding = run.task.reuseSessionId !== null || run.sessionId === null;
+        if (body.sessionId && run.task.sessionMode === 'reuse' && run.task.reuseSessionId !== body.sessionId && claimsBinding) {
             taskUpdate.reuseSessionId = body.sessionId;
         }
         if (body.autoPause) {
@@ -548,6 +566,17 @@ export function scheduledTaskRoutes(app: Fastify) {
 
         emitScheduledTaskRunUpdated(accountId, run.taskId, run.id, body.status, updated.sessionId);
         emitScheduledTaskUpdated(accountId, run.taskId, 'updated');
+
+        if (body.status === 'failed' || body.status === 'timed_out') {
+            void sendScheduledTaskErrorPush({
+                accountId,
+                taskId: run.taskId,
+                runId: run.id,
+                notifyPolicy: run.task.notifyPolicy,
+                status: body.status,
+                sessionId: updated.sessionId,
+            });
+        }
 
         return reply.send({ run: serializeScheduledTaskRun(updated), ignored: false });
     });

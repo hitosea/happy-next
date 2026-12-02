@@ -35,14 +35,6 @@ export type ScheduledTaskNotifyPolicy = z.infer<typeof ScheduledTaskNotifyPolicy
 export const ScheduledTaskSessionModeSchema = z.enum(['new', 'reuse']);
 export type ScheduledTaskSessionMode = z.infer<typeof ScheduledTaskSessionModeSchema>;
 
-/**
- * A finished run stays online and idle. With `new` each run leaves another idle session,
- * so those are hidden from the Active list by default; a single `reuse` session stays visible.
- */
-export function defaultHideFromMainList(sessionMode: ScheduledTaskSessionMode): boolean {
-    return sessionMode === 'new';
-}
-
 export const ScheduledTaskTriggerTypeSchema = z.enum(['scheduled', 'manual', 'catch_up']);
 export type ScheduledTaskTriggerType = z.infer<typeof ScheduledTaskTriggerTypeSchema>;
 
@@ -165,14 +157,10 @@ export const ScheduledTaskEnvelopeSchema = z.object({
     modelMode: z.string().max(128).optional(),
     permissionMode: z.string().max(64).default('auto'),
     sessionMode: ScheduledTaskSessionModeSchema.default('new'),
-    hideFromMainList: z.boolean().optional(),
     timeoutSec: z.number().int().min(60).max(86_400).default(3600),
     externalContext: ScheduledTaskExternalContextSchema.optional(),
     dootaskActions: ScheduledTaskDooTaskActionsSchema.optional(),
-}).transform((env) => ({
-    ...env,
-    hideFromMainList: env.hideFromMainList ?? defaultHideFromMainList(env.sessionMode),
-}));
+});
 export type ScheduledTaskEnvelope = z.infer<typeof ScheduledTaskEnvelopeSchema>;
 
 /**
@@ -206,7 +194,8 @@ export const SessionScheduledTaskMetadataSchema = z.object({
     taskId: z.string().min(1),
     runId: z.string().min(1),
     taskTitle: z.string().max(200).optional(),
-    hideFromMainList: z.boolean().optional(),
+    permissionMode: z.string().max(64).optional(),
+    modelMode: z.string().max(128).optional(),
 });
 export type SessionScheduledTaskMetadata = z.infer<typeof SessionScheduledTaskMetadataSchema>;
 
@@ -223,6 +212,7 @@ export const ScheduledTaskDispatchPayloadSchema = z.object({
     manualTriggerSeal: z.string().regex(SEALED_ENVELOPE_PATTERN).optional(),
     reuseSessionId: z.string().min(1).nullable().optional(),
     timeoutSec: z.number().int().min(60).max(86_400),
+    notifyPolicy: ScheduledTaskNotifyPolicySchema.optional(),
 });
 export type ScheduledTaskDispatchPayload = z.infer<typeof ScheduledTaskDispatchPayloadSchema>;
 

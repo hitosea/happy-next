@@ -1286,6 +1286,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
     const forking = useSessionForking(session.id);
     const sessionName = getSessionName(session);
     const sessionSubtitle = useSessionProjectLabel(session);
@@ -1330,12 +1331,21 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
             {!compactSessionView && (
                 <View style={styles.avatarContainer}>
                     <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
-                    {(hasDraft || hasScheduled || forking) && (
+                    {(hasDraft || isScheduledTask || hasScheduled || forking) && (
                         <View style={styles.avatarBadges}>
                             {hasDraft && (
                                 <View style={styles.draftIconContainer}>
                                     <Ionicons
                                         name="create-outline"
+                                        size={12}
+                                        style={styles.draftIconOverlay}
+                                    />
+                                </View>
+                            )}
+                            {isScheduledTask && (
+                                <View style={styles.draftIconContainer}>
+                                    <Ionicons
+                                        name="alarm-outline"
                                         size={12}
                                         style={styles.draftIconOverlay}
                                     />
@@ -1371,6 +1381,14 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                     }}>
                         {sessionName}
                     </Text>
+                    {compactSessionView && isScheduledTask && (
+                        <Ionicons
+                            name="alarm-outline"
+                            size={14}
+                            color={theme.colors.textSecondary}
+                            style={styles.titleForkSpinner}
+                        />
+                    )}
                     {compactSessionView && forking && (
                         <SessionForkSpinner size={14} style={styles.titleForkSpinner} />
                     )}

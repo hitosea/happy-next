@@ -142,7 +142,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Task list, detail and run history in the app, plus a schedule toggle on the new session screen
 - Optional Git worktree isolation per run, follow-ups into an existing session, and DooTask context with auto-pause
 - Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
-- Runs time out after a period of inactivity (60 minutes by default); tasks that start new sessions hide idle runs from the Active list by default, and the detail page shows the offline policy, session mode and hide setting
+- Runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy and session mode
 
 ### Multi-Agent (Claude Code + Codex + Gemini + Qoder)
 - All four agents are first-class citizens with session resume, duplicate/fork, and history

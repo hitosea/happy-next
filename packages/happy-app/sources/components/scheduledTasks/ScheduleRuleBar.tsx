@@ -4,12 +4,15 @@ import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
-import { Switch } from '@/components/Switch';
+import { NativeMenu } from '@/components/NativeMenu';
+import { ActionMenuModal } from '@/components/ActionMenuModal';
+import type { ActionMenuItem } from '@/components/ActionMenu';
 import { DatePickerPopover } from '@/components/dootask/DatePickerPopover';
 import { DatePickerSheet } from '@/components/dootask/DatePickerSheet';
 import { t } from '@/text';
 import type {
     ScheduleSpec,
+    ScheduledTaskNotifyPolicy,
     ScheduledTaskOfflinePolicy,
     ScheduledTaskOverlapPolicy,
     ScheduledTaskSessionMode,
@@ -23,7 +26,7 @@ export interface SchedulePolicyDraft {
     sessionMode: ScheduledTaskSessionMode;
     offlinePolicy: ScheduledTaskOfflinePolicy;
     overlapPolicy: ScheduledTaskOverlapPolicy;
-    hideFromMainList: boolean;
+    notifyPolicy: ScheduledTaskNotifyPolicy;
 }
 
 export interface ScheduleRuleBarProps {
@@ -94,6 +97,66 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
     const [onceMinDate, setOnceMinDate] = React.useState(() => new Date());
     const onceSheetRef = React.useRef<BottomSheetModal>(null);
     const [showPolicies, setShowPolicies] = React.useState(false);
+    const [openPolicyMenu, setOpenPolicyMenu] = React.useState<'sessionMode' | 'notifyPolicy' | 'offlinePolicy' | null>(null);
+
+    const sessionModeItems = React.useMemo<ActionMenuItem[]>(() => [
+        {
+            label: t('scheduledTasks.sessionModeNew'),
+            selected: policies.sessionMode === 'new',
+            onPress: () => onPoliciesChange({ ...policies, sessionMode: 'new' }),
+        },
+        {
+            label: t('scheduledTasks.sessionModeReuse'),
+            selected: policies.sessionMode === 'reuse',
+            onPress: () => onPoliciesChange({ ...policies, sessionMode: 'reuse' }),
+        },
+    ], [onPoliciesChange, policies]);
+
+    const notifyPolicyItems = React.useMemo<ActionMenuItem[]>(() => [
+        {
+            label: t('scheduledTasks.notifyOnError'),
+            selected: policies.notifyPolicy === 'on_error',
+            onPress: () => onPoliciesChange({ ...policies, notifyPolicy: 'on_error' }),
+        },
+        {
+            label: t('scheduledTasks.notifyAlways'),
+            selected: policies.notifyPolicy === 'always',
+            onPress: () => onPoliciesChange({ ...policies, notifyPolicy: 'always' }),
+        },
+        {
+            label: t('scheduledTasks.notifyNever'),
+            selected: policies.notifyPolicy === 'never',
+            onPress: () => onPoliciesChange({ ...policies, notifyPolicy: 'never' }),
+        },
+    ], [onPoliciesChange, policies]);
+
+    const offlinePolicyItems = React.useMemo<ActionMenuItem[]>(() => [
+        {
+            label: t('scheduledTasks.offlineCatchUp'),
+            selected: policies.offlinePolicy === 'catch_up',
+            onPress: () => onPoliciesChange({ ...policies, offlinePolicy: 'catch_up' }),
+        },
+        {
+            label: t('scheduledTasks.offlineSkip'),
+            selected: policies.offlinePolicy === 'skip',
+            onPress: () => onPoliciesChange({ ...policies, offlinePolicy: 'skip' }),
+        },
+    ], [onPoliciesChange, policies]);
+
+    const activePolicyModal = React.useMemo(() => {
+        switch (openPolicyMenu) {
+            case 'sessionMode':
+                return { title: t('scheduledTasks.sessionMode'), items: sessionModeItems };
+            case 'notifyPolicy':
+                return { title: t('scheduledTasks.notifyPolicy'), items: notifyPolicyItems };
+            case 'offlinePolicy':
+                return { title: t('scheduledTasks.offlinePolicy'), items: offlinePolicyItems };
+            default:
+                return null;
+        }
+    }, [notifyPolicyItems, offlinePolicyItems, openPolicyMenu, sessionModeItems]);
+
+    const closePolicyMenu = React.useCallback(() => setOpenPolicyMenu(null), []);
 
     const onceDate = React.useMemo(() => {
         if (spec.kind === 'once') {
@@ -392,46 +455,61 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
             {showPolicies && (
                 <View style={styles.policiesBox}>
                     <View style={styles.policyRow}>
-                        <Text style={styles.policyLabel}>{t('scheduledTasks.offlinePolicy')}</Text>
-                        <Pressable
-                            onPress={() => onPoliciesChange({
-                                ...policies,
-                                offlinePolicy: policies.offlinePolicy === 'catch_up' ? 'skip' : 'catch_up',
-                            })}
-                            style={styles.quickChip}
-                        >
-                            <Text style={styles.quickChipText}>
-                                {policies.offlinePolicy === 'catch_up'
-                                    ? t('scheduledTasks.offlineCatchUp')
-                                    : t('scheduledTasks.offlineSkip')}
-                            </Text>
-                        </Pressable>
-                    </View>
-                    <View style={styles.policyRow}>
                         <Text style={styles.policyLabel}>{t('scheduledTasks.sessionMode')}</Text>
-                        <Pressable
-                            onPress={() => onPoliciesChange({
-                                ...policies,
-                                sessionMode: policies.sessionMode === 'new' ? 'reuse' : 'new',
-                            })}
-                            style={styles.quickChip}
+                        <NativeMenu
+                            items={sessionModeItems}
+                            style={styles.policySelectTrigger}
+                            onFallbackOpen={() => setOpenPolicyMenu('sessionMode')}
                         >
-                            <Text style={styles.quickChipText}>
+                            <Text style={styles.policySelectText} numberOfLines={1}>
                                 {policies.sessionMode === 'new'
                                     ? t('scheduledTasks.sessionModeNew')
                                     : t('scheduledTasks.sessionModeReuse')}
                             </Text>
-                        </Pressable>
+                            <Ionicons name="chevron-down" size={14} color={theme.colors.textSecondary} />
+                        </NativeMenu>
+                    </View>
+                    <View style={styles.policyRow}>
+                        <Text style={styles.policyLabel}>{t('scheduledTasks.notifyPolicy')}</Text>
+                        <NativeMenu
+                            items={notifyPolicyItems}
+                            style={styles.policySelectTrigger}
+                            onFallbackOpen={() => setOpenPolicyMenu('notifyPolicy')}
+                        >
+                            <Text style={styles.policySelectText} numberOfLines={1}>
+                                {policies.notifyPolicy === 'always'
+                                    ? t('scheduledTasks.notifyAlways')
+                                    : policies.notifyPolicy === 'never'
+                                        ? t('scheduledTasks.notifyNever')
+                                        : t('scheduledTasks.notifyOnError')}
+                            </Text>
+                            <Ionicons name="chevron-down" size={14} color={theme.colors.textSecondary} />
+                        </NativeMenu>
                     </View>
                     <View style={[styles.policyRow, styles.policyRowLast]}>
-                        <Text style={styles.policyLabel}>{t('scheduledTasks.hideFromMainList')}</Text>
-                        <Switch
-                            value={policies.hideFromMainList}
-                            onValueChange={(val) => onPoliciesChange({ ...policies, hideFromMainList: val })}
-                        />
+                        <Text style={styles.policyLabel}>{t('scheduledTasks.offlinePolicy')}</Text>
+                        <NativeMenu
+                            items={offlinePolicyItems}
+                            style={styles.policySelectTrigger}
+                            onFallbackOpen={() => setOpenPolicyMenu('offlinePolicy')}
+                        >
+                            <Text style={styles.policySelectText} numberOfLines={1}>
+                                {policies.offlinePolicy === 'catch_up'
+                                    ? t('scheduledTasks.offlineCatchUp')
+                                    : t('scheduledTasks.offlineSkip')}
+                            </Text>
+                            <Ionicons name="chevron-down" size={14} color={theme.colors.textSecondary} />
+                        </NativeMenu>
                     </View>
                 </View>
             )}
+
+            <ActionMenuModal
+                visible={activePolicyModal !== null}
+                title={activePolicyModal?.title}
+                items={activePolicyModal?.items ?? []}
+                onClose={closePolicyMenu}
+            />
         </View>
     );
 });
@@ -589,6 +667,23 @@ const stylesheet = StyleSheet.create((theme) => ({
         color: theme.colors.text,
         ...Typography.default(),
     },
+    policySelectTrigger: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: theme.colors.surface,
+        paddingHorizontal: 12,
+        height: 32,
+        borderRadius: 9,
+        maxWidth: '62%',
+        flexShrink: 1,
+    },
+    policySelectText: {
+        fontSize: 13,
+        color: theme.colors.text,
+        flexShrink: 1,
+        ...Typography.default(),
+    },
     nextText: {
         fontSize: 12.5,
         color: theme.colors.textSecondary,
@@ -611,6 +706,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     policyLabel: {
         fontSize: 13.5,
         color: theme.colors.textSecondary,
+        flexShrink: 1,
         ...Typography.default(),
     },
 }));

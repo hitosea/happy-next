@@ -64,7 +64,6 @@ describe('scheduledTaskExecutor', () => {
             agent: 'claude',
             permissionMode: 'auto',
             sessionMode: 'new',
-            hideFromMainList: true,
             timeoutSec: 1800,
             ...overrides,
         };

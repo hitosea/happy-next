@@ -5,6 +5,7 @@ import { configuration } from '@/configuration';
 import type {
     ScheduledTaskEnvelope,
     ScheduledTaskExternalContext,
+    ScheduledTaskNotifyPolicy,
     SessionScheduledTaskMetadata,
 } from 'happy-wire';
 
@@ -43,7 +44,7 @@ export interface ScheduledTaskBootstrap {
     title?: string;
     permissionMode: string;
     modelMode?: string;
-    hideFromMainList?: boolean;
+    notifyPolicy?: ScheduledTaskNotifyPolicy;
     externalContext?: ScheduledTaskExternalContext;
     sessionIcon?: string;
 }
@@ -99,22 +100,45 @@ export function resetScheduledTaskBootstrapCacheForTests(): void {
     cachedBootstrap = undefined;
 }
 
+let completionPushPolicy: ScheduledTaskNotifyPolicy | null = null;
+
 /**
- * Metadata fields to merge into newly created session metadata when launched by a scheduled task.
+ * Sets the notify policy of the scheduled run this process is executing, or `null` once the session
+ * moves past it. The session client sets it when a run starts (bootstrap or follow-up) and clears it
+ * when the first turn after the run's completion starts, so the run's own ready push is covered but
+ * later turns the user drives by hand notify normally.
  */
-export function getScheduledTaskInitialMetadata(): {
+export function setScheduledTaskCompletionPushPolicy(policy: ScheduledTaskNotifyPolicy | null): void {
+    completionPushPolicy = policy;
+}
+
+/**
+ * A scheduled run only emits the normal turn-completion push when its `notifyPolicy` is `always`.
+ * Under `on_error` or `never`, the push is suppressed so recurring background runs do not spam the user.
+ */
+export function shouldSuppressScheduledTaskCompletionPush(): boolean {
+    return completionPushPolicy !== null && completionPushPolicy !== 'always';
+}
+
+/**
+ * Metadata fields to merge into session metadata for a scheduled task run: the env bootstrap for a
+ * newly created session, or the follow-up run's bootstrap when a reuse session takes a new run.
+ */
+export function getScheduledTaskInitialMetadata(
+    bootstrap: ScheduledTaskBootstrap | null = readScheduledTaskBootstrap(),
+): {
     scheduledTask?: SessionScheduledTaskMetadata;
     externalContext?: ScheduledTaskExternalContext;
     sessionIcon?: string;
 } {
-    const bootstrap = readScheduledTaskBootstrap();
     if (!bootstrap) return {};
     return {
         scheduledTask: {
             taskId: bootstrap.taskId,
             runId: bootstrap.runId,
             ...(bootstrap.title ? { taskTitle: bootstrap.title } : {}),
-            ...(bootstrap.hideFromMainList !== undefined ? { hideFromMainList: bootstrap.hideFromMainList } : {}),
+            ...(bootstrap.permissionMode ? { permissionMode: bootstrap.permissionMode } : {}),
+            ...(bootstrap.modelMode ? { modelMode: bootstrap.modelMode } : {}),
         },
         ...(bootstrap.externalContext ? { externalContext: bootstrap.externalContext } : {}),
         ...(bootstrap.sessionIcon ? { sessionIcon: bootstrap.sessionIcon } : {}),

@@ -81,7 +81,6 @@ export interface ScheduledTaskInput {
     timeoutSec?: number;
     notifyPolicy?: ScheduledTaskNotifyPolicy;
     sessionMode?: ScheduledTaskSessionMode;
-    hideFromMainList?: boolean;
     title: string;
     prompt: string;
     directory: string;
@@ -158,7 +157,6 @@ function buildEnvelope(taskId: string, version: number, input: ScheduledTaskInpu
         ...(input.modelMode ? { modelMode: input.modelMode } : {}),
         permissionMode: input.permissionMode,
         sessionMode: input.sessionMode ?? 'new',
-        hideFromMainList: input.hideFromMainList,
         timeoutSec: input.timeoutSec ?? 3600,
         ...(input.externalContext ? { externalContext: input.externalContext } : {}),
         ...(input.dootaskActions ? { dootaskActions: input.dootaskActions } : {}),
@@ -263,6 +261,7 @@ export async function updateScheduledTask(
     taskId: string,
     patch: {
         enabled?: boolean;
+        reuseSessionId?: string | null;
         fullInput?: ScheduledTaskInput;
         nextPayloadVersion?: number;
     },
@@ -270,6 +269,9 @@ export async function updateScheduledTask(
     const body: Record<string, unknown> = {};
     if (patch.enabled !== undefined) {
         body.enabled = patch.enabled;
+    }
+    if (patch.reuseSessionId !== undefined) {
+        body.reuseSessionId = patch.reuseSessionId;
     }
     if (patch.fullInput) {
         const version = patch.nextPayloadVersion ?? 2;

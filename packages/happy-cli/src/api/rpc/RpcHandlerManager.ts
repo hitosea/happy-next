@@ -137,6 +137,14 @@ export class RpcHandlerManager {
     /**
      * Get the number of registered handlers
      */
+    /**
+     * Runs a registered handler in-process (e.g. a session aborting its own turn); resolves to
+     * undefined when the method has no handler.
+     */
+    async invokeLocal(method: string, params?: unknown): Promise<unknown> {
+        return this.handlers.get(this.getPrefixedMethod(method))?.(params);
+    }
+
     getHandlerCount(): number {
         return this.handlers.size;
     }

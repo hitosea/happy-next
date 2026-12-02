@@ -560,6 +560,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
@@ -647,6 +648,17 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="create-outline"
+                                    size={10}
+                                    color={styles.taskStatusText.color}
+                                />
+                            </View>
+                        )}
+
+                        {/* Session created by a scheduled task */}
+                        {isScheduledTask && (
+                            <View style={styles.taskStatusContainer}>
+                                <Ionicons
+                                    name="alarm-outline"
                                     size={10}
                                     color={styles.taskStatusText.color}
                                 />

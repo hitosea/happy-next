@@ -14,8 +14,16 @@ import { t } from '@/text';
 import { Modal } from '@/modal';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { getScheduledTaskDot } from '@/utils/scheduledTaskDot';
-import { formatNextRunFromIso, formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
+import { formatNextRunFromIso, formatScheduleSummary, getRunStatusDisplay } from '@/components/scheduledTasks/scheduleDisplay';
 import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
+import type { DecryptedScheduledTask } from '@/sync/apiScheduledTasks';
+
+const ABNORMAL_LAST_RUN_STATUSES = new Set([
+    'failed',
+    'timed_out',
+    'skipped_offline',
+    'skipped_overlap',
+]);
 
 export default React.memo(function ScheduledTasksScreen() {
     const { theme } = useUnistyles();
@@ -68,6 +76,78 @@ export default React.memo(function ScheduledTasksScreen() {
         router.push('/new?mode=schedule');
     }, [router]);
 
+    const { enabledTasks, inactiveTasks } = React.useMemo(() => {
+        const enabled: DecryptedScheduledTask[] = [];
+        const inactive: DecryptedScheduledTask[] = [];
+        for (const task of tasks) {
+            if (task.enabled) enabled.push(task);
+            else inactive.push(task);
+        }
+        return { enabledTasks: enabled, inactiveTasks: inactive };
+    }, [tasks]);
+
+    const renderTaskItem = React.useCallback((task: DecryptedScheduledTask) => {
+        const env = task.envelope;
+        const title = env?.title?.trim() || env?.prompt?.slice(0, 32) || t('scheduledTasks.untitled');
+        const machineName = machineNameById.get(task.machineId) ?? task.machineId.slice(0, 8);
+        const agentLabel = env ? agentDisplayName(env.agent, env.qoderBuild) : '';
+        const schedLabel = formatScheduleSummary(task.scheduleSpec);
+        const nextLabel = formatNextRunFromIso(task.nextRunAt, task.enabled);
+        const subtitle = [schedLabel, machineName, agentLabel, nextLabel].filter(Boolean).join(' · ');
+        const statusDot = getScheduledTaskDot(task, lastViewedByTaskId[task.id] ?? 0);
+        const abnormalStatus = task.lastRunStatus && ABNORMAL_LAST_RUN_STATUSES.has(task.lastRunStatus)
+            ? getRunStatusDisplay(task.lastRunStatus)
+            : null;
+        const badgeColor = abnormalStatus?.tone === 'error'
+            ? theme.colors.textDestructive
+            : theme.colors.warning;
+
+        return (
+            <Item
+                key={task.id}
+                title={title}
+                subtitle={subtitle}
+                icon={
+                    <View style={styles.iconBox}>
+                        <Ionicons
+                            name="alarm-outline"
+                            size={24}
+                            color={task.enabled ? theme.colors.text : theme.colors.textSecondary}
+                        />
+                        {statusDot !== 'none' && (
+                            <View style={styles.statusDotSlot}>
+                                <ScheduledTaskStatusDot dot={statusDot} size={7} />
+                            </View>
+                        )}
+                    </View>
+                }
+                rightElement={
+                    <View style={styles.rightRow}>
+                        {abnormalStatus && (
+                            <View style={[styles.statusBadge, { borderColor: badgeColor }]}>
+                                <Text style={[styles.statusBadgeText, { color: badgeColor }]} numberOfLines={1}>
+                                    {abnormalStatus.label}
+                                </Text>
+                            </View>
+                        )}
+                        {task.externalSource === 'dootask' && (
+                            <View style={styles.dtBadge}>
+                                <Text style={styles.dtBadgeText}>DT</Text>
+                            </View>
+                        )}
+                        <Switch
+                            value={task.enabled}
+                            disabled={!!togglingIds[task.id]}
+                            onValueChange={(val) => void handleToggle(task.id, val)}
+                        />
+                    </View>
+                }
+                showChevron={false}
+                onPress={() => router.push(`/scheduled-tasks/${task.id}`)}
+            />
+        );
+    }, [handleToggle, lastViewedByTaskId, machineNameById, router, styles, theme.colors.text, theme.colors.textDestructive, theme.colors.textSecondary, theme.colors.warning, togglingIds]);
+
     return (
         <>
             <Stack.Screen
@@ -104,56 +184,16 @@ export default React.memo(function ScheduledTasksScreen() {
                         <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
                     }
                 >
-                    <ItemGroup title={t('scheduledTasks.listHeader', { count: tasks.length })}>
-                        {tasks.map((task) => {
-                            const env = task.envelope;
-                            const title = env?.title?.trim() || env?.prompt?.slice(0, 32) || t('scheduledTasks.untitled');
-                            const machineName = machineNameById.get(task.machineId) ?? task.machineId.slice(0, 8);
-                            const agentLabel = env ? agentDisplayName(env.agent, env.qoderBuild) : '';
-                            const schedLabel = formatScheduleSummary(task.scheduleSpec);
-                            const nextLabel = formatNextRunFromIso(task.nextRunAt, task.enabled);
-                            const subtitle = [schedLabel, machineName, agentLabel, nextLabel].filter(Boolean).join(' · ');
-                            const statusDot = getScheduledTaskDot(task, lastViewedByTaskId[task.id] ?? 0);
-
-                            return (
-                                <Item
-                                    key={task.id}
-                                    title={title}
-                                    subtitle={subtitle}
-                                    icon={
-                                        <View style={styles.iconBox}>
-                                            <Ionicons
-                                                name="alarm-outline"
-                                                size={24}
-                                                color={task.enabled ? theme.colors.text : theme.colors.textSecondary}
-                                            />
-                                            {statusDot !== 'none' && (
-                                                <View style={styles.statusDotSlot}>
-                                                    <ScheduledTaskStatusDot dot={statusDot} size={7} />
-                                                </View>
-                                            )}
-                                        </View>
-                                    }
-                                    rightElement={
-                                        <View style={styles.rightRow}>
-                                            {task.externalSource === 'dootask' && (
-                                                <View style={styles.dtBadge}>
-                                                    <Text style={styles.dtBadgeText}>DT</Text>
-                                                </View>
-                                            )}
-                                            <Switch
-                                                value={task.enabled}
-                                                disabled={!!togglingIds[task.id]}
-                                                onValueChange={(val) => void handleToggle(task.id, val)}
-                                            />
-                                        </View>
-                                    }
-                                    showChevron={false}
-                                    onPress={() => router.push(`/scheduled-tasks/${task.id}`)}
-                                />
-                            );
-                        })}
-                    </ItemGroup>
+                    {enabledTasks.length > 0 && (
+                        <ItemGroup title={t('scheduledTasks.enabledSection', { count: enabledTasks.length })}>
+                            {enabledTasks.map(renderTaskItem)}
+                        </ItemGroup>
+                    )}
+                    {inactiveTasks.length > 0 && (
+                        <ItemGroup title={t('scheduledTasks.inactiveSection', { count: inactiveTasks.length })}>
+                            {inactiveTasks.map(renderTaskItem)}
+                        </ItemGroup>
+                    )}
                 </ItemList>
             )}
         </>
@@ -225,6 +265,16 @@ const stylesheet = StyleSheet.create((theme) => ({
     dtBadgeText: {
         color: '#FFFFFF',
         fontSize: 10,
+        ...Typography.default('semiBold'),
+    },
+    statusBadge: {
+        borderWidth: 1,
+        borderRadius: 6,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+    },
+    statusBadgeText: {
+        fontSize: 11,
         ...Typography.default('semiBold'),
     },
 }));

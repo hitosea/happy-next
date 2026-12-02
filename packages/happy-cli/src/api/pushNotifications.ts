@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { logger } from '@/ui/logger'
 import { Expo, ExpoPushMessage } from 'expo-server-sdk'
 import { isOrchestratorWorkerSession } from '@/orchestrator/prompt'
+import { shouldSuppressScheduledTaskCompletionPush } from '@/scheduledTasks/bootstrap'
 import { delay } from '@/utils/time'
 
 const PUSH_CAPABILITIES = 'doopush-relay-v1'
@@ -355,6 +356,10 @@ export class PushNotificationClient {
     sendCompletionToAllDevices(title: string, body: string, completionData?: Record<string, any>): void {
         if (isOrchestratorWorkerSession()) {
             logger.debug('[PUSH] Suppressing worker completion notification')
+            return
+        }
+        if (shouldSuppressScheduledTaskCompletionPush()) {
+            logger.debug('[PUSH] Suppressing scheduled task completion notification per notifyPolicy')
             return
         }
 

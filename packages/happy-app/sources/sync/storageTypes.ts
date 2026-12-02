@@ -133,7 +133,8 @@ export const MetadataSchema = z.object({
         taskId: z.string(),
         runId: z.string(),
         taskTitle: z.string().optional(),
-        hideFromMainList: z.boolean().optional(),
+        permissionMode: z.string().optional(),
+        modelMode: z.string().optional(),
     }).optional(),
 });
 

@@ -16,7 +16,7 @@ const {
     const sessions: any[] = [];
     const rpcMethods = new Set<string>();
 
-    const invokeUserRpcMock = vi.fn(async () => ({ accepted: true }));
+    const invokeUserRpcMock = vi.fn(async (): Promise<Record<string, unknown>> => ({ accepted: true }));
     const hasUserRpcMethodMock = vi.fn((_userId: string, method: string) => rpcMethods.has(method));
     const emitEphemeralMock = vi.fn();
 
@@ -296,6 +296,7 @@ describe('scheduledTaskWorker scheduler tick', () => {
             createdAt: new Date('2026-12-01T09:40:00.000Z'),
         });
         rpcMethods.add('machine_1:scheduled-task-cancel');
+        rpcMethods.add('sess_timed:scheduled-task-cancel');
 
         await runScheduledTaskTick(now);
 
@@ -306,6 +307,44 @@ describe('scheduledTaskWorker scheduler tick', () => {
             { runId: 'run_timed', taskId: 'task_1', dispatchToken: 'tok_timed' },
             expect.any(Number),
         );
+        // A follow-up run in a live reuse session is not tracked by the daemon, so the session is told too
+        expect(invokeUserRpcMock).toHaveBeenCalledWith(
+            'acc_1',
+            'sess_timed:scheduled-task-cancel',
+            { runId: 'run_timed', taskId: 'task_1', dispatchToken: 'tok_timed' },
+            expect.any(Number),
+        );
+    });
+
+    it('keeps at most one queued run per task when overlapPolicy=queue', async () => {
+        tasks.push(makeTask({ overlapPolicy: 'queue' }));
+        runs.push({
+            id: 'run_long',
+            taskId: 'task_1',
+            accountId: 'acc_1',
+            machineId: 'machine_1',
+            triggerType: 'scheduled',
+            scheduledFor: new Date('2026-12-01T08:55:00.000Z'),
+            status: 'running',
+            dispatchToken: 'tok_long',
+            sessionId: 'sess_long',
+            startedAt: new Date('2026-12-01T08:55:00.000Z'),
+            finishedAt: null,
+            updatedAt: new Date('2026-12-01T08:55:00.000Z'),
+            createdAt: new Date('2026-12-01T08:55:00.000Z'),
+        });
+        rpcMethods.add('machine_1:scheduled-task-dispatch');
+
+        await runScheduledTaskTick(new Date('2026-12-01T09:00:05.000Z'));
+        expect(runs.filter((r) => r.status === 'queued')).toHaveLength(1);
+
+        tasks[0].nextRunAt = new Date('2026-12-01T09:05:00.000Z');
+        await runScheduledTaskTick(new Date('2026-12-01T09:05:05.000Z'));
+
+        const queued = runs.filter((r) => r.status === 'queued');
+        expect(queued).toHaveLength(1);
+        expect(queued[0].scheduledFor).toEqual(new Date('2026-12-01T09:05:00.000Z'));
+        expect(invokeUserRpcMock).not.toHaveBeenCalled();
     });
 
     it('keeps a long-running run alive when its session has recent message activity within timeoutSec', async () => {
@@ -408,31 +447,72 @@ describe('scheduledTaskWorker scheduler tick', () => {
         );
     });
 
-    it('falls back to machine daemon dispatch when live reuse session follow-up fails', async () => {
+    it('skips the run without daemon dispatch when the live reuse session is busy', async () => {
+        const now = new Date('2026-12-01T09:00:05.000Z');
+        tasks.push(makeTask({
+            sessionMode: 'reuse',
+            reuseSessionId: 'sess_busy',
+        }));
+        rpcMethods.add('machine_1:scheduled-task-dispatch');
+        rpcMethods.add('sess_busy:scheduled-task-followup');
+        invokeUserRpcMock.mockResolvedValueOnce({ accepted: false, sessionId: 'sess_busy', reason: 'busy' });
+
+        await runScheduledTaskTick(now);
+
+        expect(invokeUserRpcMock).toHaveBeenCalledTimes(1);
+        expect(runs[0]).toMatchObject({ status: 'skipped_overlap', errorCode: 'REUSE_SESSION_BUSY' });
+        expect(tasks[0]).toMatchObject({ lastRunStatus: 'skipped_overlap', reuseSessionId: 'sess_busy' });
+    });
+
+    it('requeues the run when the live reuse session is busy and overlapPolicy=queue', async () => {
+        const now = new Date('2026-12-01T09:00:05.000Z');
+        tasks.push(makeTask({
+            sessionMode: 'reuse',
+            reuseSessionId: 'sess_busy',
+            overlapPolicy: 'queue',
+        }));
+        rpcMethods.add('machine_1:scheduled-task-dispatch');
+        rpcMethods.add('sess_busy:scheduled-task-followup');
+        invokeUserRpcMock.mockResolvedValueOnce({ accepted: false, sessionId: 'sess_busy', reason: 'busy' });
+
+        await runScheduledTaskTick(now);
+
+        expect(invokeUserRpcMock).toHaveBeenCalledTimes(1);
+        expect(runs[0]).toMatchObject({ status: 'queued' });
+        expect(runs[0].finishedAt ?? null).toBeNull();
+        expect(tasks[0].lastRunStatus ?? null).toBeNull();
+    });
+
+    it('fails the run without daemon dispatch when the live reuse session follow-up errors', async () => {
+        const now = new Date('2026-12-01T09:00:05.000Z');
+        tasks.push(makeTask({
+            sessionMode: 'reuse',
+            reuseSessionId: 'sess_live',
+            notifyPolicy: 'never',
+        }));
+        rpcMethods.add('machine_1:scheduled-task-dispatch');
+        rpcMethods.add('sess_live:scheduled-task-followup');
+        invokeUserRpcMock.mockRejectedValueOnce(new Error('RPC timeout'));
+
+        await runScheduledTaskTick(now);
+
+        expect(invokeUserRpcMock).toHaveBeenCalledTimes(1);
+        expect(runs[0]).toMatchObject({ status: 'failed', errorCode: 'REUSE_FOLLOWUP_FAILED' });
+        expect(tasks[0]).toMatchObject({ lastRunStatus: 'failed' });
+    });
+
+    it('dispatches to the machine daemon when the reuse session is offline', async () => {
         const now = new Date('2026-12-01T09:00:05.000Z');
         tasks.push(makeTask({
             sessionMode: 'reuse',
             reuseSessionId: 'sess_gone',
         }));
         rpcMethods.add('machine_1:scheduled-task-dispatch');
-        rpcMethods.add('sess_gone:scheduled-task-followup');
-
-        invokeUserRpcMock
-            .mockRejectedValueOnce(new Error('Session disconnected'))
-            .mockResolvedValueOnce({ accepted: true });
 
         await runScheduledTaskTick(now);
 
-        expect(invokeUserRpcMock).toHaveBeenCalledTimes(2);
-        expect(invokeUserRpcMock).toHaveBeenNthCalledWith(
-            1,
-            'acc_1',
-            'sess_gone:scheduled-task-followup',
-            expect.objectContaining({ reuseSessionId: 'sess_gone' }),
-            expect.any(Number),
-        );
-        expect(invokeUserRpcMock).toHaveBeenNthCalledWith(
-            2,
+        expect(invokeUserRpcMock).toHaveBeenCalledTimes(1);
+        expect(invokeUserRpcMock).toHaveBeenCalledWith(
             'acc_1',
             'machine_1:scheduled-task-dispatch',
             expect.objectContaining({ reuseSessionId: 'sess_gone' }),

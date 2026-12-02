@@ -490,7 +490,6 @@ export type Metadata = {
     taskId: string;
     runId: string;
     taskTitle?: string;
-    hideFromMainList?: boolean;
   },
 };
 
