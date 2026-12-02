@@ -7,6 +7,7 @@ import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { copySessionMetadata, copySessionModeSettings, generateCopyTitle, getSessionName } from '@/utils/sessionUtils';
+import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 
 export type SessionForkMode = 'resume' | 'copy';
@@ -125,6 +126,7 @@ const forkSession = React.useCallback(async (session: Session, mode: SessionFork
             resumeSessionId,
             sessionTitle,
             forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
+            appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
             skipForkSession: true,
         });
         if (result.type === 'requestToApproveDirectoryCreation') {

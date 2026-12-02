@@ -652,11 +652,6 @@ export async function startDaemon(): Promise<void> {
         if (sessionTitle) {
           extraEnv.HAPPY_SESSION_TITLE = sessionTitle;
         }
-        // ACP agents start their CLI before the first message arrives; with the app's appendSystemPrompt
-        // they start it with the right native system prompt instead of restarting on that message
-        if (options.appendSystemPrompt && (options.agent === 'antigravity' || options.agent === 'qoder' || options.agent === 'deepseek')) {
-          extraEnv[APPEND_SYSTEM_PROMPT_ENV] = options.appendSystemPrompt;
-        }
         // The session this one was copied or resumed from, which its backfill names at its top
         if (options.forkedFrom?.sessionId) {
           extraEnv.HAPPY_FORKED_FROM_SESSION_ID = options.forkedFrom.sessionId;
@@ -692,6 +687,12 @@ export async function startDaemon(): Promise<void> {
         // Example: ANTHROPIC_AUTH_TOKEN="${Z_AI_AUTH_TOKEN}" → ANTHROPIC_AUTH_TOKEN="sk-real-key"
         extraEnv = expandEnvironmentVariables(extraEnv, process.env);
         logger.debug(`[DAEMON RUN] After variable expansion: ${Object.keys(extraEnv).join(', ')}`);
+        // ACP agents start their CLI before the first message arrives; with the app's appendSystemPrompt
+        // they start it with the right native system prompt instead of restarting on that message.
+        // Set after expansion: it is prompt text, so a `${...}` in it must stay as written.
+        if (options.appendSystemPrompt && (options.agent === 'antigravity' || options.agent === 'qoder' || options.agent === 'deepseek')) {
+          extraEnv[APPEND_SYSTEM_PROMPT_ENV] = options.appendSystemPrompt;
+        }
 
         // Validate only the credentials relevant to this agent, after expansion.
         // Gemini validates in its backend after resolving cloud/local login tokens.

@@ -9,6 +9,7 @@ import { Typography } from '@/constants/Typography';
 import { Session } from '@/sync/storageTypes';
 import { useSessionMarkerColor, useSessionPinned } from '@/sync/storage';
 import { getSessionName, useSessionStatus, generateCopyTitle, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
+import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { promptRenameSession } from '@/utils/sessionRename';
 import { showToast } from './Toast';
 import { useRouter } from 'expo-router';
@@ -316,6 +317,7 @@ function useSessionQuickActions(session: Session) {
                 resumeSessionId,
                 sessionTitle,
                 forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
+                appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
                 skipForkSession: true,
             });
             if (result.type === 'requestToApproveDirectoryCreation') {

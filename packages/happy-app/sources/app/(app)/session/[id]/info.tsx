@@ -10,6 +10,7 @@ import { ItemList } from '@/components/ItemList';
 import { Avatar } from '@/components/Avatar';
 import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, storage } from '@/sync/storage';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, getSessionAvatarId, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
+import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
 import { promptRenameSession } from '@/utils/sessionRename';
 import * as Clipboard from 'expo-clipboard';
@@ -338,6 +339,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 resumeSessionId,
                 sessionTitle,
                 forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
+                appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
                 skipForkSession: true,
             });
             if (result.type === 'requestToApproveDirectoryCreation') {

@@ -55,6 +55,7 @@ import { useSharedValue } from 'react-native-reanimated';
 // scrolls on under it behind the soft bottom scroll edge effect.
 import { useDeviceType, useIsLandscape, useIsTablet } from '@/utils/responsive';
 import { formatPathRelativeToHome, generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
+import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { canEditSession, canForkSession } from '@/utils/sessionLifecycle';
 import { ArchivedSessionBanner } from '@/components/ArchivedSessionBanner';
 import { sendFailureKey } from '@/utils/sendFailure';
@@ -891,6 +892,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 resumeSessionId,
                 sessionTitle: newSessionTitle,
                 forkedFrom: { sessionId: session.id, title: getSessionName(session), contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
+                appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
                 skipForkSession: true,
             });
 
