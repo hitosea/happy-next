@@ -46,7 +46,7 @@ import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
-import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
+import { MODEL_MODE_DEFAULT, defaultHideFromMainList, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
 import { ScheduleRuleBar, type SchedulePolicyDraft } from '@/components/scheduledTasks/ScheduleRuleBar';
 import { getDeviceTimezone } from '@/components/scheduledTasks/scheduleDisplay';
 import { agentChoiceOf } from '@/utils/agentChoice';
@@ -147,8 +147,19 @@ function NewSessionWizard() {
         sessionMode: editingScheduledTask?.sessionMode ?? 'new',
         offlinePolicy: editingScheduledTask?.offlinePolicy ?? 'catch_up',
         overlapPolicy: editingScheduledTask?.overlapPolicy ?? 'skip',
-        hideFromMainList: editingScheduledTask?.envelope?.hideFromMainList ?? true,
+        hideFromMainList: editingScheduledTask?.envelope?.hideFromMainList
+            ?? defaultHideFromMainList(editingScheduledTask?.sessionMode ?? 'new'),
     }));
+    // The hide switch follows the session mode's default until the user sets it to something else.
+    const handleSchedulePoliciesChange = React.useCallback((next: SchedulePolicyDraft) => {
+        setSchedulePolicies((prev) => {
+            const followsDefault = next.sessionMode !== prev.sessionMode
+                && next.hideFromMainList === defaultHideFromMainList(prev.sessionMode);
+            return followsDefault
+                ? { ...next, hideFromMainList: defaultHideFromMainList(next.sessionMode) }
+                : next;
+        });
+    }, []);
     const [linkedDooTaskContext, setLinkedDooTaskContext] = React.useState<ScheduledTaskExternalContext | null>(() => {
         const ctx = editingScheduledTask?.envelope?.externalContext;
         return ctx?.source === 'dootask' ? ctx : null;
@@ -866,7 +877,7 @@ function NewSessionWizard() {
             sessionMode: editingScheduledTask.sessionMode,
             offlinePolicy: editingScheduledTask.offlinePolicy,
             overlapPolicy: editingScheduledTask.overlapPolicy,
-            hideFromMainList: env.hideFromMainList ?? true,
+            hideFromMainList: env.hideFromMainList,
         });
         setLinkedDooTaskContext(env.externalContext?.source === 'dootask' ? env.externalContext : null);
         setDooTaskActionsDraft({
@@ -1445,7 +1456,7 @@ function NewSessionWizard() {
                                     timezone={scheduleTimezone}
                                     policies={schedulePolicies}
                                     onSpecChange={setScheduleSpec}
-                                    onPoliciesChange={setSchedulePolicies}
+                                    onPoliciesChange={handleSchedulePoliciesChange}
                                 />
                             )}
                             {externalContextCard}

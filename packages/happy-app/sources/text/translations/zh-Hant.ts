@@ -2565,7 +2565,7 @@ export const zhHant: TranslationStructure = {
         sessionMode: "對話模式",
         sessionModeNew: "每次新建對話",
         sessionModeReuse: "沿用同一對話",
-        hideFromMainList: "完成後摺疊出主列表",
+        hideFromMainList: "閒置時從活躍列表隱藏",
         promptPlaceholder: "到點後讓 Agent 執行什麼？",
         promptRequired: "請輸入排程任務的提示詞",
         defaultPermissionHint: "目前為 Default 權限模式，無人值守時遇到工具確認將暫停並推播審批。",

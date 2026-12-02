@@ -2566,7 +2566,7 @@ export const zhHans: TranslationStructure = {
         sessionMode: "会话模式",
         sessionModeNew: "每次新建会话",
         sessionModeReuse: "复用同一会话",
-        hideFromMainList: "完成后折叠出主会话列表",
+        hideFromMainList: "空闲时从活跃列表隐藏",
         promptPlaceholder: "到点后让 Agent 执行什么？",
         promptRequired: "请输入定时任务的提示词",
         defaultPermissionHint: "当前为 Default 权限模式，无人值守时遇到工具确认将暂停并推送审批。",

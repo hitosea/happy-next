@@ -263,6 +263,27 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                 ].join('\n')}
                             />
                         )}
+                        <Item
+                            title={t('scheduledTasks.offlinePolicy')}
+                            detail={task.offlinePolicy === 'catch_up'
+                                ? t('scheduledTasks.offlineCatchUp')
+                                : t('scheduledTasks.offlineSkip')}
+                            showChevron={false}
+                        />
+                        <Item
+                            title={t('scheduledTasks.sessionMode')}
+                            detail={task.sessionMode === 'reuse'
+                                ? t('scheduledTasks.sessionModeReuse')
+                                : t('scheduledTasks.sessionModeNew')}
+                            showChevron={false}
+                        />
+                        {env && (
+                            <Item
+                                title={t('scheduledTasks.hideFromMainList')}
+                                detail={env.hideFromMainList ? t('common.yes') : t('common.no')}
+                                showChevron={false}
+                            />
+                        )}
                         {env?.externalContext?.source === 'dootask' && (
                             <Item
                                 title={t('dootask.title')}

@@ -106,5 +106,10 @@ describe('scheduledTasks schedule calculator', () => {
         expect(env.sessionMode).toBe('new');
         expect(env.hideFromMainList).toBe(true);
         expect(env.timeoutSec).toBe(3600);
+
+        const reuseEnv = ScheduledTaskEnvelopeSchema.parse({ ...env, hideFromMainList: undefined, sessionMode: 'reuse' });
+        expect(reuseEnv.hideFromMainList).toBe(false);
+        const explicitEnv = ScheduledTaskEnvelopeSchema.parse({ ...env, hideFromMainList: false });
+        expect(explicitEnv.hideFromMainList).toBe(false);
     });
 });

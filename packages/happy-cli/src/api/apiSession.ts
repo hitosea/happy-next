@@ -40,6 +40,7 @@ import {
     ScheduledTaskAgentSchema,
     ScheduledTaskDispatchPayloadSchema,
     ScheduledTaskEnvelopeSchema,
+    defaultHideFromMainList,
     type MessageKind,
     type MessageLandmark,
     type MessageSearchRole,
@@ -1073,7 +1074,7 @@ export class ApiSessionClient extends EventEmitter {
         const offlinePolicy: ScheduledTaskOfflinePolicy = input.offlinePolicy ?? 'catch_up';
         const overlapPolicy: ScheduledTaskOverlapPolicy = input.overlapPolicy ?? 'skip';
         const timeoutSec = input.timeoutSec ?? 3600;
-        const hideFromMainList = input.hideFromMainList ?? true;
+        const hideFromMainList = input.hideFromMainList ?? defaultHideFromMainList(sessionMode);
         const useWorktree = input.useWorktree ?? false;
         const taskId = randomUUID();
 
@@ -1180,7 +1181,7 @@ export class ApiSessionClient extends EventEmitter {
                     sessionMode: t.sessionMode,
                     reuseSessionId: t.reuseSessionId,
                     useWorktree: env?.useWorktree ?? false,
-                    hideFromMainList: env?.hideFromMainList ?? true,
+                    hideFromMainList: env?.hideFromMainList ?? defaultHideFromMainList(t.sessionMode),
                 };
             });
     }

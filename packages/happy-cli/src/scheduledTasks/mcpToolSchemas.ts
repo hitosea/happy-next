@@ -45,7 +45,7 @@ export const SCHEDULED_TASK_CREATE_TOOL_SCHEMA = {
         sessionMode: ScheduledTaskSessionModeSchema.optional().describe('Session mode: "new" creates a fresh session per run (default); "reuse" continues the same conversation'),
         reuseCurrentSession: z.boolean().optional().describe('When true, sets sessionMode="reuse" and binds this scheduled task to continue the current chat session'),
         useWorktree: z.boolean().optional().describe('When true, creates an isolated Git worktree branch for each run'),
-        hideFromMainList: z.boolean().optional().describe('Hide scheduled run sessions from the main sessions list (defaults to true)'),
+        hideFromMainList: z.boolean().optional().describe('Hide scheduled run sessions from the main sessions list (defaults to true for new-session tasks, false when reusing a session)'),
         offlinePolicy: ScheduledTaskOfflinePolicySchema.optional().describe('Behavior when target machine is offline: "catch_up" (default) or "skip"'),
         overlapPolicy: ScheduledTaskOverlapPolicySchema.optional().describe('Behavior if previous run is still active: "skip" (default) or "queue"'),
         timeoutSec: z.number().int().min(60).max(86_400).optional().describe('Inactivity timeout in seconds with no new session messages while running (default 3600)'),

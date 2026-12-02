@@ -158,7 +158,7 @@ function buildEnvelope(taskId: string, version: number, input: ScheduledTaskInpu
         ...(input.modelMode ? { modelMode: input.modelMode } : {}),
         permissionMode: input.permissionMode,
         sessionMode: input.sessionMode ?? 'new',
-        hideFromMainList: input.hideFromMainList ?? true,
+        hideFromMainList: input.hideFromMainList,
         timeoutSec: input.timeoutSec ?? 3600,
         ...(input.externalContext ? { externalContext: input.externalContext } : {}),
         ...(input.dootaskActions ? { dootaskActions: input.dootaskActions } : {}),
