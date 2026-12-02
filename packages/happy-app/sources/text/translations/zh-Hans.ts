@@ -202,7 +202,7 @@ export const zhHans: TranslationStructure = {
         refreshing: '刷新中...',
         refreshFailed: '刷新失败',
         offline: '离线',
-        lastSeen: ({ time }: { time: string }) => `最后活跃时间 ${time}`,
+        lastSeen: ({ time }: { time: string }) => `${time}活跃`,
         permissionRequired: '需要权限',
         activeNow: '当前活跃',
         unknown: '未知',

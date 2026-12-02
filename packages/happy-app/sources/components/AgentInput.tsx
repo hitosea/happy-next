@@ -1628,9 +1628,10 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                 fontSize: 11,
                 lineHeight: STATUS_LINE_HEIGHT,
                 height: STATUS_LINE_HEIGHT,
+                flexShrink: 1,
                 color: props.connectionStatus.color,
                 ...Typography.default()
-            }}>
+            }} numberOfLines={1}>
                 {props.connectionStatus.text}
             </Text>
         </>
@@ -1707,7 +1708,9 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             paddingBottom: 4,
             minHeight: 20, // Fixed minimum height to prevent jumping
         }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 11 }}>
+            {/* When the row is crowded the connection text truncates first, then the model label
+                (right group, capped by maxWidth); the dot, context % and permission mode never shrink. */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, gap: 11 }}>
                 {props.connectionStatus && (
                     <>
                         {(props.connectionStatus.onPress || props.connectionStatus.action) ? (
@@ -1725,13 +1728,15 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                     flexDirection: 'row',
                                     alignItems: 'center',
                                     gap: 4,
+                                    flexShrink: 1,
+                                    minWidth: 0,
                                     opacity: pressed ? 0.7 : 1
                                 })}
                             >
                                 {connectionStatusIndicator}
                             </Pressable>
                         ) : (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
                                 {connectionStatusIndicator}
                             </View>
                         )}
@@ -1848,6 +1853,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                             ref={contextDetailsAnchorRef}
                             style={{
                                 position: 'relative',
+                                flexShrink: 0,
                                 marginLeft: props.connectionStatus ? 8 : 0,
                                 zIndex: isContextDetailsVisible ? 1002 : 1,
                             }}
@@ -1939,11 +1945,14 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 8,
+                flexShrink: 1,
+                maxWidth: '65%',
+                marginLeft: 8,
                 zIndex: 1001,
             }}>
                 {props.onModelModeChange && (
-                    <Pressable hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }} onPress={() => { hapticsLight(); setShowSettings(prev => prev === 'model' ? false : 'model'); }} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Pressable hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }} onPress={() => { hapticsLight(); setShowSettings(prev => prev === 'model' ? false : 'model'); }} style={({ pressed }) => ({ flexShrink: 1, minWidth: 0, opacity: pressed ? 0.7 : 1 })}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
                             {/* The model labels are vendor-less ("5.4", "3.8 Flash"), so the mark
                                 sits here to say whose model this session runs. Not pressable on its
                                 own - the vendor of a session cannot change. */}
@@ -1959,17 +1968,19 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                 fontSize: 11,
                                 lineHeight: STATUS_LINE_HEIGHT,
                                 height: STATUS_LINE_HEIGHT,
+                                flexShrink: 1,
                                 color: theme.colors.textSecondary,
                                 ...Typography.default()
-                            }}>
+                            }} numberOfLines={1}>
                                 {currentModelLabel}
-                                {props.fastMode && <>{' '}<MaterialCommunityIcons name="lightning-bolt" size={11} color={FAST_MODE_ICON_COLOR} /></>}
                             </Text>
+                            {/* Outside the label so truncation never cuts it off. */}
+                            {props.fastMode && <MaterialCommunityIcons name="lightning-bolt" size={11} color={FAST_MODE_ICON_COLOR} />}
                         </View>
                     </Pressable>
                 )}
                 {shownPermissionMode && (
-                    <Pressable hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }} onPress={handlePermissionPress} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+                    <Pressable hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }} onPress={handlePermissionPress} style={({ pressed }) => ({ flexShrink: 0, opacity: pressed ? 0.7 : 1 })}>
                         <Text style={{
                             fontSize: 11,
                             lineHeight: STATUS_LINE_HEIGHT,

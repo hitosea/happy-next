@@ -201,7 +201,7 @@ export const zhHant: TranslationStructure = {
         refreshing: '重新整理中...',
         refreshFailed: '重新整理失敗',
         offline: '離線',
-        lastSeen: ({ time }: { time: string }) => `最後活躍時間 ${time}`,
+        lastSeen: ({ time }: { time: string }) => `${time}活躍`,
         permissionRequired: '需要權限',
         activeNow: '目前活躍',
         unknown: '未知',
