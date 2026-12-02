@@ -686,7 +686,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                                     name="create-outline"
                                     size={14}
                                     color={theme.colors.textSecondary}
-                                    style={[styles.statusMark, { marginLeft: 8, marginRight: -4 }]}
+                                    style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
                                 />
                             );
                         }
@@ -698,7 +698,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             name="alarm-outline"
                             size={14}
                             color={theme.colors.textSecondary}
-                            style={[styles.statusMark, { marginLeft: 8, marginRight: -4 }]}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
                         />
                     )}
                     {/* Scheduled messages waiting to go out: after whatever mark the row has, so
@@ -708,12 +708,12 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             name="time-outline"
                             size={14}
                             color={theme.colors.textSecondary}
-                            style={[styles.statusMark, { marginLeft: 8, marginRight: -4 }]}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
                         />
                     )}
                     {/* Being copied or resumed: after whatever mark the row has, so after the
                         draft icon, and shown whatever state the session is in. */}
-                    {forking && <SessionForkSpinner size={14} style={styles.statusMark} />}
+                    {forking && <SessionForkSpinner size={12} style={styles.statusMark} />}
                 </View>
             </View>
             </>)}
