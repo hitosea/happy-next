@@ -9,7 +9,7 @@ import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useOrchestratorRunningTaskCount, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { useOrchestratorRunningTaskCount, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
 import { t } from '@/text';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { ProjectGitStatus } from './ProjectGitStatus';
@@ -593,7 +593,8 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const { theme } = useUnistyles();
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
+    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const runningTaskCount = useOrchestratorRunningTaskCount(session.id);

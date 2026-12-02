@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Typography } from '@/constants/Typography';
 import { useShallow } from 'zustand/react/shallow';
-import { useAllMachines, storage, useLocalSetting, useScheduledTask, useSessionModeLastUsed, useSetting } from '@/sync/storage';
+import { useAllMachines, storage, useLocalSetting, useScheduledTask, useSession, useSessionModeLastUsed, useSetting } from '@/sync/storage';
 import { Switch } from '@/components/Switch';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
@@ -37,7 +37,7 @@ import { resolveSessionIcon } from '@/components/Avatar';
 import { useCLIDetection } from '@/hooks/useCLIDetection';
 import { useAgentModels } from '@/hooks/useAgentModels';
 import { useNewSessionAutocomplete } from '@/hooks/useNewSessionAutocomplete';
-import { formatPathRelativeToHome } from '@/utils/sessionUtils';
+import { formatPathRelativeToHome, getSessionName } from '@/utils/sessionUtils';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { clearNewSessionDraft, loadNewSessionDraft, saveNewSessionDraft } from '@/sync/persistence';
 import { DEFAULT_ALLOWED_TYPES, useImagePicker } from '@/hooks/useImagePicker';
@@ -53,13 +53,12 @@ import type { ActionMenuItem } from '@/components/ActionMenu';
 import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
 import { ScheduleRuleBar, type SchedulePolicyDraft } from '@/components/scheduledTasks/ScheduleRuleBar';
 import { getDeviceTimezone } from '@/components/scheduledTasks/scheduleDisplay';
-import { agentChoiceOf } from '@/utils/agentChoice';
 import { FolderPickerSheet } from '@/components/FolderPickerSheet';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { handleFilePasteEvent } from '@/utils/filePaste';
 import { splitComposerFiles } from '@/utils/fileDrop';
 import { getDooTaskProjectId, getRecentDooTaskProjectConfig } from '@/utils/dootaskSessionDefaults';
-import { AGENT_CHOICES, isAgentChoice, resolveAgentChoice, type AgentChoice, type AgentType } from '@/utils/agentChoice';
+import { AGENT_CHOICES, agentChoiceOf, isAgentChoice, resolveAgentChoice, type AgentChoice, type AgentType, type QoderBuild } from '@/utils/agentChoice';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 
 // Simple temporary state for passing selections back from picker screens
@@ -77,6 +76,26 @@ const SHARE_TARGET_NEW: ShareTarget = { type: 'new' };
 const isConcreteSessionMachineTab = (tab: string | null): tab is string => {
     return !!tab && tab !== 'all' && tab !== 'shared' && tab !== 'sharedByMe';
 };
+
+function sessionAgentChoice(flavor: string | null | undefined, qoderBuild?: QoderBuild | null): AgentChoice {
+    const normalized = flavor === 'openai' || flavor === 'gpt' ? 'codex' : (flavor || 'claude');
+    if (normalized === 'qodercn') return 'qodercn';
+    if (isAgentChoice(normalized)) {
+        return normalized === 'qoder' ? agentChoiceOf('qoder', qoderBuild) : normalized;
+    }
+    return 'claude';
+}
+
+function validPermissionModesForAgent(agent: AgentType): PermissionMode[] {
+    switch (agent) {
+        case 'codex': return ['default', 'read-only', 'on-failure', 'full-auto'];
+        case 'gemini': return ['default', 'auto_edit', 'plan', 'yolo'];
+        case 'qoder': return ['default', 'acceptEdits', 'auto', 'yolo'];
+        case 'antigravity': return ['default', 'acceptEdits', 'auto', 'plan', 'yolo'];
+        case 'deepseek': return ['default', 'read-only', 'plan', 'yolo'];
+        default: return ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+    }
+}
 
 // Helper function to get the most recent path for a machine
 // Returns the path from the most recently CREATED session for this machine
@@ -125,21 +144,35 @@ function NewSessionWizard() {
     const animatedInputStyle = useAnimatedStyle(() => ({
         transform: [{ translateY: kbHeight.value + safeArea.bottom * kbProgress.value }],
     }), [safeArea.bottom]);
-    const { prompt, dataId, machineId: machineIdParam, path: pathParam, mode: modeParam, editScheduledTaskId } = useLocalSearchParams<{
+    const {
+        prompt,
+        dataId,
+        machineId: machineIdParam,
+        path: pathParam,
+        mode: modeParam,
+        editScheduledTaskId,
+        reuseSessionId: reuseSessionIdParam,
+    } = useLocalSearchParams<{
         prompt?: string;
         dataId?: string;
         machineId?: string;
         path?: string;
         mode?: string;
         editScheduledTaskId?: string;
+        reuseSessionId?: string;
     }>();
 
     const editingScheduledTask = useScheduledTask(editScheduledTaskId ?? '');
-    const initialScheduleEntry = modeParam === 'schedule' || !!editScheduledTaskId;
+    const reuseSourceSession = useSession(reuseSessionIdParam ?? '');
+    const initialScheduleEntry = modeParam === 'schedule' || !!editScheduledTaskId || !!reuseSessionIdParam;
     const [composerMode, setComposerMode] = React.useState<'session' | 'schedule'>(
         initialScheduleEntry ? 'schedule' : 'session',
     );
     const isScheduleMode = composerMode === 'schedule';
+    const [boundReuseSessionId, setBoundReuseSessionId] = React.useState<string | null>(() =>
+        reuseSessionIdParam && !editScheduledTaskId ? reuseSessionIdParam : null,
+    );
+    const [reuseHydrated, setReuseHydrated] = React.useState(false);
     const [scheduleSpec, setScheduleSpec] = React.useState<ScheduleSpec>(() =>
         editingScheduledTask?.scheduleSpec
         ?? { kind: 'daily', hour: 9, minute: 0, weekdaysOnly: true },
@@ -151,7 +184,7 @@ function NewSessionWizard() {
         const initialSpec = editingScheduledTask?.scheduleSpec
             ?? { kind: 'daily' as const, hour: 9, minute: 0, weekdaysOnly: true };
         return {
-            sessionMode: editingScheduledTask?.sessionMode ?? 'new',
+            sessionMode: editingScheduledTask?.sessionMode ?? (reuseSessionIdParam ? 'reuse' : 'new'),
             offlinePolicy: editingScheduledTask?.offlinePolicy ?? 'catch_up',
             overlapPolicy: editingScheduledTask?.overlapPolicy ?? 'skip',
             notifyPolicy: editingScheduledTask?.notifyPolicy
@@ -904,6 +937,92 @@ function NewSessionWizard() {
         });
     }, [editScheduledTaskId, editingScheduledTask]);
 
+    // Hydrate composer fields when creating a scheduled task bound to an existing session
+    const hydratedReuseSessionRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+        if (!reuseSessionIdParam || editScheduledTaskId || hydratedReuseSessionRef.current === reuseSessionIdParam) return;
+        if (!reuseSourceSession) return;
+        hydratedReuseSessionRef.current = reuseSessionIdParam;
+        const targetAgentChoice = sessionAgentChoice(
+            reuseSourceSession.metadata?.flavor,
+            reuseSourceSession.metadata?.qoderBuild,
+        );
+        const { agent: targetAgent } = resolveAgentChoice(targetAgentChoice);
+        const validModes = validPermissionModesForAgent(targetAgent);
+        const sourcePerm = reuseSourceSession.permissionMode as PermissionMode | null | undefined;
+        const targetPermissionMode = sourcePerm && validModes.includes(sourcePerm) ? sourcePerm : undefined;
+        const sourceModel = reuseSourceSession.modelMode;
+        const targetModelMode = sourceModel && isModelModeFormat(sourceModel) ? (sourceModel as ModelMode) : undefined;
+
+        hasManualMachineOrPathSelectionRef.current = true;
+        tabDefaultSelectionRef.current = false;
+        if (targetPermissionMode) {
+            manualPermissionModeByAgentRef.current[targetAgentChoice] = targetPermissionMode;
+            setPermissionMode(targetPermissionMode);
+        }
+        if (targetModelMode) {
+            manualModelModeByAgentRef.current[targetAgentChoice] = targetModelMode;
+            setModelMode(targetModelMode);
+        }
+        setComposerMode('schedule');
+        if (reuseSourceSession.metadata?.machineId) {
+            setSelectedMachineId(reuseSourceSession.metadata.machineId);
+        }
+        if (reuseSourceSession.metadata?.path) {
+            setSelectedPath(reuseSourceSession.metadata.path);
+        }
+        setSessionType('simple');
+        setAgentChoice(targetAgentChoice);
+        setSchedulePolicies((prev) => ({ ...prev, sessionMode: 'reuse' }));
+        setBoundReuseSessionId(reuseSourceSession.id);
+        const ext = reuseSourceSession.metadata?.externalContext;
+        if (ext?.source === 'dootask') {
+            setExternalContextDismissed(false);
+            setLinkedDooTaskContext({
+                source: 'dootask',
+                sourceUrl: ext.sourceUrl,
+                resourceType: (['task', 'project', 'issue', 'pr'].includes(ext.resourceType)
+                    ? ext.resourceType
+                    : 'task') as 'task' | 'project' | 'issue' | 'pr',
+                resourceId: ext.resourceId,
+                title: ext.title || '',
+                deepLink: ext.deepLink,
+                extra: ext.extra,
+            });
+        }
+        setReuseHydrated(true);
+    }, [reuseSessionIdParam, editScheduledTaskId, reuseSourceSession]);
+
+    // Auto-unbind the source session if the user switches away from reuse mode or changes target machine/path/agent
+    React.useEffect(() => {
+        if (!reuseHydrated || !boundReuseSessionId || !reuseSourceSession) return;
+        const targetMachineId = reuseSourceSession.metadata?.machineId ?? null;
+        const targetPath = reuseSourceSession.metadata?.path ?? '';
+        const targetAgentChoice = sessionAgentChoice(
+            reuseSourceSession.metadata?.flavor,
+            reuseSourceSession.metadata?.qoderBuild,
+        );
+        const diverged = (
+            schedulePolicies.sessionMode !== 'reuse'
+            || selectedMachineId !== targetMachineId
+            || selectedPath !== targetPath
+            || agentChoice !== targetAgentChoice
+            || sessionType !== 'simple'
+        );
+        if (diverged) {
+            setBoundReuseSessionId(null);
+        }
+    }, [
+        reuseHydrated,
+        boundReuseSessionId,
+        reuseSourceSession,
+        schedulePolicies.sessionMode,
+        selectedMachineId,
+        selectedPath,
+        agentChoice,
+        sessionType,
+    ]);
+
     // Session or scheduled task creation
     const handleCreateSession = React.useCallback(async (promptSnapshot?: string, deliverAt?: number) => {
         const userPrompt = (promptSnapshot ?? sessionPrompt).trim();
@@ -965,6 +1084,7 @@ function NewSessionWizard() {
                         : (externalContext?.title || combinedPrompt.split('\n')[0])
                 ).slice(0, 48);
 
+                const isEditing = Boolean(editScheduledTaskId && editingScheduledTask);
                 const input = {
                     machineId: selectedMachineId,
                     enabled: editingScheduledTask ? editingScheduledTask.enabled : true,
@@ -974,6 +1094,9 @@ function NewSessionWizard() {
                     offlinePolicy: schedulePolicies.offlinePolicy,
                     notifyPolicy: schedulePolicies.notifyPolicy,
                     sessionMode: schedulePolicies.sessionMode,
+                    ...(!isEditing && boundReuseSessionId && schedulePolicies.sessionMode === 'reuse'
+                        ? { reuseSessionId: boundReuseSessionId }
+                        : {}),
                     ...(editingScheduledTask?.timeoutSec !== undefined ? { timeoutSec: editingScheduledTask.timeoutSec } : {}),
                     title: taskTitle,
                     prompt: combinedPrompt,
@@ -986,8 +1109,6 @@ function NewSessionWizard() {
                     externalContext,
                     dootaskActions,
                 };
-
-                const isEditing = Boolean(editScheduledTaskId && editingScheduledTask);
                 const reuseTargetChanged = isEditing && Boolean(editingScheduledTask!.reuseSessionId) && (
                     input.sessionMode !== 'reuse'
                     || input.machineId !== editingScheduledTask!.machineId
@@ -1226,7 +1347,7 @@ function NewSessionWizard() {
             Modal.alert(t('common.error'), errorMessage);
             setIsCreating(false);
         }
-    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, linkedDooTaskContext, dooTaskActionsDraft]);
+    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, boundReuseSessionId, linkedDooTaskContext, dooTaskActionsDraft]);
 
     const screenWidth = useWindowDimensions().width;
 
@@ -1284,6 +1405,39 @@ function NewSessionWizard() {
             ?? (isScheduleMode ? editingScheduledTask?.envelope?.externalContext ?? null : null));
 
     const hasImplicitContextPrompt = Boolean(activeTempData?.contextPrompt?.trim());
+
+    const boundReuseSessionCard = isScheduleMode && !editScheduledTaskId && boundReuseSessionId && reuseSourceSession ? (
+        <View style={{
+            backgroundColor: theme.colors.surfacePressed,
+            borderRadius: 16,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            marginBottom: 12,
+        }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="link-outline" size={22} color={theme.colors.textLink} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ ...Typography.default(), fontSize: 12, color: theme.colors.textSecondary }} numberOfLines={1}>
+                        {t('scheduledTasks.reuseSessionBound')}
+                    </Text>
+                    <Text style={{ ...Typography.default('semiBold'), fontSize: 13.5, color: theme.colors.text }} numberOfLines={1}>
+                        {getSessionName(reuseSourceSession)}
+                    </Text>
+                    <Text style={{ ...Typography.default(), fontSize: 11.5, color: theme.colors.textSecondary, marginTop: 2 }} numberOfLines={1}>
+                        {t('scheduledTasks.reuseSessionHint')}
+                    </Text>
+                </View>
+                <Pressable
+                    onPress={() => setBoundReuseSessionId(null)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.remove')}
+                >
+                    <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
+                </Pressable>
+            </View>
+        </View>
+    ) : null;
 
     const externalContextCard = activeExternalContext ? (
         <View style={{
@@ -1499,6 +1653,7 @@ function NewSessionWizard() {
                                     onPoliciesChange={setSchedulePolicies}
                                 />
                             )}
+                            {boundReuseSessionCard}
                             {externalContextCard}
                             {isScheduleMode && permissionMode === 'default' && (
                                 <Text style={{

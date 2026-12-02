@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Pressable, FlatList, Platform, RefreshControl, NativeScrollEvent, NativeSyntheticEvent, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
 import { usePathname } from 'expo-router';
-import { SessionListViewItem, storage, useOrchestratorRunningTaskCount, useSessionAppearanceLoaded, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
+import { SessionListViewItem, storage, useOrchestratorRunningTaskCount, useSessionAppearanceLoaded, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
 import { Ionicons } from '@expo/vector-icons';
 import { getSessionName, useSessionStatus, getSessionAvatarId, hasUnreadCompletion } from '@/utils/sessionUtils';
@@ -1286,7 +1286,8 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
+    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
     const forking = useSessionForking(session.id);
     const sessionName = getSessionName(session);
     const sessionSubtitle = useSessionProjectLabel(session);

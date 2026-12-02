@@ -134,6 +134,17 @@ export function scheduledTaskRoutes(app: Fastify) {
             return reply.code(404).send({ error: 'Target machine not found' });
         }
 
+        const effectiveReuseSessionId = body.sessionMode === 'reuse' ? (body.reuseSessionId ?? null) : null;
+        if (effectiveReuseSessionId) {
+            const targetSession = await db.session.findFirst({
+                where: { id: effectiveReuseSessionId, accountId },
+                select: { id: true },
+            });
+            if (!targetSession) {
+                return reply.code(404).send({ error: 'Target session not found' });
+            }
+        }
+
         const now = new Date();
         const nextRunAt = body.enabled ? computeNextRunAt(body.scheduleSpec, body.timezone, now) : null;
         if (body.enabled && body.scheduleSpec.kind === 'once' && !nextRunAt) {
@@ -156,7 +167,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 timeoutSec: body.timeoutSec,
                 notifyPolicy: body.notifyPolicy,
                 sessionMode: body.sessionMode,
-                reuseSessionId: body.reuseSessionId ?? null,
+                reuseSessionId: effectiveReuseSessionId,
                 externalSource: body.externalSource ?? null,
                 externalResourceId: body.externalResourceId ?? null,
                 sealedPayload: body.sealedPayload,
@@ -277,6 +288,23 @@ export function scheduledTaskRoutes(app: Fastify) {
             }
         }
 
+        const effectiveSessionMode = body.sessionMode ?? existing.sessionMode;
+        const nextReuseSessionId = effectiveSessionMode === 'new'
+            ? null
+            : body.reuseSessionId !== undefined
+                ? body.reuseSessionId
+                : undefined;
+
+        if (nextReuseSessionId && nextReuseSessionId !== existing.reuseSessionId) {
+            const targetSession = await db.session.findFirst({
+                where: { id: nextReuseSessionId, accountId },
+                select: { id: true },
+            });
+            if (!targetSession) {
+                return reply.code(404).send({ error: 'Target session not found' });
+            }
+        }
+
         const updated = await db.scheduledTask.update({
             where: { id: existing.id },
             data: {
@@ -292,7 +320,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 ...(body.timeoutSec !== undefined ? { timeoutSec: body.timeoutSec } : {}),
                 ...(body.notifyPolicy !== undefined ? { notifyPolicy: body.notifyPolicy } : {}),
                 ...(body.sessionMode !== undefined ? { sessionMode: body.sessionMode } : {}),
-                ...(body.reuseSessionId !== undefined ? { reuseSessionId: body.reuseSessionId } : {}),
+                ...(nextReuseSessionId !== undefined ? { reuseSessionId: nextReuseSessionId } : {}),
                 ...(body.externalSource !== undefined ? { externalSource: body.externalSource } : {}),
                 ...(body.externalResourceId !== undefined ? { externalResourceId: body.externalResourceId } : {}),
                 ...(body.sealedPayload !== undefined ? { sealedPayload: body.sealedPayload } : {}),

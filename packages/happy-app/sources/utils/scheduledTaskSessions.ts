@@ -58,3 +58,33 @@ export function getArchivableScheduledTaskSessions(
 
     return Array.from(matched.values());
 }
+
+/**
+ * Returns all scheduled tasks associated with a session, deduplicated by task ID:
+ * tasks bound to reuse this session (ordered enabled-first, then newest updatedAt),
+ * followed by the originating task in `session.metadata.scheduledTask` if not already included.
+ */
+export function getSessionLinkedScheduledTasks(
+    session: Pick<Session, 'id' | 'metadata'>,
+    tasks: readonly DecryptedScheduledTask[],
+): DecryptedScheduledTask[] {
+    const bound = tasks
+        .filter((task) => task.reuseSessionId === session.id)
+        .sort((a, b) => {
+            if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+            return b.updatedAt.localeCompare(a.updatedAt);
+        });
+
+    const result: DecryptedScheduledTask[] = [...bound];
+    const seen = new Set(result.map((task) => task.id));
+
+    const metaTaskId = session.metadata?.scheduledTask?.taskId;
+    if (metaTaskId && !seen.has(metaTaskId)) {
+        const metaTask = tasks.find((task) => task.id === metaTaskId);
+        if (metaTask) {
+            result.push(metaTask);
+        }
+    }
+
+    return result;
+}

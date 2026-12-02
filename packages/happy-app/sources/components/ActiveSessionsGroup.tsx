@@ -9,7 +9,7 @@ import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
-import { useOrchestratorRunningTaskCount, useSetting, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { useOrchestratorRunningTaskCount, useSetting, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { machineSpawnNewSession } from '@/sync/ops';
@@ -560,7 +560,8 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask);
+    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
+    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);

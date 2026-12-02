@@ -6,11 +6,15 @@ import type { Fastify } from '../types';
 const {
     taskStore,
     runStore,
+    machineStore,
+    sessionStore,
     dbMock,
     resetState,
 } = vi.hoisted(() => {
     const taskStore: any[] = [];
     const runStore: any[] = [];
+    const machineStore: Array<{ id: string; accountId: string }> = [];
+    const sessionStore: Array<{ id: string; accountId: string }> = [];
 
     const sortRuns = (list: any[], orderBy: any): any[] => {
         if (!orderBy) return list;
@@ -29,7 +33,40 @@ const {
     };
 
     const dbMock = {
+        machine: {
+            findUnique: vi.fn(async (args: any) => {
+                const key = args?.where?.accountId_id;
+                if (!key) return null;
+                return machineStore.find((m) => m.accountId === key.accountId && m.id === key.id) ?? null;
+            }),
+        },
+        session: {
+            findFirst: vi.fn(async (args: any) => {
+                return sessionStore.find(
+                    (s) => s.id === args?.where?.id && s.accountId === args?.where?.accountId,
+                ) ?? null;
+            }),
+        },
         scheduledTask: {
+            create: vi.fn(async (args: any) => {
+                const now = new Date('2026-12-01T00:00:00.000Z');
+                const created = {
+                    id: args.data.id ?? `task_${taskStore.length + 1}`,
+                    lastRunAt: null,
+                    lastRunStatus: null,
+                    createdAt: now,
+                    updatedAt: now,
+                    ...args.data,
+                };
+                taskStore.push(created);
+                return created;
+            }),
+            update: vi.fn(async (args: any) => {
+                const idx = taskStore.findIndex((t) => t.id === args?.where?.id);
+                if (idx === -1) throw new Error('Not found');
+                taskStore[idx] = { ...taskStore[idx], ...args.data, updatedAt: new Date('2026-12-01T00:01:00.000Z') };
+                return taskStore[idx];
+            }),
             findFirst: vi.fn(async (args: any) => {
                 const task = taskStore.find(
                     (t) => t.id === args?.where?.id && t.accountId === args?.where?.accountId,
@@ -69,11 +106,17 @@ const {
     const resetState = () => {
         taskStore.length = 0;
         runStore.length = 0;
+        machineStore.length = 0;
+        sessionStore.length = 0;
+        dbMock.machine.findUnique.mockClear();
+        dbMock.session.findFirst.mockClear();
+        dbMock.scheduledTask.create.mockClear();
+        dbMock.scheduledTask.update.mockClear();
         dbMock.scheduledTask.findFirst.mockClear();
         dbMock.scheduledTaskRun.findMany.mockClear();
     };
 
-    return { taskStore, runStore, dbMock, resetState };
+    return { taskStore, runStore, machineStore, sessionStore, dbMock, resetState };
 });
 
 vi.mock('@/storage/db', () => ({ db: dbMock }));
@@ -85,6 +128,8 @@ vi.mock('@/app/scheduledTasks/scheduler', () => ({
     sendScheduledTaskCancelRpc: vi.fn(),
 }));
 vi.mock('@/app/events/eventRouter', () => ({
+    buildScheduledTaskUpdatedEphemeral: vi.fn((taskId: string, action: string) => ({ type: 'scheduled-task-updated', taskId, action })),
+    buildScheduledTaskRunUpdatedEphemeral: vi.fn((taskId: string, runId: string, status: string, sessionId?: string | null) => ({ type: 'scheduled-task-run-updated', taskId, runId, status, sessionId })),
     eventRouter: {
         emitEphemeral: vi.fn(),
     },
@@ -226,5 +271,82 @@ describe('scheduledTaskRoutes runs pagination', () => {
         expect(body3.runs.map((r: any) => r.id)).toEqual(['run_old_1']);
         expect(body3.hasMore).toBe(false);
         expect(body3.nextCursor).toBeNull();
+    });
+
+    it('POST /v1/scheduled-tasks validates reuseSessionId ownership and clears it for new sessionMode', async () => {
+        machineStore.push({ id: 'machine_1', accountId: 'acc_1' });
+        sessionStore.push(
+            { id: 'sess_own', accountId: 'acc_1' },
+            { id: 'sess_other', accountId: 'acc_2' },
+        );
+
+        const rejected = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks',
+            payload: {
+                machineId: 'machine_1',
+                scheduleSpec: { kind: 'interval', everyMinutes: 30 },
+                timezone: 'UTC',
+                sessionMode: 'reuse',
+                reuseSessionId: 'sess_other',
+                sealedPayload: 'e2e1:abc',
+            },
+        });
+        expect(rejected.statusCode).toBe(404);
+
+        const accepted = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks',
+            payload: {
+                machineId: 'machine_1',
+                scheduleSpec: { kind: 'interval', everyMinutes: 30 },
+                timezone: 'UTC',
+                sessionMode: 'reuse',
+                reuseSessionId: 'sess_own',
+                sealedPayload: 'e2e1:abc',
+            },
+        });
+        expect(accepted.statusCode).toBe(201);
+        expect(accepted.json().task.reuseSessionId).toBe('sess_own');
+
+        const clearedForNewMode = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks',
+            payload: {
+                machineId: 'machine_1',
+                scheduleSpec: { kind: 'interval', everyMinutes: 30 },
+                timezone: 'UTC',
+                sessionMode: 'new',
+                reuseSessionId: 'sess_own',
+                sealedPayload: 'e2e1:abc',
+            },
+        });
+        expect(clearedForNewMode.statusCode).toBe(201);
+        expect(clearedForNewMode.json().task.reuseSessionId).toBeNull();
+    });
+
+    it('PATCH /v1/scheduled-tasks/:id clears reuseSessionId when switching to new and validates ownership', async () => {
+        sessionStore.push({ id: 'sess_own', accountId: 'acc_1' });
+        taskStore.push({ ...makeTask('task_reuse'), sessionMode: 'reuse', reuseSessionId: 'sess_own' });
+
+        const invalidRebind = await app.inject({
+            method: 'PATCH',
+            url: '/v1/scheduled-tasks/task_reuse',
+            payload: {
+                reuseSessionId: 'sess_missing',
+            },
+        });
+        expect(invalidRebind.statusCode).toBe(404);
+
+        const switchedToNew = await app.inject({
+            method: 'PATCH',
+            url: '/v1/scheduled-tasks/task_reuse',
+            payload: {
+                sessionMode: 'new',
+            },
+        });
+        expect(switchedToNew.statusCode).toBe(200);
+        expect(switchedToNew.json().task.sessionMode).toBe('new');
+        expect(switchedToNew.json().task.reuseSessionId).toBeNull();
     });
 });

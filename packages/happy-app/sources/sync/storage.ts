@@ -2883,6 +2883,10 @@ export function useScheduledTask(taskId: string): DecryptedScheduledTask | null 
     return storage((state) => state.scheduledTasks.find((t) => t.id === taskId) ?? null);
 }
 
+export function useSessionHasBoundScheduledTask(sessionId: string): boolean {
+    return storage((state) => state.scheduledTasks.some((t) => t.reuseSessionId === sessionId));
+}
+
 export function useScheduledTaskRuns(taskId: string): DecryptedScheduledTaskRun[] {
     return storage((state) => state.scheduledTaskRunsByTaskId[taskId] ?? EMPTY_SCHEDULED_RUNS);
 }

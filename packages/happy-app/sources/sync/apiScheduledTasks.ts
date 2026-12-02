@@ -81,6 +81,7 @@ export interface ScheduledTaskInput {
     timeoutSec?: number;
     notifyPolicy?: ScheduledTaskNotifyPolicy;
     sessionMode?: ScheduledTaskSessionMode;
+    reuseSessionId?: string | null;
     title: string;
     prompt: string;
     directory: string;
@@ -307,6 +308,7 @@ export async function createScheduledTask(
                 timeoutSec: input.timeoutSec ?? 3600,
                 notifyPolicy: input.notifyPolicy ?? 'on_error',
                 sessionMode: input.sessionMode ?? 'new',
+                reuseSessionId: input.sessionMode === 'reuse' ? (input.reuseSessionId ?? null) : null,
                 externalSource: input.externalContext?.source ?? null,
                 externalResourceId: input.externalContext?.resourceId ?? null,
                 sealedPayload,

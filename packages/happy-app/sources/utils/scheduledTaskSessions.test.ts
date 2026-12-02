@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/sync/storageTypes';
-import { getArchivableReuseSession, getArchivableScheduledTaskSessions } from './scheduledTaskSessions';
+import type { DecryptedScheduledTask } from '@/sync/apiScheduledTasks';
+import {
+    getArchivableReuseSession,
+    getArchivableScheduledTaskSessions,
+    getSessionLinkedScheduledTasks,
+} from './scheduledTaskSessions';
 
 const NOW = 1_700_000_000_000;
 
@@ -148,5 +153,79 @@ describe('getArchivableReuseSession', () => {
         expect(getArchivableReuseSession({ reuseSessionId: 'missing' }, sessions, NOW)).toBeNull();
         expect(getArchivableReuseSession({ reuseSessionId: 'archived' }, sessions, NOW)).toBeNull();
         expect(getArchivableReuseSession({ reuseSessionId: 'shared' }, sessions, NOW)).toBeNull();
+    });
+});
+
+function makeTask(overrides: Partial<DecryptedScheduledTask> & { id: string }): DecryptedScheduledTask {
+    return {
+        machineId: 'm1',
+        enabled: true,
+        scheduleKind: 'daily',
+        scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+        timezone: 'UTC',
+        nextRunAt: '2026-12-03T09:00:00.000Z',
+        lastRunAt: null,
+        lastRunStatus: null,
+        overlapPolicy: 'skip',
+        offlinePolicy: 'catch_up',
+        offlineGraceSec: 3600,
+        timeoutSec: 3600,
+        notifyPolicy: 'on_error',
+        sessionMode: 'reuse',
+        reuseSessionId: null,
+        externalSource: null,
+        externalResourceId: null,
+        payloadVersion: 1,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        envelope: null,
+        ...overrides,
+    };
+}
+
+describe('getSessionLinkedScheduledTasks', () => {
+    it('collects all tasks bound to reuse the session plus metadata origin without duplicates', () => {
+        const session = makeSession({
+            id: 's1',
+            metadata: {
+                path: '/repo',
+                host: 'mac',
+                machineId: 'm1',
+                scheduledTask: { taskId: 'task-origin', runId: 'run-1' },
+            },
+        });
+        const tasks: DecryptedScheduledTask[] = [
+            makeTask({ id: 'task-paused', enabled: false, reuseSessionId: 's1', updatedAt: '2026-12-02T12:00:00.000Z' }),
+            makeTask({ id: 'task-other', reuseSessionId: 's2' }),
+            makeTask({ id: 'task-active-old', enabled: true, reuseSessionId: 's1', updatedAt: '2026-12-02T08:00:00.000Z' }),
+            makeTask({ id: 'task-active-new', enabled: true, reuseSessionId: 's1', updatedAt: '2026-12-02T10:00:00.000Z' }),
+            makeTask({ id: 'task-origin', sessionMode: 'new', reuseSessionId: null }),
+        ];
+
+        const linked = getSessionLinkedScheduledTasks(session, tasks);
+        expect(linked.map((t) => t.id)).toEqual([
+            'task-active-new',
+            'task-active-old',
+            'task-paused',
+            'task-origin',
+        ]);
+    });
+
+    it('deduplicates when the originating task is also bound to reuse the session', () => {
+        const session = makeSession({
+            id: 's1',
+            metadata: {
+                path: '/repo',
+                host: 'mac',
+                machineId: 'm1',
+                scheduledTask: { taskId: 'task-1', runId: 'run-1' },
+            },
+        });
+        const tasks: DecryptedScheduledTask[] = [
+            makeTask({ id: 'task-1', reuseSessionId: 's1' }),
+        ];
+
+        const linked = getSessionLinkedScheduledTasks(session, tasks);
+        expect(linked.map((t) => t.id)).toEqual(['task-1']);
     });
 });

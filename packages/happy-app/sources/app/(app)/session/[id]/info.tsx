@@ -8,8 +8,9 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Avatar } from '@/components/Avatar';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, useScheduledTask, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
+import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, getSessionAvatarId, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
@@ -87,8 +88,23 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const machine = useMachine(machineId ?? '');
     const isUpgradeAvailable = !!getSessionCliUpgrade(session.metadata?.version, machine);
     const scheduledTaskMeta = session.metadata?.scheduledTask;
-    const linkedScheduledTask = useScheduledTask(scheduledTaskMeta?.taskId ?? '');
+    const allScheduledTasks = useScheduledTasks();
     const scheduledTasksLoaded = useScheduledTasksLoaded();
+    const linkedScheduledTasks = React.useMemo(
+        () => getSessionLinkedScheduledTasks(session, allScheduledTasks),
+        [session, allScheduledTasks],
+    );
+    const missingOriginScheduledTask = Boolean(
+        scheduledTaskMeta
+        && !linkedScheduledTasks.some((task) => task.id === scheduledTaskMeta.taskId),
+    );
+    const canCreateScheduledTask = isOwner && Boolean(session.metadata?.machineId && session.metadata?.path);
+    const hasScheduledTasks = linkedScheduledTasks.length > 0 || missingOriginScheduledTask;
+
+    React.useEffect(() => {
+        if (!isOwner || scheduledTasksLoaded) return;
+        void sync.refreshScheduledTasks().catch(() => {});
+    }, [isOwner, scheduledTasksLoaded]);
 
     const copyValue = useCallback(async (value: string) => {
         await Clipboard.setStringAsync(value);
@@ -104,6 +120,10 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         const query = params.toString();
         router.push(query ? `/new?${query}` : '/new');
     }, [router, session.metadata?.machineId, session.metadata?.path]);
+
+    const handleCreateScheduledTask = useCallback(() => {
+        router.push(`/new?mode=schedule&reuseSessionId=${encodeURIComponent(session.id)}`);
+    }, [router, session.id]);
 
     const { openSession } = useOpenTerminal();
     const handleOpenTerminal = useCallback(() => {
@@ -931,30 +951,55 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     </ItemGroup>
                 )}
 
-                {/* Related scheduled task - show when session was created by a scheduled task */}
-                {scheduledTaskMeta && (
-                    <ItemGroup title={t('scheduledTasks.title')}>
-                        <Item
-                            title={
-                                linkedScheduledTask?.envelope?.title?.trim()
-                                || scheduledTaskMeta.taskTitle
-                                || t('scheduledTasks.untitled')
-                            }
-                            subtitle={
-                                linkedScheduledTask
-                                    ? formatScheduleSummary(linkedScheduledTask.scheduleSpec)
-                                    : scheduledTasksLoaded
-                                        ? t('scheduledTasks.deletedLabel')
+                {/* Scheduled tasks - bound reuse tasks, originating task, or creation entry */}
+                {(hasScheduledTasks || canCreateScheduledTask) && (
+                    <ItemGroup
+                        title={t('scheduledTasks.title')}
+                        headerAction={hasScheduledTasks && canCreateScheduledTask ? {
+                            label: t('common.create'),
+                            onPress: handleCreateScheduledTask,
+                        } : undefined}
+                    >
+                        {hasScheduledTasks && linkedScheduledTasks.map((task) => {
+                            const taskTitle = task.envelope?.title?.trim()
+                                || task.envelope?.prompt?.slice(0, 32)
+                                || (task.id === scheduledTaskMeta?.taskId ? scheduledTaskMeta.taskTitle : undefined)
+                                || t('scheduledTasks.untitled');
+                            const scheduleLabel = formatScheduleSummary(task.scheduleSpec);
+                            const subtitle = task.enabled
+                                ? scheduleLabel
+                                : `${scheduleLabel} · ${t('scheduledTasks.paused')}`;
+                            return (
+                                <Item
+                                    key={task.id}
+                                    title={taskTitle}
+                                    subtitle={subtitle}
+                                    icon={<Ionicons name="alarm-outline" size={29} color={task.enabled ? '#007AFF' : theme.colors.textSecondary} />}
+                                    onPress={() => router.navigate(`/scheduled-tasks/${task.id}`)}
+                                />
+                            );
+                        })}
+                        {hasScheduledTasks && missingOriginScheduledTask && scheduledTaskMeta && (
+                            <Item
+                                title={scheduledTaskMeta.taskTitle || t('scheduledTasks.untitled')}
+                                subtitle={scheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
+                                icon={<Ionicons name="alarm-outline" size={29} color={theme.colors.textSecondary} />}
+                                showChevron={!scheduledTasksLoaded}
+                                onPress={
+                                    !scheduledTasksLoaded
+                                        ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
                                         : undefined
-                            }
-                            icon={<Ionicons name="alarm-outline" size={29} color="#007AFF" />}
-                            showChevron={Boolean(linkedScheduledTask || !scheduledTasksLoaded)}
-                            onPress={
-                                linkedScheduledTask || !scheduledTasksLoaded
-                                    ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
-                                    : undefined
-                            }
-                        />
+                                }
+                            />
+                        )}
+                        {!hasScheduledTasks && (
+                            <Item
+                                title={t('sessionInfo.createScheduledTask')}
+                                subtitle={t('sessionInfo.createScheduledTaskSubtitle')}
+                                icon={<Ionicons name="alarm-outline" size={29} color="#007AFF" />}
+                                onPress={handleCreateScheduledTask}
+                            />
+                        )}
                     </ItemGroup>
                 )}
 
