@@ -16,3 +16,8 @@ export function hapticsHeavy() {
 export function hapticsSuccess() {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 }
+
+/** Crisp selection tick matching iOS UIPickerView wheel detents. */
+export function hapticsSelection() {
+    Haptics.selectionAsync();
+}

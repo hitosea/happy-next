@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Item } from '@/components/Item';
@@ -8,7 +9,7 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
-import { useAllMachines, useScheduledTask, useScheduledTaskRuns } from '@/sync/storage';
+import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
@@ -22,12 +23,14 @@ import {
     formatShortDateTime,
     getRunStatusDisplay,
 } from '@/components/scheduledTasks/scheduleDisplay';
+import { TruncatedDetailItem } from '@/components/scheduledTasks/TruncatedDetailItem';
 
 export default React.memo(function ScheduledTaskDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const { theme } = useUnistyles();
     const styles = stylesheet;
     const router = useRouter();
+    const isFocused = useIsFocused();
     const task = useScheduledTask(id ?? '');
     const runs = useScheduledTaskRuns(id ?? '');
     const machines = useAllMachines();
@@ -49,6 +52,15 @@ export default React.memo(function ScheduledTaskDetailScreen() {
     React.useEffect(() => {
         void loadDetail().finally(() => setLoading(false));
     }, [loadDetail]);
+
+    // Mark finished runs as viewed when the user opens or stays on this detail page.
+    React.useEffect(() => {
+        if (!isFocused || !task) return;
+        if (task.lastRunStatus && isScheduledTaskRunActive(task.lastRunStatus)) return;
+        const lastRunMs = task.lastRunAt ? Date.parse(task.lastRunAt) : 0;
+        const viewedAt = Number.isNaN(lastRunMs) ? Date.now() : Math.max(Date.now(), lastRunMs);
+        storage.getState().markScheduledTaskViewed(task.id, viewedAt);
+    }, [isFocused, task?.id, task?.lastRunAt, task?.lastRunStatus]);
 
     const handleRefresh = React.useCallback(async () => {
         setRefreshing(true);
@@ -78,6 +90,15 @@ export default React.memo(function ScheduledTaskDetailScreen() {
 
     const handleRunNow = React.useCallback(async () => {
         if (!task || triggering) return;
+        const confirmed = await Modal.confirm(
+            t('scheduledTasks.runNowConfirmTitle'),
+            t('scheduledTasks.runNowConfirmMessage'),
+            {
+                cancelText: t('common.cancel'),
+                confirmText: t('scheduledTasks.runNow'),
+            },
+        );
+        if (!confirmed) return;
         setTriggering(true);
         try {
             await sync.triggerScheduledTaskNow(task.id, task.machineId);
@@ -147,12 +168,13 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                 onPress={() => void handleRunNow()}
                                 disabled={triggering}
                                 hitSlop={8}
+                                accessibilityLabel={t('scheduledTasks.runNow')}
                                 style={styles.headerActionBtn}
                             >
                                 {triggering ? (
                                     <ActivityIndicator size="small" color={theme.colors.textLink} />
                                 ) : (
-                                    <Text style={styles.headerActionText}>{t('scheduledTasks.runNow')}</Text>
+                                    <Ionicons name="play-outline" size={21} color={theme.colors.textLink} />
                                 )}
                             </Pressable>
                             <Pressable
@@ -204,10 +226,9 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                             }
                             showChevron={false}
                         />
-                        <Item
+                        <TruncatedDetailItem
                             title={t('scheduledTasks.schedule')}
                             detail={`${formatScheduleSummary(task.scheduleSpec)} · ${formatNextRunFromIso(task.nextRunAt, task.enabled)}`}
-                            showChevron={false}
                         />
                         <Item
                             title={t('scheduledTasks.machineAndPath')}
@@ -216,14 +237,13 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                             showChevron={false}
                         />
                         {env && (
-                            <Item
+                            <TruncatedDetailItem
                                 title={t('scheduledTasks.agentAndMode')}
                                 detail={[
                                     agentDisplayName(env.agent, env.qoderBuild),
                                     env.modelMode && env.modelMode !== 'default' ? env.modelMode : null,
                                     env.permissionMode,
                                 ].filter(Boolean).join(' · ')}
-                                showChevron={false}
                             />
                         )}
                         {env?.externalContext?.source === 'dootask' && (
@@ -298,16 +318,13 @@ const stylesheet = StyleSheet.create((theme) => ({
     headerActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 6,
     },
     headerActionBtn: {
-        paddingHorizontal: 4,
-        paddingVertical: 4,
-    },
-    headerActionText: {
-        fontSize: 15,
-        color: theme.colors.textLink,
-        ...Typography.default('semiBold'),
+        width: 32,
+        height: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     center: {
         flex: 1,

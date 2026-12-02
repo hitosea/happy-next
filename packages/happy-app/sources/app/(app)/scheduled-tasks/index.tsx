@@ -8,12 +8,14 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
-import { useAllMachines, useScheduledTasks, useScheduledTasksLoaded } from '@/sync/storage';
+import { useAllMachines, useScheduledTaskLastViewedAt, useScheduledTasks, useScheduledTasksLoaded } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
 import { agentDisplayName } from '@/utils/agentChoice';
+import { getScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { formatNextRunFromIso, formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
+import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
 
 export default React.memo(function ScheduledTasksScreen() {
     const { theme } = useUnistyles();
@@ -21,6 +23,7 @@ export default React.memo(function ScheduledTasksScreen() {
     const router = useRouter();
     const tasks = useScheduledTasks();
     const loaded = useScheduledTasksLoaded();
+    const lastViewedByTaskId = useScheduledTaskLastViewedAt();
     const machines = useAllMachines();
     const [refreshing, setRefreshing] = React.useState(false);
     const [togglingIds, setTogglingIds] = React.useState<Record<string, boolean>>({});
@@ -110,7 +113,7 @@ export default React.memo(function ScheduledTasksScreen() {
                             const schedLabel = formatScheduleSummary(task.scheduleSpec);
                             const nextLabel = formatNextRunFromIso(task.nextRunAt, task.enabled);
                             const subtitle = [schedLabel, machineName, agentLabel, nextLabel].filter(Boolean).join(' · ');
-                            const isRunning = task.lastRunStatus === 'running' || task.lastRunStatus === 'dispatching';
+                            const statusDot = getScheduledTaskDot(task, lastViewedByTaskId[task.id] ?? 0);
 
                             return (
                                 <Item
@@ -124,7 +127,11 @@ export default React.memo(function ScheduledTasksScreen() {
                                                 size={22}
                                                 color={task.enabled ? theme.colors.text : theme.colors.textSecondary}
                                             />
-                                            {isRunning && <View style={styles.runningDot} />}
+                                            {statusDot !== 'none' && (
+                                                <View style={styles.statusDotSlot}>
+                                                    <ScheduledTaskStatusDot dot={statusDot} size={7} />
+                                                </View>
+                                            )}
                                         </View>
                                     }
                                     rightElement={
@@ -199,14 +206,10 @@ const stylesheet = StyleSheet.create((theme) => ({
         justifyContent: 'center',
         position: 'relative',
     },
-    runningDot: {
+    statusDotSlot: {
         position: 'absolute',
         top: 1,
         right: 1,
-        width: 7,
-        height: 7,
-        borderRadius: 3.5,
-        backgroundColor: theme.colors.textLink,
     },
     rightRow: {
         flexDirection: 'row',

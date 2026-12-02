@@ -1,0 +1,17 @@
+.ios-wheel-col {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-snap-type: y mandatory;
+    overscroll-behavior: contain;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+}
+
+.ios-wheel-col::-webkit-scrollbar {
+    display: none;
+}
+
+.ios-wheel-item {
+    scroll-snap-align: center;
+}

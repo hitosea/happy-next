@@ -1,9 +1,12 @@
 import * as React from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
 import { Switch } from '@/components/Switch';
+import { DatePickerPopover } from '@/components/dootask/DatePickerPopover';
+import { DatePickerSheet } from '@/components/dootask/DatePickerSheet';
 import { t } from '@/text';
 import type {
     ScheduleSpec,
@@ -12,6 +15,7 @@ import type {
     ScheduledTaskSessionMode,
 } from 'happy-wire';
 import { formatNextRunPreview } from './scheduleDisplay';
+import { ScheduleTimePicker } from './ScheduleTimePicker';
 
 export type ScheduleBarTab = 'weekdays' | 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
 
@@ -71,15 +75,6 @@ function formatLocalInput(iso: string): string {
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-function parseLocalInput(text: string): string | null {
-    const match = text.trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})$/);
-    if (!match) return null;
-    const [, y, m, d, hh, mm] = match;
-    const date = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0, 0);
-    if (Number.isNaN(date.getTime())) return null;
-    return date.toISOString();
-}
-
 export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
     spec,
     timezone,
@@ -91,27 +86,28 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
     const styles = stylesheet;
     const activeTab = activeTabFor(spec);
 
-    const initialHour = 'hour' in spec ? spec.hour : 9;
-    const initialMinute = 'minute' in spec ? spec.minute : 0;
-    const [timeText, setTimeText] = React.useState(`${pad2(initialHour)}:${pad2(initialMinute)}`);
-    const [onceText, setOnceText] = React.useState(
-        spec.kind === 'once' ? formatLocalInput(spec.runAt) : formatLocalInput(tomorrowAtNineIso()),
-    );
+    const selectedHour = 'hour' in spec ? spec.hour : 9;
+    const selectedMinute = 'minute' in spec ? spec.minute : 0;
+    const formattedTime = `${pad2(selectedHour)}:${pad2(selectedMinute)}`;
+    const [timePickerVisible, setTimePickerVisible] = React.useState(false);
+    const [oncePickerVisible, setOncePickerVisible] = React.useState(false);
+    const [onceMinDate, setOnceMinDate] = React.useState(() => new Date());
+    const onceSheetRef = React.useRef<BottomSheetModal>(null);
     const [showPolicies, setShowPolicies] = React.useState(false);
 
-    React.useEffect(() => {
-        if ('hour' in spec && 'minute' in spec) {
-            const formatted = `${pad2(spec.hour)}:${pad2(spec.minute)}`;
-            setTimeText((prev) => (prev === formatted ? prev : formatted));
-        }
+    const onceDate = React.useMemo(() => {
         if (spec.kind === 'once') {
-            setOnceText(formatLocalInput(spec.runAt));
+            const parsed = new Date(spec.runAt);
+            if (!Number.isNaN(parsed.getTime())) return parsed;
         }
+        return new Date(tomorrowAtNineIso());
     }, [spec]);
 
     const nextPreview = React.useMemo(() => formatNextRunPreview(spec, timezone), [spec, timezone]);
 
     const selectTab = (tab: ScheduleBarTab) => {
+        setTimePickerVisible(false);
+        setOncePickerVisible(false);
         const hour = 'hour' in spec ? spec.hour : 9;
         const minute = 'minute' in spec ? spec.minute : 0;
         switch (tab) {
@@ -137,7 +133,6 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
                 break;
             case 'once': {
                 const iso = spec.kind === 'once' ? spec.runAt : tomorrowAtNineIso();
-                setOnceText(formatLocalInput(iso));
                 onSpecChange({ kind: 'once', runAt: iso });
                 break;
             }
@@ -150,19 +145,28 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
         }
     };
 
-    const handleTimeChange = (value: string) => {
-        setTimeText(value);
-        const match = value.trim().match(/^(\d{1,2}):(\d{2})$/);
-        if (!match) return;
-        const h = Number(match[1]);
-        const m = Number(match[2]);
-        if (h < 0 || h > 23 || m < 0 || m > 59) return;
+    const handleTimeSelect = React.useCallback((h: number, m: number) => {
         if (spec.kind === 'daily') {
             onSpecChange({ ...spec, hour: h, minute: m });
         } else if (spec.kind === 'weekly') {
             onSpecChange({ ...spec, hour: h, minute: m });
         }
-    };
+    }, [spec, onSpecChange]);
+
+    const handleOnceDateChange = React.useCallback((nextDate: Date) => {
+        const clean = new Date(nextDate);
+        clean.setSeconds(0, 0);
+        onSpecChange({ kind: 'once', runAt: clean.toISOString() });
+    }, [onSpecChange]);
+
+    const openOncePicker = React.useCallback(() => {
+        setOnceMinDate(new Date());
+        if (Platform.OS === 'web') {
+            setOncePickerVisible((v) => !v);
+        } else {
+            onceSheetRef.current?.present();
+        }
+    }, []);
 
     const toggleWeekday = (day: number) => {
         if (spec.kind !== 'weekly') return;
@@ -225,14 +229,26 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
             <View style={styles.detailRow}>
                 <View style={styles.controlsWrap}>
                     {(activeTab === 'weekdays' || activeTab === 'daily') && (
-                        <TextInput
-                            value={timeText}
-                            onChangeText={handleTimeChange}
-                            placeholder="09:00"
-                            placeholderTextColor={theme.colors.textSecondary}
-                            maxLength={5}
-                            style={styles.timeInput}
-                        />
+                        <View style={styles.pickerAnchor}>
+                            <Pressable
+                                onPress={() => setTimePickerVisible((v) => !v)}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('scheduledTasks.selectTime')}
+                                style={({ pressed }) => [
+                                    styles.timeButton,
+                                    (pressed || timePickerVisible) && styles.timeButtonActive,
+                                ]}
+                            >
+                                <Text style={styles.timeButtonText}>{formattedTime}</Text>
+                            </Pressable>
+                            <ScheduleTimePicker
+                                visible={timePickerVisible}
+                                hour={selectedHour}
+                                minute={selectedMinute}
+                                onChange={handleTimeSelect}
+                                onClose={() => setTimePickerVisible(false)}
+                            />
+                        </View>
                     )}
 
                     {activeTab === 'weekly' && spec.kind === 'weekly' && (
@@ -253,14 +269,26 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
                                     );
                                 })}
                             </View>
-                            <TextInput
-                                value={timeText}
-                                onChangeText={handleTimeChange}
-                                placeholder="09:00"
-                                placeholderTextColor={theme.colors.textSecondary}
-                                maxLength={5}
-                                style={styles.timeInput}
-                            />
+                            <View style={styles.pickerAnchor}>
+                                <Pressable
+                                    onPress={() => setTimePickerVisible((v) => !v)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('scheduledTasks.selectTime')}
+                                    style={({ pressed }) => [
+                                        styles.timeButton,
+                                        (pressed || timePickerVisible) && styles.timeButtonActive,
+                                    ]}
+                                >
+                                    <Text style={styles.timeButtonText}>{formattedTime}</Text>
+                                </Pressable>
+                                <ScheduleTimePicker
+                                    visible={timePickerVisible}
+                                    hour={selectedHour}
+                                    minute={selectedMinute}
+                                    onChange={handleTimeSelect}
+                                    onClose={() => setTimePickerVisible(false)}
+                                />
+                            </View>
                         </View>
                     )}
 
@@ -288,9 +316,8 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
                         <View style={styles.onceWrap}>
                             <Pressable
                                 onPress={() => {
-                                    const iso = defaultOnceIso(1);
-                                    setOnceText(formatLocalInput(iso));
-                                    onSpecChange({ kind: 'once', runAt: iso });
+                                    setOncePickerVisible(false);
+                                    onSpecChange({ kind: 'once', runAt: defaultOnceIso(1) });
                                 }}
                                 style={styles.quickChip}
                             >
@@ -298,25 +325,48 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
                             </Pressable>
                             <Pressable
                                 onPress={() => {
-                                    const iso = tomorrowAtNineIso();
-                                    setOnceText(formatLocalInput(iso));
-                                    onSpecChange({ kind: 'once', runAt: iso });
+                                    setOncePickerVisible(false);
+                                    onSpecChange({ kind: 'once', runAt: tomorrowAtNineIso() });
                                 }}
                                 style={styles.quickChip}
                             >
                                 <Text style={styles.quickChipText}>{t('scheduledTasks.tomorrowMorning')}</Text>
                             </Pressable>
-                            <TextInput
-                                value={onceText}
-                                onChangeText={(val) => {
-                                    setOnceText(val);
-                                    const iso = parseLocalInput(val);
-                                    if (iso) onSpecChange({ kind: 'once', runAt: iso });
-                                }}
-                                placeholder="YYYY-MM-DD HH:mm"
-                                placeholderTextColor={theme.colors.textSecondary}
-                                style={[styles.timeInput, styles.onceInput]}
-                            />
+                            <View style={styles.pickerAnchor}>
+                                <Pressable
+                                    onPress={openOncePicker}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('scheduledTasks.selectTime')}
+                                    style={({ pressed }) => [
+                                        styles.timeButton,
+                                        styles.onceButton,
+                                        (pressed || oncePickerVisible) && styles.timeButtonActive,
+                                    ]}
+                                >
+                                    <Text style={styles.timeButtonText}>
+                                        {formatLocalInput(onceDate.toISOString())}
+                                    </Text>
+                                </Pressable>
+                                {Platform.OS === 'web' ? (
+                                    <DatePickerPopover
+                                        visible={oncePickerVisible}
+                                        onClose={() => setOncePickerVisible(false)}
+                                        date={onceDate}
+                                        minDate={onceMinDate}
+                                        timePicker
+                                        onChange={handleOnceDateChange}
+                                    />
+                                ) : (
+                                    <DatePickerSheet
+                                        ref={onceSheetRef}
+                                        date={onceDate}
+                                        minDate={onceMinDate}
+                                        timePicker
+                                        title={t('scheduledTasks.selectTime')}
+                                        onChange={handleOnceDateChange}
+                                    />
+                                )}
+                            </View>
                         </View>
                     )}
 
@@ -388,6 +438,7 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
 
 const stylesheet = StyleSheet.create((theme) => ({
     card: {
+        position: 'relative',
         backgroundColor: theme.colors.surfacePressed,
         borderRadius: 16,
         paddingHorizontal: 14,
@@ -429,6 +480,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         justifyContent: 'center',
     },
     detailRow: {
+        position: 'relative',
         marginTop: 12,
         paddingTop: 12,
         borderTopWidth: StyleSheet.hairlineWidth,
@@ -442,6 +494,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     controlsWrap: {
         flexDirection: 'row',
         alignItems: 'center',
+        minHeight: 32,
         flexShrink: 1,
     },
     weeklyWrap: {
@@ -456,8 +509,8 @@ const stylesheet = StyleSheet.create((theme) => ({
         gap: 6,
     },
     dayChip: {
-        minWidth: 30,
-        height: 30,
+        minWidth: 32,
+        height: 32,
         paddingHorizontal: 8,
         borderRadius: 8,
         backgroundColor: theme.colors.surface,
@@ -478,12 +531,38 @@ const stylesheet = StyleSheet.create((theme) => ({
     dayChipTextActive: {
         color: theme.colors.button.primary.tint,
     },
+    pickerAnchor: {
+        position: 'relative',
+        zIndex: 20,
+    },
+    timeButton: {
+        backgroundColor: theme.colors.surface,
+        borderRadius: 9,
+        paddingHorizontal: 12,
+        height: 32,
+        minWidth: 74,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    timeButtonActive: {
+        opacity: 0.85,
+    },
+    timeButtonText: {
+        color: theme.colors.text,
+        fontSize: 13.5,
+        textAlign: 'center',
+        ...Typography.mono(),
+    },
+    onceButton: {
+        minWidth: 152,
+    },
     timeInput: {
         backgroundColor: theme.colors.surface,
         color: theme.colors.text,
         borderRadius: 9,
         paddingHorizontal: 12,
-        paddingVertical: 7,
+        paddingVertical: 0,
+        height: 32,
         fontSize: 13.5,
         minWidth: 74,
         ...Typography.mono(),
@@ -494,17 +573,16 @@ const stylesheet = StyleSheet.create((theme) => ({
         alignItems: 'center',
         gap: 8,
     },
-    onceInput: {
-        minWidth: 152,
-    },
     cronInput: {
         minWidth: 158,
     },
     quickChip: {
         backgroundColor: theme.colors.surface,
         paddingHorizontal: 12,
-        paddingVertical: 7,
+        height: 32,
         borderRadius: 9,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     quickChipText: {
         fontSize: 13,

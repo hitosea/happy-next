@@ -3,7 +3,9 @@ import { View, ActivityIndicator, Text, Pressable, Platform } from 'react-native
 import { Image } from 'expo-image';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import TabView from './NativeBottomTabs';
-import { useFriendRequests, useSocketStatus, useRealtimeStatus, useDootaskProfile, useProfile } from '@/sync/storage';
+import { useFriendRequests, useSocketStatus, useRealtimeStatus, useDootaskProfile, useProfile, useScheduledTasksDot } from '@/sync/storage';
+import { sync } from '@/sync/sync';
+import { getScheduledTaskDotColor } from '@/utils/scheduledTaskDot';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
 import { useIsTablet } from '@/utils/responsive';
 import { useRouter, Stack } from 'expo-router';
@@ -421,6 +423,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     const isTablet = useIsTablet();
     const router = useRouter();
     const friendRequests = useFriendRequests();
+    const scheduledTasksDot = useScheduledTasksDot();
     const realtimeStatus = useRealtimeStatus();
     const connectionStatus = useConnectionStatusSubtitle();
     const dootaskProfile = useDootaskProfile();
@@ -432,6 +435,14 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     const { credentials } = useAuth();
 
     const [activeTab, setActiveTab] = React.useState<TabType>('sessions');
+
+    // Keep scheduled tasks loaded in phone mode so the bottom Workspace tab dot reflects
+    // running/finished tasks even before the user visits the Workspace tab.
+    React.useEffect(() => {
+        if (variant === 'phone' && !isTablet) {
+            void sync.refreshScheduledTasks();
+        }
+    }, [variant, isTablet]);
 
     const handleNewSession = React.useCallback(() => {
         router.push('/new');
@@ -535,7 +546,12 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
         title: string;
         focusedIcon: any;
         badge?: string;
+        badgeBackgroundColor?: string;
     };
+    const workspaceBadge = scheduledTasksDot !== 'none' ? ' ' : undefined;
+    const workspaceBadgeColor = scheduledTasksDot !== 'none'
+        ? getScheduledTaskDotColor(scheduledTasksDot)
+        : undefined;
     const nativeTabRoutes: NativeTabRoute[] = [
         {
             key: 'inbox',
@@ -552,6 +568,8 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             key: 'workspace',
             title: t('tabs.workspace'),
             focusedIcon: require('@/assets/images/navigation/workspace.png'),
+            badge: workspaceBadge,
+            badgeBackgroundColor: workspaceBadgeColor,
         },
         {
             key: 'settings',
@@ -710,6 +728,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                     activeTab={activeTab}
                     onTabPress={handleTabPress}
                     inboxBadgeCount={friendRequests.length}
+                    workspaceDot={scheduledTasksDot}
                 />
                 {dootaskSheet}
                 {sessionsSheets}

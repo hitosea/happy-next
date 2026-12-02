@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons, FontAwesome6 } from '@expo/vector-icons';
@@ -12,9 +11,10 @@ import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
 import {
     useEnabledScheduledTaskCount,
-    useHasRunningScheduledTask,
+    useScheduledTasksDot,
     useSetting,
 } from '@/sync/storage';
+import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 
@@ -25,7 +25,7 @@ export const WorkspaceView = React.memo(function WorkspaceView() {
     const tabBottomPadding = useMainTabBottomPadding();
     const experiments = useSetting('experiments');
     const enabledCount = useEnabledScheduledTaskCount();
-    const hasRunning = useHasRunningScheduledTask();
+    const scheduledTasksDot = useScheduledTasksDot();
 
     const {
         isDootaskConnected,
@@ -54,15 +54,11 @@ export const WorkspaceView = React.memo(function WorkspaceView() {
                     title={t('scheduledTasks.title')}
                     subtitle={scheduledSubtitle}
                     icon={<Ionicons name="alarm-outline" size={28} color="#007AFF" />}
-                    rightElement={hasRunning ? (
-                        <View
-                            style={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: 4,
-                                backgroundColor: theme.colors.textLink,
-                                marginRight: 6,
-                            }}
+                    rightElement={scheduledTasksDot !== 'none' ? (
+                        <ScheduledTaskStatusDot
+                            dot={scheduledTasksDot}
+                            size={8}
+                            style={{ marginRight: 6 }}
                         />
                     ) : undefined}
                     onPress={() => router.push('/scheduled-tasks')}

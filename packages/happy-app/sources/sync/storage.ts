@@ -12,7 +12,8 @@ import { applySettings, Settings } from "./settings";
 import { LocalSettings, applyLocalSettings } from "./localSettings";
 import { Profile } from "./profile";
 import { UserProfile } from "./friendTypes";
-import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage } from "./persistence";
+import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage, loadScheduledTaskLastViewedAt, saveScheduledTaskLastViewedAt } from "./persistence";
+import { getAggregatedScheduledTaskDot, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { DooTaskProfile, DooTaskProject, DooTaskItem, DooTaskFilters, DooTaskPager, DooTaskPriority, DooTaskColumn } from './dootask/types';
 import { dootaskFetchProjects, dootaskFetchTasks, dootaskFetchUsersBasic, dootaskFetchPriorities, dootaskFetchProjectColumns } from './dootask/api';
 import { dootaskTasksCacheKey, DOOTASK_TASKS_CACHE_MAX_AGE_MS, DOOTASK_TASKS_CACHE_MAX_SIZE, type DooTaskTasksCacheEntry } from './dootask/tasksCache';
@@ -206,6 +207,7 @@ interface StorageState {
     scheduledTasks: DecryptedScheduledTask[];
     scheduledTasksLoaded: boolean;
     scheduledTaskRunsByTaskId: Record<string, DecryptedScheduledTaskRun[]>;
+    scheduledTaskLastViewedAt: Record<string, number>;
     socketLastConnectedAt: number | null;
     socketLastDisconnectedAt: number | null;
     isDataReady: boolean;
@@ -269,6 +271,7 @@ interface StorageState {
     upsertScheduledTask: (task: DecryptedScheduledTask) => void;
     removeScheduledTask: (taskId: string) => void;
     setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => void;
+    markScheduledTaskViewed: (taskId: string, viewedAt?: number) => void;
     getActiveSessions: () => Session[];
     applyCachedSessions: (sessions: Record<string, Session>, sharedSessions: Record<string, Session>) => void;
     setDraft: (sessionId: string, draft: SessionDraft | null) => void;
@@ -557,6 +560,7 @@ export const storage = create<StorageState>()((set, get) => {
         scheduledTasks: [],
         scheduledTasksLoaded: false,
         scheduledTaskRunsByTaskId: {},
+        scheduledTaskLastViewedAt: loadScheduledTaskLastViewedAt(),
         socketLastConnectedAt: null,
         socketLastDisconnectedAt: null,
         isDataReady: false,
@@ -1527,10 +1531,17 @@ export const storage = create<StorageState>()((set, get) => {
         removeScheduledTask: (taskId: string) => set((state) => {
             const nextRuns = { ...state.scheduledTaskRunsByTaskId };
             delete nextRuns[taskId];
+            let nextViewed = state.scheduledTaskLastViewedAt;
+            if (taskId in nextViewed) {
+                nextViewed = { ...nextViewed };
+                delete nextViewed[taskId];
+                saveScheduledTaskLastViewedAt(nextViewed);
+            }
             return {
                 ...state,
                 scheduledTasks: state.scheduledTasks.filter((t) => t.id !== taskId),
                 scheduledTaskRunsByTaskId: nextRuns,
+                scheduledTaskLastViewedAt: nextViewed,
             };
         }),
         setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[]) => set((state) => ({
@@ -1540,6 +1551,17 @@ export const storage = create<StorageState>()((set, get) => {
                 [taskId]: runs,
             },
         })),
+        markScheduledTaskViewed: (taskId: string, viewedAt?: number) => set((state) => {
+            const prev = state.scheduledTaskLastViewedAt[taskId] ?? 0;
+            const nextTs = Math.max(prev, viewedAt ?? Date.now());
+            if (nextTs === prev) return state;
+            const nextViewed = { ...state.scheduledTaskLastViewedAt, [taskId]: nextTs };
+            saveScheduledTaskLastViewedAt(nextViewed);
+            return {
+                ...state,
+                scheduledTaskLastViewedAt: nextViewed,
+            };
+        }),
         setDraft: (sessionId: string, draft: SessionDraft | null) => set((state) => {
             // Single source of truth for drafts. Independent of the Session object, so
             // it works for sessions that aren't mounted yet (e.g. fork pre-fill). The
@@ -2761,7 +2783,15 @@ export function useEnabledScheduledTaskCount(): number {
 }
 
 export function useHasRunningScheduledTask(): boolean {
-    return storage((state) => state.scheduledTasks.some((t) => t.lastRunStatus === 'running' || t.lastRunStatus === 'dispatching'));
+    return storage((state) => state.scheduledTasks.some((t) => t.lastRunStatus === 'running' || t.lastRunStatus === 'dispatching' || t.lastRunStatus === 'queued'));
+}
+
+export function useScheduledTaskLastViewedAt(): Record<string, number> {
+    return storage((state) => state.scheduledTaskLastViewedAt);
+}
+
+export function useScheduledTasksDot(): ScheduledTaskDot {
+    return storage((state) => getAggregatedScheduledTaskDot(state.scheduledTasks, state.scheduledTaskLastViewedAt));
 }
 
 export function useSessionGitStatus(sessionId: string): GitStatus | null {

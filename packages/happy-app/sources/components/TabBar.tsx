@@ -7,6 +7,8 @@ import { t } from '@/text';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
+import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
+import type { ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 
 export type TabType = 'inbox' | 'sessions' | 'workspace' | 'settings';
 
@@ -14,6 +16,7 @@ interface TabBarProps {
     activeTab: TabType;
     onTabPress: (tab: TabType) => void;
     inboxBadgeCount?: number;
+    workspaceDot?: ScheduledTaskDot;
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -78,9 +81,14 @@ const styles = StyleSheet.create((theme) => ({
         borderRadius: 3,
         backgroundColor: theme.colors.text,
     },
+    workspaceDotSlot: {
+        position: 'absolute',
+        top: 0,
+        right: -2,
+    },
 }));
 
-export const TabBar = React.memo(({ activeTab, onTabPress, inboxBadgeCount = 0 }: TabBarProps) => {
+export const TabBar = React.memo(({ activeTab, onTabPress, inboxBadgeCount = 0, workspaceDot = 'none' }: TabBarProps) => {
     const { theme } = useUnistyles();
     const insets = useSafeAreaInsets();
     const inboxHasContent = useInboxHasContent();
@@ -121,6 +129,11 @@ export const TabBar = React.memo(({ activeTab, onTabPress, inboxBadgeCount = 0 }
                                 )}
                                 {tab.key === 'inbox' && inboxHasContent && inboxBadgeCount === 0 && (
                                     <View style={styles.indicatorDot} />
+                                )}
+                                {tab.key === 'workspace' && workspaceDot !== 'none' && (
+                                    <View style={styles.workspaceDotSlot}>
+                                        <ScheduledTaskStatusDot dot={workspaceDot} size={6} />
+                                    </View>
                                 )}
                             </View>
                             <Text style={[

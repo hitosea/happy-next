@@ -10,7 +10,7 @@ import { StatusDot } from './StatusDot';
 import { MachineRail, MACHINE_RAIL_BUTTON_SIZE, MACHINE_RAIL_WIDTH } from './MachineRail';
 import { SidebarSearchRow } from './SidebarSearchRow';
 import { VoiceAssistantStatusBar } from './VoiceAssistantStatusBar';
-import { useRealtimeStatus, useSettingMutable, useHasRunningScheduledTask } from '@/sync/storage';
+import { useRealtimeStatus, useSettingMutable, useScheduledTasksDot } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { MainView } from './MainView';
 import { Image } from 'expo-image';
@@ -166,7 +166,7 @@ const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode })
     const machineOrderRef = React.useRef(machineOrder);
     machineOrderRef.current = machineOrder;
     const groups = useStableRailGroups(scope.groups);
-    const scheduledTasksRunning = useHasRunningScheduledTask();
+    const scheduledTasksDot = useScheduledTasksDot();
     React.useEffect(() => {
         void sync.refreshScheduledTasks();
     }, []);
@@ -200,7 +200,7 @@ const SidebarMachineRail = React.memo(({ header }: { header?: React.ReactNode })
             sharedByMeDot={scope.sharedByMeDot}
             sessionCount={scope.activeSessions.length}
             scheduledTasksActive={pathname.startsWith('/scheduled-tasks')}
-            scheduledTasksRunning={scheduledTasksRunning}
+            scheduledTasksDot={scheduledTasksDot}
             onScheduledTasks={handleScheduledTasks}
             settingsActive={pathname.startsWith('/settings')}
             onSettings={handleSettings}

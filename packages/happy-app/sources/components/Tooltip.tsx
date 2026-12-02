@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Text, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { Platform, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
 import { TooltipLayer } from './TooltipLayer';
@@ -24,12 +24,19 @@ export type TooltipTrigger = {
     onHoverOut: () => void;
     onPressIn: () => void;
     onLongPress: () => void;
+    onPress?: () => void;
 };
 
 type TooltipProps = {
     label: string;
     /** `above` the control (below when there is no room), or to the `side` of it, for a row in a list. */
     placement?: 'above' | 'side';
+    /** Disable the tooltip entirely (no hover, press, or long-press bubble). */
+    disabled?: boolean;
+    /** Also show/toggle the tooltip when the control is pressed (in addition to hover and long-press). */
+    triggerOnPress?: boolean;
+    /** Render the full label immediately without single-line truncation for the first second. */
+    multiline?: boolean;
     /** The wrapper's, for a list that measures its rows. */
     onLayout?: ViewProps['onLayout'];
     /**
@@ -45,15 +52,24 @@ type TooltipProps = {
  * short if need be, and the whole label after a second. It renders above everything in the window, so
  * the containers that clip do not cut it. The control still names itself for accessibility.
  */
-export function Tooltip({ label, placement: side = 'above', onLayout, children }: TooltipProps) {
+export function Tooltip({
+    label,
+    placement: side = 'above',
+    disabled = false,
+    triggerOnPress = false,
+    multiline = false,
+    onLayout,
+    children,
+}: TooltipProps) {
     const wrapperRef = React.useRef<View>(null);
     const anchorRef = React.useRef<View>(null);
     const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const openedByPressRef = React.useRef(false);
     const [anchor, setAnchor] = React.useState<Rect | null>(null);
     const [size, setSize] = React.useState<{ width: number; height: number } | null>(null);
     // The bubble's height while it shows one line: a side tooltip keeps that line centred on the anchor.
     const [oneLineHeight, setOneLineHeight] = React.useState<number | null>(null);
-    const [expanded, setExpanded] = React.useState(false);
+    const [expanded, setExpanded] = React.useState(multiline);
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
     const clearTimer = React.useCallback(() => {
@@ -62,15 +78,18 @@ export function Tooltip({ label, placement: side = 'above', onLayout, children }
     }, []);
     const hide = React.useCallback(() => {
         clearTimer();
+        openedByPressRef.current = false;
         setAnchor(null);
         setSize(null);
         setOneLineHeight(null);
     }, [clearTimer]);
     // Across from the part `anchorRef` is on, if any, and level with the whole control: a row's tooltip
     // sits beside its label and centred on the row the hover highlights.
-    const show = React.useCallback((hideAfterMs?: number) => {
+    const show = React.useCallback((hideAfterMs?: number, byPress = false) => {
+        if (disabled) return;
         wrapperRef.current?.measureInWindow((controlX, y, controlWidth, height) => {
             const place = (x: number, width: number) => {
+                openedByPressRef.current = byPress;
                 setAnchor({ x, y, width, height });
                 if (hideAfterMs !== undefined) {
                     clearTimer();
@@ -80,24 +99,64 @@ export function Tooltip({ label, placement: side = 'above', onLayout, children }
             if (anchorRef.current) anchorRef.current.measureInWindow((x: number, _y: number, width: number) => place(x, width));
             else place(controlX, controlWidth);
         });
-    }, [clearTimer, hide]);
+    }, [clearTimer, disabled, hide]);
     React.useEffect(() => clearTimer, [clearTimer]);
     React.useEffect(() => {
+        if (disabled) hide();
+    }, [disabled, hide]);
+    React.useEffect(() => {
+        if (multiline) {
+            setExpanded(true);
+            return;
+        }
         setExpanded(false);
         if (!anchor) return;
         const expandTimer = setTimeout(() => setExpanded(true), EXPAND_AFTER_MS);
         return () => clearTimeout(expandTimer);
-    }, [anchor]);
+    }, [anchor, multiline]);
 
-    const trigger = React.useMemo<TooltipTrigger>(() => ({
-        onHoverIn: () => {
-            clearTimer();
-            show();
-        },
-        onHoverOut: hide,
-        onPressIn: hide,
-        onLongPress: () => show(Math.min(LONG_PRESS_VISIBLE_MS + label.length * LONG_PRESS_MS_PER_CHAR, LONG_PRESS_MAX_VISIBLE_MS)),
-    }), [clearTimer, hide, show, label]);
+    // Dismiss press-opened tooltips when clicking outside on web.
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !anchor || !openedByPressRef.current) return;
+        const onPointerDown = (event: PointerEvent) => {
+            const wrapperEl = wrapperRef.current as unknown as HTMLElement | null;
+            if (wrapperEl && wrapperEl.contains(event.target as Node)) return;
+            hide();
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    }, [anchor, hide]);
+
+    const visibleDurationMs = Math.min(LONG_PRESS_VISIBLE_MS + label.length * LONG_PRESS_MS_PER_CHAR, LONG_PRESS_MAX_VISIBLE_MS);
+
+    const trigger = React.useMemo<TooltipTrigger>(() => {
+        const base: TooltipTrigger = {
+            onHoverIn: () => {
+                if (disabled) return;
+                clearTimer();
+                show(undefined, false);
+            },
+            onHoverOut: () => {
+                if (!openedByPressRef.current) hide();
+            },
+            onPressIn: triggerOnPress ? () => {} : hide,
+            onLongPress: () => {
+                if (disabled) return;
+                show(visibleDurationMs, true);
+            },
+        };
+        if (triggerOnPress) {
+            base.onPress = () => {
+                if (disabled) return;
+                if (anchor && openedByPressRef.current) {
+                    hide();
+                } else {
+                    show(visibleDurationMs, true);
+                }
+            };
+        }
+        return base;
+    }, [anchor, clearTimer, disabled, hide, show, triggerOnPress, visibleDurationMs]);
 
     // To the side: right of the anchor when the widest bubble fits there, else left when it fits there,
     // else the roomier side. The bubble may then take that side's room, up to SIDE_MAX_WIDTH. Decided

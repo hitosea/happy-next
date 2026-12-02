@@ -130,8 +130,9 @@ function NewSessionWizard() {
     }>();
 
     const editingScheduledTask = useScheduledTask(editScheduledTaskId ?? '');
+    const initialScheduleEntry = modeParam === 'schedule' || !!editScheduledTaskId;
     const [composerMode, setComposerMode] = React.useState<'session' | 'schedule'>(
-        modeParam === 'schedule' || !!editScheduledTaskId ? 'schedule' : 'session',
+        initialScheduleEntry ? 'schedule' : 'session',
     );
     const isScheduleMode = composerMode === 'schedule';
     const [scheduleSpec, setScheduleSpec] = React.useState<ScheduleSpec>(() =>
@@ -168,8 +169,9 @@ function NewSessionWizard() {
     }, [dataId]);
     const activeTempData = externalContextDismissed ? null : tempSessionData;
 
-    // Load persisted draft state (survives remounts/screen navigation)
-    const persistedDraft = React.useRef(loadNewSessionDraft()).current;
+    // Load persisted draft state (survives remounts/screen navigation).
+    // Skip loading instant-session draft when creating or editing a scheduled task.
+    const persistedDraft = React.useRef(initialScheduleEntry ? null : loadNewSessionDraft()).current;
 
     // Settings and state
     const recentMachinePaths = useSetting('recentMachinePaths');
@@ -204,8 +206,9 @@ function NewSessionWizard() {
     // Persist agent selection changes (separate from setState to avoid race condition)
     // This runs after agentType state is updated, ensuring the value is stable
     React.useEffect(() => {
+        if (isScheduleMode || editScheduledTaskId) return;
         sync.applySettings({ lastUsedAgent: agentChoice });
-    }, [agentChoice]);
+    }, [agentChoice, isScheduleMode, editScheduledTaskId]);
 
     const [sessionType, setSessionType] = React.useState<'simple' | 'worktree'>(persistedDraft?.sessionType || 'simple');
     const [selectedRepos, setSelectedRepos] = React.useState<SelectedRepo[]>([]);
@@ -288,6 +291,7 @@ function NewSessionWizard() {
 
     const handlePermissionModeChange = React.useCallback((mode: PermissionMode) => {
         applyManualPermissionMode(mode);
+        if (isScheduleMode || editScheduledTaskId) return;
         sync.queueSessionModeConfigUpdate({
             agentType: agentChoice,
             permissionMode: mode,
@@ -296,10 +300,11 @@ function NewSessionWizard() {
             includeSessionEntry: false,
             includeLastUsed: true,
         });
-    }, [agentChoice, applyManualPermissionMode, modelMode, fastMode]);
+    }, [agentChoice, applyManualPermissionMode, modelMode, fastMode, isScheduleMode, editScheduledTaskId]);
 
     const handleFastModeChange = React.useCallback((enabled: boolean) => {
         setFastMode(enabled);
+        if (isScheduleMode || editScheduledTaskId) return;
         sync.queueSessionModeConfigUpdate({
             agentType: agentChoice,
             permissionMode: permissionMode || 'default',
@@ -308,10 +313,11 @@ function NewSessionWizard() {
             includeSessionEntry: false,
             includeLastUsed: true,
         });
-    }, [agentChoice, permissionMode, modelMode]);
+    }, [agentChoice, permissionMode, modelMode, isScheduleMode, editScheduledTaskId]);
 
     const handleModelModeChange = React.useCallback((mode: ModelMode) => {
         applyManualModelMode(mode);
+        if (isScheduleMode || editScheduledTaskId) return;
         sync.queueSessionModeConfigUpdate({
             agentType: agentChoice,
             permissionMode: permissionMode || 'default',
@@ -320,7 +326,7 @@ function NewSessionWizard() {
             includeSessionEntry: false,
             includeLastUsed: true,
         });
-    }, [agentChoice, applyManualModelMode, permissionMode, fastMode]);
+    }, [agentChoice, applyManualModelMode, permissionMode, fastMode, isScheduleMode, editScheduledTaskId]);
 
     //
     // Path selection
@@ -958,7 +964,6 @@ function NewSessionWizard() {
                     })
                     : await sync.createScheduledTask(input);
 
-                clearNewSessionDraft();
                 router.replace(`/scheduled-tasks/${saved.id}`);
             } catch (error) {
                 Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
@@ -1181,9 +1186,10 @@ function NewSessionWizard() {
     // Persist the current wizard state so it survives remounts and screen navigation
     // Uses debouncing to avoid excessive writes
     // Skip draft saving when opened via external context (e.g. DooTask "Start AI Session")
+    // or when creating/editing a scheduled task.
     const draftSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     React.useEffect(() => {
-        if (tempSessionData) return;
+        if (tempSessionData || isScheduleMode || editScheduledTaskId) return;
         if (draftSaveTimerRef.current) {
             clearTimeout(draftSaveTimerRef.current);
         }
@@ -1208,7 +1214,7 @@ function NewSessionWizard() {
                 clearTimeout(draftSaveTimerRef.current);
             }
         };
-    }, [tempSessionData, sessionPrompt, selectedMachineId, selectedPath, agentType, permissionMode, sessionType, images]);
+    }, [tempSessionData, isScheduleMode, editScheduledTaskId, sessionPrompt, selectedMachineId, selectedPath, agentType, permissionMode, sessionType, images]);
 
     // Unified external context card for DooTask & GitHub across both instant session and scheduled task modes.
     const activeExternalContext = externalContextDismissed

@@ -8,6 +8,8 @@ import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import { isTauriDesktop } from '@/utils/tauri';
 import { SessionScopeDot } from './SessionScopeDot';
+import { ScheduledTaskStatusDot } from './scheduledTasks/ScheduledTaskStatusDot';
+import type { ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { requestSessionListJump } from './sessionListJump';
 import { MachineRailContextMenu, menuAt, type ContextMenuEvent, type MachineRailMenu, type MachineRailMenuItem } from './MachineRailContextMenu';
 import { useMouseReorder } from '@/hooks/useMouseReorder';
@@ -27,6 +29,7 @@ type RailButtonProps = {
     onPress: () => void;
     online?: boolean;
     dot?: Dot;
+    customDot?: React.ReactNode;
     // An action rather than a scope: no tile behind it until hovered or shown, and only the plain tile
     // when shown, so it never reads as a second scope picked beside the machine.
     plain?: boolean;
@@ -48,7 +51,7 @@ function setTooltip(label: string) {
     };
 }
 
-const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', plain, slotStyle, tint, onContextMenu, onPointerDown, buttonStyle, children }: RailButtonProps) => {
+const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', customDot, plain, slotStyle, tint, onContextMenu, onPointerDown, buttonStyle, children }: RailButtonProps) => {
     const styles = stylesheet;
     return (
         <View
@@ -75,9 +78,9 @@ const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', p
                 ]}
             >
                 {children}
-                {dot !== 'none' && (
+                {(customDot || dot !== 'none') && (
                     <View style={styles.statusDotSlot}>
-                        <SessionScopeDot dot={dot} size={8} />
+                        {customDot ?? <SessionScopeDot dot={dot} size={8} />}
                     </View>
                 )}
             </Pressable>
@@ -128,7 +131,7 @@ export const MachineRail = React.memo(({
     sharedByMeDot,
     sessionCount,
     scheduledTasksActive,
-    scheduledTasksRunning,
+    scheduledTasksDot = 'none',
     onScheduledTasks,
     settingsActive,
     onSettings,
@@ -151,7 +154,7 @@ export const MachineRail = React.memo(({
     sharedByMeDot: Dot;
     sessionCount: number;
     scheduledTasksActive?: boolean;
-    scheduledTasksRunning?: boolean;
+    scheduledTasksDot?: ScheduledTaskDot;
     onScheduledTasks?: () => void;
     settingsActive: boolean;
     onSettings: () => void;
@@ -332,7 +335,9 @@ export const MachineRail = React.memo(({
                     <RailButton
                         label={t('scheduledTasks.title')}
                         active={!!scheduledTasksActive}
-                        dot={scheduledTasksRunning ? 'thinking' : 'none'}
+                        customDot={scheduledTasksDot !== 'none'
+                            ? <ScheduledTaskStatusDot dot={scheduledTasksDot} size={8} />
+                            : undefined}
                         plain
                         onPress={onScheduledTasks}
                     >

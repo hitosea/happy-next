@@ -319,6 +319,7 @@ export function retrieveTempText(id: string): string | null {
 }
 
 const SESSION_LAST_VIEWED_KEY = 'session-last-viewed-at';
+const SCHEDULED_TASK_LAST_VIEWED_KEY = 'scheduled-task-last-viewed-at';
 const BROWSER_LAST_PATHS_KEY = 'browser-last-paths-v1';
 
 export function loadSessionLastViewedAt(): Map<string, number> {
@@ -336,6 +337,28 @@ export function loadSessionLastViewedAt(): Map<string, number> {
 
 export function saveSessionLastViewedAt(map: Map<string, number>) {
     mmkv.set(SESSION_LAST_VIEWED_KEY, JSON.stringify(Object.fromEntries(map)));
+}
+
+export function loadScheduledTaskLastViewedAt(): Record<string, number> {
+    const raw = mmkv.getString(SCHEDULED_TASK_LAST_VIEWED_KEY);
+    if (!raw) return {};
+    try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return {};
+        const result: Record<string, number> = {};
+        for (const [key, val] of Object.entries(parsed)) {
+            if (typeof val === 'number' && Number.isFinite(val)) {
+                result[key] = val;
+            }
+        }
+        return result;
+    } catch {
+        return {};
+    }
+}
+
+export function saveScheduledTaskLastViewedAt(map: Record<string, number>) {
+    mmkv.set(SCHEDULED_TASK_LAST_VIEWED_KEY, JSON.stringify(map));
 }
 
 const AGENT_MODELS_KEY = 'agent-models-by-machine';
