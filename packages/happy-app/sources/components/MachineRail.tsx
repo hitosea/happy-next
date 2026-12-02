@@ -115,14 +115,16 @@ const TerminalIcon = ({ size, color }: { size: number; color: string }) => (
     </Svg>
 );
 
-const ClockIcon = ({ size, color }: { size: number; color: string }) => (
+// An alarm clock (bells and feet), the scheduled-task mark used across the app
+const AlarmIcon = ({ size, color }: { size: number; color: string }) => (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Circle cx={12} cy={12} r={8.5} stroke={color} {...STROKE} />
-        <Path d="M12 7.5v4.75l3 1.75" stroke={color} {...STROKE} />
+        <Circle cx={12} cy={13} r={7.5} stroke={color} {...STROKE} />
+        <Path d="M12 9.25v4l2.5 1.5" stroke={color} {...STROKE} />
+        <Path d="M5.25 3.75 2.75 6.25M18.75 3.75l2.5 2.5M6.75 18.75 5.25 20.25M17.25 18.75l1.5 1.5" stroke={color} {...STROKE} />
     </Svg>
 );
 
-const FOOTER_ISLAND_GAP = 4;
+const FOOTER_ISLAND_GAP = 6;
 
 export const MachineRail = React.memo(({
     groups,
@@ -357,7 +359,7 @@ export const MachineRail = React.memo(({
                         plain
                         onPress={onScheduledTasks}
                     >
-                        <ClockIcon size={20} color={toolIconColor(!!scheduledTasksActive)} />
+                        <AlarmIcon size={22} color={toolIconColor(!!scheduledTasksActive)} />
                     </RailButton>
                 )}
                 {onToggleTerminalPanel && (
@@ -367,7 +369,7 @@ export const MachineRail = React.memo(({
                         plain
                         onPress={onToggleTerminalPanel}
                     >
-                        <TerminalIcon size={18} color={toolIconColor(false)} />
+                        <TerminalIcon size={20} color={toolIconColor(false)} />
                     </RailButton>
                 )}
                 <RailButton
@@ -376,7 +378,7 @@ export const MachineRail = React.memo(({
                     plain
                     onPress={onSettings}
                 >
-                    <SettingsIcon size={18} color={toolIconColor(settingsActive)} />
+                    <SettingsIcon size={20} color={toolIconColor(settingsActive)} />
                 </RailButton>
             </View>
             <MachineRailContextMenu menu={menu} onClose={closeMenu} />
@@ -464,26 +466,6 @@ const stylesheet = StyleSheet.create((theme) => ({
         borderRadius: 21,
         alignItems: 'center',
         gap: FOOTER_ISLAND_GAP,
-        borderWidth: 1,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.92)',
-        borderColor: theme.dark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.08)',
-        ...Platform.select({
-            web: {
-                backgroundImage: theme.dark
-                    ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.03) 100%)'
-                    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.86) 100%)',
-                boxShadow: theme.dark
-                    ? '0 8px 22px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
-                    : '0 6px 18px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 1px 0 #ffffff',
-            } as any,
-            default: {
-                shadowColor: '#000000',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: theme.dark ? 0.32 : 0.08,
-                shadowRadius: 10,
-                elevation: 3,
-            },
-        }),
     },
     separator: {
         width: 20,
@@ -557,13 +539,11 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     islandStatusDotSlot: {
         position: 'absolute',
-        right: 2,
-        top: 2,
+        right: 0,
+        top: 0,
         width: 10,
         height: 10,
-        borderRadius: 5,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: theme.dark ? '#232327' : '#ffffff',
     },
 }));
