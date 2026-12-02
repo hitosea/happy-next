@@ -43,6 +43,8 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 vi.mock('@/components/SelectableTextView', () => ({ SelectableTextView: 'SelectableTextView' }));
 vi.mock('@/components/FilePreview/SandboxDocument', () => ({ SandboxDocument: 'SandboxDocument' }));
 vi.mock('@/components/NativeMenu', () => ({ NativeMenu: 'NativeMenu' }));
+vi.mock('@/components/markdown/MermaidFullscreenModal', () => ({ MermaidFullscreenModal: 'MermaidFullscreenModal' }));
+vi.mock('@/components/markdown/mermaidAsset', () => ({ getCachedMermaidScriptSync: () => null, loadMermaidScript: () => Promise.resolve(null) }));
 vi.mock('@/components/ActionMenuModal', () => ({ ActionMenuModal: 'ActionMenuModal' }));
 vi.mock('@/components/FilePreview/FileViewTabs', () => ({
     FileViewTabs: (props: { trailing: React.ReactNode }) => React.createElement('FileViewTabs', props, props.trailing),
