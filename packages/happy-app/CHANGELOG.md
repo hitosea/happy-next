@@ -1,5 +1,19 @@
 # Changelog
 
+## Version 46 - 2026-12-02
+
+Happy Next v2.33.0 refines scheduled tasks, unifies date and time pickers with an iOS wheel, brings multi-color tab badges, and makes zoomed images pan smoothly.
+
+- Scheduled tasks: runs time out after a period of inactivity (60 minutes by default) instead of a fixed duration; tasks that start new sessions hide idle runs from the Active list by default, and the detail page shows the offline policy, session mode and hide setting
+- Scheduled tasks: status dots reflect the latest run state, with clearer detail tips, header actions and edit navigation
+- Pickers: every date and time picker uses one circular wheel on iOS
+- Tabs: bottom tab badges come in multiple colors, Sessions shows a status dot, and VoiceOver reads badge counts
+- Sidebar: the machine rail uses circular tiles with a floating footer
+- Image viewer: zoomed images pan in any direction with momentum and edge resistance, and pinching stays under your fingers
+- File previews: markdown tables align, `<br>` line breaks work, and Mermaid diagrams zoom offline
+- Fixes: HTML previews from session resources open on the web; a crowded input status row truncates instead of overlapping; the DooTask system prompt carries over when copying, resuming or forking, so Antigravity, Qoder and DeepSeek no longer restart on the first message
+- CLI: Happy CLI v0.26.0
+
 ## Version 45 - 2026-12-01
 
 Happy Next v2.32.0 adds end-to-end encrypted scheduled tasks and a Workspace tab, rebuilds usage statistics from each agent's local logs, renders Mermaid diagrams offline, and stages up to 20 images per message.

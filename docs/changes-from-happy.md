@@ -118,6 +118,7 @@ Agent tasks that run on a schedule on your own machines.
 - **Isolation and follow-ups**: optional Git worktree per run, or follow-ups into an existing session
 - **DooTask context**: tasks can carry DooTask context and pause automatically
 - **In-chat tools**: agents create and manage scheduled tasks with `scheduled_task_*` tools
+- **Inactivity timeout and visibility**: runs time out after a period of inactivity (60 minutes by default); tasks that start new sessions hide idle runs from the Active list by default, and the detail page shows the offline policy, session mode and hide setting
 
 ## Multi-Agent Support
 
@@ -481,6 +482,9 @@ Extensive improvements to the chat and session management experience.
 - **Fold progress and icons**: folded turns and segments show running todo progress (e.g. 3/7) and tool or thinking icons
 - **Terminal header actions**: terminal actions sit in the header, and the tab strip hides with a single tab
 - **Agent CLI install guides**: the machine page lists uninstalled agent CLIs with install guides, and further CLI updates queue while one is installing
+- **Image viewer panning**: zoomed images pan in any direction with momentum and edge resistance, and pinching stays under your fingers
+- **File preview tables**: markdown tables align, `<br>` line breaks work, and Mermaid diagrams zoom offline
+- **HTML preview on the web**: HTML previews from session resources and `preview_html` open on the web in a sandboxed frame
 
 ## CLI Improvements
 
@@ -557,6 +561,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.23.0**: adds DeepSeek Harness (`dsh`) as a sixth agent over ACP, adds Antigravity's Auto permission mode, orders every agent list consistently, and trims ACP agents' Edit and Write inputs so diffs open on tap
 - **Happy CLI v0.24.0**: lets agents show images and send files in the chat — a `send_file` tool and image previews across Claude, Codex and Gemini — with shared-file storage and thumbnails, and tags resource records with the `resource` landmark as it sends them
 - **Happy CLI v0.25.0**: runs scheduled tasks on the machine, rebuilds usage from local agent logs, unifies the orchestrator skill, badges command scopes, stages up to 20 images, and keeps large ACP edit diffs out of the session
+- **Happy CLI v0.26.0**: keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
 
 ## Server
 
@@ -606,6 +611,9 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Empty-session placeholder**: the placeholder shows on web and desktop and is localized in every language, including DooTask's empty chat
 - **Small layout fixes**: the iOS new session card spacing is even, and the DooTask error banner floats above the tab bar
 - **Pending message details**: the detail sheet keeps the dark theme background
+- **iOS wheel pickers**: every date and time picker uses one circular wheel on iOS
+- **Tab badges**: bottom tab badges come in multiple colors, Sessions shows a status dot, and VoiceOver reads badge counts
+- **Machine rail**: the sidebar machine rail uses circular tiles with a floating footer, and a crowded input status row truncates instead of overlapping
 
 ## Bug Fixes & Stability
 
