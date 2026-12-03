@@ -1,5 +1,21 @@
 # Changelog
 
+## Version 47 - 2026-12-03
+
+Happy Next v2.34.0 closes the scheduled task run loop with bound sessions and grouped lists, groups models by provider with a silent refresh, and lets Antigravity and DeepSeek take a steer into the running turn.
+
+- Scheduled tasks: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and an offline one is resumed; the detail page shows the bound session with a Reset, and changing the machine, agent, directory or session mode releases it
+- Scheduled tasks: scheduled sessions show an alarm badge in the session list and open their task; the task list splits into Active and Paused / Completed; deleting a task offers to archive its sessions
+- Scheduled tasks: each task chooses its notifications — Always, On error or Never; run history loads ten at a time with "Load more", and a task keeps at most 200 finished runs (older than 90 days dropped, newest 20 kept)
+- Scheduled tasks: create one from a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
+- Scheduled tasks: the detail page names the model as the agent does, with its reasoning effort and context window
+- Models: the model picker groups a CLI's models under their provider when it reports more than one — a single official DeepSeek route stays flat — and refreshes the list when you open it, so a newly offered model shows up without a reload
+- Queue: steering a queued message into the running turn now works for Antigravity and DeepSeek too
+- DeepSeek: the `$` menu lists the skills a DeepSeek session can use from the project and your home directory, marked project or user
+- Sidebar: the machine rail's footer uses the scheduled-task alarm mark on a flat footer
+- Fixes: long install commands wrap inside the modal; a forked history title's ellipsis no longer overlaps its rule; session row status marks sit clear of the edge
+- CLI: Happy CLI v0.27.0
+
 ## Version 46 - 2026-12-02
 
 Happy Next v2.33.0 refines scheduled tasks, unifies date and time pickers with an iOS wheel, brings multi-color tab badges, and makes zoomed images pan smoothly.

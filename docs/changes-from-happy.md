@@ -102,7 +102,7 @@ Messages sent while the CLI is busy are now queued and delivered automatically.
 - **Edit & pause/draft**: edit a queued message before it sends, or pause it / save it as a draft instead of dispatching
 - **Reconnect sync**: queue state syncs on WebSocket reconnection
 - **Concurrent safety**: hardened dispatch concurrency and cleanup semantics, and the next queued message goes out as soon as the turn ends
-- **Steer into the running turn**: a queued message can be sent into the running turn without interrupting it (Claude, Codex and Qoder), next to "send now (interrupt)"; it waits as "waiting to be read" until the agent takes it in
+- **Steer into the running turn**: a queued message can be sent into the running turn without interrupting it (Claude, Codex, Qoder, Antigravity and DeepSeek), next to "send now (interrupt)"; it waits as "waiting to be read" until the agent takes it in
 - **Floating queue**: the queue is a floating stack above the composer — a capsule when collapsed, cards when expanded, a per-message menu with icons, and details in a bottom sheet
 - **Scheduled messages**: schedule a message to send later from the composer's add menu — in 30 minutes, in an hour, after the usage limit resets, or at a time you pick
 - **Edit and reschedule**: editing a scheduled message and rescheduling it share one flow, and the scheduled message button and the web edit sheet stay in place while you use them
@@ -116,9 +116,13 @@ Agent tasks that run on a schedule on your own machines.
 - **End-to-end encrypted**: the server schedules runs without seeing the prompt
 - **App UI**: task list, detail and run history, plus a schedule toggle on the new session screen
 - **Isolation and follow-ups**: optional Git worktree per run, or follow-ups into an existing session
+- **Bound sessions**: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and an offline one is resumed; the detail page shows the bound session with a Reset, and changing the machine, agent, directory or session mode releases it
+- **Task list and history**: tasks group into Active and Paused / Completed, scheduled sessions carry an alarm badge that opens their task, deleting a task offers to archive its sessions, and run history loads ten at a time with "Load more"
+- **Retention and notifications**: a task keeps at most 200 finished runs — older than 90 days are dropped, while the newest 20 always stay — and each task picks its notifications (always, on error or never)
+- **From a session**: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - **DooTask context**: tasks can carry DooTask context and pause automatically
 - **In-chat tools**: agents create and manage scheduled tasks with `scheduled_task_*` tools
-- **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy and session mode
+- **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode, and the model with its reasoning effort and context window
 
 ## Multi-Agent Support
 
@@ -131,6 +135,7 @@ The original Happy only supported Claude Code. Happy Next treats Claude Code, Co
 - **`/duplicate` slash command**: opens a message picker to fork a session from any point in the conversation — including directly from an AI reply — creating a new session with history up to the selected message and reliably resolving the corresponding user-message target
 - **Per-agent model selection** cached independently, with context window display
 - **Models from each CLI**: every agent's models come from its own CLI on the machine, so a new model shows up as soon as the CLI offers it; the list is kept per machine and asked again until the machine answers, and Claude, Codex and Gemini also take a typed model ID
+- **Grouped, refreshed models**: the model picker groups a CLI's models under their provider when it reports more than one — a single official DeepSeek route stays flat — and refreshes the list when you open it, so a newly offered model shows up without a reload
 - **Explained settings**: the settings popover explains each permission mode and AI vendor, and model descriptions follow the app language, including Simplified and Traditional Chinese
 - **Codex "Approve for Me"**: Codex's approval mode routes approvals to Codex's own reviewer, and orchestrator tools that act — running commands, sending messages, transferring files, cancelling tasks — ask for permission under every agent
 - **Streamlined model picker**: one entry per Claude model at its full context window; reasoning-effort presets show side by side on wide screens and Claude defaults to High effort
@@ -168,7 +173,7 @@ The original Happy only supported Claude Code. Happy Next treats Claude Code, Co
 - **Claude Task card and title**: the Task card follows progress without restarting its clock and closes when the task ends, Claude's own title reaches session metadata unless you pinned one, the history list uses Claude's titles, and running out of turns ends with a notice
 - **Native system prompts for ACP agents**: Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively
 - **Antigravity compaction and task list**: compaction shows a summary and resets context usage; the task list shows as a checklist with skipped and failed steps marked
-- **Command scope badges**: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent
+- **Command scope badges**: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent; DeepSeek sessions also list the skills under the project's `.dsh/skills` and `.agents/skills` and your home directory's `skills` folders
 
 ## GitHub Integration
 - **Repository navigation**: browse connected repositories and navigate directly to GitHub-backed work from the app
@@ -562,6 +567,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.24.0**: lets agents show images and send files in the chat — a `send_file` tool and image previews across Claude, Codex and Gemini — with shared-file storage and thumbnails, and tags resource records with the `resource` landmark as it sends them
 - **Happy CLI v0.25.0**: runs scheduled tasks on the machine, rebuilds usage from local agent logs, unifies the orchestrator skill, badges command scopes, stages up to 20 images, and keeps large ACP edit diffs out of the session
 - **Happy CLI v0.26.0**: keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
+- **Happy CLI v0.27.0**: adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
 
 ## Server
 
