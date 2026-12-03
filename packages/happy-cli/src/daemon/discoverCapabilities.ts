@@ -16,6 +16,7 @@ import { addOrchestratorSlashCommands } from '@/orchestrator/slashCommands';
 import type { QoderBuild } from '@/qoder/constants';
 import { listQoderCommands } from '@/qoder/sessions';
 import { listAntigravityCommands } from '@/antigravity/models';
+import { addDeepSeekSlashCommands } from '@/deepseek/skills';
 import { logger } from '@/ui/logger';
 
 export type DiscoverCapabilitiesAgent = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
@@ -62,11 +63,7 @@ export async function discoverCapabilities(
                 }),
             });
         },
-        deepseek: () => addOrchestratorSlashCommands(addBuiltinSlashCommands({
-            slashCommandMetadata: [
-                { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
-            ],
-        })),
+        deepseek: () => addDeepSeekSlashCommands({}, directory, { homeDir }),
     };
     return discoverers[agent]();
 }

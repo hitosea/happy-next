@@ -36,9 +36,10 @@ import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { parseClear } from '@/parsers/specialCommands';
-import { addBuiltinSlashCommands, BUILTIN_SLASH_COMMANDS, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
-import { addOrchestratorSlashCommands, expandOrchestratorSlashCommand, ORCHESTRATOR_SLASH_COMMANDS } from '@/orchestrator/slashCommands';
+import { BUILTIN_SLASH_COMMANDS, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
+import { expandOrchestratorSlashCommand, ORCHESTRATOR_SLASH_COMMANDS } from '@/orchestrator/slashCommands';
 import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
+import { addDeepSeekSlashCommands } from '@/deepseek/skills';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
 import type { AgentMessage } from '@/agent';
@@ -217,18 +218,7 @@ export async function runDeepSeek(opts: {
     session = next;
     permissionHandler?.updateSession(next);
     next.updateCapabilities((capabilities) => {
-      const withBuiltins = addOrchestratorSlashCommands(addBuiltinSlashCommands(capabilities));
-      const existing = withBuiltins.slashCommandMetadata ?? [];
-      const hasPlan = existing.some((cmd) => cmd.name === 'plan');
-      const base = hasPlan
-        ? withBuiltins
-        : {
-            ...withBuiltins,
-            slashCommandMetadata: [
-              ...existing,
-              { name: 'plan', description: 'Enter plan mode (/plan [task] or /plan off)', kind: 'command' as const, scope: 'SYSTEM' as const },
-            ],
-          };
+      const base = addDeepSeekSlashCommands(capabilities, process.cwd());
       return canSteer ? { ...base, canSteer: true } : base;
     });
   };

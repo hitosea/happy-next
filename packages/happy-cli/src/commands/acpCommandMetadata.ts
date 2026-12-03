@@ -379,10 +379,12 @@ function buildKnownAcpCommandMap(opts: {
   }
 
   // DeepSeek Harness
-  for (const ancestor of ancestors) {
-    scanSkillDir(join(ancestor, '.agents', 'skills'), 'REPO', map, visitedSkillRoots);
-  }
-  scanSkillDir(join(homeDir, '.agents', 'skills'), 'USER', map, visitedSkillRoots);
+  const dshHome = env.DSH_HOME?.trim() || join(homeDir, '.dsh');
+  const agentsHome = env.DSH_AGENTS_HOME?.trim() || join(homeDir, '.agents');
+  scanSkillDir(join(repoRoot, '.dsh', 'skills'), 'REPO', map, visitedSkillRoots);
+  scanSkillDir(join(repoRoot, '.agents', 'skills'), 'REPO', map, visitedSkillRoots);
+  scanSkillDir(join(dshHome, 'skills'), 'USER', map, visitedSkillRoots);
+  scanSkillDir(join(agentsHome, 'skills'), 'USER', map, visitedSkillRoots);
   return map;
 }
 
