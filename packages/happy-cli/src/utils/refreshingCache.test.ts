@@ -22,13 +22,14 @@ describe('createRefreshingCache', () => {
         await rm(dir, { recursive: true, force: true });
     });
 
-    const create = (fetch: () => Promise<string>) => createRefreshingCache({
+    const create = (fetch: () => Promise<string>, extra: { minRefreshIntervalMs?: number } = {}) => createRefreshingCache({
         file,
         fetch,
         freshMs: 5 * MINUTE,
         maxAgeMs: 60 * MINUTE,
         failureCooldownMs: 5 * MINUTE,
         emptyFailureCooldownMs: MINUTE,
+        ...extra,
     });
 
     it('fetches once for asks made together, saves the value and serves it while fresh', async () => {
@@ -98,5 +99,38 @@ describe('createRefreshingCache', () => {
         expect(fetch).toHaveBeenCalledTimes(1);
         vi.setSystemTime(MINUTE);
         expect(await cache.get()).toBe('v1');
+    });
+
+    it('forceRefresh bypasses freshMs and failureCooldownMs, debounces within minRefreshIntervalMs, and preserves cached value on failure', async () => {
+        const fetch = vi.fn()
+            .mockResolvedValueOnce('v1')
+            .mockResolvedValueOnce('v2')
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce('v3');
+        const cache = create(fetch, { minRefreshIntervalMs: 5_000 });
+
+        expect(await cache.get()).toBe('v1');
+
+        // Within minRefreshIntervalMs, forceRefresh returns cached value without refetching
+        vi.setSystemTime(2_000);
+        expect(await cache.get({ forceRefresh: true })).toBe('v1');
+        expect(fetch).toHaveBeenCalledTimes(1);
+
+        // Past minRefreshIntervalMs (still well within freshMs), forceRefresh fetches v2
+        vi.setSystemTime(6_000);
+        expect(await cache.get({ forceRefresh: true })).toBe('v2');
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ value: 'v2', fetchedAt: 6_000 });
+
+        // Failed forceRefresh rejects but preserves v2 in memory and on disk
+        vi.setSystemTime(12_000);
+        await expect(cache.get({ forceRefresh: true })).rejects.toThrow('offline');
+        expect(await cache.get()).toBe('v2');
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ value: 'v2', fetchedAt: 6_000 });
+
+        // Another forceRefresh bypasses failureCooldownMs and fetches v3
+        vi.setSystemTime(18_000);
+        expect(await cache.get({ forceRefresh: true })).toBe('v3');
+        expect(fetch).toHaveBeenCalledTimes(4);
     });
 });

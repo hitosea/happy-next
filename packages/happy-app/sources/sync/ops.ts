@@ -1889,10 +1889,15 @@ export async function machineGetQoderSessionPreview(
 export type QoderModelDescriptions = { version: string; en: Record<string, string>; zh: Record<string, string> };
 
 /** Lists the models `agent` offers on the machine, as its CLI lists them (the same for every agent). */
-export async function machineListAgentModels(machineId: string, agent: ModelListingAgent): Promise<{ success: boolean; models?: AgentModel[]; errorMessage?: string }> {
+export async function machineListAgentModels(
+    machineId: string,
+    agent: ModelListingAgent,
+    options?: { refresh?: boolean },
+): Promise<{ success: boolean; models?: AgentModel[]; errorMessage?: string }> {
     try {
         // A cached list answers at once; a new one can take a while (Codex may first come through npx)
-        const result = await apiSocket.machineRPC<any, { agent: ModelListingAgent }>(machineId, 'agent-list-models', { agent }, 200000);
+        const params = options?.refresh ? { agent, refresh: true } : { agent };
+        const result = await apiSocket.machineRPC<any, { agent: ModelListingAgent; refresh?: boolean }>(machineId, 'agent-list-models', params, 200000);
         if (!result) return { success: false, errorMessage: 'RPC returned empty response' };
         if (result.error) return { success: false, errorMessage: result.error };
         const models = AgentModelListSchema.safeParse(result.models);

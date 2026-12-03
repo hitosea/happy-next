@@ -1061,15 +1061,15 @@ export class ApiMachineClient {
 
         // The models an agent offers on this machine, as its CLI lists them, for the app's model pickers and
         // orchestrator_get_context. Every agent answers the same way (see agentModels/listAgentModels).
-        const listModels = async (agent: unknown) => {
+        const listModels = async (agent: unknown, options?: { forceRefresh?: boolean }) => {
             try {
                 if (!isModelListingAgent(agent as string)) throw new Error(`Unknown agent: ${agent}`);
-                return { success: true, models: await listAgentModels(agent as ModelListingAgent) };
+                return { success: true, models: await listAgentModels(agent as ModelListingAgent, options) };
             } catch (error) {
                 return { success: false, errorMessage: error instanceof Error ? error.message : String(error) };
             }
         };
-        this.rpcHandlerManager.registerHandler('agent-list-models', (params: any) => listModels(params?.agent));
+        this.rpcHandlerManager.registerHandler('agent-list-models', (params: any) => listModels(params?.agent, { forceRefresh: params?.refresh === true }));
         // What older apps ask for Qoder's and Antigravity's models.
         this.rpcHandlerManager.registerHandler('qoder-list-models', (params: any) => listModels(requestedQoderBuild(params) === 'cn' ? 'qodercn' : 'qoder'));
         this.rpcHandlerManager.registerHandler('antigravity-list-models', () => listModels('antigravity'));

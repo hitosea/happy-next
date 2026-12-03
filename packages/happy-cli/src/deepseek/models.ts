@@ -18,6 +18,18 @@ import { resolveDeepSeekCommand } from '@/deepseek/constants';
 import { withShortLivedProcess } from '@/utils/shortLivedProcess';
 
 export const DEFAULT_DEEPSEEK_PROVIDER = 'deepseek-official';
+const OFFICIAL_DEEPSEEK_PROVIDERS = new Set([DEFAULT_DEEPSEEK_PROVIDER, 'deepseek-account']);
+
+/**
+ * Omit provider headings when DeepSeek only lists a single official route (`deepseek-official` or
+ * `deepseek-account`), so default official setups stay flat while custom or multi-provider setups
+ * show their provider heading(s).
+ */
+export function shouldHideDeepSeekModelGroups(providers: ReadonlySet<string>): boolean {
+  if (providers.size !== 1) return false;
+  const [only] = providers;
+  return OFFICIAL_DEEPSEEK_PROVIDERS.has(only);
+}
 
 const DEEPSEEK_LIST_TIMEOUT_MS = 60_000;
 
@@ -101,15 +113,27 @@ export function encodeDeepSeekModelValue(code: string, rawByCode?: ReadonlyMap<s
 /** Converts raw ACP models returned by `dsh --profile acp` into Happy's clean `AcpModel[]`. */
 export function normalizeDeepSeekAcpModels(models: AcpModel[]): AcpModel[] {
   const seen = new Set<string>();
+  const providers = new Set<string>();
   const result: AcpModel[] = [];
   for (const entry of models) {
-    const { code } = decodeDeepSeekModelValue(entry.code);
+    const { code, provider } = decodeDeepSeekModelValue(entry.code);
     if (!code || seen.has(code)) continue;
     seen.add(code);
+    providers.add(provider);
+    const { efforts: rawEfforts, defaultEffort: rawDefaultEffort, ...rest } = entry;
+    const efforts = rawEfforts?.filter((effort) => effort.code.length > 0);
+    const defaultEffort = rawDefaultEffort && efforts?.some((effort) => effort.code === rawDefaultEffort)
+      ? rawDefaultEffort
+      : undefined;
     result.push({
-      ...entry,
+      ...rest,
       code,
+      value: entry.value.trim() || code,
+      ...(efforts?.length ? { efforts, ...(defaultEffort ? { defaultEffort } : {}) } : {}),
     });
+  }
+  if (shouldHideDeepSeekModelGroups(providers)) {
+    return result.map(({ group: _group, ...rest }) => rest);
   }
   return result;
 }

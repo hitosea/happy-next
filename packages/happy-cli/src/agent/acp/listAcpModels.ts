@@ -33,7 +33,11 @@ export async function listAcpModels(connection: ClientSideConnection, cwd: strin
     const selected = await connection.setSessionConfigOption({ sessionId, configId: modelConfigId, value: model.code });
     const nextMeta = mergeAcpSessionConfigIntoMetadata({} as Metadata, { configOptions: selected.configOptions });
     const { thoughtLevels, currentThoughtLevelCode } = nextMeta;
-    result.push(thoughtLevels?.length ? { ...model, efforts: thoughtLevels, defaultEffort: currentThoughtLevelCode } : model);
+    const efforts = thoughtLevels?.filter((level) => level.code.length > 0);
+    const defaultEffort = currentThoughtLevelCode && efforts?.some((level) => level.code === currentThoughtLevelCode)
+      ? currentThoughtLevelCode
+      : undefined;
+    result.push(efforts?.length ? { ...model, efforts, ...(defaultEffort ? { defaultEffort } : {}) } : model);
 
     if (initialCurrentCode && model.code !== initialCurrentCode && nextMeta.models?.length) {
       catalogCodesAfterSwitch ??= new Set();

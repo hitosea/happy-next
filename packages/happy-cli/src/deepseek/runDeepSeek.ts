@@ -46,7 +46,7 @@ import type { AgentMessage } from '@/agent';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
 import { extractConfigOptionsFromPayload } from '@/agent/acp/sessionConfigMetadata';
 import { createDeepSeekBackend, DEEPSEEK_PERMISSION_ENV } from '@/agent/factories/deepseek';
-import { decodeDeepSeekModelValue, encodeDeepSeekModelValue } from '@/deepseek/models';
+import { decodeDeepSeekModelValue, encodeDeepSeekModelValue, shouldHideDeepSeekModelGroups } from '@/deepseek/models';
 import { deepSeekEventsToAcpUpdates, deepSeekUsageAfter, readDeepSeekTranscript } from '@/deepseek/transcript';
 import { DeepSeekPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/deepseek/utils/permissionHandler';
 import { DeepSeekSteerBridge } from '@/deepseek/steering';
@@ -158,12 +158,26 @@ function normalizeDeepSeekConfigOptions(
 
     // ACP select options are either all groups or all flat entries.
     const isGrouped = option.options.some((item) => 'options' in item && Array.isArray(item.options));
-    const mappedOptions = isGrouped
-      ? option.options.map((group) => ({
-          ...group,
-          options: stripSyntheticStaleDefault((group as { options: Array<{ value: string; name: string; description?: string | null }> }).options.map(decodeEntry)),
-        }))
-      : stripSyntheticStaleDefault((option.options as Array<{ value: string; name: string; description?: string | null }>).map(decodeEntry));
+    let mappedOptions: SessionConfigOption['options'];
+    if (isGrouped) {
+      const providers = new Set<string>();
+      const rawGroups = option.options as Array<{ group: string; name: string; options: Array<{ value: string; name: string; description?: string | null }> }>;
+      const groupedOptions = rawGroups
+        .map((group) => {
+          const rawEntries = group.options.map(decodeEntry);
+          const kept = stripSyntheticStaleDefault(rawEntries);
+          for (const entry of rawEntries) {
+            if (kept.some((item) => item.value === entry.value)) providers.add(entry._provider);
+          }
+          return { ...group, options: kept };
+        })
+        .filter((group) => group.options.length > 0);
+      mappedOptions = shouldHideDeepSeekModelGroups(providers)
+        ? groupedOptions.flatMap((group) => group.options)
+        : groupedOptions;
+    } else {
+      mappedOptions = stripSyntheticStaleDefault((option.options as Array<{ value: string; name: string; description?: string | null }>).map(decodeEntry));
+    }
 
     return {
       ...option,
@@ -626,7 +640,7 @@ export async function runDeepSeek(opts: {
           effortConfigId = nextEffortId;
           const current = (category: string) => normalized.find((option) => option.type === 'select' && option.category === category)?.currentValue ?? null;
           appliedModel = current('model') ?? appliedModel;
-          appliedEffort = current('thought_level');
+          appliedEffort = current('thought_level') || null;
           displayedModel = appliedModel ?? displayedModel;
           messageBuffer.addMessage(`[MODEL:${displayedModel}]`, 'system');
           handleConfigMetadataEvent(msg.name, { configOptions: normalized }, session.updateMetadata.bind(session), session.updateCapabilities.bind(session));

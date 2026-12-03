@@ -16,6 +16,7 @@ export const MetadataSchema = z.object({
     models: z.array(z.object({
         code: z.string(),
         value: z.string(),
+        group: z.string().optional(),
         description: z.string().nullable().optional(),
     })).optional(),
     currentModelCode: z.string().optional(),

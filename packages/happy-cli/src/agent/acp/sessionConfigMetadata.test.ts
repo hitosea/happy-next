@@ -181,4 +181,80 @@ describe('sessionConfigMetadata', () => {
     expect(extractConfigOptionsFromPayload({ configOptions: [option] })).toEqual([option]);
     expect(extractConfigOptionsFromPayload({})).toBeNull();
   });
+
+  it('preserves group names when flattening grouped ACP select options', () => {
+    const metadata = createBaseMetadata();
+    const configOptions: SessionConfigOption[] = [
+      {
+        type: 'select',
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'dootask/deepseek-flash',
+        options: [
+          {
+            group: 'dootask',
+            name: 'DooTask AI',
+            options: [
+              { value: 'dootask/deepseek-flash', name: 'DeepSeek Flash' },
+              { value: 'dootask/deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+            ],
+          },
+          {
+            group: 'deepseek-official',
+            name: 'DeepSeek',
+            options: [
+              { value: 'deepseek-flash', name: 'DeepSeek Flash' },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const next = mergeAcpSessionConfigIntoMetadata(metadata, { configOptions });
+
+    expect(next.models).toEqual([
+      { code: 'dootask/deepseek-flash', value: 'DeepSeek Flash', group: 'DooTask AI' },
+      { code: 'dootask/deepseek-v4-pro', value: 'DeepSeek V4 Pro', group: 'DooTask AI' },
+      { code: 'deepseek-flash', value: 'DeepSeek Flash', group: 'DeepSeek' },
+    ]);
+  });
+
+  it('strips empty-code thought_level sentinel options such as Provider default', () => {
+    const metadata = createBaseMetadata();
+    const withConcrete = mergeAcpSessionConfigIntoMetadata(metadata, {
+      configOptions: [
+        selectOption({
+          id: 'reasoning_effort',
+          name: 'Reasoning Effort',
+          category: 'thought_level',
+          currentValue: '',
+          options: [
+            { value: '', name: 'Provider default' },
+            { value: 'off', name: 'Off' },
+            { value: 'high', name: 'High' },
+          ],
+        }),
+      ],
+    });
+    expect(withConcrete.thoughtLevels).toEqual([
+      { code: 'off', value: 'Off' },
+      { code: 'high', value: 'High' },
+    ]);
+    expect(withConcrete.currentThoughtLevelCode).toBeUndefined();
+
+    const onlySentinel = mergeAcpSessionConfigIntoMetadata(metadata, {
+      configOptions: [
+        selectOption({
+          id: 'reasoning_effort',
+          name: 'Reasoning Effort',
+          category: 'thought_level',
+          currentValue: '',
+          options: [{ value: '', name: 'Provider default' }],
+        }),
+      ],
+    });
+    expect(onlySentinel.thoughtLevels).toBeUndefined();
+    expect(onlySentinel.currentThoughtLevelCode).toBeUndefined();
+  });
 });

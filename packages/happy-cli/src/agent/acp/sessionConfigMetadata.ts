@@ -8,6 +8,7 @@ const SUPPORTED_CATEGORIES = new Set<SupportedCategory>(['mode', 'model', 'thoug
 type MetadataOption = {
   code: string;
   value: string;
+  group?: string;
   description?: string | null;
 };
 
@@ -29,7 +30,7 @@ function isOptionValue(value: unknown): value is { value: string; name: string; 
   return typeof value.value === 'string' && typeof value.name === 'string';
 }
 
-function isOptionGroup(value: unknown): value is { options: unknown[] } {
+function isOptionGroup(value: unknown): value is { name?: unknown; options: unknown[] } {
   if (!isRecord(value)) {
     return false;
   }
@@ -54,6 +55,7 @@ function flattenConfigSelectOptions(options: unknown): MetadataOption[] {
     }
 
     if (isOptionGroup(entry)) {
+      const groupName = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : undefined;
       for (const grouped of entry.options) {
         if (!isOptionValue(grouped)) {
           continue;
@@ -61,6 +63,7 @@ function flattenConfigSelectOptions(options: unknown): MetadataOption[] {
         flattened.push({
           code: grouped.value,
           value: grouped.name,
+          ...(groupName ? { group: groupName } : {}),
           ...(grouped.description !== undefined ? { description: grouped.description } : {}),
         });
       }
@@ -120,8 +123,21 @@ function applyConfigCategory(
     return;
   }
 
-  metadata.thoughtLevels = values;
-  metadata.currentThoughtLevelCode = currentCode;
+  // Some ACP providers (e.g. DeepSeek Harness `llm-pi-ai`) emit a sentinel option with an empty
+  // value (`""` / "Provider default") for `thought_level`. Happy's `AgentModelEffortSchema` and
+  // `ModelMode` format only represent concrete non-empty effort codes, so strip empty sentinels.
+  const nonEmptyEfforts = values.filter((item) => item.code.length > 0);
+  if (nonEmptyEfforts.length === 0) {
+    delete metadata.thoughtLevels;
+    delete metadata.currentThoughtLevelCode;
+    return;
+  }
+  metadata.thoughtLevels = nonEmptyEfforts;
+  if (currentCode && nonEmptyEfforts.some((item) => item.code === currentCode)) {
+    metadata.currentThoughtLevelCode = currentCode;
+  } else {
+    delete metadata.currentThoughtLevelCode;
+  }
 }
 
 export function extractConfigOptionsFromPayload(payload: unknown): SessionConfigOption[] | null {

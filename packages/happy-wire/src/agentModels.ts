@@ -32,6 +32,8 @@ export const AgentModelSchema = z.object({
     code: z.string().min(1),
     /** The CLI's name for it, e.g. `Opus 5.5`. */
     value: z.string().min(1),
+    /** Provider/group heading reported by multi-provider CLIs (e.g. DeepSeek Harness `llm-pi-ai`). */
+    group: z.string().min(1).optional(),
     description: z.string().nullish(),
     /** Reasoning efforts the model takes, as the CLI lists them; absent when it has none. */
     efforts: z.array(AgentModelEffortSchema).optional(),

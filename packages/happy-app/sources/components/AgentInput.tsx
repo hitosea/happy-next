@@ -120,6 +120,8 @@ interface AgentInputProps {
     agentModels?: PickerModel[];
     // There is no model list yet and the machine is being asked for one: the picker says so.
     agentModelsLoading?: boolean;
+    // Silently refreshes the current agent's model list when the user opens the model picker.
+    onRefreshModels?: () => void;
     // New sessions only: the agents to choose from, offered as the first tab of the settings overlay.
     availableAgents?: readonly AgentChoice[];
     onAgentChange?: (agent: AgentChoice) => void;
@@ -416,6 +418,16 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         backgroundColor: theme.colors.floatingOverlay.divider,
         marginHorizontal: 16,
     },
+    modelGroupDivider: {
+        height: Platform.OS === 'web' ? 1 : StyleSheet.hairlineWidth,
+        backgroundColor: theme.colors.floatingOverlay.divider,
+        marginHorizontal: 16,
+        marginTop: 5,
+        marginBottom: 2,
+    },
+    modelGroupTitle: {
+        paddingTop: 6,
+    },
     overlayColumnDivider: {
         width: Platform.OS === 'web' ? 1 : StyleSheet.hairlineWidth,
         backgroundColor: theme.colors.floatingOverlay.divider,
@@ -663,46 +675,89 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // A row's `tip` (a model's description) is not shown in the row; it shows on hover, or on a long press.
     // A `loading` row is a spinner beside its label, and cannot be picked.
     const renderRadioOptions = <T extends string>(
-        options: readonly { value: T; label: string; tip?: string; trailing?: string; loading?: boolean }[],
+        options: readonly { value: T; label: string; group?: string; tip?: string; trailing?: string; loading?: boolean }[],
         selectedValue: T | null,
         onSelect: (value: T) => void,
         onItemLayout?: ItemLayoutHandler,
-    ) => options.map(option => {
-        const isSelected = selectedValue === option.value;
-        const onLayout = onItemLayout ? (e: LayoutChangeEvent) => onItemLayout(option.value, e.nativeEvent.layout.y, e.nativeEvent.layout.height) : undefined;
-        if (option.loading) {
-            return (
-                <View key={option.value} onLayout={onLayout} style={styles.selectionItem}>
-                    <ActivityIndicator size="small" color={theme.colors.textSecondary} style={styles.loadingIndicator} />
-                    <Text style={[styles.selectionLabel, styles.selectionLabelInactive]}>{option.label}</Text>
-                </View>
+    ) => {
+        const renderOptionRow = (option: { value: T; label: string; tip?: string; trailing?: string; loading?: boolean }) => {
+            const isSelected = selectedValue === option.value;
+            const onLayout = onItemLayout ? (e: LayoutChangeEvent) => onItemLayout(option.value, e.nativeEvent.layout.y, e.nativeEvent.layout.height) : undefined;
+            if (option.loading) {
+                return (
+                    <View key={option.value} onLayout={onLayout} style={styles.selectionItem}>
+                        <ActivityIndicator size="small" color={theme.colors.textSecondary} style={styles.loadingIndicator} />
+                        <Text style={[styles.selectionLabel, styles.selectionLabelInactive]}>{option.label}</Text>
+                    </View>
+                );
+            }
+            const row = (trigger?: TooltipTrigger, anchorRef?: React.RefObject<any>) => (
+                <Pressable key={option.value}
+                    {...trigger}
+                    onLayout={trigger ? undefined : onLayout}
+                    onPress={() => { hapticsLight(); onSelect(option.value); }}
+                    style={({ pressed, hovered }: any) => [styles.selectionItem, (pressed || hovered) && styles.selectionItemPressed]}>
+                    <View style={[styles.radioButton, isSelected ? styles.radioButtonActive : styles.radioButtonInactive]}>
+                        {isSelected && <View style={styles.radioButtonDot} />}
+                    </View>
+                    {/* The label only as wide as its text, so the tip sits right beside it. */}
+                    <View style={styles.selectionContent}>
+                        <Text ref={anchorRef} style={[styles.selectionLabel, styles.selectionLabelFit, isSelected ? styles.selectionLabelActive : styles.selectionLabelInactive]}>
+                            {option.label}
+                        </Text>
+                    </View>
+                    {option.trailing && <Text style={styles.selectionTrailing}>{option.trailing}</Text>}
+                </Pressable>
             );
+            return option.tip
+                ? <Tooltip key={option.value} label={option.tip} placement="side" onLayout={onLayout}>{row}</Tooltip>
+                : row();
+        };
+
+        if (!options.some((option) => !!option.group)) {
+            return options.map(renderOptionRow);
         }
-        const row = (trigger?: TooltipTrigger, anchorRef?: React.RefObject<any>) => (
-            <Pressable key={option.value}
-                {...trigger}
-                onLayout={trigger ? undefined : onLayout}
-                onPress={() => { hapticsLight(); onSelect(option.value); }}
-                style={({ pressed, hovered }: any) => [styles.selectionItem, (pressed || hovered) && styles.selectionItemPressed]}>
-                <View style={[styles.radioButton, isSelected ? styles.radioButtonActive : styles.radioButtonInactive]}>
-                    {isSelected && <View style={styles.radioButtonDot} />}
-                </View>
-                {/* The label only as wide as its text, so the tip sits right beside it. */}
-                <View style={styles.selectionContent}>
-                    <Text ref={anchorRef} style={[styles.selectionLabel, styles.selectionLabelFit, isSelected ? styles.selectionLabelActive : styles.selectionLabelInactive]}>
-                        {option.label}
-                    </Text>
-                </View>
-                {option.trailing && <Text style={styles.selectionTrailing}>{option.trailing}</Text>}
-            </Pressable>
-        );
-        return option.tip
-            ? <Tooltip key={option.value} label={option.tip} placement="side" onLayout={onLayout}>{row}</Tooltip>
-            : row();
-    });
+
+        const leading: typeof options[number][] = [];
+        const grouped = new Map<string, typeof options[number][]>();
+        const trailing: typeof options[number][] = [];
+        let seenGroup = false;
+        for (const option of options) {
+            if (option.group) {
+                seenGroup = true;
+                const list = grouped.get(option.group) ?? [];
+                list.push(option);
+                grouped.set(option.group, list);
+            } else if (!seenGroup) {
+                leading.push(option);
+            } else {
+                trailing.push(option);
+            }
+        }
+
+        const nodes: React.ReactNode[] = leading.map(renderOptionRow);
+        let groupIndex = 0;
+        for (const [groupName, items] of grouped) {
+            if (leading.length > 0 || groupIndex > 0) {
+                nodes.push(<View key={`group-divider-${groupName}`} style={styles.modelGroupDivider} />);
+            }
+            nodes.push(
+                <Text key={`group-title-${groupName}`} style={[styles.overlaySectionTitle, styles.modelGroupTitle]}>
+                    {groupName}
+                </Text>,
+            );
+            nodes.push(...items.map(renderOptionRow));
+            groupIndex += 1;
+        }
+        if (trailing.length > 0) {
+            nodes.push(<View key="group-divider-trailing" style={styles.modelGroupDivider} />);
+            nodes.push(...trailing.map(renderOptionRow));
+        }
+        return nodes;
+    };
     // The model tab's only scrolling part: the tab bar above and the rows below it stay put.
     const renderScrollableList = <T extends string>(
-        options: readonly { value: T; label: string; tip?: string; trailing?: string; loading?: boolean }[],
+        options: readonly { value: T; label: string; group?: string; tip?: string; trailing?: string; loading?: boolean }[],
         selectedValue: T | null,
         onSelect: (value: T) => void,
     ) => (
@@ -756,7 +811,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
      * open a dropdown. `effort` and `contextWindow` are null when the picked model offers no choice.
      */
     const renderModelSettings = <T extends string, E extends string>(
-        models: { options: readonly { value: T; label: string; tip?: string; trailing?: string; loading?: boolean }[]; selected: T | null; onChange: (value: T) => void },
+        models: { options: readonly { value: T; label: string; group?: string; tip?: string; trailing?: string; loading?: boolean }[]; selected: T | null; onChange: (value: T) => void },
         effort: { options: readonly { value: E; label: string }[]; selected: E | null; onChange: (value: E) => void } | null,
         contextWindow: { options: readonly (ContextWindowSegment & { trailing?: string; segmentLabel?: string })[]; selected: string; onChange: (value: string) => void } | null,
         // Where a custom size is typed: `full` replaces the lists on narrow screens (short enough to stay clear of
@@ -960,13 +1015,21 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const isQoderPlanning = isQoder && !!props.metadata?.inPlanMode;
     const shownPermissionMode = isQoderPlanning ? 'plan' : props.permissionMode;
 
-    // Every agent's models come the same way, from its CLI on the machine (useAgentModels). Qoder's and
-    // Antigravity's sessions also report the models they offer; that list comes first, with what the machine
-    // knows of each (efforts, context windows, Qoder's description) merged in. Every agent but Qoder has a "CLI
-    // configured" entry; Qoder's own Auto plays that part, so a Qoder session still on `default` shows the model it reports.
+    // Every agent's models come the same way, from its CLI on the machine (useAgentModels), which
+    // refreshes silently when opening the picker so config changes show up right away; fall back to
+    // the session's reported metadata.models when the machine list is not loaded yet. Every agent but
+    // Qoder has a "CLI configured" entry; Qoder's own Auto plays that part, so a Qoder session still
+    // on `default` shows the model it reports.
     const pickerModels = React.useMemo<PickerModel[]>(() => {
-        const machineModels = new Map((props.agentModels ?? []).map((model) => [model.code, model]));
-        return (props.metadata?.models ?? props.agentModels ?? []).map((model) => ({ ...machineModels.get(model.code), ...model }));
+        if (props.agentModels?.length) {
+            const sessionModels = new Map((props.metadata?.models ?? []).map((model) => [model.code, model]));
+            return props.agentModels.map((model) => ({
+                ...sessionModels.get(model.code),
+                ...model,
+                group: model.group,
+            }));
+        }
+        return props.metadata?.models ?? [];
     }, [props.metadata?.models, props.agentModels]);
     const selectedModelMode: ModelMode = isQoder && (props.modelMode || MODEL_MODE_DEFAULT) === MODEL_MODE_DEFAULT
         ? (props.metadata?.currentModelCode
@@ -1066,7 +1129,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         setCustomContextWindowDraft(null);
         return true;
     };
-    const modelOptions = React.useMemo<Array<{ value: ModelMode; label: string; shortLabel: string; tip?: string; trailing?: string; loading?: boolean }>>(() => {
+    const modelOptions = React.useMemo<Array<{ value: ModelMode; label: string; shortLabel: string; group?: string; tip?: string; trailing?: string; loading?: boolean }>>(() => {
         const cliDefault = isQoder ? [] : [{ value: MODEL_MODE_DEFAULT, label: t('agentInput.model.useCliConfigured'), shortLabel: 'CLI', tip: t('agentInput.model.useCliDefaults') }];
         // A saved model the list lacks (it may be a stand-in until the machine answers) still shows, by its id.
         const unlisted = selection.model && !findAgentModel(pickerModels, selection.model)
@@ -1080,6 +1143,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                 value: model.code,
                 label: model.value,
                 shortLabel: model.value,
+                ...(model.group ? { group: model.group } : {}),
                 tip: model.detail || (credit ? credit[1] : model.description) || undefined,
                 trailing: credit ? `${Number(credit[2])}x` : undefined,
             };
@@ -1390,17 +1454,21 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // 'permission' shows permission picker, false = closed
     const [showSettings, setShowSettings] = React.useState<'agent' | 'model' | 'permission' | false>(false);
 
-    // Dismiss keyboard when settings overlay opens
+    // Dismiss keyboard when settings overlay opens, and silently refresh the active agent's models
+    // whenever the user opens (or switches agent while viewing) the model picker.
+    const onRefreshModels = props.onRefreshModels;
     React.useEffect(() => {
         if (showSettings) {
             Keyboard.dismiss();
         }
-        // A size being typed does not outlive the overlay or its model tab.
-        if (showSettings !== 'model') {
+        if (showSettings === 'model') {
+            onRefreshModels?.();
+        } else {
+            // A size being typed does not outlive the overlay or its model tab.
             setCustomContextWindowDraft(null);
             setModelIdDraft(null);
         }
-    }, [showSettings]);
+    }, [showSettings, onRefreshModels]);
 
     // The overlay stays mounted while it animates out, still showing the tab it was closed on.
     const isSettingsOpen = showSettings !== false;

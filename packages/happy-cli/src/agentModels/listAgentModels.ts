@@ -243,6 +243,7 @@ function cacheFor<T>(agent: ModelListingAgent, fetch: (previous: T | undefined) 
     maxAgeMs: 60 * MINUTE_MS,
     failureCooldownMs: 5 * MINUTE_MS,
     emptyFailureCooldownMs: MINUTE_MS,
+    minRefreshIntervalMs: 5_000,
   });
 }
 
@@ -252,11 +253,11 @@ const claudeCache = cacheFor<ClaudeListing>('claude', listClaudeModels, (listing
 const caches = Object.fromEntries(Object.entries(FETCHERS).map(([agent, fetch]) => [
   agent,
   cacheFor<AgentModel[]>(agent as ModelListingAgent, fetch, (models) => models),
-])) as Record<Exclude<ModelListingAgent, 'claude'>, { get(): Promise<AgentModel[]>; markStale(): void }>;
+])) as Record<Exclude<ModelListingAgent, 'claude'>, { get(opts?: { forceRefresh?: boolean }): Promise<AgentModel[]>; markStale(): void }>;
 
 /** The models `agent` offers on this machine (see above for when its CLI is asked). */
-export async function listAgentModels(agent: ModelListingAgent): Promise<AgentModel[]> {
-  return agent === 'claude' ? (await claudeCache.get()).models : caches[agent].get();
+export async function listAgentModels(agent: ModelListingAgent, options?: { forceRefresh?: boolean }): Promise<AgentModel[]> {
+  return agent === 'claude' ? (await claudeCache.get(options)).models : caches[agent].get(options);
 }
 
 /** `agent`'s CLI changed version: its list is asked again before it is next served. */

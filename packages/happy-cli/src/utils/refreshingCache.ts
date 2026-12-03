@@ -19,15 +19,22 @@ export type RefreshingCacheOptions<T> = {
   failureCooldownMs: number;
   /** After a failed fetch with no value on hand, how long asks fail at once. */
   emptyFailureCooldownMs: number;
+  /** Minimum interval between explicit force refreshes when a cached value is already on hand. */
+  minRefreshIntervalMs?: number;
 };
 
 type Entry<T> = { value: T; fetchedAt: number };
+
+export type RefreshingCacheGetOptions = {
+  /** Bypass freshness and failure cooldown to fetch fresh data immediately (still coalesces inflight fetches). */
+  forceRefresh?: boolean;
+};
 
 /**
  * A value that is slow or costly to fetch. At most one fetch runs at a time, and
  * every ask made meanwhile waits on it; a failed fetch keeps the value on hand.
  */
-export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): { get(): Promise<T>; markStale(): void } {
+export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): { get(opts?: RefreshingCacheGetOptions): Promise<T>; markStale(): void } {
   let entry: Entry<T> | null = null;
   // A value fetched before this is refreshed first, as if too old (kept if the refresh fails)
   let staleBefore = 0;
@@ -66,9 +73,20 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): { 
   };
 
   return {
-    async get() {
+    async get(getOptions?: RefreshingCacheGetOptions) {
       await load();
       const now = Date.now();
+      if (getOptions?.forceRefresh) {
+        if (
+          entry
+          && options.minRefreshIntervalMs
+          && entry.fetchedAt >= staleBefore
+          && now - entry.fetchedAt < options.minRefreshIntervalMs
+        ) {
+          return entry.value;
+        }
+        return refresh();
+      }
       const coolingFor = (ms: number) => failure !== null && now - failure.at < ms;
       if (!entry) {
         if (coolingFor(options.emptyFailureCooldownMs)) throw failure!.error;

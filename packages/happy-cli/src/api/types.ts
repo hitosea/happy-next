@@ -397,6 +397,7 @@ export type Metadata = {
   models?: Array<{
     code: string,
     value: string,
+    group?: string,
     description?: string | null,
   }>,
   currentModelCode?: string,

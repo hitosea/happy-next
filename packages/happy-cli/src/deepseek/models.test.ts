@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseModelMode } from 'happy-wire';
+import { AgentModelListSchema, parseModelMode } from 'happy-wire';
 import {
   decodeDeepSeekModelValue,
   encodeDeepSeekModelValue,
@@ -72,5 +72,80 @@ describe('DeepSeek ACP model codec', () => {
     expect(isUnauthenticatedDeepSeekFallback([
       { code: '["deepseek-official","deepseek-flash"]', value: 'DeepSeek-V4.1-Flash' },
     ])).toBe(false);
+  });
+
+  it('hides group heading only when a single official DeepSeek route is listed', () => {
+    // Single official route -> strip group
+    expect(normalizeDeepSeekAcpModels([
+      { code: '["deepseek-official","deepseek-flash"]', value: 'DeepSeek Flash', group: 'DeepSeek' },
+      { code: '["deepseek-official","deepseek-v4-pro"]', value: 'DeepSeek V4 Pro', group: 'DeepSeek' },
+    ])).toEqual([
+      { code: 'deepseek-flash', value: 'DeepSeek Flash' },
+      { code: 'deepseek-v4-pro', value: 'DeepSeek V4 Pro' },
+    ]);
+
+    // Single deepseek-account route -> strip group
+    expect(normalizeDeepSeekAcpModels([
+      { code: '["deepseek-account","deepseek-flash"]', value: 'DeepSeek Flash', group: 'DeepSeek Account' },
+    ])).toEqual([
+      { code: 'deepseek-account/deepseek-flash', value: 'DeepSeek Flash' },
+    ]);
+
+    // Single custom provider -> keep group
+    expect(normalizeDeepSeekAcpModels([
+      { code: '["dootask","deepseek-flash"]', value: 'DeepSeek Flash', group: 'DooTask AI' },
+    ])).toEqual([
+      { code: 'dootask/deepseek-flash', value: 'DeepSeek Flash', group: 'DooTask AI' },
+    ]);
+
+    // Multiple providers (official + custom) -> keep all groups
+    expect(normalizeDeepSeekAcpModels([
+      { code: '["dootask","deepseek-flash"]', value: 'DeepSeek Flash', group: 'DooTask AI' },
+      { code: '["deepseek-official","deepseek-flash"]', value: 'DeepSeek Flash', group: 'DeepSeek' },
+    ])).toEqual([
+      { code: 'dootask/deepseek-flash', value: 'DeepSeek Flash', group: 'DooTask AI' },
+      { code: 'deepseek-flash', value: 'DeepSeek Flash', group: 'DeepSeek' },
+    ]);
+  });
+
+  it('strips empty-code efforts so llm-pi-ai models pass AgentModelListSchema validation', () => {
+    const normalized = normalizeDeepSeekAcpModels([
+      {
+        code: '["dootask","deepseek-flash"]',
+        value: 'DeepSeek Flash',
+        group: 'DooTask AI',
+        efforts: [
+          { code: '', value: 'Provider default' },
+          { code: 'off', value: 'Off' },
+          { code: 'high', value: 'High' },
+        ],
+        defaultEffort: '',
+      },
+      {
+        code: '["dootask","deepseek-plain"]',
+        value: 'DeepSeek Plain',
+        group: 'DooTask AI',
+        efforts: [{ code: '', value: 'Provider default' }],
+        defaultEffort: '',
+      },
+    ]);
+
+    expect(normalized).toEqual([
+      {
+        code: 'dootask/deepseek-flash',
+        value: 'DeepSeek Flash',
+        group: 'DooTask AI',
+        efforts: [
+          { code: 'off', value: 'Off' },
+          { code: 'high', value: 'High' },
+        ],
+      },
+      {
+        code: 'dootask/deepseek-plain',
+        value: 'DeepSeek Plain',
+        group: 'DooTask AI',
+      },
+    ]);
+    expect(AgentModelListSchema.safeParse(normalized).success).toBe(true);
   });
 });
