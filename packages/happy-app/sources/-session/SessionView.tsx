@@ -9,6 +9,7 @@ import { getSuggestions } from '@/components/autocomplete/suggestions';
 import { ChatHeaderTitle } from '@/components/ChatHeaderTitle';
 import { HeaderBackButton } from '@/components/navigation/Header';
 import { ChatList, type ForkMessageRequest } from '@/components/ChatList';
+import { SessionImageGalleryProvider } from '@/components/SessionImageGalleryProvider';
 import { ConversationMinimap, type ConversationMinimapEdgeTouch, type ConversationMinimapItem } from '@/components/ConversationMinimap';
 import type { MessageJumpTarget, MinimapMessage } from '@/sync/typesMessage';
 import { subscribeSessionMessageJump, takeSessionMessageJump } from '@/sync/sessionMessageJump';
@@ -1349,25 +1350,40 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         <ActivityIndicator size="small" color={theme.colors.textSecondary} />
     ), [isLoaded, sessionId, theme.colors.textSecondary]);
 
+    const getGalleryMessages = React.useCallback(
+        () => storage.getState().sessionMessages[sessionId]?.messages ?? [],
+        [sessionId],
+    );
+    const getGalleryShowThinking = React.useCallback(
+        () => storage.getState().settings.showThinkingMessages,
+        [],
+    );
+
     let content = (
         <>
             <Deferred>
-                <ChatList
-                    session={session}
-                    onFillInput={handleFillInput}
-                    // Forking from a message truncates the copy, which agy cannot do yet
-                    onForkMessage={canForkSession(session) ? handleForkFromMessage : undefined}
-                    forkingMessageId={forkingMessageId}
-                    onLoadMore={handleLoadMore}
-                    minimapCachedUserMessages={minimapCachedMessages}
-                    onMinimapItemsChange={setMinimapItems}
-                    onActiveMessageIdChange={setMinimapActiveMessageId}
-                    onRegisterMinimapJump={handleRegisterMinimapJump}
-                    headerOverlayInset={listUnderHeader ? headerInset : 0}
-                    keyboardChatScroll={useNativeChatLayout}
-                    composerInset={useFloatingComposer ? composerHeight : undefined}
-                    emptyComponent={emptyComponent}
-                />
+                <SessionImageGalleryProvider
+                    sessionId={sessionId}
+                    getMessages={getGalleryMessages}
+                    getShowThinkingMessages={getGalleryShowThinking}
+                >
+                    <ChatList
+                        session={session}
+                        onFillInput={handleFillInput}
+                        // Forking from a message truncates the copy, which agy cannot do yet
+                        onForkMessage={canForkSession(session) ? handleForkFromMessage : undefined}
+                        forkingMessageId={forkingMessageId}
+                        onLoadMore={handleLoadMore}
+                        minimapCachedUserMessages={minimapCachedMessages}
+                        onMinimapItemsChange={setMinimapItems}
+                        onActiveMessageIdChange={setMinimapActiveMessageId}
+                        onRegisterMinimapJump={handleRegisterMinimapJump}
+                        headerOverlayInset={listUnderHeader ? headerInset : 0}
+                        keyboardChatScroll={useNativeChatLayout}
+                        composerInset={useFloatingComposer ? composerHeight : undefined}
+                        emptyComponent={emptyComponent}
+                    />
+                </SessionImageGalleryProvider>
             </Deferred>
         </>
     );

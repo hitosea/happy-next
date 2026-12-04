@@ -12,6 +12,7 @@ import { downloadFile } from '@/components/FilePreview/downloadFile';
 import { useDownloadAndShare } from '@/components/FilePreview/useFileDownload';
 import { useSharedImage } from '@/hooks/useSharedImage';
 import { sharedFileRpc } from '@/sync/sharedFiles';
+import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
 import { t } from '@/text';
 
 /** Tallest a shared image is drawn in the chat; a taller one is scaled down to fit. */
@@ -21,13 +22,14 @@ const MAX_IMAGE_HEIGHT = 360;
  * A shared image in the chat. Its box takes the image's proportions before anything loads, so the
  * list does not jump; the thumbnail fills it and a tap opens the original full screen.
  */
-export const SharedImage = React.memo(function SharedImage(props: { sessionId: string; file: SharedFile; alt?: string }) {
+export const SharedImage = React.memo(function SharedImage(props: { sessionId: string; file: SharedFile; alt?: string; onPress?: () => void }) {
     const { theme } = useUnistyles();
     const { file } = props;
     const [viewerOpen, setViewerOpen] = React.useState(false);
+    const usesExternalViewer = !!props.onPress;
     const ref = React.useMemo(() => ({ path: file.path, version: file.version }), [file.path, file.version]);
     const preview = useSharedImage(props.sessionId, ref, file.thumbnail ? 'thumbnail' : 'original');
-    const original = useSharedImage(props.sessionId, ref, 'original', viewerOpen && !!file.thumbnail);
+    const original = useSharedImage(props.sessionId, ref, 'original', !usesExternalViewer && viewerOpen && !!file.thumbnail);
     const width = file.image?.width ?? 1;
     const height = file.image?.height ?? 1;
     const ratio = width / height;
@@ -37,7 +39,7 @@ export const SharedImage = React.memo(function SharedImage(props: { sessionId: s
     return (
         <View style={styles.imageRow}>
             <Pressable
-                onPress={() => setViewerOpen(true)}
+                onPress={props.onPress ?? (() => setViewerOpen(true))}
                 disabled={!preview.uri}
                 accessibilityRole="imagebutton"
                 accessibilityLabel={props.alt || file.name}
@@ -54,7 +56,7 @@ export const SharedImage = React.memo(function SharedImage(props: { sessionId: s
                     <Ionicons name="image-outline" size={28} color={theme.colors.textSecondary} />
                 )}
             </Pressable>
-            {viewerUri && (
+            {!usesExternalViewer && viewerUri && (
                 <ImageViewer images={[{ uri: viewerUri }]} visible={viewerOpen} onClose={() => setViewerOpen(false)} />
             )}
         </View>
@@ -89,11 +91,21 @@ export const SharedFileCard = React.memo(function SharedFileCard(props: { sessio
 });
 
 /** The files one `send_file` call handed over: pictures first, then the rest as cards. */
-export const SharedFileList = React.memo(function SharedFileList(props: { sessionId: string; files: SharedFile[] }) {
+export const SharedFileList = React.memo(function SharedFileList(props: { sessionId: string; files: SharedFile[]; messageId?: string }) {
+    const gallery = useSessionImageGallery();
     return (
         <View style={styles.list}>
-            {props.files.map((file) => showsAsImage(file)
-                ? <SharedImage key={file.path} sessionId={props.sessionId} file={file} />
+            {props.files.map((file, index) => showsAsImage(file)
+                ? (
+                    <SharedImage
+                        key={file.path}
+                        sessionId={props.sessionId}
+                        file={file}
+                        onPress={gallery && props.messageId
+                            ? () => gallery.open({ kind: 'send', messageId: props.messageId!, index, file })
+                            : undefined}
+                    />
+                )
                 : <SharedFileCard key={file.path} sessionId={props.sessionId} file={file} />)}
         </View>
     );

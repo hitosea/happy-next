@@ -23,6 +23,7 @@ import { ImageViewer } from '@/components/ImageViewer';
 import { t } from '@/text';
 import { LongPressCopy } from '@/components/LongPressCopy';
 import { SharedImage as SharedImageView, SharedFileCard } from '@/components/sharedFiles/SharedFiles';
+import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
 import { showsAsImage } from 'happy-wire';
 import { localImagePathFromMarkdownUrl, type SharedImage } from 'happy-wire';
 
@@ -45,19 +46,24 @@ export const MarkdownView = React.memo((props: {
     onOptionLongPress?: (option: Option, allOptions: OptionItemData[]) => void;
     optionsLoadingState?: OptionsLoadingState;
     sessionId?: string;
+    messageId?: string;
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
     hideOptions?: boolean;
     /** Local images the reply embeds, as the CLI granted them; drawn from the session's machine. */
     sharedImages?: SharedImage[];
 }) => {
+    const gallery = useSessionImageGallery();
+    const useSessionGallery = !!(gallery && props.messageId);
     const blocks = React.useMemo(() => parseMarkdown(props.markdown), [props.markdown]);
     const sharedImages = React.useMemo(() => ({
         sessionId: props.sessionId,
+        messageId: props.messageId,
         bySrc: new Map((props.sharedImages ?? []).map((image) => [image.src, image])),
-    }), [props.sessionId, props.sharedImages]);
+    }), [props.sessionId, props.messageId, props.sharedImages]);
 
     const allImageUrls = React.useMemo(() => {
+        if (useSessionGallery) return [];
         const urls: string[] = [];
         for (const block of blocks) {
             if (block.type === 'image') {
@@ -70,16 +76,20 @@ export const MarkdownView = React.memo((props: {
         }
         // A shared image opens its own original, fetched from the machine
         return urls.filter((url) => !localImagePathFromMarkdownUrl(url));
-    }, [blocks]);
+    }, [blocks, useSessionGallery]);
 
     const [viewerVisible, setViewerVisible] = React.useState(false);
     const [viewerIndex, setViewerIndex] = React.useState(0);
 
-    const onImagePress = React.useCallback((url: string) => {
+    const onImagePress = React.useCallback((url: string, slot: string, alt?: string) => {
+        if (gallery && props.messageId) {
+            gallery.open({ kind: 'markdown-url', messageId: props.messageId, slot, url, alt });
+            return;
+        }
         const idx = allImageUrls.indexOf(url);
         setViewerIndex(idx >= 0 ? idx : 0);
         setViewerVisible(true);
-    }, [allImageUrls]);
+    }, [allImageUrls, gallery, props.messageId]);
 
     const viewerImages = React.useMemo(() => allImageUrls.map((uri) => ({ uri })), [allImageUrls]);
 
@@ -105,7 +115,7 @@ export const MarkdownView = React.memo((props: {
     // to prevent long press conflicts
     const renderBlockContent = (block: typeof blocks[number], index: number) => {
         if (block.type === 'text') {
-            return <RenderTextBlock spans={block.content} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} />;
+            return <RenderTextBlock spans={block.content} blockIndex={index} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} />;
         } else if (block.type === 'header') {
             return <RenderHeaderBlock level={block.level} spans={block.content} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} />;
         } else if (block.type === 'horizontal-rule') {
@@ -124,7 +134,7 @@ export const MarkdownView = React.memo((props: {
         } else if (block.type === 'blockquote') {
             return <RenderBlockquoteBlock content={block.content} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} />;
         } else if (block.type === 'image') {
-            return <RenderImageBlock url={block.url} alt={block.alt} key={index} />;
+            return <RenderImageBlock url={block.url} alt={block.alt} slot={`${index}`} key={index} />;
         } else if (block.type === 'table') {
             return <RenderTableBlock headers={block.headers} rows={block.rows} key={index} first={index === 0} last={index === blocks.length - 1} />;
         } else {
@@ -147,7 +157,7 @@ export const MarkdownView = React.memo((props: {
                 <MarkdownImageContext.Provider value={onImagePress}>
                     <SharedImagesContext.Provider value={sharedImages}>
                         {renderContent()}
-                        {viewerImages.length > 0 && (
+                        {!useSessionGallery && viewerImages.length > 0 && (
                             <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
                         )}
                     </SharedImagesContext.Provider>
@@ -207,7 +217,7 @@ export const MarkdownView = React.memo((props: {
                     <View style={{ width: '100%', alignSelf: 'stretch' }}>
                         {elements}
                     </View>
-                    {viewerImages.length > 0 && (
+                    {!useSessionGallery && viewerImages.length > 0 && (
                         <ImageViewer images={viewerImages} initialIndex={viewerIndex} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
                     )}
                 </SharedImagesContext.Provider>
@@ -222,50 +232,56 @@ const MarkdownLinkContext = React.createContext<{
     sessionHomeDirectory?: string | null;
 }>({});
 
-const MarkdownImageContext = React.createContext<(url: string) => void>(() => {});
-const SharedImagesContext = React.createContext<{ sessionId?: string; bySrc: Map<string, SharedImage> }>({ bySrc: new Map() });
+const MarkdownImageContext = React.createContext<(url: string, slot: string, alt?: string) => void>(() => {});
+const SharedImagesContext = React.createContext<{ sessionId?: string; messageId?: string; bySrc: Map<string, SharedImage> }>({ bySrc: new Map() });
 
 /** A local image the CLI shared, drawn from the machine; null for any other image URL. */
 function useSharedMarkdownImage(url: string) {
-    const { sessionId, bySrc } = React.useContext(SharedImagesContext);
+    const { sessionId, messageId, bySrc } = React.useContext(SharedImagesContext);
     const path = localImagePathFromMarkdownUrl(url);
     const image = path ? bySrc.get(path) : undefined;
-    return sessionId && image ? { sessionId, image } : null;
+    return sessionId && image ? { sessionId, messageId, image } : null;
 }
 
-function RenderSharedImage(props: { sessionId: string; image: SharedImage; alt: string }) {
+function RenderSharedImage(props: { sessionId: string; messageId?: string; image: SharedImage; alt: string; slot: string }) {
+    const gallery = useSessionImageGallery();
+    const handlePress = React.useMemo(() => (
+        gallery && props.messageId
+            ? () => gallery.open({ kind: 'markdown-shared', messageId: props.messageId!, slot: props.slot, file: props.image })
+            : undefined
+    ), [gallery, props.messageId, props.slot, props.image]);
     return showsAsImage(props.image)
-        ? <SharedImageView sessionId={props.sessionId} file={props.image} alt={props.alt} />
+        ? <SharedImageView sessionId={props.sessionId} file={props.image} alt={props.alt} onPress={handlePress} />
         : <SharedFileCard sessionId={props.sessionId} file={props.image} />;
 }
 
-function RenderTextBlock(props: { spans: MarkdownSpan[], first: boolean, last: boolean, selectable: boolean }) {
+function RenderTextBlock(props: { spans: MarkdownSpan[], blockIndex: number, first: boolean, last: boolean, selectable: boolean }) {
     const hasImage = props.spans.some((s) => s.imageUrl);
     if (!hasImage) {
         return <Text selectable={props.selectable} style={[style.text, props.first && style.first, props.last && style.last]}><RenderSpans spans={props.spans} baseStyle={style.text} /></Text>;
     }
     // Split around inline images: render text spans as Text, images as Image
-    const groups: { type: 'text'; spans: MarkdownSpan[] }[] | { type: 'image'; url: string; alt: string }[] = [];
+    const groups: Array<{ type: 'text'; spans: MarkdownSpan[] } | { type: 'image'; url: string; alt: string; slot: string }> = [];
     let textGroup: MarkdownSpan[] = [];
-    for (const span of props.spans) {
+    props.spans.forEach((span, spanIndex) => {
         if (span.imageUrl) {
             if (textGroup.length > 0) {
-                (groups as any[]).push({ type: 'text', spans: textGroup });
+                groups.push({ type: 'text', spans: textGroup });
                 textGroup = [];
             }
-            (groups as any[]).push({ type: 'image', url: span.imageUrl, alt: span.text });
+            groups.push({ type: 'image', url: span.imageUrl, alt: span.text, slot: `${props.blockIndex}:${spanIndex}` });
         } else {
             textGroup.push(span);
         }
-    }
+    });
     if (textGroup.length > 0) {
-        (groups as any[]).push({ type: 'text', spans: textGroup });
+        groups.push({ type: 'text', spans: textGroup });
     }
     return (
         <View style={[props.first && style.first, props.last && style.last]}>
-            {(groups as any[]).map((g: any, i: number) =>
+            {groups.map((g, i) =>
                 g.type === 'image'
-                    ? <RenderInlineImage key={i} url={g.url} alt={g.alt} />
+                    ? <RenderInlineImage key={i} url={g.url} alt={g.alt} slot={g.slot} />
                     : <Text key={i} selectable={props.selectable} style={style.text}><RenderSpans spans={g.spans} baseStyle={style.text} /></Text>
             )}
         </View>
@@ -626,13 +642,13 @@ function getBlockquoteItemStyle(depth: number) {
     };
 }
 
-function RenderImageBlock(props: { url: string; alt: string }) {
+function RenderImageBlock(props: { url: string; alt: string; slot: string }) {
     const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
     const onImagePress = React.useContext(MarkdownImageContext);
     const shared = useSharedMarkdownImage(props.url);
-    if (shared) return <RenderSharedImage {...shared} alt={props.alt} />;
+    if (shared) return <RenderSharedImage {...shared} alt={props.alt} slot={props.slot} />;
     return (
-        <Pressable style={style.imageBlock} onPress={() => onImagePress(props.url)}>
+        <Pressable style={style.imageBlock} onPress={() => onImagePress(props.url, props.slot, props.alt)}>
             <Image
                 source={{ uri: props.url }}
                 style={{ width: '100%', aspectRatio, borderRadius: 8 }}
@@ -647,13 +663,13 @@ function RenderImageBlock(props: { url: string; alt: string }) {
     );
 }
 
-function RenderInlineImage(props: { url: string; alt: string }) {
+function RenderInlineImage(props: { url: string; alt: string; slot: string }) {
     const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
     const onImagePress = React.useContext(MarkdownImageContext);
     const shared = useSharedMarkdownImage(props.url);
-    if (shared) return <RenderSharedImage {...shared} alt={props.alt} />;
+    if (shared) return <RenderSharedImage {...shared} alt={props.alt} slot={props.slot} />;
     return (
-        <Pressable style={style.inlineImage} onPress={() => onImagePress(props.url)}>
+        <Pressable style={style.inlineImage} onPress={() => onImagePress(props.url, props.slot, props.alt)}>
             <Image
                 source={{ uri: props.url }}
                 style={{ width: '100%', aspectRatio, borderRadius: 6 }}

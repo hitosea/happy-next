@@ -6,6 +6,7 @@ import { ClockIcon, CopyIcon, ForkIcon, PlayingBarsIcon, SpeakerIcon, StopCircle
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { ImageViewer } from "./ImageViewer";
+import { useSessionImageGallery } from "./SessionImageGalleryContext";
 import { MessageAttachments } from "./FileAttachments";
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { MarkdownView, OptionsLoadingState } from "./markdown/MarkdownView";
@@ -471,6 +472,7 @@ function UserTextBlock(props: {
   forkLoading?: boolean;
 }) {
   const router = useRouter();
+  const gallery = useSessionImageGallery();
   const [imageViewerVisible, setImageViewerVisible] = React.useState(false);
   const [imageViewerIndex, setImageViewerIndex] = React.useState(0);
   const [optionsLoadingState, setOptionsLoadingState] = React.useState<OptionsLoadingState>({ loadingIndex: null });
@@ -510,12 +512,26 @@ function UserTextBlock(props: {
   }, [props.onFillInput]);
 
   const images = props.message.images ?? [];
-  const imageViewingImages = images.map(img => ({ uri: img.url }));
+  const imageViewingImages = React.useMemo(
+    () => gallery ? [] : images.map(img => ({ uri: img.url })),
+    [gallery, images],
+  );
 
   const handleImagePress = React.useCallback((index: number) => {
+    const img = images[index];
+    if (gallery && img) {
+      gallery.open({
+        kind: 'upload',
+        messageId: props.message.id,
+        index,
+        uri: img.url,
+        mimeType: img.mimeType,
+      });
+      return;
+    }
     setImageViewerIndex(index);
     setImageViewerVisible(true);
-  }, []);
+  }, [gallery, images, props.message.id]);
 
   const senderLabel = React.useMemo(() => {
     if (!props.isSharedSession || !props.showSenderName || !props.message.sentBy) return null;
@@ -562,12 +578,14 @@ function UserTextBlock(props: {
                 </Pressable>
               ))}
             </View>
-            <ImageViewer
-              images={imageViewingImages}
-              initialIndex={imageViewerIndex}
-              visible={imageViewerVisible}
-              onClose={() => setImageViewerVisible(false)}
-            />
+            {!gallery && (
+              <ImageViewer
+                images={imageViewingImages}
+                initialIndex={imageViewerIndex}
+                visible={imageViewerVisible}
+                onClose={() => setImageViewerVisible(false)}
+              />
+            )}
           </>
         )}
         {attachments.length > 0 && (
@@ -589,6 +607,7 @@ function UserTextBlock(props: {
           <MarkdownView
             markdown={renderedText}
             sessionId={props.sessionId}
+            messageId={props.message.id}
             sessionWorkingDirectory={props.sessionWorkingDirectory}
             sessionHomeDirectory={props.sessionHomeDirectory}
             onOptionPress={props.readOnly ? undefined : handleOptionPress}
@@ -720,6 +739,7 @@ function AgentTextBlock(props: {
       ) : <MarkdownView
         markdown={props.message.text}
         sessionId={props.sessionId}
+        messageId={props.message.id}
         sessionWorkingDirectory={props.sessionWorkingDirectory}
         sessionHomeDirectory={props.sessionHomeDirectory}
         onOptionPress={props.readOnly ? undefined : handleOptionPress}
@@ -883,7 +903,7 @@ function ToolCallBlock(props: {
   if (sentFiles.length > 0) {
     return (
       <View style={styles.sentFilesContainer}>
-        <SharedFileList sessionId={props.sessionId} files={sentFiles} />
+        <SharedFileList sessionId={props.sessionId} files={sentFiles} messageId={props.message.id} />
       </View>
     );
   }
