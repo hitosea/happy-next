@@ -148,7 +148,9 @@ gh release view "{tag}" 2>/dev/null || true
 
 只发 iOS 时不新建 tag，目标 tag 必须已有 Release 且含 IPA。
 
-## 5. changelog 和产品文档草稿（含 Release 时）
+## 5. changelog、产品文档、官网与文档站检查
+
+**changelog 和总览文档**（含 Release 时）：
 
 涉及文件：
 
@@ -169,6 +171,20 @@ gh release view "{tag}" 2>/dev/null || true
 
 只发 Docker 不写 changelog。
 
+**官网与文档站检查（每次更新必查）**：
+
+每次发布（含 CLI、Release 或 Docker 任一线的用户可感知更新）都必须对照本次改动检查：
+
+1. **官网（`packages/happy-web`）**：核对 `src/i18n/en.ts`、`src/i18n/zh.ts` 与核心组件（`Hero`、`Features`、`MultiAgent`、`Download` 等）是否因新功能、新 Agent、新平台或配置变化而滞后。
+   - **Hero 图（`.github/header*.png` 与 `packages/happy-web/public/images/header*.png`）默认不读取、不检查**；仅当本次变更涉及**新增/移除支持端平台（如新设备形态图标）**、**品牌定位标语或三大核心卖点调整**、或**App 界面大改版需要替换展示截图**时，才检查并同步更新。
+2. **文档站（`packages/happy-docs`）**：核对 `docs.json` 导航及中英文 `.mdx` 页面（新 Agent 指南、新功能页、CLI 命令、环境变量、API 参考等）是否需要新增或同步更新。
+
+规则：
+
+- 即使本次无需修改（例如纯 bugfix 或内部重构），也必须在发布计划中**明确写出检查结论与理由**，不得跳过检查。
+- 若计划包含官网或文档站更新，发布线必须包含 **Docker**（`kuaifan/happy-web` 和 `kuaifan/happy-docs` 镜像随 Docker 线发布），且需在创建 tag 之前提交并推送到 `main`。
+- 同样只在此阶段列出计划改动，确认后再写文件。
+
 ---
 
 # 二、确认发布计划
@@ -181,6 +197,7 @@ gh release view "{tag}" 2>/dev/null || true
 - 合并哪些 PR
 - CLI 版本、tag
 - 日志版本，changelog 和总览文档草稿
+- 官网（`packages/happy-web`）与文档站（`packages/happy-docs`）检查结论：计划同步更新的页面/内容，或说明无需更新的理由
 - Docker `publish_latest`：目标是最高正式版本时 `true`，重建旧版本或补历史镜像时 `false`
 - 将执行的 workflow 命令
 
@@ -200,9 +217,11 @@ gh pr merge {PR} --squash       # 计划内的 PR
 git pull --ff-only origin main
 ```
 
-## 2. changelog 和文档（含 Release 时）
+## 2. changelog、文档与官网更新（含 Release 或计划内有官网/文档站改动时）
 
-按计划写入文件，然后：
+按计划写入文件：
+
+- 若含 Release，更新 changelog 与总览文档并运行：
 
 ```bash
 cd packages/happy-app
@@ -211,7 +230,9 @@ yarn typecheck
 yarn test --run
 ```
 
-通过后只提交这六个文件：
+- 若计划包含官网（`packages/happy-web`）或文档站（`packages/happy-docs`）更新，一并写入并核对：`docs.json` 所有页面文件存在且中英文同步，`packages/happy-web` 中英文 i18n 结构一致、无语法错误。
+
+校验通过后，只提交计划内的文档与官网文件（不得夹带计划外改动）：
 
 ```bash
 git add \
@@ -220,6 +241,7 @@ git add \
   README.md README.zh-CN.md \
   docs/changes-from-happy.md \
   docs/changes-from-happy.zh-CN.md
+# 如有计划内的官网或文档站改动，一并 git add packages/happy-web packages/happy-docs .github/header*.png
 git commit -m "docs: changelog for {tag}"
 git push origin main
 ```
