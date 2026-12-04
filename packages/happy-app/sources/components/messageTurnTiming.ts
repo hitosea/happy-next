@@ -209,14 +209,40 @@ function lastStepIndex(rows: Message[]): number {
 }
 
 /**
- * The index of the agent's last tool call (a title change counts as one), where a settled turn's
- * conclusion begins — or -1 when it never made one. Thinking does not move it: a thought between the report and a postscript is still
- * working-out, but it does not make the report any less of the conclusion.
+ * Tool calls that only update UI bookkeeping or express reasoning rather than acting on the
+ * workspace: checklist updates (`TodoWrite` — including Antigravity `update_steps` and Codex/Qoder
+ * plan updates — `TaskCreate`, `TaskUpdate`), session renames (`change_title`), and reasoning tools.
+ *
+ * Like `thinking` rows, they still fold and count as steps, but they do not advance a settled
+ * turn's conclusion boundary — so a report written right before the final checklist tick or title
+ * update stays visible alongside any short closing note that follows it.
+ */
+const NON_WORK_TOOL_NAMES = new Set([
+    'TodoWrite',
+    'TaskCreate',
+    'TaskUpdate',
+    'update_steps',
+    'update_plan',
+    'change_title',
+    'mcp__happy__change_title',
+    'mcp:happy:change_title',
+    'CodexReasoning',
+    'GeminiReasoning',
+    'think',
+]);
+
+/**
+ * The index of the agent's last substantive tool call, where a settled turn's conclusion begins —
+ * or -1 when it never made one. Thinking, title changes, and bookkeeping/reasoning tool calls
+ * (`NON_WORK_TOOL_NAMES`) do not move it: they are still working-out and still fold as steps, but
+ * one landing between a report and a postscript does not make the report any less of the conclusion.
  */
 function lastToolCallIndex(rows: Message[]): number {
     for (let index = rows.length - 1; index >= 0; index--) {
         const row = rows[index];
-        if ((row.kind === 'tool-call' || row.kind === 'agent-event') && !foldMustKeepMessage(row)) return index;
+        if (row.kind !== 'tool-call' || foldMustKeepMessage(row)) continue;
+        if (NON_WORK_TOOL_NAMES.has(row.tool.name)) continue;
+        return index;
     }
     return -1;
 }
@@ -230,12 +256,13 @@ function lastToolCallIndex(rows: Message[]): number {
  * else, and the line carries a snapshot of the newest row so the reader can still see what is being
  * done; when it settles, the turn's conclusion unfolds beneath the line.
  *
- * That conclusion is everything the agent wrote after its last tool call, not merely its final block.
- * A turn ends with a report and then a postscript often enough, and the report is the part worth
- * reading: taking it would leave the folded turn saying nothing about what it did. Only turns that
- * end on a tool call fall back on the answer alone — the last thing the agent said is then a row
- * above that step, and it is kept for the same reason. Thinking is a step wherever it falls, so the
- * fold takes the thoughts among the conclusion too, and leaves the words around them.
+ * That conclusion is everything the agent wrote after its last substantive tool call, not merely its
+ * final block. A turn ends with a report and then a postscript often enough, and the report is the
+ * part worth reading: taking it would leave the folded turn saying nothing about what it did. Only
+ * turns that end on a substantive tool call fall back on the answer alone — the last thing the agent
+ * said is then a row above that step, and it is kept for the same reason. Thinking, title changes,
+ * and bookkeeping tools (`TodoWrite`, `TaskUpdate`, etc.) are still steps wherever they fall, so the
+ * fold takes them out of the conclusion too and leaves the words around them.
  *
  * Rows nothing may hide are kept either way (`foldMustKeepMessage`): a question card and a tool call
  * whose permission request is still unanswered are both things the reader answers, so hiding one
@@ -254,7 +281,7 @@ function turnProcess(turn: Turn, settled: boolean): TurnProcess {
     let steps = 0;
     let snapshotId: string | null = null;
     let headerConcludes = false;
-    // Everything past the reach is the conclusion, and only its thoughts are the fold's.
+    // Everything past the reach is the conclusion; only steps inside it (thoughts, bookkeeping tools) fold.
     for (let index = 0; index < turn.rows.length; index++) {
         const row = turn.rows[index];
         if (index > reach && !isStepRow(row)) {

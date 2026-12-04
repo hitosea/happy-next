@@ -290,6 +290,79 @@ describe('folded turns', () => {
         expect(result.foldById.get('report')?.headerConcludes).toBe(true);
     });
 
+    it('hides a trailing TodoWrite among the conclusion without swallowing the report before it', () => {
+        const result = analyze([
+            agent('postscript', 60),
+            namedTool('todo', 50, 'TodoWrite'),
+            agent('report', 40),
+            tool('t1', 30),
+            user('u1', 10),
+        ]);
+        // Checklist bookkeeping (e.g. Antigravity update_steps / Claude TodoWrite marking all steps done)
+        // folds as a step, but does not move the conclusion boundary past the summary written before it.
+        expect(fold(result, 't1')).toEqual({ hiddenIds: ['todo'], steps: 2, snapshotId: 'todo', answerId: 'postscript' });
+        expect(result.foldById.get('t1')?.headerConcludes).toBe(false);
+    });
+
+    it.each(['TaskUpdate', 'TaskCreate', 'update_steps', 'update_plan', 'change_title', 'CodexReasoning', 'GeminiReasoning', 'think'])(
+        'keeps the report before a trailing %s tool call while still folding the step',
+        (toolName) => {
+            const result = analyze([
+                agent('postscript', 60),
+                namedTool('meta', 50, toolName),
+                agent('report', 40),
+                tool('t1', 30),
+                user('u1', 10),
+            ]);
+            expect(fold(result, 't1')).toEqual({ hiddenIds: ['meta'], steps: 2, snapshotId: 'meta', answerId: 'postscript' });
+        },
+    );
+
+    it('hides a trailing title change event among the conclusion without swallowing the report before it', () => {
+        const result = analyze([
+            agent('postscript', 60),
+            titleChange('title', 50),
+            agent('report', 40),
+            tool('t1', 30),
+            user('u1', 10),
+        ]);
+        expect(fold(result, 't1')).toEqual({ hiddenIds: ['title'], steps: 2, snapshotId: 'title', answerId: 'postscript' });
+    });
+
+    it('folds a turn that only updated its checklist, leaving the report it opens with standing', () => {
+        const result = analyze([
+            agent('postscript', 60),
+            namedTool('todo', 50, 'TodoWrite'),
+            agent('report', 40),
+            user('u1', 10),
+        ]);
+        expect(fold(result, 'report')).toEqual({ hiddenIds: ['todo'], steps: 1, snapshotId: 'todo', answerId: 'postscript' });
+        expect(result.foldById.get('report')?.headerConcludes).toBe(true);
+    });
+
+    it('still folds a turn that opens with a checklist update before the report', () => {
+        const result = analyze([agent('report', 40), namedTool('todo', 30, 'TodoWrite'), user('u1', 10)]);
+        expect(fold(result, 'todo')).toEqual({ hiddenIds: [], steps: 1, snapshotId: 'todo', answerId: 'report' });
+        expect(result.foldById.get('todo')?.headerConcludes).toBe(false);
+    });
+
+    it('still folds narration before a mid-turn TodoWrite when substantive work follows', () => {
+        const result = analyze([
+            agent('report', 70),
+            tool('t2', 60),
+            namedTool('todo', 50, 'TodoWrite'),
+            agent('narration', 40),
+            tool('t1', 30),
+            user('u1', 10),
+        ]);
+        expect(fold(result, 't1')).toEqual({
+            hiddenIds: ['narration', 'todo', 't2'],
+            steps: 3,
+            snapshotId: 't2',
+            answerId: 'report',
+        });
+    });
+
     it('hides the words a turn wrote before its last step', () => {
         const result = analyze([
             agent('a1', 60),
