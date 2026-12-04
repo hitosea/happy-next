@@ -13,7 +13,7 @@ Yarn 1.x monorepo (`yarn@1.22.22`).
 | Package | Purpose |
 |---------|---------|
 | **happy-app** | Expo/React Native mobile + web client |
-| **happy-cli** | CLI wrapper for Claude Code, Codex, Gemini |
+| **happy-cli** | CLI wrapper for AI coding agents |
 | **happy-server** | Fastify backend (API + Socket.IO) |
 | **happy-voice** | LiveKit-based voice gateway |
 | **happy-wire** | Shared Zod schemas and wire types |

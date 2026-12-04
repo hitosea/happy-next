@@ -1,11 +1,11 @@
 <div align="center"><img src="/logo.png" width="200" title="Happy Next" alt="Happy Next"/></div>
 
 <h1 align="center">
-  Mobile and Web Client for Claude Code, Codex, Gemini & Qoder
+  Control your AI coding agents from anywhere
 </h1>
 
 <h4 align="center">
-Use Claude Code, Codex, Gemini, or Qoder from anywhere with end-to-end encryption.
+End-to-end encrypted mobile, web, and desktop client for your AI coding agents.
 </h4>
 
 <div align="center">
@@ -14,7 +14,7 @@ Use Claude Code, Codex, Gemini, or Qoder from anywhere with end-to-end encryptio
 
 </div>
 
-<img width="5178" height="2364" alt="github" src="https://github.com/user-attachments/assets/14d517e9-71a8-4fcb-98ae-9ebf9f7c149f" />
+<img width="5178" height="2364" alt="Happy Next Overview" src="../../.github/header.png" />
 
 
 <h3 align="center">
@@ -26,40 +26,28 @@ npm i -g happy-next-cli
 ```
 
 <h3 align="center">
-Step 2: Start using `happy` instead of `claude`, `codex`, `gemini`, or `qodercli`
+Step 2: Start your AI coding agent with `happy`
 </h3>
 
 ```bash
-
-# Instead of: claude
-# Use: happy
-
+# Default (Claude Code):
 happy
 
-# Instead of: codex
-# Use: happy codex
-
+# Or launch another supported agent CLI:
 happy codex
-
-# Instead of: gemini
-# Use: happy gemini
-
 happy gemini
-
-# Instead of: qodercli
-# Use: happy qoder
-
+happy antigravity
+happy deepseek
 happy qoder
-
 ```
 
 ## How does it work?
 
-On your computer, run `happy` instead of `claude`, `happy codex` instead of `codex`, `happy gemini` instead of `gemini`, or `happy qoder` instead of `qodercli` to start your AI through our wrapper. When you want to control your coding agent from your phone, it restarts the session in remote mode. To switch back to your computer, just press any key on your keyboard.
+On your computer, start your AI coding agent through the `happy` wrapper (for example `happy`, `happy codex`, `happy gemini`, `happy antigravity`, `happy deepseek`, or `happy qoder`). When you want to control your coding agent from your phone, it seamlessly hands off to remote mode. To switch back to your computer, just press any key on your keyboard.
 
 ## 🔥 Why Happy Next?
 
-- 📱 **Mobile access to Claude Code, Codex, Gemini & Qoder** - Check what your AI is building while away from your desk
+- 📱 **Remote access to AI coding agents** - Check what your AI is building while away from your desk
 - 🔔 **Push notifications** - Get alerted when your agent needs permission or encounters errors
 - ⚡ **Switch devices instantly** - Take control from phone or desktop with one keypress
 - 🔐 **End-to-end encrypted** - Your code never leaves your devices unencrypted
@@ -67,7 +55,7 @@ On your computer, run `happy` instead of `claude`, `happy codex` instead of `cod
 
 ## 📦 Project Components
 
-- **[happy-cli](../happy-cli)** - Command-line interface for Claude Code, Codex, Gemini, and Qoder
+- **[happy-cli](../happy-cli)** - Command-line wrapper for AI coding agents
 - **[happy-server](../happy-server)** - Backend server for encrypted sync
 - **[happy-voice](../happy-voice)** - Voice gateway (LiveKit-based)
 - **[happy-wire](../happy-wire)** - Shared wire types and schemas

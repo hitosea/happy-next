@@ -1706,7 +1706,7 @@ export const pl: TranslationStructure = {
         emptyPullsTitle: 'No pull requests',
         emptyPullsSubtitle: 'Create a pull request to start reviewing changes.',
         emptySessionsTitle: 'No sessions yet',
-        emptySessionsSubtitle: 'Start a session to work on this repo with Claude, Codex, Gemini or Qoder.',
+        emptySessionsSubtitle: 'Rozpocznij sesję, aby pracować nad tym repozytorium z agentem AI do programowania.',
         startNewSession: 'Start session',
         resumeOneActive: 'Resume active session',
         resumeMultipleActive: ({ count }: { count: number }) => `Resume ${count} active sessions`,
@@ -1996,8 +1996,7 @@ export const pl: TranslationStructure = {
 
     welcome: {
         // Main welcome screen for unauthenticated users
-        title: 'Klient Claude, Codex, Gemini i Qoder',
-        mobileTitle: 'Mobilny klient Claude, Codex, Gemini i Qoder',
+        title: 'Steruj swoimi agentami AI do programowania z dowolnego miejsca',
         subtitle: 'Szyfrowanie end-to-end, a Twoje konto jest przechowywane tylko na Twoim urządzeniu.',
         createAccount: 'Utwórz konto',
         linkOrRestoreAccount: 'Połącz lub przywróć konto',

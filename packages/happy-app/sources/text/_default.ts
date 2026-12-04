@@ -1711,7 +1711,7 @@ export const en = {
         emptyPullsTitle: 'No pull requests',
         emptyPullsSubtitle: 'Create a pull request to start reviewing changes.',
         emptySessionsTitle: 'No sessions yet',
-        emptySessionsSubtitle: 'Start a session to work on this repo with Claude, Codex, Gemini or Qoder.',
+        emptySessionsSubtitle: 'Start a session to work on this repo with an AI coding agent.',
         startNewSession: 'Start session',
         resumeOneActive: 'Resume active session',
         resumeMultipleActive: ({ count }: { count: number }) => `Resume ${count} active sessions`,
@@ -2002,8 +2002,7 @@ export const en = {
 
     welcome: {
         // Main welcome screen for unauthenticated users
-        title: 'Client for Claude, Codex, Gemini, and Qoder',
-        mobileTitle: 'Mobile client for Claude, Codex, Gemini, and Qoder',
+        title: 'Control your AI coding agents from anywhere',
         subtitle: 'End-to-end encrypted and your account is stored only on your device.',
         createAccount: 'Create account',
         linkOrRestoreAccount: 'Link or restore account',

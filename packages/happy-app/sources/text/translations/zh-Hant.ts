@@ -1697,7 +1697,7 @@ export const zhHant: TranslationStructure = {
         emptyPullsTitle: 'No pull requests',
         emptyPullsSubtitle: 'Create a pull request to start reviewing changes.',
         emptySessionsTitle: 'No sessions yet',
-        emptySessionsSubtitle: 'Start a session to work on this repo with Claude, Codex, Gemini or Qoder.',
+        emptySessionsSubtitle: '啟動一個工作階段，用 AI 程式設計 Agent 協作處理此儲存庫。',
         startNewSession: 'Start session',
         resumeOneActive: 'Resume active session',
         resumeMultipleActive: ({ count }: { count: number }) => `Resume ${count} active sessions`,
@@ -1987,8 +1987,7 @@ export const zhHant: TranslationStructure = {
 
     welcome: {
         // Main welcome screen for unauthenticated users
-        title: 'Claude、Codex、Gemini 和 Qoder 的用戶端',
-        mobileTitle: 'Claude、Codex、Gemini 和 Qoder 的行動用戶端',
+        title: '隨時隨地，操控你的 AI 程式設計 Agent',
         subtitle: '端對端加密，您的帳戶僅儲存在您的裝置上。',
         createAccount: '建立帳戶',
         linkOrRestoreAccount: '連結或恢復帳戶',
@@ -2372,7 +2371,7 @@ export const zhHant: TranslationStructure = {
             rulesSavedTo: ({ file }: { file: string }) => `儲存到本專案的 ${file}，之後的工作階段也不再詢問`,
             rulesUntilRestart: "本次工作階段執行期間有效，重新啟動後會再次詢問",
             allowedCommands: ({ commands }: { commands: string[] }) => `已允許：${commands.join('、')}`,
-            noTellClaude: '否，並告訴 Claude 該如何不同地操作',
+            noTellClaude: '否，提供回饋',
         }
     },
 

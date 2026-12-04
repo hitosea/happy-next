@@ -9,14 +9,14 @@ Happy Next is committed to protecting your privacy. This policy explains how we 
 ## What We Collect
 
 ### Encrypted Data
-- **Messages and Code**: All your Claude Code conversations and code snippets are end-to-end encrypted on your device before transmission. We store this encrypted data but have no ability to decrypt or read it.
+- **Messages and Code**: All your AI coding agent conversations and code snippets are end-to-end encrypted on your device before transmission. We store this encrypted data but have no ability to decrypt or read it.
 - **Encryption Keys**: When you pair devices, encryption keys are transmitted between your devices in encrypted form. We cannot access or decrypt these keys.
 
 ### Metadata (Not Encrypted)
 - **Message IDs**: Unique identifiers for message ordering and synchronization
 - **Timestamps**: When messages were created and synced
 - **Device IDs**: Anonymous identifiers for device pairing
-- **Session IDs**: Identifiers for your Claude Code terminal sessions
+- **Session IDs**: Identifiers for your AI coding agent terminal sessions
 - **Push Notification Tokens**: Device tokens for sending push notifications through Expo or DooPush native push channels
 - **Push Device Information**: When DooPush is configured, device brand, model, operating system version, app version, push channel, and user agent are registered for channel selection and delivery troubleshooting
 - **Notification Content**: Notification titles, bodies, and routing metadata are processed in plaintext when a paired CLI requests push delivery
@@ -47,7 +47,7 @@ Happy Next is committed to protecting your privacy. This policy explains how we 
 ### Metadata
 - Message IDs and timestamps are used to maintain proper message ordering
 - Device IDs enable secure pairing between your devices
-- Session IDs track your Claude Code terminal sessions for synchronization
+- Session IDs track your AI coding agent terminal sessions for synchronization
 - Push notification tokens are stored to enable notifications through Expo or DooPush OEM channels
 
 ### Push Notifications

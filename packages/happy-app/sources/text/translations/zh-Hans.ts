@@ -1698,7 +1698,7 @@ export const zhHans: TranslationStructure = {
         emptyPullsTitle: '暂无 Pull Request',
         emptyPullsSubtitle: '创建 Pull Request 来开始审查变更。',
         emptySessionsTitle: '暂无会话',
-        emptySessionsSubtitle: '启动一个会话，用 Claude、Codex、Gemini 或 Qoder 协作。',
+        emptySessionsSubtitle: '启动一个会话，用 AI 编程 Agent 协作处理此仓库。',
         startNewSession: '开始会话',
         resumeOneActive: '继续活跃会话',
         resumeMultipleActive: ({ count }: { count: number }) => `继续 ${count} 个活跃会话`,
@@ -1988,8 +1988,7 @@ export const zhHans: TranslationStructure = {
 
     welcome: {
         // Main welcome screen for unauthenticated users
-        title: 'Claude、Codex、Gemini 和 Qoder 的客户端',
-        mobileTitle: 'Claude、Codex、Gemini 和 Qoder 的移动客户端',
+        title: '随时随地，操控你的 AI 编程 Agent',
         subtitle: '端到端加密，您的账户仅存储在您的设备上。',
         createAccount: '创建账户',
         linkOrRestoreAccount: '链接或恢复账户',

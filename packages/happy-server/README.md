@@ -1,6 +1,6 @@
 # Happy Next Server
 
-Minimal backend for open-source end-to-end encrypted AI coding agent clients (Claude Code, Codex, Gemini, and Qoder).
+Minimal backend for open-source, end-to-end encrypted AI coding agent clients.
 
 ## What is Happy Next?
 

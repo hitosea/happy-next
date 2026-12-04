@@ -1,12 +1,16 @@
 <div align="center"><img src="/.github/logotype-dark.png" width="400" title="Happy Next" alt="Happy Next"/></div>
 
 <h1 align="center">
-  Claude Code、Codex、Gemini 和 Qoder 的移动端和 Web 客户端
+  随时随地，操控你的 AI 编程 Agent
 </h1>
 
 <h4 align="center">
-随时随地使用 Claude Code、Codex、Gemini 或 Qoder，端到端加密。
+端到端加密的 AI 编程 Agent 移动端、Web 和桌面客户端。
 </h4>
+
+<p align="center">
+  现已支持 <strong>Claude Code</strong> · <strong>Codex</strong> · <strong>Gemini CLI</strong> · <strong>Antigravity</strong> · <strong>DeepSeek</strong> · <strong>Qoder</strong>（国际版 / 中国版）
+</p>
 
 <div align="center">
 
@@ -37,41 +41,44 @@ npm i -g happy-next-cli
 ```
 
 <h3 align="center">
-第三步：用 `happy` 代替 `claude`、`codex`、`gemini` 或 `qodercli`
+第三步：用 `happy` 启动你的 AI 编程 Agent
 </h3>
 
 ```bash
-# 原来用: claude
-# 现在用: happy
-
+# 默认启动 Claude Code：
 happy
 
-# 原来用: codex
-# 现在用: happy codex
-
+# 或启动其他受支持的 Agent CLI：
 happy codex
-
-# 原来用: gemini
-# 现在用: happy gemini
-
 happy gemini
-
-# 原来用: qodercli
-# 现在用: happy qoder
-
+happy antigravity
+happy deepseek
 happy qoder
 ```
 
 运行 `happy` 会打印一个二维码用于设备配对。
 
 - 用第一步下载的应用扫描二维码（或在浏览器中打开 [app.happy-next.com](https://app.happy-next.com/)）。
-- 前提：安装你想要控制的供应商 CLI（`claude`、`codex`、`gemini` 和/或 `qodercli`）。
+- 前提：安装你想控制的 AI 编程 Agent CLI（如 `claude`、`codex`、`gemini`、`agy`、`dsh` 或 `qodercli`）。
 
 <div align="center"><img src="/.github/mascot.png" width="200" title="Happy Next" alt="Happy Next"/></div>
 
+## 🤖 支持的 Agent
+
+| Agent | 原生 CLI | Happy 命令 | 说明 |
+|-------|----------|------------|------|
+| **Claude Code** | `claude` | `happy`（默认）/ `happy claude` | Anthropic 编程 Agent |
+| **Codex** | `codex` | `happy codex` | OpenAI 编程 Agent |
+| **Gemini CLI** | `gemini` | `happy gemini` | Google 终端编程 Agent |
+| **Antigravity** | `agy` | `happy antigravity` | Google 多模型 Agent（ACP） |
+| **DeepSeek** | `dsh` | `happy deepseek` | DeepSeek Harness（ACP） |
+| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` | 国际版与中国版（ACP） |
+
+> 没有你常用的 Agent？[**点击提交新 Agent 支持请求 →**](https://github.com/hitosea/happy-next/issues/new?template=feature_request.md&title=feat%3A%20support%20%3Cagent-name%3E)
+
 ## 🔥 为什么选择 Happy Next？
 
-- 🎛️ **Claude、Codex、Gemini 和 Qoder 的远程控制** — 四个 Agent 均为一等公民
+- 🎛️ **多 AI 编程 Agent 远程控制** — Claude、Codex、Gemini、Antigravity、DeepSeek、Qoder 等皆为一等公民
 - 🤖 **编排器** — 定义多 Agent 任务 DAG、自动调度执行，并查看关联的运行历史
 - ⚡ **即时设备切换** — 一键夺回控制权
 - 🔔 **推送通知** — 随时知道你的 Agent 需要关注，并可直接在通知上处理权限请求
@@ -88,7 +95,7 @@ happy qoder
 
 ## 工作原理
 
-在电脑上运行 `happy` 代替 `claude`，`happy codex` 代替 `codex`，`happy gemini` 代替 `gemini`，或 `happy qoder` 代替 `qodercli`，通过我们的包装器启动你的 AI。当你想从手机上控制编码 Agent 时，它会以远程模式重启会话。要切换回电脑，只需按键盘上的任意键。
+在电脑上通过 `happy` 包装器启动你的 AI 编程 Agent（例如 `happy`、`happy codex`、`happy gemini`、`happy antigravity`、`happy deepseek` 或 `happy qoder`）。当你想从手机上操控 Agent 时，它会无缝切换到远程模式。要切换回电脑，只需按键盘上的任意键。
 
 ## Happy Next 新特性
 
@@ -150,8 +157,8 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - Agent 可在聊天中通过 `scheduled_task_*` 工具创建和管理定时任务
 - 运行在一段时间无活动后超时（默认 60 分钟）；详情页显示离线策略、会话模式，以及按 Agent 方式显示的模型与推理强度、上下文窗口
 
-### 多 Agent 支持（Claude Code + Codex + Gemini + Qoder）
-- 四个 Agent 均为一等公民，支持会话恢复、复制/分叉和历史记录
+### 多 Agent 支持
+- 所有受支持的 Agent 均为一等公民，支持会话恢复、复制/分叉和历史记录
 - 多 Agent 历史页面，按供应商分标签页，支持设备和 Agent 类型筛选
 - 按 Agent 选择模型和上下文窗口显示
 - Codex 支持 ACP 和 App-Server（JSON-RPC）两种后端，使用机器上的 Codex CLI，并支持 fast mode
@@ -164,7 +171,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - Claude 会话切换到 bypass 权限现在会生效：Claude 启动时带上该能力，模型或权限模式切换被 Claude 拒绝或 3 秒内无响应时以新模式重启，每条消息都会重申会话的权限模式；在非沙箱环境下以 root 运行时 Claude 保持 default，切换会被拒绝并回退
 - 通过 ACP 接入 Qoder CLI，支持账号模型与推理强度、权限模式与 plan 模式，Gemini 和 Qoder 会话显示上下文用量
 - Qoder 与 Qoder CN 是两个独立 Agent——机器同时装有两个版本时，新建会话可任选其一，各自使用自己的模型；会话在复制、恢复、升级、分叉或复制为新会话时保留原来的版本，历史记录、最近会话和会话名称可区分两者
-- 对 shell 命令选择“不再询问”时可选择覆盖哪些程序或子命令，四个 Agent 均支持
+- 对 shell 命令选择“不再询问”时可选择覆盖哪些程序或子命令，各受支持的 Agent 均适用
 - 每个 Agent 的模型都来自它在机器上的 CLI，CLI 一提供新模型就会出现；列表按机器保存，机器没有响应时会自动重试，Claude、Codex 和 Gemini 还可以手动输入模型 ID
 - CLI 报告多个供应商时，模型选择器按供应商分组显示——只有官方 DeepSeek 单一渠道时保持平铺；打开选择器会静默刷新列表，CLI 新提供的模型无需重载即可出现
 - 设置弹层为每种权限模式和 AI 厂商附上说明，模型描述跟随 App 语言，包括简体中文和繁体中文
@@ -366,7 +373,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 所有底部弹层外观统一，键盘收起后回到原位
 
 - 复制或恢复会话只带过去对话内容，并以分隔线标明来源；已归档会话（包括 Codex）可以分叉，输入框位置改为显示归档横幅并提供恢复
-- Agent 自己发起的回合（例如后台任务回报）在聊天中单独成段，四个 Agent 均支持
+- Agent 自己发起的回合（例如后台任务回报）在聊天中单独成段，各受支持的 Agent 均支持
 - 朗读在网络不稳中断后从断点续播，可在最长 30 秒的断网中持续重试
 - Claude 用量限制提示中的重置时间可直接打开定时发送面板
 - 会话列表行显示会话最近一次活动的时间，点项目标题即可展开卡片，“所有机器”视图中的机器可折叠
@@ -503,7 +510,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 ## 项目组件
 
 - **[Happy App](packages/happy-app)** — Web UI + 移动客户端（Expo）
-- **[Happy CLI](packages/happy-cli)** — Claude Code、Codex、Gemini 和 Qoder 的命令行界面
+- **[Happy CLI](packages/happy-cli)** — AI 编程 Agent 的命令行包装器
 - **[Happy Server](packages/happy-server)** — 加密同步后端服务器
 - **[Happy Voice](packages/happy-voice)** — 语音网关（基于火山引擎/豆包）
 - **[Happy Wire](packages/happy-wire)** — 共享线路类型和 Schema

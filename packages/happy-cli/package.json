@@ -1,7 +1,7 @@
 {
   "name": "happy-next-cli",
   "version": "0.28.0",
-  "description": "Mobile and Web client for Claude Code, Codex, Gemini, and Qoder",
+  "description": "Control your AI coding agents from anywhere",
   "author": "Hitosea",
   "license": "MIT",
   "type": "module",

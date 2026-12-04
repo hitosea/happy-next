@@ -38,7 +38,7 @@ function NotAuthenticated() {
     const isLandscape = useIsLandscape();
     const insets = useSafeAreaInsets();
     const isMobilePlatform = Platform.OS === 'android' || Platform.OS === 'ios';
-    const welcomeTitle = t(isMobilePlatform ? 'welcome.mobileTitle' : 'welcome.title');
+    const welcomeTitle = t('welcome.title');
 
     const createAccount = async () => {
         try {

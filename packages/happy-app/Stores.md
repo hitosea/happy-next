@@ -4,7 +4,7 @@
 Happy Next
 
 ## Subtitle / Short Description
-Claude Code on the go
+Control AI coding agents anywhere
 
 ## Categories
 - **App Store Primary**: Developer Tools
@@ -12,27 +12,28 @@ Claude Code on the go
 - **Google Play**: Productivity > Developer Tools
 
 ## Keywords
-claude, code, ai, programming, developer, tools, encrypted, secure, coding, assistant, mobile, sync, offline, notifications, privacy
+ai, coding, agent, programming, developer, tools, encrypted, secure, assistant, mobile, sync, offline, notifications, privacy, cli
 
 ## App Description / Full Description
 
-Happy Next is the secure mobile companion for Claude Code that lets you continue your AI coding sessions anywhere (not affiliated with Anthropic). Built by developers who needed to check on Claude's progress during coffee breaks, this app brings the full Claude Code experience to your phone with military-grade encryption.
+Happy Next is the secure mobile companion for your AI coding agents that lets you continue your coding sessions from anywhere. Built by developers who needed to check on long-running agent tasks away from their desks, this app brings your terminal AI coding workflow to your phone with end-to-end encryption.
 
-**Important**: This app requires Claude Code to be installed on your computer. Happy Next is a companion app that connects to your existing Claude Code setup.
+**Important**: This app connects to supported AI coding agent CLIs installed on your computer via `happy-next-cli`.
 
 **Key Features:**
 
-• Continue Claude Code sessions seamlessly between desktop and mobile
+• Continue AI coding agent sessions seamlessly between desktop and mobile
+• Support multiple AI coding agents in one unified app
 • Push notifications for permission requests and task completion
 • Access conversation history even when your terminal is offline
 • End-to-end encryption - your code stays private
-• Real-time streaming of Claude's responses
+• Real-time streaming of agent responses
 • Zero-knowledge architecture - we can't read your data
 
 **How It Works:**
-1. Install the happy-next-cli CLI on your computer
+1. Install `happy-next-cli` on your computer
 2. Scan a QR code to securely pair your devices
-3. Use 'happy' instead of 'claude' to start encrypted sessions
+3. Launch your AI coding agent through `happy` to start encrypted sessions
 4. Switch between desktop and mobile instantly
 
 Perfect for developers who:
@@ -43,14 +44,14 @@ Perfect for developers who:
 
 Happy Next uses the same encryption as Signal (TweetNaCl) and is completely open source. Your encryption keys never leave your device, and all data is encrypted before transmission.
 
-Built by Bay Area engineers who believe the best tools come from scratching your own itch. We needed a way to securely check on our AI coding assistant while away from our desks - so we built it and shared it with the community.
+Built by engineers who believe the best tools come from scratching your own itch. We needed a way to securely check on our AI coding agents while away from our desks - so we built it and shared it with the community.
 
-Your code. Your privacy. Your Claude Code companion.
+Your code. Your privacy. Control your AI coding agents from anywhere.
 
 ## Promotional Text
-**App Store (170 chars)**: Securely continue your Claude Code sessions on mobile. End-to-end encrypted, open source, with push notifications for completed tasks. Your AI coding assistant, anywhere.
+**App Store (170 chars)**: Securely control your AI coding agents from anywhere. End-to-end encrypted, open source, with push notifications for permissions and completed tasks.
 
-**Google Play (80 chars)**: Secure mobile Claude Code companion. Encrypted, open source, with notifications.
+**Google Play (80 chars)**: Secure mobile client for AI coding agents. Encrypted, open source, private.
 
 ## What's New (for updates)
 - Initial release

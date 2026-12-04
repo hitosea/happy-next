@@ -595,7 +595,7 @@ ${chalk.bold('Usage:')}
   If you want to kill all happy related processes run
   ${chalk.cyan('happy doctor clean')}
 
-${chalk.bold('Note:')} The daemon runs in the background and manages Claude sessions.
+${chalk.bold('Note:')} The daemon runs in the background and manages AI coding agent sessions.
 
 ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('happy doctor clean')}
 `)
@@ -698,7 +698,7 @@ ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('happy doctor c
     // Show help
     if (showHelp) {
       console.log(`
-${chalk.bold('happy')} - Claude Code On the Go
+${chalk.bold('happy')} - Control your AI coding agents from anywhere
 
 ${chalk.bold('Usage:')}
   happy [options]         Start Claude with mobile control

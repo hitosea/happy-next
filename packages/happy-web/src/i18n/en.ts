@@ -1,6 +1,6 @@
 export default {
   meta: {
-    title: 'Happy Next — Mobile & Web Client for Claude Code, Codex, Gemini & Qoder',
+    title: 'Happy Next — Control your AI coding agents from anywhere',
     description: 'Control AI coding agents from your phone. Free, open source, end-to-end encrypted.',
   },
   nav: {
@@ -9,8 +9,8 @@ export default {
     app: 'App',
   },
   hero: {
-    title: 'Control AI Coding Agents\nFrom Anywhere',
-    subtitle: 'Mobile and web client for Claude Code, Codex, Gemini & Qoder.\nEnd-to-end encrypted. Open source. Self-hostable.',
+    title: 'Control Your AI Coding Agents\nFrom Anywhere',
+    subtitle: 'Mobile, web, and desktop client for your AI coding agents.\nEnd-to-end encrypted. Open source. Self-hostable.',
     cta: 'Get Started',
     ctaSecondary: 'View on GitHub',
   },
@@ -23,7 +23,7 @@ export default {
     },
     step2: {
       title: 'Start a Session',
-      description: 'Run happy to start a Claude Code session.',
+      description: 'Run happy to start a session (or happy codex, happy gemini, etc.).',
       code: 'happy',
     },
     step3: {
@@ -38,7 +38,7 @@ export default {
     items: [
       {
         title: 'Multi-Agent Control',
-        description: 'Claude Code, Codex, Gemini, and Qoder as first-class agents — session resume, model selection, and cost tracking.',
+        description: 'Multiple AI coding agents as first-class citizens — session resume, model selection, and cost tracking.',
       },
       {
         title: 'Orchestrator',
@@ -71,8 +71,8 @@ export default {
     ],
   },
   multiAgent: {
-    title: 'Four Agents. One App.',
-    subtitle: 'Happy Next treats Claude Code, Codex, Gemini, and Qoder as equal first-class agents.',
+    title: 'Multiple Agents. One App.',
+    subtitle: 'Happy Next supports leading AI coding agents as equal first-class citizens — including Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, and more.',
     claude: { name: 'Claude Code', description: 'Anthropic\'s coding agent with deep reasoning.' },
     codex: { name: 'Codex', description: 'OpenAI\'s CLI agent for code generation.' },
     gemini: { name: 'Gemini CLI', description: 'Google\'s AI agent for the terminal.' },

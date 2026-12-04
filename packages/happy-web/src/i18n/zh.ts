@@ -1,6 +1,6 @@
 export default {
   meta: {
-    title: 'Happy Next — Claude Code、Codex、Gemini 和 Qoder 的移动端与网页客户端',
+    title: 'Happy Next — 随时随地，操控你的 AI 编程 Agent',
     description: '用手机控制 AI 编程助手，免费、开源、端到端加密。',
   },
   nav: {
@@ -9,8 +9,8 @@ export default {
     app: '应用',
   },
   hero: {
-    title: '随时随地控制\nAI 编程助手',
-    subtitle: 'Claude Code、Codex、Gemini 和 Qoder 的移动端与网页客户端。\n端到端加密，开源，支持私有化部署。',
+    title: '随时随地，操控你的\nAI 编程 Agent',
+    subtitle: 'AI 编程 Agent 的移动端、网页和桌面客户端。\n端到端加密，开源，支持私有化部署。',
     cta: '快速开始',
     ctaSecondary: '查看源码',
   },
@@ -23,7 +23,7 @@ export default {
     },
     step2: {
       title: '启动会话',
-      description: '运行 happy 启动 Claude Code 会话。',
+      description: '运行 happy 启动会话（或 happy codex、happy gemini 等）。',
       code: 'happy',
     },
     step3: {
@@ -38,7 +38,7 @@ export default {
     items: [
       {
         title: '多 Agent 控制',
-        description: 'Claude Code、Codex、Gemini 和 Qoder 四大 Agent 一等公民 — 会话恢复、模型选择、费用追踪。',
+        description: '多款主流 AI 编程 Agent 一等公民 — 会话恢复、模型选择、费用追踪。',
       },
       {
         title: '编排器',
@@ -71,8 +71,8 @@ export default {
     ],
   },
   multiAgent: {
-    title: '四大 Agent，一个应用',
-    subtitle: 'Happy Next 将 Claude Code、Codex、Gemini 和 Qoder 视为同等的一等公民。',
+    title: '多款 Agent，一个应用',
+    subtitle: 'Happy Next 将主流 AI 编程 Agent 视为同等的一等公民，支持 Claude Code、Codex、Gemini、Antigravity、DeepSeek、Qoder 等。',
     claude: { name: 'Claude Code', description: 'Anthropic 深度推理编程助手。' },
     codex: { name: 'Codex', description: 'OpenAI 命令行代码生成助手。' },
     gemini: { name: 'Gemini CLI', description: 'Google AI 终端助手。' },

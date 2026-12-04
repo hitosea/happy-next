@@ -1,12 +1,16 @@
 <div align="center"><img src="/.github/logotype-dark.png" width="400" title="Happy Next" alt="Happy Next"/></div>
 
 <h1 align="center">
-  Mobile and Web Client for Claude Code, Codex, Gemini & Qoder
+  Control your AI coding agents from anywhere
 </h1>
 
 <h4 align="center">
-Use Claude Code, Codex, Gemini, or Qoder from anywhere with end-to-end encryption.
+End-to-end encrypted mobile, web, and desktop client for your AI coding agents.
 </h4>
+
+<p align="center">
+  Supports <strong>Claude Code</strong> · <strong>Codex</strong> · <strong>Gemini CLI</strong> · <strong>Antigravity</strong> · <strong>DeepSeek</strong> · <strong>Qoder</strong> (Intl &amp; CN)
+</p>
 
 <div align="center">
   
@@ -35,41 +39,44 @@ npm i -g happy-next-cli
 ```
 
 <h3 align="center">
-Step 3: Start using `happy` instead of `claude`, `codex`, `gemini`, or `qodercli`
+Step 3: Start your AI coding agent with `happy`
 </h3>
 
 ```bash
-# Instead of: claude
-# Use: happy
-
+# Default (Claude Code):
 happy
 
-# Instead of: codex
-# Use: happy codex
-
+# Or launch another supported agent CLI:
 happy codex
-
-# Instead of: gemini
-# Use: happy gemini
-
 happy gemini
-
-# Instead of: qodercli
-# Use: happy qoder
-
+happy antigravity
+happy deepseek
 happy qoder
 ```
 
 Running `happy` prints a QR code for device pairing.
 
 - Scan the QR code with the app you downloaded in Step 1 (or open [app.happy-next.com](https://app.happy-next.com/) in a browser).
-- Prerequisite: install the vendor CLI(s) you want to control (`claude`, `codex`, `gemini`, and/or `qodercli`).
+- Prerequisite: install the CLI for whichever AI coding agent(s) you want to control (e.g. `claude`, `codex`, `gemini`, `agy`, `dsh`, or `qodercli`).
 
 <div align="center"><img src="/.github/mascot.png" width="200" title="Happy Next" alt="Happy Next"/></div>
 
+## 🤖 Supported Agents
+
+| Agent | Native CLI | Happy Command | Notes |
+|-------|------------|---------------|-------|
+| **Claude Code** | `claude` | `happy` *(default)* / `happy claude` | Anthropic's coding agent |
+| **Codex** | `codex` | `happy codex` | OpenAI's coding agent |
+| **Gemini CLI** | `gemini` | `happy gemini` | Google's terminal coding agent |
+| **Antigravity** | `agy` | `happy antigravity` | Google's multi-model agent over ACP |
+| **DeepSeek** | `dsh` | `happy deepseek` | DeepSeek Harness over ACP |
+| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` | International & China builds over ACP |
+
+> Missing your favorite agent? [**Request support for a new agent →**](https://github.com/hitosea/happy-next/issues/new?template=feature_request.md&title=feat%3A%20support%20%3Cagent-name%3E)
+
 ## 🔥 Why Happy Next?
 
-- 🎛️ **Remote control for Claude, Codex, Gemini & Qoder** - All four agents as first-class citizens
+- 🎛️ **Remote control for multiple AI coding agents** - Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, and more as first-class citizens
 - 🤖 **Orchestrator** - Define multi-agent task DAGs, auto-schedule execution, and inspect linked run history
 - ⚡ **Instant device handoff** - Take back control with a single keypress
 - 🔔 **Push notifications** - Know when your agent needs attention, and answer permission requests from the notification
@@ -86,7 +93,7 @@ Running `happy` prints a QR code for device pairing.
 
 ## How does it work?
 
-On your computer, run `happy` instead of `claude`, `happy codex` instead of `codex`, `happy gemini` instead of `gemini`, or `happy qoder` instead of `qodercli` to start your AI through our wrapper. When you want to control your coding agent from your phone, it restarts the session in remote mode. To switch back to your computer, just press any key on your keyboard.
+On your computer, start your AI coding agent through the `happy` wrapper (for example `happy`, `happy codex`, `happy gemini`, `happy antigravity`, `happy deepseek`, or `happy qoder`). When you want to control your coding agent from your phone, it seamlessly hands off to remote mode. To switch back to your computer, just press any key on your keyboard.
 
 ## What’s new in Happy Next
 
@@ -148,8 +155,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
 - Runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode, and the model with its reasoning effort and context window
 
-### Multi-Agent (Claude Code + Codex + Gemini + Qoder)
-- All four agents are first-class citizens with session resume, duplicate/fork, and history
+### Multi-Agent Support
+- Every supported agent is a first-class citizen with session resume, duplicate/fork, and history
 - Multi-agent history page with per-provider tabs, device and agent filter dropdowns
 - Per-agent model selection and context window display
 - ACP and App-Server (JSON-RPC) backends for Codex, running the machine's own Codex CLI, with fast mode
@@ -162,7 +169,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Switching a Claude session to bypass permissions takes effect: Claude launches with the capability, a model or permission-mode switch Claude refuses or does not answer restarts the session in the new mode, and every message re-asserts the permission mode; as root outside a sandbox Claude stays in default and the switch is refused and reverted
 - Qoder CLI over ACP, with the account's models and reasoning efforts, permission modes and plan mode, and context usage for Gemini and Qoder sessions
 - Qoder and Qoder CN are two separate agents — a new session starts on either build when a machine has both, each with its own models; a session keeps its build when copied, resumed, upgraded, forked or duplicated, and history, recent sessions and session names tell them apart
-- "Don't ask again" on a shell command picks which programs or subcommands it covers, for all four agents
+- "Don't ask again" on a shell command picks which programs or subcommands it covers across supported agents
 - Every agent's models come from its own CLI on the machine, so a new model shows up as soon as the CLI offers it; the list is kept per machine and asked again until the machine answers, and Claude, Codex and Gemini also take a typed model ID
 - The model picker groups a CLI's models under their provider when it reports more than one — a single official DeepSeek route stays flat — and refreshes the list when you open it, so a newly offered model shows up without a reload
 - The settings popover explains each permission mode and AI vendor, and model descriptions follow the app language, including Simplified and Traditional Chinese
@@ -364,7 +371,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Every bottom sheet shares one look and returns to its place when the keyboard hides
 
 - Copying or resuming a session brings over only what was said, with a divider naming where it came from, and archived sessions (Codex included) can be forked, with a banner offering resume in place of the composer
-- A turn an agent starts on its own, such as a background task reporting in, gets its own place in the chat for all four agents
+- A turn an agent starts on its own, such as a background task reporting in, gets its own place in the chat across supported agents
 - Read aloud picks up where a flaky network cut it off, retrying through an outage of up to 30 seconds
 - The reset time in a Claude usage-limit notice opens the schedule sheet
 - Session list rows tell when a session last moved, a project's header opens its card, and machines fold in the all machines view
@@ -501,7 +508,7 @@ Full changelog: [docs/changes-from-happy.md](docs/changes-from-happy.md)
 ## 📦 Project Components
 
 - **[Happy App](packages/happy-app)** - Web UI + mobile client (Expo)
-- **[Happy CLI](packages/happy-cli)** - Command-line interface for Claude Code, Codex, Gemini, and Qoder
+- **[Happy CLI](packages/happy-cli)** - Command-line wrapper for AI coding agents
 - **[Happy Server](packages/happy-server)** - Backend server for encrypted sync
 - **[Happy Voice](packages/happy-voice)** - Voice gateway (Volcengine/Doubao-based)
 - **[Happy Wire](packages/happy-wire)** - Shared wire types and schemas
