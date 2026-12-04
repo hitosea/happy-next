@@ -1,0 +1,56 @@
+---
+title: "Antigravity Mode"
+description: "Use Happy Next with Google Antigravity CLI (agy) over ACP."
+---
+
+Start an Antigravity session with:
+
+```bash
+happy antigravity
+```
+
+## Prerequisites
+
+Install the Antigravity CLI (`agy`) and sign in once in a terminal with your Google account:
+
+```bash
+agy
+```
+
+Antigravity signs in on its own and keeps its state under `~/.gemini/antigravity-cli`, so there is no `happy connect antigravity` step.
+
+<Info>
+Copying, forking, and upgrading Antigravity sessions requires **Node.js 22.5 or newer** on the target machine.
+</Info>
+
+## Finding the executable
+
+Happy looks for `agy` on `PATH` and in `~/.local/bin` (the default installer location). To override the binary path, set `HAPPY_ANTIGRAVITY_PATH`:
+
+```bash
+HAPPY_ANTIGRAVITY_PATH=/path/to/agy happy antigravity
+```
+
+## Models and thinking levels
+
+Antigravity offers Gemini and other models from your signed-in account in one agent. Happy fetches the live model list and thinking levels directly from `agy` on your machine, so newly available models appear automatically in the app's model selector.
+
+## Permission modes
+
+| Mode | Behavior |
+|------|----------|
+| **Default** | Asks before file edits and shell commands per your Antigravity CLI settings |
+| **Auto** | Runs commands in `agy`'s terminal sandbox where available (falls back to Default with a notice when sandbox is unavailable) |
+| **Plan** | Read-only planning before making changes |
+| **Bypass Permissions** | Approves tools automatically |
+
+## Sessions, tasks, and compaction
+
+- **Resume, copy, fork, and upgrade** — Happy stores the Antigravity session ID and restores conversations through ACP `session/load`. You can also fork a session from an earlier message.
+- **Task checklists** — Antigravity's task updates render as interactive checklists in the app, including skipped and failed steps.
+- **Context compaction** — When Antigravity compacts context, Happy displays the summary and resets the context usage meter.
+- **Mid-turn steering** — While a turn is running, you can steer a queued message directly into the active turn without interrupting it.
+
+## How it works
+
+Happy spawns `agy acp` and communicates over the Agent Client Protocol (ACP), injecting Happy's system prompt natively. Remote control, voice, image attachments, usage stats, and orchestrator tasks (`antigravity`, with live streaming previews) all work with Antigravity sessions.

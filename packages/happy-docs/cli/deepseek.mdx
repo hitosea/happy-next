@@ -1,0 +1,46 @@
+---
+title: "DeepSeek Mode"
+description: "Use Happy Next with DeepSeek Harness (dsh) over ACP."
+---
+
+Start a DeepSeek Harness session with:
+
+```bash
+happy deepseek
+```
+
+## Prerequisites
+
+Install DeepSeek Harness globally via npm (Node.js 22.15+ is recommended, and required for copying, forking, and upgrading sessions):
+
+```bash
+npm install -g @deepseek-ai/dsh
+```
+
+Configure an API key using either:
+- The `DEEPSEEK_API_KEY` environment variable (make sure the daemon environment has it), or
+- Running `dsh web` to save credentials into `$DSH_HOME/.credentials.yaml` (default `~/.dsh`).
+
+## Finding the executable
+
+Happy looks for `dsh` on `PATH` and in `~/.local/bin`. To override the binary or home directory, set `HAPPY_DEEPSEEK_PATH` or `DSH_HOME`:
+
+```bash
+HAPPY_DEEPSEEK_PATH=/path/to/dsh happy deepseek
+```
+
+## Models, context, and sandbox
+
+- **Live models & reasoning levels** — Happy reads the models and thought levels offered by `dsh` on your machine. When multiple providers are configured in `dsh`, the model picker groups them by provider; a single official DeepSeek route stays flat.
+- **1M context & OS sandbox** — DeepSeek Harness supports up to 1M context and OS-level sandboxing.
+- **Local skills discovery** — Happy discovers user-invocable skills from the project's `.dsh/skills` and `.agents/skills` folders as well as your home directory's `skills` folder, badged by scope in the `/` and `$` pickers.
+
+## Sessions and steering
+
+- **Resume, copy, duplicate, and fork** — Happy restores DeepSeek conversations via ACP `session/resume`, and supports duplicating or forking from any message.
+- **Mid-turn steering** — While a turn is running, you can steer queued messages into the active turn without interrupting it.
+- **Images, usage, and orchestrator** — Image attachments, usage statistics, code review, CLI self-updates from the app, and orchestrator tasks (`deepseek`) are all supported.
+
+## How it works
+
+Happy spawns `dsh --profile acp` and communicates over ACP v1, delivering Happy's system prompt natively. One-shot orchestrator tasks run through `dsh --profile headless --json`.

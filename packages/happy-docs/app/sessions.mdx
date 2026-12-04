@@ -34,8 +34,10 @@ With a single machine and no shared sessions, no tab bar is shown — you just s
 In a session, type a message at the bottom of the screen and send it. The message is delivered to the AI agent running on your machine. You'll see the agent's response in real time.
 
 You can also:
-- **Attach images** — Tap the image icon to send screenshots or photos, with or without accompanying text
-- **Paste from clipboard** — Long-press the input field to paste
+- **Attach images & files** — Stage up to 20 images (with swipeable image viewer) or attach files directly to your prompt; agents can also display images and send downloadable files back in chat
+- **Paste from clipboard** — Paste screenshots or text directly into the composer
+- **Schedule a message** — From the composer's add menu, schedule a message to send in 30 minutes, 1 hour, after a usage-limit reset, or at a custom time
+- **Configure session MCP tools** — Select or import MCP servers (including GitHub, DooTask PAT, curated presets, or JSON snippets) directly for a session
 
 ## Creating a new session
 
@@ -43,7 +45,7 @@ Tap the **+** button on the home screen — or the new-session button in an open
 
 - **Machine** — Which computer to run the session on
 - **Agent** — Which AI coding agent to run
-- **Model** — The specific model to use
+- **Model** — Discovered dynamically from each agent's CLI on your machine (grouped by provider when multiple providers exist, and refreshed silently on open)
 - **Working directory** — The project folder on your machine
 - **Permission mode** — How the agent handles permission requests
 
@@ -70,8 +72,14 @@ Tap a queued message to open it, where you can:
 
 - **Edit** it before it's sent — editing pauses the message so it isn't dispatched mid-change
 - **Pause / Resume** — pausing turns the message into a **draft**: it stays in the queue and syncs across your devices, but is skipped by auto-dispatch until you resume or send it
-- **Send now** — dispatch it immediately, ahead of the queue
+- **Steer (Send now without interrupting)** — On agents that support mid-turn steering (Claude, Codex, Qoder, Antigravity, DeepSeek), inject a queued message directly into the running turn without cancelling it
+- **Send now (Interrupt)** — Interrupt the active turn and dispatch immediately
 - **Pin** — move an active message to the top of the queue
 - **Copy** or **Delete**
 
 Active messages sit at the top in send order (pinned first); paused drafts sink to the bottom.
+
+## Session resources & CLI updates
+
+- **Resources & files** — Open a session's Resources page to inspect images, files, and links shared in the conversation, or tap `file://` links to open external files in the built-in viewer (with offline Mermaid zoom and diff rendering).
+- **Agent CLI updates** — From a machine's detail page, check for updates to Happy CLI and every installed agent CLI (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN), queue updates, or view install guides for uninstalled CLIs.

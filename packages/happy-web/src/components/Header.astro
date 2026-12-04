@@ -9,6 +9,7 @@ interface Props {
 const { lang } = Astro.props;
 const t = useTranslations(lang);
 const otherLang = lang === 'en' ? 'zh' : 'en';
+const docsUrl = lang === 'zh' ? 'https://docs.happy-next.com/zh' : 'https://docs.happy-next.com';
 ---
 
 <header class="fixed top-0 left-0 right-0 z-50 border-b border-border bg-bg/80 backdrop-blur-md">
@@ -21,7 +22,7 @@ const otherLang = lang === 'en' ? 'zh' : 'en';
 
     <!-- Desktop nav -->
     <div class="hidden sm:flex items-center gap-5">
-      <a href="https://docs.happy-next.com" class="text-sm text-text-secondary hover:text-text transition-colors">{t.nav.docs}</a>
+      <a href={docsUrl} class="text-sm text-text-secondary hover:text-text transition-colors">{t.nav.docs}</a>
       <a href="#download" class="text-sm text-text-secondary hover:text-text transition-colors">{t.nav.app}</a>
       <a href={getLocalizedPath(otherLang)} class="text-sm text-text-secondary hover:text-text transition-colors">{languages[otherLang]}</a>
       <button id="theme-toggle" type="button" aria-label="Toggle theme" class="text-text-secondary hover:text-text transition-colors cursor-pointer">
@@ -48,7 +49,7 @@ const otherLang = lang === 'en' ? 'zh' : 'en';
   <!-- Mobile menu (hidden by default) -->
   <div id="mobile-menu" class="hidden sm:hidden border-t border-border bg-bg/95 backdrop-blur-md">
     <div class="flex flex-col gap-1 px-4 py-3">
-      <a href="https://docs.happy-next.com" class="py-2 text-sm text-text-secondary hover:text-text transition-colors">{t.nav.docs}</a>
+      <a href={docsUrl} class="py-2 text-sm text-text-secondary hover:text-text transition-colors">{t.nav.docs}</a>
       <a href="https://app.happy-next.com" class="py-2 text-sm text-text-secondary hover:text-text transition-colors">{t.nav.app}</a>
       <a href={getLocalizedPath(otherLang)} class="py-2 text-sm text-text-secondary hover:text-text transition-colors">{languages[otherLang]}</a>
       <a href="https://github.com/hitosea/happy-next" target="_blank" rel="noopener" class="py-2 text-sm text-text-secondary hover:text-text transition-colors flex items-center gap-2">

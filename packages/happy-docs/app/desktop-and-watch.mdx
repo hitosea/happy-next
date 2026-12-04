@@ -1,0 +1,28 @@
+---
+title: "Desktop Apps & Apple Watch"
+description: "Use Happy Next natively on macOS, Windows, and Apple Watch."
+---
+
+Beyond iOS, Android, and the Web App, Happy Next ships native-feeling desktop apps for macOS and Windows as well as a companion Apple Watch app.
+
+## Desktop apps (macOS & Windows)
+
+Download installers for **macOS 12+ (Universal)**, **Windows x64**, and **Windows ARM64** from [GitHub Releases](https://github.com/hitosea/happy-next/releases/latest).
+
+### Highlights
+
+- **Native window & tray experience** — Compact macOS toolbar title bar, integrated Windows title bar, system tray residency with close-to-tray, Dock/taskbar unread indicators, optional launch at sign-in, and a global show/hide shortcut.
+- **Direct local terminals** — Terminals open in a dedicated desktop window with their own tab bar titled by the shell's working directory. For the machine you are sitting at, terminals connect **directly through the local daemon** rather than routing through the server — giving instant keystrokes and staying alive even if the server is offline (tabs show `(direct)` in their tooltip, and fall back to the server automatically if the daemon is unreachable).
+- **Theme-isolated HTML previews & code editing** — Open `/preview-html` output in dedicated theme-isolated windows and edit files with full CSP-compatible editor support.
+- **Signed automatic updates** — The desktop client checks for signed updates periodically and on window focus, downloads them quietly in the background, and lets you install and restart whenever you're ready.
+
+## Apple Watch
+
+The Apple Watch companion app is bundled with the [iOS App Store release](https://apps.apple.com/us/app/happy-next/id6758196715).
+
+### What you can do on your wrist
+
+- **Browse sessions** — Lists your sessions in the same order as the phone app, with agent avatars and pinned sessions at the top.
+- **Read & reply** — Opens a session on its latest messages (tap to load earlier ones) and lets you reply via dictation or quick replies. Stopping a running task asks for confirmation first.
+- **Actionable notifications** — Allow, allow for this session, deny, stop, or reply straight from a permission notification on iPhone or Apple Watch.
+- **Watch face complication** — Shows the count of sessions waiting for approval alongside those actively working, right on your watch face.

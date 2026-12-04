@@ -7,6 +7,7 @@ interface Props {
 
 const { lang } = Astro.props;
 const t = useTranslations(lang);
+const docsUrl = lang === 'zh' ? 'https://docs.happy-next.com/zh' : 'https://docs.happy-next.com';
 ---
 
 <footer class="border-t border-border py-16">
@@ -23,8 +24,9 @@ const t = useTranslations(lang);
       <div>
         <h4 class="text-sm font-semibold uppercase tracking-wider text-text-secondary">{t.footer.product}</h4>
         <ul class="mt-4 space-y-3 text-sm">
-          <li><a href="https://docs.happy-next.com" class="text-text-secondary hover:text-text transition-colors">{t.footer.links.docs}</a></li>
+          <li><a href={docsUrl} class="text-text-secondary hover:text-text transition-colors">{t.footer.links.docs}</a></li>
           <li><a href="https://app.happy-next.com" class="text-text-secondary hover:text-text transition-colors">{t.footer.links.app}</a></li>
+          <li><a href="https://github.com/hitosea/happy-next/releases/latest" class="text-text-secondary hover:text-text transition-colors">{t.footer.links.desktop}</a></li>
           <li><a href="https://apps.apple.com/us/app/happy-next/id6758196715" class="text-text-secondary hover:text-text transition-colors">{t.footer.links.appStore}</a></li>
           <li><a href="https://github.com/hitosea/happy-next/releases/latest" class="text-text-secondary hover:text-text transition-colors">{t.footer.links.android}</a></li>
         </ul>

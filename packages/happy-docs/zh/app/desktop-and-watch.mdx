@@ -1,0 +1,28 @@
+---
+title: "桌面客户端与 Apple Watch"
+description: "在 macOS、Windows 桌面端与 Apple Watch 上原生使用 Happy Next。"
+---
+
+除了 iOS、Android 和 Web 应用之外，Happy Next 还提供原生体验的 macOS / Windows 桌面客户端，以及随 iOS 版内置的 Apple Watch 伴侣应用。
+
+## 桌面客户端（macOS & Windows）
+
+可从 [GitHub Releases](https://github.com/hitosea/happy-next/releases/latest) 直接下载 **macOS 12+（Universal）**、**Windows x64** 与 **Windows ARM64** 安装包。
+
+### 核心特性
+
+- **原生窗口与托盘体验** — 紧凑的 macOS 工具栏标题栏、集成式 Windows 标题栏、托盘常驻与关闭到托盘、程序坞/任务栏未读提示、可选开机启动，以及全局显示/隐藏快捷键。
+- **本机直连独立终端** — 终端在独立桌面窗口中打开，自带多标签栏并以当前目录命名。针对本机打开的终端会**直接通过本地 daemon 连接**而不经服务端中转，输入即时响应，即便服务端离线也可继续使用（标签提示标注 `(direct)`；无法连接本地 daemon 时自动回退至服务端）。
+- **HTML 预览与代码编辑** — 为 `/preview-html` 打开主题隔离的独立预览窗口，支持兼容 CSP 的代码编辑与原生右键菜单。
+- **签名自动更新** — 定期及窗口回到前台时自动检查签名更新，在后台静默下载，待你点击后安装重启。
+
+## Apple Watch
+
+Apple Watch 伴侣应用随 [iOS App Store 正式版](https://apps.apple.com/us/app/happy-next/id6758196715) 一同提供。
+
+### 腕上能力
+
+- **会话列表** — 按手机端顺序展示会话与 Agent 头像，置顶会话优先显示。
+- **查看与回复** — 打开会话即显示最新消息（轻点加载更早消息），支持语音听写与快捷回复；停止运行中的任务前会先弹出确认。
+- **通知直接处理** — 在 iPhone 或手表的权限通知上直接点击允许、本会话内允许、拒绝、停止或回复。
+- **表盘复杂功能** — 在表盘实时展示等待审批和正在工作的会话计数。

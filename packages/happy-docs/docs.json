@@ -32,6 +32,8 @@
                   "cli/claude",
                   "cli/codex",
                   "cli/gemini",
+                  "cli/antigravity",
+                  "cli/deepseek",
                   "cli/qoder",
                   "cli/daemon"
                 ]
@@ -40,6 +42,8 @@
                 "group": "Features",
                 "pages": [
                   "app/sessions",
+                  "app/scheduled-tasks",
+                  "app/desktop-and-watch",
                   "app/sharing",
                   "cli/orchestrator",
                   "cli/preview-html",
@@ -119,6 +123,8 @@
                   "zh/cli/claude",
                   "zh/cli/codex",
                   "zh/cli/gemini",
+                  "zh/cli/antigravity",
+                  "zh/cli/deepseek",
                   "zh/cli/qoder",
                   "zh/cli/daemon"
                 ]
@@ -127,6 +133,8 @@
                 "group": "功能",
                 "pages": [
                   "zh/app/sessions",
+                  "zh/app/scheduled-tasks",
+                  "zh/app/desktop-and-watch",
                   "zh/app/sharing",
                   "zh/cli/orchestrator",
                   "zh/cli/preview-html",

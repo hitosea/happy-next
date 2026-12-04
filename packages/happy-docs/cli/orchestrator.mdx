@@ -124,13 +124,22 @@ Task 4: "Run tests" (Gemini, gemini-3.5-pro-preview)  depends on Task 2 + 3
 
 Tasks 2 and 3 run in parallel after Task 1 completes. Task 4 waits for both.
 
+## Shell execution & encrypted file transfer
+
+Beyond AI agent tasks, the Orchestrator includes two direct cross-machine tools:
+
+- **`orchestrator_exec`** — Run a shell command directly on one or all online machines (no AI model invoked) and collect each machine's exit code, stdout, and stderr.
+- **`orchestrator_transfer`** — Copy files or directories (up to 2 GiB) between machines with end-to-end encryption and SHA-256 verification.
+
+All orchestrator task titles, prompts, commands, working directories, and target routing are **end-to-end encrypted** — the server cannot read them and only dispatches to machines whose CLI can decrypt the payload.
+
 ## Monitoring
 
-Track orchestrator runs from the mobile app:
-- See real-time status of each task (pending, running, completed, failed)
-- View task output and logs
-- Cancel a run if needed
-- Send follow-up messages to individual tasks
+Track orchestrator runs from the app:
+- Search runs by title and filter by status, agent, or machine
+- See real-time status badges, elapsed time, and activity counts (including queued tasks)
+- View task output, live previews, and final replies
+- Cancel a run or send follow-up messages to resume individual tasks
 
 ## Using the API
 

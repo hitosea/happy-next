@@ -1,0 +1,56 @@
+---
+title: "Antigravity 模式"
+description: "通过 ACP 使用 Happy Next 控制 Google Antigravity CLI（agy）。"
+---
+
+使用以下命令启动一个 Antigravity 会话：
+
+```bash
+happy antigravity
+```
+
+## 前提条件
+
+安装 Antigravity CLI（`agy`），并在终端中运行一次以通过 Google 账号完成登录：
+
+```bash
+agy
+```
+
+Antigravity 使用独立的 Google 账号登录并将状态保存在 `~/.gemini/antigravity-cli`，因此无需执行 `happy connect antigravity`。
+
+<Info>
+复制、分叉和升级 Antigravity 会话需要目标机器安装 **Node.js 22.5 或更高版本**。
+</Info>
+
+## 查找可执行文件
+
+Happy 会自动在 `PATH` 和 `~/.local/bin`（默认安装路径）中查找 `agy`。如需指定路径，可设置 `HAPPY_ANTIGRAVITY_PATH`：
+
+```bash
+HAPPY_ANTIGRAVITY_PATH=/path/to/agy happy antigravity
+```
+
+## 模型与思考强度
+
+Antigravity 在一个 Agent 中提供账号可用的 Gemini 等多家模型。Happy 会直接向本机 `agy` 查询当前账号可用的模型与思考强度，新模型上线后会自动出现在应用的模型选择器中。
+
+## 权限模式
+
+| 模式 | 行为 |
+|------|------|
+| **Default（默认）** | 按 Antigravity CLI 权限设置，在编辑文件或执行命令前询问 |
+| **Auto（自动）** | 在 CLI 提供终端沙箱的环境下自动运行（不可用时自动回退到 Default 并提示） |
+| **Plan（计划）** | 先规划、只读分析，不直接修改文件 |
+| **Bypass Permissions（跳过权限）** | 自动批准所有工具调用 |
+
+## 会话、任务清单与上下文压缩
+
+- **恢复、复制、分叉与升级** — Happy 保存 Antigravity 会话 ID，并通过 ACP `session/load` 恢复对话，也支持从某条消息直接分叉。
+- **任务清单** — Antigravity 的任务更新会以勾选列表渲染，并标出跳过和失败的步骤。
+- **上下文压缩** — 触发上下文压缩时，应用会展示摘要并重置上下文用量显示。
+- **回合中插话** — 在 Agent 执行过程中，可将排队消息直接插话送入当前回合而不打断执行。
+
+## 工作原理
+
+Happy 启动 `agy acp` 并通过 Agent Client Protocol（ACP）通信，以原生方式注入系统提示词。远程控制、语音、图片附件、用量统计以及带实时预览的编排任务（`antigravity`）均适用于 Antigravity 会话。

@@ -36,9 +36,15 @@ happy daemon install     # 等同于 enable
 happy daemon uninstall   # 等同于 disable
 ```
 
-## 自动更新
+## 自动更新与 CLI 管理
 
-当你更新 Happy CLI（`npm update -g happy-next-cli`）后，守护进程会在下次心跳检测时发现版本不匹配，并自动使用新版本重启。无需手动重启。
+- 运行 `happy update`（或在应用的设备页触发更新）可自动升级 Happy CLI，支持通过免密 `sudo` 升级 root 拥有的全局安装。
+- Happy CLI 更新后，守护进程会在下次心跳时检测到版本变化并自动重启至新版本，无需手动干预。
+- 守护进程同时检查机器上已安装的各类 Agent CLI（Claude Code、Codex、Gemini、Antigravity、DeepSeek、Qoder、Qoder CN）的新版本，支持在应用内直接一键更新。
+
+## 本机直连终端
+
+在同一台电脑上使用 macOS 或 Windows 桌面客户端打开终端时，终端会直接通过本地守护进程连接而不走服务端中转，输入零延迟，且服务端离线时依然可用。
 
 ## 工作原理
 

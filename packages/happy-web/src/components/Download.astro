@@ -16,6 +16,12 @@ const platforms = [
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
   },
   {
+    ...t.download.desktop,
+    href: 'https://github.com/hitosea/happy-next/releases/latest',
+    external: true,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  },
+  {
     ...t.download.ios,
     href: 'https://apps.apple.com/us/app/happy-next/id6758196715',
     external: true,
@@ -35,7 +41,7 @@ const platforms = [
     <h2 class="text-3xl font-bold tracking-tight sm:text-4xl">{t.download.title}</h2>
     <p class="mt-4 text-lg text-text-secondary">{t.download.subtitle}</p>
 
-    <div class="mt-12 grid gap-6 sm:grid-cols-3 max-w-3xl mx-auto">
+    <div class="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4 max-w-5xl mx-auto">
       {platforms.map((platform) => (
         <a
           href={platform.href}
@@ -45,7 +51,7 @@ const platforms = [
         >
           <div class="h-12 w-12 text-text-secondary group-hover:text-text transition-colors" set:html={platform.icon} />
           <h3 class="mt-5 text-lg font-semibold">{platform.name}</h3>
-          <p class="mt-2 text-sm text-text-secondary leading-relaxed">{platform.description}</p>
+          <p class="mt-2 flex-1 text-sm text-text-secondary leading-relaxed">{platform.description}</p>
           <span
             class="mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-medium transition-colors"
             style="background-color: var(--color-btn-primary-bg); color: var(--color-btn-primary-text)"
@@ -57,7 +63,7 @@ const platforms = [
     </div>
 
     {t.download.availability && (
-      <div class="mx-auto mt-5 flex max-w-3xl items-start gap-3 rounded-lg border border-border bg-bg-card px-4 py-3 text-left text-sm leading-relaxed text-text-secondary">
+      <div class="mx-auto mt-5 flex max-w-5xl items-start gap-3 rounded-lg border border-border bg-bg-card px-4 py-3 text-left text-sm leading-relaxed text-text-secondary">
         <svg class="mt-0.5 h-4 w-4 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="12" cy="12" r="10" />
           <path d="M12 16v-4" />

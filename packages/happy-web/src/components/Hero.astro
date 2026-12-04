@@ -8,6 +8,7 @@ interface Props {
 const { lang } = Astro.props;
 const t = useTranslations(lang);
 const headerImage = lang === 'zh' ? '/images/header-cn.png' : '/images/header.png';
+const quickstartUrl = lang === 'zh' ? 'https://docs.happy-next.com/zh/quickstart' : 'https://docs.happy-next.com/quickstart';
 ---
 
 <section class="relative pt-32 pb-20 overflow-hidden">
@@ -16,7 +17,7 @@ const headerImage = lang === 'zh' ? '/images/header-cn.png' : '/images/header.pn
   <div class="relative mx-auto max-w-6xl px-6 text-center">
     <div class="mb-8 inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm text-text-secondary">
       <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-      Open Source &amp; Free
+      {t.hero.badge}
     </div>
 
     <h1 class="mx-auto max-w-4xl text-5xl font-bold tracking-tight sm:text-6xl lg:text-7xl whitespace-pre-line leading-tight">
@@ -27,8 +28,12 @@ const headerImage = lang === 'zh' ? '/images/header-cn.png' : '/images/header.pn
       {t.hero.subtitle}
     </p>
 
+    <p class="mx-auto mt-4 max-w-2xl text-sm text-text-secondary/90">
+      {t.hero.supportedAgents}
+    </p>
+
     <div class="mt-10 flex items-center justify-center gap-4">
-      <a href="https://docs.happy-next.com/quickstart" class="rounded-lg px-6 py-3 text-sm font-medium transition-colors" style="background-color: var(--color-btn-primary-bg); color: var(--color-btn-primary-text)">
+      <a href={quickstartUrl} class="rounded-lg px-6 py-3 text-sm font-medium transition-colors" style="background-color: var(--color-btn-primary-bg); color: var(--color-btn-primary-text)">
         {t.hero.cta}
       </a>
       <a href="https://github.com/hitosea/happy-next" target="_blank" rel="noopener" class="rounded-lg border border-border px-6 py-3 text-sm font-medium text-text hover:bg-bg-card transition-colors">

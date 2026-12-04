@@ -1,0 +1,46 @@
+---
+title: "DeepSeek 模式"
+description: "通过 ACP 使用 Happy Next 控制 DeepSeek Harness（dsh）。"
+---
+
+使用以下命令启动一个 DeepSeek Harness 会话：
+
+```bash
+happy deepseek
+```
+
+## 前提条件
+
+通过 npm 全局安装 DeepSeek Harness（推荐使用 Node.js 22.15+，复制、分叉和升级会话需要该版本及以上）：
+
+```bash
+npm install -g @deepseek-ai/dsh
+```
+
+通过以下任一方式配置 API Key：
+- 设置环境变量 `DEEPSEEK_API_KEY`（确保后台守护进程环境中可见）；或
+- 运行 `dsh web` 将凭证保存到 `$DSH_HOME/.credentials.yaml`（默认 `~/.dsh`）。
+
+## 查找可执行文件
+
+Happy 会在 `PATH` 和 `~/.local/bin` 中查找 `dsh`。如需自定义可执行路径或数据目录，可设置 `HAPPY_DEEPSEEK_PATH` 或 `DSH_HOME`：
+
+```bash
+HAPPY_DEEPSEEK_PATH=/path/to/dsh happy deepseek
+```
+
+## 模型、上下文与沙箱
+
+- **动态模型与思考强度** — Happy 会直接从本机 `dsh` 获取可用的模型和思考强度。若 `dsh` 配置了多个供应商，模型选择器会按供应商分组显示；仅使用官方 DeepSeek 渠道时保持平铺。
+- **1M 上下文与系统级沙箱** — 支持 DeepSeek Harness 的系统级沙箱与超长上下文能力。
+- **本地 Skill 发现** — 自动扫描项目下的 `.dsh/skills`、`.agents/skills` 及家目录下的 `skills` 目录，并在 `/` 与 `$` 面板中按作用域标注。
+
+## 会话与回合中插话
+
+- **恢复、复制与分叉** — 通过 ACP `session/resume` 恢复对话，支持复制会话及从任意历史消息分叉。
+- **回合中插话** — 在 Agent 执行期间可直接将排队消息插话送入当前回合，无需打断运行。
+- **图片、用量与编排** — 完整支持图片附件、用量统计、代码审查、在应用内升级 CLI 以及编排任务（`deepseek`）。
+
+## 工作原理
+
+Happy 启动 `dsh --profile acp` 并通过标准 ACP v1 协议通信，原生注入 Happy 系统提示词；编排器一次性任务则通过 `dsh --profile headless --json` 执行。

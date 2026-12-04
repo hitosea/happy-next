@@ -36,9 +36,15 @@ happy daemon install     # Same as enable
 happy daemon uninstall   # Same as disable
 ```
 
-## Auto-update
+## Auto-update & CLI management
 
-When you update the Happy CLI (`npm update -g happy-next-cli`), the daemon detects the version mismatch on its next heartbeat and automatically restarts with the new version. No manual restart needed.
+- Run `happy update` (or trigger an upgrade from the app's machine page) to update Happy CLI — including root-owned global installs via passwordless `sudo`.
+- When Happy CLI is updated, the daemon detects the version mismatch on its next heartbeat and automatically restarts with the new version.
+- The daemon also checks for updates to installed agent CLIs (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN) so you can update them directly from the app.
+
+## Direct local terminals
+
+When using the macOS or Windows desktop app on the same machine as the daemon, terminal tabs connect directly to the local daemon for zero-latency typing and continue working even when the server is unreachable.
 
 ## How it works
 

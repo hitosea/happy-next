@@ -1,0 +1,39 @@
+---
+title: "Scheduled Tasks"
+description: "Run recurring or one-off AI coding agent tasks on your machines, end-to-end encrypted."
+---
+
+Scheduled tasks let Happy automatically launch or continue AI coding agent sessions on your machines on a schedule — daily, weekly, monthly, interval, cron expression, or a one-time future timestamp.
+
+## Privacy and encryption
+
+Task prompts, titles, working directories, and configuration are **end-to-end encrypted** with your account key before reaching the server. The server only tracks when a trigger is due and dispatches the encrypted envelope to your online machine's daemon.
+
+## Creating a scheduled task
+
+You can create and manage scheduled tasks in three ways:
+
+1. **New Session screen** — Toggle into **Schedule** mode when creating a session to pick a machine, agent, model, working directory, permission mode, and schedule.
+2. **From an existing session** — Open a session's **Info** page and create a scheduled task; it defaults to reusing that session so every run appends directly to the same conversation.
+3. **From chat via MCP tools** — Ask your coding agent directly; agents can call `scheduled_task_create`, `scheduled_task_list`, `scheduled_task_update`, and `scheduled_task_delete`.
+
+## Session modes and isolation
+
+- **New session per run** — Starts a fresh session every time the schedule fires. Optionally enable **Git worktree isolation** so each run works on its own clean branch.
+- **Reuse / bound session** — Pins every run to one conversation. If the bound session is online, the new prompt is appended directly; if it is offline, Happy resumes it automatically. You can reset the binding at any time from the task detail page (changing the machine, agent, directory, or session mode unbinds it automatically).
+
+## Policies and limits
+
+| Setting | Options |
+|---------|---------|
+| **Timezone** | Any IANA timezone (defaults to the machine's local timezone) |
+| **Offline policy** | `catch_up` (run once the machine comes back online) or `skip` |
+| **Overlap policy** | `skip` (drop if previous run is active) or `queue` (keep one waiting run) |
+| **Inactivity timeout** | Stops waiting after a configurable period with no new messages (default 60 minutes) |
+| **Notifications** | Notify always, on error only, or never |
+
+## Run history and retention
+
+- Tasks are grouped into **Active** and **Paused / Completed** in the app, and sessions created by a schedule carry an alarm badge linking back to their task.
+- Each task keeps up to **200 finished runs** — runs older than 90 days are pruned, while the latest 20 are always preserved. History loads 10 runs at a time with **Load more**.
+- Deleting a task optionally archives its associated sessions.
