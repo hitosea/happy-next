@@ -20,6 +20,7 @@ import { DefaultTransport, type IdentifiableToolCall, type IdentifiedToolCall } 
 import { logger } from '@/ui/logger';
 import { resolveDeepSeekCommand } from '@/deepseek/constants';
 import {
+  DEEPSEEK_INTERACTIVE_TOOLS_ENV,
   DEEPSEEK_STEER_PORT_ENV,
   DEEPSEEK_STEER_TOKEN_ENV,
   renderDeepSeekSteerPluginSource,
@@ -265,6 +266,7 @@ export function createDeepSeekBackend(options: DeepSeekBackendOptions): AcpBacke
           ? {
               [DEEPSEEK_STEER_PORT_ENV]: String(steerBridge.port),
               [DEEPSEEK_STEER_TOKEN_ENV]: steerBridge.token,
+              ...(steerBridge.interactiveTools ? { [DEEPSEEK_INTERACTIVE_TOOLS_ENV]: '1' } : {}),
             }
           : {}),
       },

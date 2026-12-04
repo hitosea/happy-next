@@ -206,6 +206,44 @@ export abstract class BasePermissionHandler {
     }
 
     /**
+     * Cancel a single pending permission request (e.g. when the agent aborts an interactive tool call).
+     */
+    cancelRequest(toolCallId: string, reason = 'Request canceled'): void {
+        const pending = this.pendingRequests.get(toolCallId);
+        if (!pending) return;
+
+        this.pendingRequests.delete(toolCallId);
+        try {
+            pending.reject(new Error(reason));
+        } catch (err) {
+            logger.debug(`${this.getLogPrefix()} Error rejecting canceled request ${toolCallId}:`, err);
+        }
+
+        this.session.updateAgentState((currentState) => {
+            const request = currentState.requests?.[toolCallId];
+            if (!request) return currentState;
+
+            const { [toolCallId]: _, ...remainingRequests } = currentState.requests || {};
+            return {
+                ...currentState,
+                requests: remainingRequests,
+                completedRequests: {
+                    ...currentState.completedRequests,
+                    [toolCallId]: {
+                        tool: request.tool,
+                        createdAt: request.createdAt,
+                        completedAt: Date.now(),
+                        status: 'canceled',
+                        reason,
+                    },
+                },
+            };
+        });
+
+        logger.debug(`${this.getLogPrefix()} Canceled pending request ${toolCallId} (${pending.toolName}): ${reason}`);
+    }
+
+    /**
      * Reset state for new sessions.
      * This method is idempotent - safe to call multiple times.
      */

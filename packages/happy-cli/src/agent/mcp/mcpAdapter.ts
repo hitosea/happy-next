@@ -99,6 +99,7 @@ function adaptForHttp(def: McpServerDefinition): McpServerHttpConfig {
  */
 export interface CreateMcpContextOptions {
     interactiveTools?: HappyServerInteractiveTools;
+    shouldOmitInteractiveTools?: () => boolean;
 }
 
 export async function createMcpContext(session: ApiSessionClient, options?: CreateMcpContextOptions): Promise<McpContext> {

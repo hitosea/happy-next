@@ -1,34 +1,47 @@
 /**
- * Steering bridge for DeepSeek Harness (`dsh --profile acp`).
- *
- * `@deepseek-ai/dsh-acp` rejects concurrent `session/prompt` requests with
- * `a prompt is already in flight for this session`, even though the underlying
- * `@deepseek-ai/dsh-agent` runtime natively implements `agent.steer(message)` and
- * emits `agent/inbox/claimed` / `agent/inbox/discarded` lifecycle events.
+ * Cordis bridge for DeepSeek Harness (`dsh --profile acp`).
  *
  * Because `dsh --profile acp` supports `--patch` Cordis plugin overlays, Happy
  * mounts a minimal local Cordis plugin inside the `dsh` process that connects back
- * over a loopback TCP socket authenticated with a per-process random token.
+ * over a loopback TCP socket authenticated with a per-process random token:
+ * 1. Steering ("插话"): `@deepseek-ai/dsh-acp` rejects concurrent `session/prompt`
+ *    requests, even though `@deepseek-ai/dsh-agent` natively implements `agent.steer()`.
+ * 2. Interactive tools (`mcp__happy__ask_user_question`, `mcp__happy__exit_plan_mode`):
+ *    `@deepseek-ai/dsh-acp` mounts ACP MCP servers with `dsh-mcp-client`'s hardcoded
+ *    60-second `toolCallTimeoutMs` (and Node's undici `fetch` has a 5-minute HTTP
+ *    timeout), which causes slow user answers and plan reviews to time out. Registering
+ *    these two tools directly on `ctx.tools` without `timeoutMs` removes all timeout
+ *    limits and preserves `exec.callId` and `exec.signal` cancellation.
+ *
  * If a future `dsh` release changes its internal Cordis APIs, the plugin silently
- * declines to connect and Happy simply keeps `canSteer` disabled without impacting
- * normal DeepSeek sessions.
+ * declines to register / connect and Happy gracefully falls back (disabling `canSteer`
+ * and keeping interactive tools on Happy's HTTP MCP server).
  */
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import net, { type AddressInfo, type Server, type Socket } from 'node:net';
 import { logger } from '@/ui/logger';
+import type { InteractiveQuestionItem } from '@/claude/utils/startHappyServer';
 
 export const DEEPSEEK_STEER_PORT_ENV = 'HAPPY_DSH_STEER_PORT';
 export const DEEPSEEK_STEER_TOKEN_ENV = 'HAPPY_DSH_STEER_TOKEN';
+export const DEEPSEEK_INTERACTIVE_TOOLS_ENV = 'HAPPY_DSH_INTERACTIVE_TOOLS';
 
 export interface DeepSeekSteerBridgeConfig {
   port: number;
   token: string;
+  interactiveTools?: boolean;
 }
 
 export interface DeepSeekSteerAck {
   accepted: boolean;
   reason?: string;
+}
+
+export interface DeepSeekBridgeInteractiveTools {
+  askUserQuestion: (input: { callId: string; questions: InteractiveQuestionItem[] }) => Promise<{ answers: Record<string, string> } | { cancelled: true }>;
+  exitPlanMode: (input: { callId: string; plan: string }) => Promise<{ approved: boolean; feedback?: string }>;
+  onCancel?: (callId: string) => void;
 }
 
 type PendingAck = {
@@ -38,11 +51,74 @@ type PendingAck = {
 };
 
 type PluginMessage =
-  | { type: 'hello'; token?: string }
+  | { type: 'hello'; token?: string; interactiveTools?: boolean }
   | { type: 'steer_ack'; requestId?: string; accepted?: boolean; reason?: string }
-  | { type: 'steer_result'; pendingId?: string; outcome?: 'read' | 'dropped' };
+  | { type: 'steer_result'; pendingId?: string; outcome?: 'read' | 'dropped' }
+  | { type: 'tool_call'; requestId?: string; tool?: string; callId?: string; args?: unknown }
+  | { type: 'tool_cancel'; requestId?: string; callId?: string };
 
 const STEER_ACK_TIMEOUT_MS = 5_000;
+const HANDSHAKE_TIMEOUT_MS = 500;
+
+function parseInteractiveQuestions(args: unknown): { ok: true; questions: InteractiveQuestionItem[] } | { ok: false; error: string } {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return { ok: false, error: 'Invalid arguments: expected an object with a non-empty `questions` array.' };
+  }
+  const rawQuestions = (args as { questions?: unknown }).questions;
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+    return { ok: false, error: 'Invalid arguments: `questions` must be a non-empty array.' };
+  }
+  const questions: InteractiveQuestionItem[] = [];
+  for (let i = 0; i < rawQuestions.length; i++) {
+    const entry = rawQuestions[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { ok: false, error: `Invalid arguments: questions[${i}] must be an object.` };
+    }
+    const q = entry as Record<string, unknown>;
+    if (typeof q.question !== 'string' || !q.question.trim()) {
+      return { ok: false, error: `Invalid arguments: questions[${i}].question must be a non-empty string.` };
+    }
+    if (typeof q.header !== 'string') {
+      return { ok: false, error: `Invalid arguments: questions[${i}].header must be a string.` };
+    }
+    if (!Array.isArray(q.options) || q.options.length < 2) {
+      return { ok: false, error: `Invalid arguments: questions[${i}].options must contain at least 2 choices.` };
+    }
+    const options: Array<{ label: string; description: string }> = [];
+    for (let j = 0; j < q.options.length; j++) {
+      const opt = q.options[j];
+      if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
+        return { ok: false, error: `Invalid arguments: questions[${i}].options[${j}] must be an object.` };
+      }
+      const o = opt as Record<string, unknown>;
+      if (typeof o.label !== 'string' || !o.label.trim()) {
+        return { ok: false, error: `Invalid arguments: questions[${i}].options[${j}].label must be a non-empty string.` };
+      }
+      options.push({
+        label: o.label,
+        description: typeof o.description === 'string' ? o.description : '',
+      });
+    }
+    questions.push({
+      question: q.question,
+      header: q.header,
+      options,
+      multiSelect: q.multiSelect === true,
+    });
+  }
+  return { ok: true, questions };
+}
+
+function parsePlanArg(args: unknown): { ok: true; plan: string } | { ok: false; error: string } {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return { ok: false, error: 'Invalid arguments: expected an object with a `plan` string.' };
+  }
+  const plan = (args as { plan?: unknown }).plan;
+  if (typeof plan !== 'string' || !plan.trim()) {
+    return { ok: false, error: 'Invalid arguments: `plan` must be a non-empty Markdown string.' };
+  }
+  return { ok: true, plan };
+}
 
 /**
  * Renders the self-contained ESM Cordis plugin injected into `dsh --profile acp`
@@ -54,16 +130,22 @@ export function renderDeepSeekSteerPluginSource(): string {
 import { randomUUID } from 'node:crypto';
 
 export const name = 'happy-steer-bridge';
-export const inject = ['agents'];
+export const inject = ['agents', 'tools'];
 
-export function apply(ctx) {
+export async function apply(ctx) {
   try {
     const port = Number(process.env.${DEEPSEEK_STEER_PORT_ENV});
     const token = process.env.${DEEPSEEK_STEER_TOKEN_ENV};
+    const wantInteractiveTools = process.env.${DEEPSEEK_INTERACTIVE_TOOLS_ENV} === '1';
     if (!Number.isInteger(port) || port <= 0 || !token) return;
     if (!ctx || !ctx.agents || typeof ctx.agents.get !== 'function') return;
 
     const tracked = new Map();
+    const inFlightTools = new Map();
+    const toolDisposers = [];
+    let interactiveToolsRegistered = false;
+    let handshakeAcked = false;
+
     const socket = net.createConnection({ host: '127.0.0.1', port });
     socket.unref?.();
 
@@ -71,11 +153,150 @@ export function apply(ctx) {
       try {
         if (!socket.destroyed && socket.writable) {
           socket.write(JSON.stringify(payload) + '\\n');
+          return true;
         }
       } catch {
         // Ignore transport errors during teardown.
       }
+      return false;
     };
+
+    const disposeInteractiveTools = () => {
+      interactiveToolsRegistered = false;
+      while (toolDisposers.length > 0) {
+        try {
+          toolDisposers.pop()?.();
+        } catch {
+          // Ignore disposal errors.
+        }
+      }
+    };
+
+    const rejectAllInFlightTools = (message) => {
+      for (const [requestId, pending] of [...inFlightTools.entries()]) {
+        inFlightTools.delete(requestId);
+        pending.cleanup();
+        pending.reject(new Error(message));
+      }
+    };
+
+    const invokeInteractiveTool = (tool, args, exec) => {
+      if (socket.destroyed || !socket.writable) {
+        return Promise.reject(new Error('Happy interactive bridge is not connected'));
+      }
+      if (exec?.signal?.aborted) {
+        return Promise.reject(new Error('Tool call aborted'));
+      }
+      const requestId = randomUUID();
+      const callId = typeof exec?.callId === 'string' && exec.callId ? exec.callId : requestId;
+      return new Promise((resolve, reject) => {
+        const signal = exec?.signal;
+        const onAbort = () => {
+          if (!inFlightTools.delete(requestId)) return;
+          send({ type: 'tool_cancel', requestId, callId });
+          reject(new Error('Tool call aborted'));
+        };
+        const cleanup = () => {
+          signal?.removeEventListener?.('abort', onAbort);
+        };
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+        inFlightTools.set(requestId, { resolve, reject, cleanup });
+        if (!send({ type: 'tool_call', requestId, tool, callId, args })) {
+          inFlightTools.delete(requestId);
+          cleanup();
+          reject(new Error('Failed to send interactive tool request to Happy bridge'));
+        }
+      });
+    };
+
+    if (wantInteractiveTools && ctx.tools && typeof ctx.tools.register === 'function') {
+      try {
+        toolDisposers.push(ctx.tools.register({
+          name: 'mcp__happy__ask_user_question',
+          description: 'Ask the user one or more structured multiple-choice questions to clarify requirements or gather decisions, and wait for their answers.',
+          parameters: {
+            type: 'object',
+            properties: {
+              questions: {
+                type: 'array',
+                description: 'Questions to present to the user',
+                items: {
+                  type: 'object',
+                  properties: {
+                    question: { type: 'string', description: 'The clear, specific question to ask the user' },
+                    header: { type: 'string', description: 'Short label (max 12 chars) shown as a header chip' },
+                    options: {
+                      type: 'array',
+                      description: 'Available choices (the UI automatically adds an Other option)',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string', description: 'Concise option label' },
+                          description: { type: 'string', description: 'Explanation of what this option means' },
+                        },
+                        required: ['label', 'description'],
+                      },
+                    },
+                    multiSelect: { type: 'boolean', default: false, description: 'Whether the user may select multiple options' },
+                  },
+                  required: ['question', 'header', 'options'],
+                },
+              },
+            },
+            required: ['questions'],
+          },
+          output: {
+            schema: {
+              type: 'object',
+              properties: {
+                answers: { type: 'object', additionalProperties: true },
+              },
+              required: ['answers'],
+              additionalProperties: false,
+            },
+            render(_args, value) {
+              return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
+            },
+          },
+          execute(args, exec) {
+            return invokeInteractiveTool('ask_user_question', args, exec);
+          },
+        }));
+
+        toolDisposers.push(ctx.tools.register({
+          name: 'mcp__happy__exit_plan_mode',
+          description: 'Submit the completed implementation plan in Markdown for user review and approval before making changes.',
+          parameters: {
+            type: 'object',
+            properties: {
+              plan: { type: 'string', description: 'The complete implementation plan in Markdown, starting with a # title' },
+            },
+            required: ['plan'],
+          },
+          output: {
+            schema: {
+              type: 'object',
+              properties: {
+                approved: { type: 'boolean' },
+                message: { type: 'string' },
+              },
+              required: ['approved', 'message'],
+              additionalProperties: false,
+            },
+            render(_args, value) {
+              return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
+            },
+          },
+          execute(args, exec) {
+            return invokeInteractiveTool('exit_plan_mode', args, exec);
+          },
+        }));
+
+        interactiveToolsRegistered = true;
+      } catch {
+        disposeInteractiveTools();
+      }
+    }
 
     const reportOutcome = (messageId, outcome, defer) => {
       const entry = tracked.get(messageId);
@@ -119,9 +340,32 @@ export function apply(ctx) {
       });
     }
 
+    let resolveHandshake;
+    const handshakePromise = new Promise((resolve) => {
+      resolveHandshake = resolve;
+    });
+    const handshakeTimer = setTimeout(() => {
+      if (!handshakeAcked) {
+        // Fall back to HTTP MCP if the bridge handshake did not complete in time.
+        disposeInteractiveTools();
+      }
+      resolveHandshake();
+    }, ${HANDSHAKE_TIMEOUT_MS});
+    handshakeTimer.unref?.();
+
+    const finishHandshake = (acked) => {
+      clearTimeout(handshakeTimer);
+      if (acked) {
+        handshakeAcked = true;
+      } else if (!handshakeAcked) {
+        disposeInteractiveTools();
+      }
+      resolveHandshake();
+    };
+
     let buffer = '';
     socket.on('connect', () => {
-      send({ type: 'hello', token });
+      send({ type: 'hello', token, interactiveTools: interactiveToolsRegistered });
     });
 
     socket.on('data', (chunk) => {
@@ -134,6 +378,23 @@ export function apply(ctx) {
         try {
           msg = JSON.parse(line);
         } catch {
+          continue;
+        }
+        if (msg?.type === 'hello_ack') {
+          finishHandshake(true);
+          continue;
+        }
+        if (msg?.type === 'tool_result' && typeof msg.requestId === 'string') {
+          const pending = inFlightTools.get(msg.requestId);
+          if (pending) {
+            inFlightTools.delete(msg.requestId);
+            pending.cleanup();
+            if (msg.ok === true) {
+              pending.resolve(msg.data);
+            } else {
+              pending.reject(new Error(typeof msg.error === 'string' && msg.error ? msg.error : 'Interactive tool call failed'));
+            }
+          }
           continue;
         }
         if (msg?.type !== 'steer') continue;
@@ -173,12 +434,21 @@ export function apply(ctx) {
       }
     });
 
+    socket.on('close', () => {
+      finishHandshake(false);
+      rejectAllInFlightTools('Happy interactive bridge disconnected');
+    });
+
     socket.on('error', () => {
       // Never crash dsh if Happy closes the bridge socket.
+      finishHandshake(false);
     });
 
     if (typeof ctx.effect === 'function') {
       ctx.effect(() => () => {
+        clearTimeout(handshakeTimer);
+        disposeInteractiveTools();
+        rejectAllInFlightTools('Happy interactive bridge disposed');
         tracked.clear();
         try {
           socket.destroy();
@@ -187,6 +457,8 @@ export function apply(ctx) {
         }
       }, 'happy-steer-bridge.socket');
     }
+
+    await handshakePromise;
   } catch {
     // Gracefully degrade if dsh internals change.
   }
@@ -202,8 +474,9 @@ function tokensEqual(expected: string, actual: string): boolean {
 }
 
 /**
- * Loopback TCP bridge hosted by Happy CLI to forward `pending-steer` requests
- * to the Cordis plugin running inside `dsh --profile acp`.
+ * Loopback TCP bridge hosted by Happy CLI to communicate with the Cordis plugin
+ * running inside `dsh --profile acp` (for mid-turn steering and timeout-free
+ * interactive tools).
  */
 export class DeepSeekSteerBridge {
   readonly port: number;
@@ -212,6 +485,7 @@ export class DeepSeekSteerBridge {
   private readonly server: Server;
   private socket: Socket | null = null;
   private ready = false;
+  private interactiveToolsReady = false;
   private closed = false;
   private readonly pendingAcks = new Map<string, PendingAck>();
   private readonly inFlightSteers = new Set<string>();
@@ -224,6 +498,7 @@ export class DeepSeekSteerBridge {
       onReady?: () => void;
       onDisconnect?: () => void;
       onResult: (pendingId: string, outcome: 'read' | 'dropped') => void;
+      interactiveTools?: DeepSeekBridgeInteractiveTools;
     },
   ) {
     this.server = server;
@@ -236,6 +511,7 @@ export class DeepSeekSteerBridge {
     onReady?: () => void;
     onDisconnect?: () => void;
     onResult: (pendingId: string, outcome: 'read' | 'dropped') => void;
+    interactiveTools?: DeepSeekBridgeInteractiveTools;
   }): Promise<DeepSeekSteerBridge> {
     const token = randomBytes(32).toString('hex');
     const server = net.createServer();
@@ -252,11 +528,20 @@ export class DeepSeekSteerBridge {
   }
 
   get config(): DeepSeekSteerBridgeConfig {
-    return { port: this.port, token: this.token };
+    return {
+      port: this.port,
+      token: this.token,
+      ...(this.opts.interactiveTools ? { interactiveTools: true } : {}),
+    };
   }
 
   isReady(): boolean {
     return this.ready && !this.closed && this.socket !== null && !this.socket.destroyed;
+  }
+
+  /** Whether the connected Cordis plugin registered interactive tools natively without MCP timeouts. */
+  hasInteractiveTools(): boolean {
+    return this.isReady() && this.interactiveToolsReady;
   }
 
   async steer(sessionId: string, pendingId: string, text: string): Promise<DeepSeekSteerAck> {
@@ -303,6 +588,7 @@ export class DeepSeekSteerBridge {
     if (this.closed) return;
     this.closed = true;
     this.ready = false;
+    this.interactiveToolsReady = false;
     this.rejectPendingAcks('closed');
     this.dropUnread();
     if (this.socket) {
@@ -317,6 +603,86 @@ export class DeepSeekSteerBridge {
       this.server.close();
     } catch {
       // Ignore teardown errors.
+    }
+  }
+
+  private writeToSocket(socket: Socket, payload: Record<string, unknown>): void {
+    try {
+      if (!socket.destroyed && socket.writable) {
+        socket.write(`${JSON.stringify(payload)}\n`);
+      }
+    } catch (error) {
+      logger.debug('[DeepSeek] Failed writing message to bridge socket', error);
+    }
+  }
+
+  private async handleInteractiveToolCall(
+    socket: Socket,
+    requestId: string,
+    tool: string,
+    callId: string,
+    args: unknown,
+  ): Promise<void> {
+    const handlers = this.opts.interactiveTools;
+    if (!handlers) {
+      this.writeToSocket(socket, { type: 'tool_result', requestId, ok: false, error: 'Interactive tools are not configured' });
+      return;
+    }
+
+    try {
+      if (tool === 'ask_user_question') {
+        const parsed = parseInteractiveQuestions(args);
+        if (!parsed.ok) {
+          this.writeToSocket(socket, { type: 'tool_result', requestId, ok: false, error: parsed.error });
+          return;
+        }
+        const result = await handlers.askUserQuestion({ callId, questions: parsed.questions });
+        if ('cancelled' in result) {
+          this.writeToSocket(socket, {
+            type: 'tool_result',
+            requestId,
+            ok: false,
+            error: 'The user cancelled or dismissed the question',
+          });
+          return;
+        }
+        this.writeToSocket(socket, { type: 'tool_result', requestId, ok: true, data: result });
+        return;
+      }
+
+      if (tool === 'exit_plan_mode') {
+        const parsed = parsePlanArg(args);
+        if (!parsed.ok) {
+          this.writeToSocket(socket, { type: 'tool_result', requestId, ok: false, error: parsed.error });
+          return;
+        }
+        const result = await handlers.exitPlanMode({ callId, plan: parsed.plan });
+        if (!result.approved) {
+          this.writeToSocket(socket, {
+            type: 'tool_result',
+            requestId,
+            ok: false,
+            error: result.feedback || 'The user rejected the plan and wants revisions. Remain in plan mode and update the plan.',
+          });
+          return;
+        }
+        this.writeToSocket(socket, {
+          type: 'tool_result',
+          requestId,
+          ok: true,
+          data: { approved: true, message: 'Plan approved by user. You may now proceed with implementation.' },
+        });
+        return;
+      }
+
+      this.writeToSocket(socket, { type: 'tool_result', requestId, ok: false, error: `Unknown interactive tool: ${tool}` });
+    } catch (error) {
+      this.writeToSocket(socket, {
+        type: 'tool_result',
+        requestId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -351,7 +717,9 @@ export class DeepSeekSteerBridge {
             this.socket = socket;
             const wasReady = this.ready;
             this.ready = true;
-            logger.debug('[DeepSeek] Steer bridge plugin connected');
+            this.interactiveToolsReady = Boolean(this.opts.interactiveTools && msg.interactiveTools === true);
+            this.writeToSocket(socket, { type: 'hello_ack' });
+            logger.debug('[DeepSeek] Bridge plugin connected', { interactiveToolsReady: this.interactiveToolsReady });
             if (!wasReady) {
               this.opts.onReady?.();
             }
@@ -380,6 +748,17 @@ export class DeepSeekSteerBridge {
           if (this.inFlightSteers.delete(msg.pendingId)) {
             this.opts.onResult(msg.pendingId, msg.outcome);
           }
+          continue;
+        }
+
+        if (msg.type === 'tool_call' && typeof msg.requestId === 'string' && typeof msg.tool === 'string') {
+          const callId = typeof msg.callId === 'string' && msg.callId ? msg.callId : msg.requestId;
+          void this.handleInteractiveToolCall(socket, msg.requestId, msg.tool, callId, msg.args);
+          continue;
+        }
+
+        if (msg.type === 'tool_cancel' && typeof msg.callId === 'string' && msg.callId) {
+          this.opts.interactiveTools?.onCancel?.(msg.callId);
         }
       }
     });
@@ -388,6 +767,7 @@ export class DeepSeekSteerBridge {
       if (this.socket !== socket) return;
       this.socket = null;
       this.ready = false;
+      this.interactiveToolsReady = false;
       this.rejectPendingAcks('disconnected');
       this.dropUnread();
       if (!this.closed) {

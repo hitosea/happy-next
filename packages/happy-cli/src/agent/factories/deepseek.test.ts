@@ -54,7 +54,7 @@ describe('createDeepSeekBackend', () => {
     createDeepSeekBackend({
       cwd: '/work',
       systemPrompt: 'Custom instruction',
-      steerBridge: { port: 41234, token: 'secret-token' },
+      steerBridge: { port: 41234, token: 'secret-token', interactiveTools: true },
     });
     const opts = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
     expect(opts.args?.[0]).toBe('--profile');
@@ -67,6 +67,7 @@ describe('createDeepSeekBackend', () => {
     expect(readFileSync(steerPatchPath!, 'utf8')).toContain('id: happy-steer-bridge');
     expect(opts.env?.HAPPY_DSH_STEER_PORT).toBe('41234');
     expect(opts.env?.HAPPY_DSH_STEER_TOKEN).toBe('secret-token');
+    expect(opts.env?.HAPPY_DSH_INTERACTIVE_TOOLS).toBe('1');
 
     const patchDir = dirname(steerPatchPath!);
     opts.onDispose?.();

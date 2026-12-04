@@ -104,6 +104,11 @@ export interface HappyServerInteractiveTools {
 
 export interface HappyServerOptions {
     interactiveTools?: HappyServerInteractiveTools;
+    /**
+     * Evaluated on each MCP session initialization. When true, interactive tools are omitted from
+     * this HTTP MCP server (e.g. when a native agent bridge provides them without MCP timeouts).
+     */
+    shouldOmitInteractiveTools?: () => boolean;
 }
 
 // Factory function to create MCP server with tools
@@ -642,10 +647,11 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
                     };
 
                     // Create and connect MCP server to this transport
+                    const omitInteractiveTools = serverOptions?.shouldOmitInteractiveTools?.() === true;
                     const mcp = createMcpServer(client, {
                         enableHappyTools,
                         enableOrchestratorTools,
-                        interactiveTools: serverOptions?.interactiveTools,
+                        interactiveTools: omitInteractiveTools ? undefined : serverOptions?.interactiveTools,
                     });
                     await mcp.connect(transport);
 

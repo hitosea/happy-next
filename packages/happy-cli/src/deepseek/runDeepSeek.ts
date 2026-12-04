@@ -27,6 +27,7 @@ import { initialMachineMetadata } from '@/daemon/run';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import { createMcpContext } from '@/agent/mcp';
+import type { InteractiveQuestionItem } from '@/claude/utils/startHappyServer';
 import { inlinePreviewHtmlFileArgs } from '@/utils/previewHtmlFile';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
@@ -437,42 +438,51 @@ export async function runDeepSeek(opts: {
     }
   };
 
+  const handleAskUserQuestion = async (callId: string, questions: InteractiveQuestionItem[]) => {
+    try {
+      const result = await permissionHandler!.handleToolCall(callId, 'AskUserQuestion', { questions });
+      if (result.decision === 'approved' || result.decision === 'approved_for_session') {
+        return { answers: result.answers ?? {} };
+      }
+      return { cancelled: true as const };
+    } catch (error) {
+      logger.debug('[DeepSeek] AskUserQuestion aborted/cancelled', error);
+      return { cancelled: true as const };
+    }
+  };
+
+  const handleExitPlanMode = async (callId: string, plan: string) => {
+    try {
+      const result = await permissionHandler!.handleToolCall(callId, 'ExitPlanMode', { plan });
+      if (result.decision === 'approved' || result.decision === 'approved_for_session') {
+        const nextMode: DeepSeekPermissionMode = result.mode && isPermissionModeForAgent('deepseek', result.mode) && result.mode !== 'plan'
+          ? result.mode as DeepSeekPermissionMode
+          : previousNonPlanMode;
+        setDesiredPermissionMode(nextMode);
+        planGuidanceActive = false;
+        permissionHandler!.markPlanExitedForTurn();
+        return { approved: true };
+      }
+      return {
+        approved: false,
+        feedback: 'The user did not approve the plan. Ask clarifying questions or revise the plan before calling exit_plan_mode again.',
+      };
+    } catch (error) {
+      logger.debug('[DeepSeek] ExitPlanMode aborted/cancelled', error);
+      return { approved: false, feedback: 'Plan review was cancelled by the user.' };
+    }
+  };
+
   const mcp = await createMcpContext(session, {
+    shouldOmitInteractiveTools: () => steerBridge?.hasInteractiveTools() === true,
     interactiveTools: {
       askUserQuestion: async ({ questions }) => {
         const callId = await claimInteractiveCallId('AskUserQuestion');
-        try {
-          const result = await permissionHandler!.handleToolCall(callId, 'AskUserQuestion', { questions });
-          if (result.decision === 'approved' || result.decision === 'approved_for_session') {
-            return { answers: result.answers ?? {} };
-          }
-          return { cancelled: true };
-        } catch (error) {
-          logger.debug('[DeepSeek] AskUserQuestion aborted/cancelled', error);
-          return { cancelled: true };
-        }
+        return handleAskUserQuestion(callId, questions);
       },
       exitPlanMode: async ({ plan }) => {
         const callId = await claimInteractiveCallId('ExitPlanMode');
-        try {
-          const result = await permissionHandler!.handleToolCall(callId, 'ExitPlanMode', { plan });
-          if (result.decision === 'approved' || result.decision === 'approved_for_session') {
-            const nextMode: DeepSeekPermissionMode = result.mode && isPermissionModeForAgent('deepseek', result.mode) && result.mode !== 'plan'
-              ? result.mode as DeepSeekPermissionMode
-              : previousNonPlanMode;
-            setDesiredPermissionMode(nextMode);
-            planGuidanceActive = false;
-            permissionHandler!.markPlanExitedForTurn();
-            return { approved: true };
-          }
-          return {
-            approved: false,
-            feedback: 'The user did not approve the plan. Ask clarifying questions or revise the plan before calling exit_plan_mode again.',
-          };
-        } catch (error) {
-          logger.debug('[DeepSeek] ExitPlanMode aborted/cancelled', error);
-          return { approved: false, feedback: 'Plan review was cancelled by the user.' };
-        }
+        return handleExitPlanMode(callId, plan);
       },
     },
   });
@@ -585,7 +595,7 @@ export async function runDeepSeek(opts: {
 
       case 'tool-call': {
         flushResponse();
-        if (msg.toolName === 'AskUserQuestion' || msg.toolName === 'ExitPlanMode') {
+        if (!steerBridge?.hasInteractiveTools() && (msg.toolName === 'AskUserQuestion' || msg.toolName === 'ExitPlanMode')) {
           registerInteractiveCallId(msg.toolName, msg.callId);
         }
         const input = inlinePreviewHtmlFileArgs(msg.toolName, msg.args) ?? {};
@@ -701,6 +711,11 @@ export async function runDeepSeek(opts: {
           // On the wall after what DeepSeek wrote before taking it in
           flushResponse();
           session.reportPendingSteer(pendingId, outcome);
+        },
+        interactiveTools: {
+          askUserQuestion: ({ callId, questions }) => handleAskUserQuestion(callId, questions),
+          exitPlanMode: ({ callId, plan }) => handleExitPlanMode(callId, plan),
+          onCancel: (callId) => permissionHandler?.cancelRequest(callId, 'Tool call aborted'),
         },
       });
       steerBridge = bridge;
