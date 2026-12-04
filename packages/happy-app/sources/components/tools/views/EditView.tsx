@@ -64,24 +64,38 @@ const OnDemandEditDiff = React.memo<{
     const additions = typeof tool.input?.additions === 'number' ? tool.input.additions : 0;
     const deletions = typeof tool.input?.deletions === 'number' ? tool.input.deletions : 0;
 
+    const canOpenDiff = !!(sessionId && callId && filePath);
+
     const handlePress = React.useCallback(() => {
-        if (!sessionId || !callId || !filePath) return;
+        if (!canOpenDiff) return;
         router.push(`/session/${sessionId}/tool-diff?callId=${callId}&filePath=${encodeURIComponent(filePath)}&mode=edit`);
-    }, [sessionId, callId, filePath, router]);
+    }, [canOpenDiff, sessionId, callId, filePath, router]);
+
+    const rowContent = (
+        <>
+            <Octicons name="file-diff" size={14} color={theme.colors.textSecondary} />
+            <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
+            {(additions > 0 || deletions > 0) && (
+                <View style={styles.statsRow}>
+                    {additions > 0 && <Text style={[styles.statText, { color: theme.colors.success }]}>+{additions}</Text>}
+                    {deletions > 0 && <Text style={[styles.statText, { color: theme.colors.textDestructive }]}>-{deletions}</Text>}
+                </View>
+            )}
+        </>
+    );
 
     return (
         <ToolSectionView fullWidth>
             <View style={styles.container}>
-                <TouchableOpacity style={styles.fileRow} onPress={handlePress} activeOpacity={0.6}>
-                    <Octicons name="file-diff" size={14} color={theme.colors.textSecondary} />
-                    <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
-                    {(additions > 0 || deletions > 0) && (
-                        <View style={styles.statsRow}>
-                            {additions > 0 && <Text style={[styles.statText, { color: theme.colors.success }]}>+{additions}</Text>}
-                            {deletions > 0 && <Text style={[styles.statText, { color: theme.colors.textDestructive }]}>-{deletions}</Text>}
-                        </View>
-                    )}
-                </TouchableOpacity>
+                {canOpenDiff ? (
+                    <TouchableOpacity style={styles.fileRow} onPress={handlePress} activeOpacity={0.6}>
+                        {rowContent}
+                    </TouchableOpacity>
+                ) : (
+                    <View style={styles.fileRow}>
+                        {rowContent}
+                    </View>
+                )}
             </View>
         </ToolSectionView>
     );

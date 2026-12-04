@@ -103,29 +103,43 @@ const OnDemandMultiEditDiff = React.memo<{
     const resolved = filePath ? resolvePath(filePath, metadata) : '';
     const fileName = resolved ? (resolved.split('/').pop() || resolved) : 'Unknown file';
 
+    const canOpenDiff = !!(sessionId && callId && filePath);
+
     const handlePress = React.useCallback(() => {
-        if (!sessionId || !callId || !filePath) return;
+        if (!canOpenDiff) return;
         router.push(`/session/${sessionId}/tool-diff?callId=${callId}&filePath=${encodeURIComponent(filePath)}&mode=multi-edit&editCount=${editCount}`);
-    }, [sessionId, callId, filePath, editCount, router]);
+    }, [canOpenDiff, sessionId, callId, filePath, editCount, router]);
+
+    const rowContent = (
+        <>
+            <Octicons name="file-diff" size={14} color={theme.colors.textSecondary} />
+            <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
+            {editCount > 1 && (
+                <Text style={[styles.editCount, { color: theme.colors.textSecondary }]}>
+                    ({editCount} edits)
+                </Text>
+            )}
+            {(additions > 0 || deletions > 0) && (
+                <View style={styles.statsRow}>
+                    {additions > 0 && <Text style={[styles.statText, { color: theme.colors.success }]}>+{additions}</Text>}
+                    {deletions > 0 && <Text style={[styles.statText, { color: theme.colors.textDestructive }]}>-{deletions}</Text>}
+                </View>
+            )}
+        </>
+    );
 
     return (
         <ToolSectionView fullWidth>
             <View style={styles.container}>
-                <TouchableOpacity style={styles.fileRow} onPress={handlePress} activeOpacity={0.6}>
-                    <Octicons name="file-diff" size={14} color={theme.colors.textSecondary} />
-                    <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
-                    {editCount > 1 && (
-                        <Text style={[styles.editCount, { color: theme.colors.textSecondary }]}>
-                            ({editCount} edits)
-                        </Text>
-                    )}
-                    {(additions > 0 || deletions > 0) && (
-                        <View style={styles.statsRow}>
-                            {additions > 0 && <Text style={[styles.statText, { color: theme.colors.success }]}>+{additions}</Text>}
-                            {deletions > 0 && <Text style={[styles.statText, { color: theme.colors.textDestructive }]}>-{deletions}</Text>}
-                        </View>
-                    )}
-                </TouchableOpacity>
+                {canOpenDiff ? (
+                    <TouchableOpacity style={styles.fileRow} onPress={handlePress} activeOpacity={0.6}>
+                        {rowContent}
+                    </TouchableOpacity>
+                ) : (
+                    <View style={styles.fileRow}>
+                        {rowContent}
+                    </View>
+                )}
             </View>
         </ToolSectionView>
     );

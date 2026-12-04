@@ -32,3 +32,27 @@ export function isMobileDeviceClass(params: {
     }
     return params.userAgent ? isMobileBrowserUserAgent(params.userAgent, params.maxTouchPoints) : false;
 }
+
+/**
+ * True when the primary interaction model is touch rather than a hover-capable pointer.
+ *
+ * Used to keep hover-revealed controls (such as a message's bottom action bar) visible by default
+ * on native mobile, phone/tablet browsers, and any browser reporting `(hover: none)` or
+ * `(pointer: coarse)` — while preserving hover-reveal on desktop browsers (including touchscreen
+ * laptops whose primary pointer is a fine mouse/trackpad).
+ */
+export function isTouchPrimaryDevice(params: {
+    platform: string;
+    hoverNone?: boolean | null;
+    pointerCoarse?: boolean | null;
+    userAgent?: string | null;
+    maxTouchPoints?: number | null;
+}): boolean {
+    if (params.platform !== 'web') {
+        return true;
+    }
+    if (params.hoverNone || params.pointerCoarse) {
+        return true;
+    }
+    return params.userAgent ? isMobileBrowserUserAgent(params.userAgent, params.maxTouchPoints) : false;
+}

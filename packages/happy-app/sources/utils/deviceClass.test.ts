@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isMobileDeviceClass, isMobileBrowserUserAgent } from './deviceClass';
+import { isMobileDeviceClass, isMobileBrowserUserAgent, isTouchPrimaryDevice } from './deviceClass';
 
 const DESKTOP_UA = {
     mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
@@ -67,5 +67,28 @@ describe('isMobileDeviceClass', () => {
         expect(isMobileDeviceClass({ platform: 'web', userAgent: DESKTOP_UA.windows })).toBe(false);
         expect(isMobileDeviceClass({ platform: 'web', userAgent: null })).toBe(false);
         expect(isMobileDeviceClass({ platform: 'web' })).toBe(false);
+    });
+});
+
+describe('isTouchPrimaryDevice', () => {
+    it('treats native platforms as touch devices', () => {
+        expect(isTouchPrimaryDevice({ platform: 'ios' })).toBe(true);
+        expect(isTouchPrimaryDevice({ platform: 'android' })).toBe(true);
+    });
+
+    it('treats web devices reporting hover:none or pointer:coarse as touch devices', () => {
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: true, pointerCoarse: false, userAgent: DESKTOP_UA.linux })).toBe(true);
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: true, userAgent: DESKTOP_UA.windows })).toBe(true);
+    });
+
+    it('falls back to mobile/tablet user agents on web when media queries do not report touch', () => {
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: false, userAgent: PHONE_UA.iphone })).toBe(true);
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: false, userAgent: TABLET_UA.ipadModern, maxTouchPoints: 5 })).toBe(true);
+    });
+
+    it('keeps desktop browsers (including touchscreen laptops with fine pointer) hover-capable', () => {
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: false, userAgent: DESKTOP_UA.mac, maxTouchPoints: 0 })).toBe(false);
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: false, userAgent: DESKTOP_UA.windows, maxTouchPoints: 10 })).toBe(false);
+        expect(isTouchPrimaryDevice({ platform: 'web', hoverNone: false, pointerCoarse: false, userAgent: null })).toBe(false);
     });
 });

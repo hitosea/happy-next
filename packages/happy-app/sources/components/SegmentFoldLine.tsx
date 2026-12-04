@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
+import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { TextShimmer } from './TextShimmer';
 import { FoldDelegatedMark } from './FoldDelegatedMark';
 import { ToolCall } from '@/sync/typesMessage';
@@ -42,6 +43,7 @@ export const SegmentFoldLine = React.memo((props: {
     onToggle: () => void;
 }) => {
     const { theme } = useUnistyles();
+    const isTouchDevice = useIsTouchDevice();
     const { folded, steps, tool, thinking, snapshot, todoProgress, delegated, running, onToggle } = props;
 
     const [hovered, setHovered] = React.useState(false);
@@ -60,7 +62,7 @@ export const SegmentFoldLine = React.memo((props: {
     const rotation = turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-90deg'] });
     // Hidden by opacity, not taken out: the chevron keeps its room, so showing it moves nothing. A
     // touch screen has no pointer to reveal it with, so there it always says the line opens.
-    const chevronShown = Platform.OS !== 'web' || hovered || !folded;
+    const chevronShown = isTouchDevice || hovered || !folded;
     // Under the pointer the label and both glyphs light up, as the turn's line does.
     const glyphColor = hovered ? theme.colors.text : theme.colors.textSecondary;
 

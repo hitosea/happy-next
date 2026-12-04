@@ -1,4 +1,4 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { View, FlatList, ActivityIndicator, Pressable } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,10 +8,65 @@ import { Text } from '@/components/StyledText';
 import { t } from '@/text';
 import { Typography } from '@/constants/Typography';
 import { MessageView } from '@/components/MessageView';
+import { shouldHideMessageInChatList } from '@/components/chatListVisibility';
+import { useTurnAnalysis } from '@/components/messageTurnTiming';
+import { buildChatRowFolds } from '@/components/chatRowFold';
+import { buildChatRowModels, chatRowModelsAreEqual, type ChatRowModel } from '@/components/chatListRowModel';
+import { toolTitle } from '@/components/tools/toolTitle';
+import { useTurnFolding } from '@/hooks/useTurnFolding';
 import { usePublicShareSession } from '@/hooks/usePublicShareSession';
+import { useSetting } from '@/sync/storage';
+import { Metadata } from '@/sync/storageTypes';
 import { Message } from '@/sync/typesMessage';
 import { getShareUserDisplayName } from '@/sync/sharingTypes';
 import { useSoftHeaderInset } from '@/components/navigation/softHeader';
+
+const EMPTY_WATCHED_TURNS: ReadonlySet<string> = new Set();
+const EMPTY_ACTIVE_RUN_IDS: readonly string[] = [];
+
+type PublicShareRowEnv = {
+    metadata: Metadata | null;
+    sessionId: string;
+    onToggleFold: (headerId: string) => void;
+    onToggleSegment: (startId: string) => void;
+};
+
+const PublicShareRow = memo(function PublicShareRow(props: { env: PublicShareRowEnv; model: ChatRowModel }) {
+    const { env, model } = props;
+    const { fold } = model;
+    return (
+        <MessageView
+            message={model.message}
+            metadata={env.metadata}
+            sessionId={env.sessionId}
+            readOnly
+            isNewestMessage={model.isNewestMessage}
+            showActionBar={model.showActionBar}
+            isTurnStart={model.isTurnStart}
+            turnStartedAt={model.turnStartedAt}
+            turnCompletedAt={model.turnCompletedAt}
+            foldFolded={fold?.foldFolded}
+            foldKeepsRow={fold?.foldKeepsRow}
+            foldDivides={fold?.foldDivides}
+            foldSteps={fold?.foldSteps}
+            foldSnapshot={fold?.foldSnapshot}
+            foldSnapshotTool={fold?.foldSnapshotTool}
+            foldSnapshotThinking={fold?.foldSnapshotThinking}
+            foldTodoProgress={fold?.foldTodoProgress}
+            foldDelegated={fold?.foldDelegated}
+            onToggleFold={env.onToggleFold}
+            segmentFolded={fold?.segmentFolded}
+            segmentSteps={fold?.segmentSteps}
+            segmentTool={fold?.segmentTool}
+            segmentThinking={fold?.segmentThinking}
+            segmentSnapshot={fold?.segmentSnapshot}
+            segmentTodoProgress={fold?.segmentTodoProgress}
+            segmentDelegated={fold?.segmentDelegated}
+            segmentRunning={fold?.segmentRunning}
+            onToggleSegment={env.onToggleSegment}
+        />
+    );
+}, (previous, next) => previous.env === next.env && chatRowModelsAreEqual(previous.model, next.model));
 
 function OwnerCard({ owner, floating, topInset = 0 }: { owner: { username: string | null; firstName: string | null; lastName: string | null }; floating?: boolean; topInset?: number }) {
     const { theme } = useUnistyles();
@@ -37,16 +92,67 @@ export default memo(function PublicShareScreen() {
     const { theme } = useUnistyles();
     const softHeaderInset = useSoftHeaderInset();
     const { state, messages, metadata, owner, sessionId, hasMore, isLoadingMore, loadMore, giveConsent } = usePublicShareSession(token);
+    const showThinkingMessages = useSetting('showThinkingMessages');
+    const foldTurnProcess = useSetting('foldTurnProcess');
 
-    const keyExtractor = useCallback((item: Message) => item.id, []);
-    const renderItem = useCallback(({ item }: { item: Message }) => (
-        <MessageView
-            message={item}
-            metadata={metadata}
-            sessionId={sessionId || ''}
-            readOnly
-        />
-    ), [metadata, sessionId]);
+    const visibleMessages = useMemo(
+        () => messages.filter((message) => !shouldHideMessageInChatList(message, showThinkingMessages)),
+        [messages, showThinkingMessages],
+    );
+
+    const turns = useTurnAnalysis({
+        visibleMessages,
+        turnInFlight: false,
+    });
+
+    const folding = useTurnFolding({
+        foldById: turns.foldById,
+        newestHeaderId: turns.newestHeaderId,
+        watchedHeaderIds: EMPTY_WATCHED_TURNS,
+        keepsWatchedOpen: false,
+        enabled: foldTurnProcess,
+    });
+
+    const messageById = useMemo(() => {
+        const map = new Map<string, Message>();
+        for (const message of messages) map.set(message.id, message);
+        return map;
+    }, [messages]);
+
+    const rowFolds = useMemo(() => buildChatRowFolds({
+        folding,
+        foldById: turns.foldById,
+        headerById: turns.headerById,
+        messageById,
+        activeRunIds: EMPTY_ACTIVE_RUN_IDS,
+        headlineOf: (tool) => toolTitle(tool, metadata),
+        delegatedMore: (title, count) => t('message.delegatedMore', { title, count }),
+    }), [folding.hiddenIds, folding.controlByHeaderId, folding.segmentControlByStartId, turns, messageById, metadata]);
+
+    const committedRowsRef = useRef<ChatRowModel[]>([]);
+    const rows = useMemo(() => buildChatRowModels({
+        visibleMessages,
+        completedIds: turns.completedIds,
+        headerById: turns.headerById,
+        senderVisibility: null,
+        forkingMessageId: null,
+        folds: rowFolds,
+        hiddenIds: folding.hiddenIds,
+        previousRows: committedRowsRef.current,
+    }), [visibleMessages, turns, rowFolds, folding.hiddenIds]);
+    useLayoutEffect(() => { committedRowsRef.current = rows; }, [rows]);
+
+    const rowEnv = useMemo<PublicShareRowEnv>(() => ({
+        metadata,
+        sessionId: sessionId || '',
+        onToggleFold: folding.toggle,
+        onToggleSegment: folding.toggleSegment,
+    }), [metadata, sessionId, folding.toggle, folding.toggleSegment]);
+
+    const keyExtractor = useCallback((item: ChatRowModel) => item.key, []);
+    const renderItem = useCallback(({ item }: { item: ChatRowModel }) => (
+        <PublicShareRow env={rowEnv} model={item} />
+    ), [rowEnv]);
 
     // Inverted list: reaching the "end" means scrolling to the top (oldest message).
     const onEndReached = useCallback(() => {
@@ -139,9 +245,10 @@ export default memo(function PublicShareScreen() {
                 </View>
             ) : (
                 <FlatList
-                    data={messages}
+                    data={rows}
                     keyExtractor={keyExtractor}
                     renderItem={renderItem}
+                    extraData={rowEnv}
                     inverted
                     // flex:1 bounds the list as its own scroll container below the OwnerCard
                     // sibling, matching ChatList.

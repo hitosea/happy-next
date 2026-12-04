@@ -23,10 +23,12 @@ export const CodexDiffView = React.memo<CodexDiffViewProps>(({ tool, metadata, s
     const files: string[] = input?.files && Array.isArray(input.files) ? input.files : [];
     const fileStats = input?.fileStats as Record<string, { additions?: number; deletions?: number }> | undefined;
 
+    const canOpenDiff = !!(sessionId && input?.callId);
+
     const handleFilePress = React.useCallback((filePath: string) => {
-        if (!sessionId || !input?.callId) return;
+        if (!canOpenDiff) return;
         router.push(`/session/${sessionId}/tool-diff?callId=${input.callId}&filePath=${encodeURIComponent(filePath)}&mode=unified`);
-    }, [sessionId, input?.callId, router]);
+    }, [canOpenDiff, sessionId, input?.callId, router]);
 
     if (files.length === 0) {
         return null;
@@ -39,14 +41,8 @@ export const CodexDiffView = React.memo<CodexDiffViewProps>(({ tool, metadata, s
                     const resolved = resolvePath(file, metadata);
                     const fileName = resolved.split('/').pop() || resolved;
                     const fStats = fileStats?.[file];
-
-                    return (
-                        <TouchableOpacity
-                            key={index}
-                            style={styles.fileRow}
-                            onPress={() => handleFilePress(file)}
-                            activeOpacity={0.6}
-                        >
+                    const rowContent = (
+                        <>
                             <Octicons name="file-diff" size={14} color={theme.colors.textSecondary} />
                             <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
                             {fStats && (fStats.additions || fStats.deletions) ? (
@@ -55,7 +51,22 @@ export const CodexDiffView = React.memo<CodexDiffViewProps>(({ tool, metadata, s
                                     {fStats.deletions ? <Text style={[styles.statText, { color: theme.colors.textDestructive }]}>-{fStats.deletions}</Text> : null}
                                 </View>
                             ) : null}
+                        </>
+                    );
+
+                    return canOpenDiff ? (
+                        <TouchableOpacity
+                            key={index}
+                            style={styles.fileRow}
+                            onPress={() => handleFilePress(file)}
+                            activeOpacity={0.6}
+                        >
+                            {rowContent}
                         </TouchableOpacity>
+                    ) : (
+                        <View key={index} style={styles.fileRow}>
+                            {rowContent}
+                        </View>
                     );
                 })}
             </View>

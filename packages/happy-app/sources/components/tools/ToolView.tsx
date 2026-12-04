@@ -18,9 +18,9 @@ import { formatMCPTitle, useMCPSubtitle, formatMCPIcon } from './views/MCPToolVi
 import { t } from '@/text';
 import { useOrchestratorActiveRunIds } from '@/sync/storage';
 import { shouldShowOrchestratorSubmitActivityIndicator } from './toolStatusIconRules';
-import { extractOrchestratorSubmitRunId, getOrchestratorToolNavigationTarget } from './orchestratorRunId';
+import { extractOrchestratorSubmitRunId } from './orchestratorRunId';
 import { useOpenHtmlPreview } from './previewHtml';
-import { getPreviewHtmlInput } from './previewHtmlInput';
+import { resolveToolViewInteraction } from './toolViewInteraction';
 
 interface ToolViewProps {
     metadata: Metadata | null;
@@ -30,10 +30,11 @@ interface ToolViewProps {
     sessionId?: string;
     messageId?: string;
     localId?: string | null;
+    readOnly?: boolean;
 }
 
 export const ToolView = React.memo<ToolViewProps>((props) => {
-    const { tool, onPress, sessionId, messageId, localId } = props;
+    const { tool, onPress, sessionId, messageId, localId, readOnly } = props;
     const router = useRouter();
     const { theme } = useUnistyles();
     const isActuallyRunning = tool.state === 'running' && tool.startedAt !== null;
@@ -51,18 +52,32 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
             return String(tool.result);
         }
     }, [tool.result]);
-    const orchestratorNavigationTarget = React.useMemo(
-        () => getOrchestratorToolNavigationTarget(tool),
-        [tool],
+    const interaction = React.useMemo(
+        () => resolveToolViewInteraction({
+            tool,
+            sessionId,
+            messageId,
+            hasCustomOnPress: !!onPress,
+            readOnly,
+        }),
+        [tool, sessionId, messageId, onPress, readOnly],
     );
-    const previewHtmlInput = React.useMemo(() => getPreviewHtmlInput(tool), [tool]);
+    const {
+        orchestratorNavigationTarget,
+        previewHtmlInput,
+        canOpenMessageDetail,
+        isPressable,
+        showMessageDetailButton,
+        showPermissionFooter,
+        childSessionId,
+    } = interaction;
     const openHtmlPreview = useOpenHtmlPreview(previewHtmlInput, sessionId);
 
     const openMessageDetail = React.useCallback(() => {
-        if (sessionId && messageId) {
+        if (canOpenMessageDetail && sessionId && messageId) {
             router.push(`/session/${sessionId}/message/${messageId}`);
         }
-    }, [sessionId, messageId, router]);
+    }, [canOpenMessageDetail, sessionId, messageId, router]);
 
     // Create default onPress handler for navigation
     const handlePress = React.useCallback(() => {
@@ -93,11 +108,6 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         openMessageDetail();
     }, [onPress, openHtmlPreview, openMessageDetail, orchestratorNavigationTarget, previewHtmlInput, router]);
 
-    // Enable pressable if either onPress is provided or we have navigation params
-    const primaryNavigationTarget = orchestratorNavigationTarget || previewHtmlInput;
-    const isPressable = !!(onPress || primaryNavigationTarget || (sessionId && messageId));
-    const showMessageDetailButton = !!(primaryNavigationTarget && sessionId && messageId);
-
     let knownTool = knownTools[tool.name as keyof typeof knownTools] as any;
 
     let description: string | null = null;
@@ -125,7 +135,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
 
     // Must be called unconditionally (React hooks rule) — drives orchestrator title cache
     const mcpSubtitle = useMCPSubtitle(tool);
-    const activeOrchestratorRunIds = useOrchestratorActiveRunIds(sessionId ?? '');
+    const activeOrchestratorRunIds = useOrchestratorActiveRunIds(childSessionId ?? '');
     const orchestratorSubmitRunId = React.useMemo(() => extractOrchestratorSubmitRunId(tool), [tool]);
 
     // Handle optional title and function type
@@ -183,7 +193,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
     const showOrchestratorSubmitCompletedSpinner = shouldShowOrchestratorSubmitActivityIndicator({
         toolName: tool.name,
         toolState: tool.state,
-        hasSessionId: !!sessionId,
+        hasSessionId: !!childSessionId,
         isMatchingOrchestratorSubmitRunId: !!orchestratorSubmitRunId && activeOrchestratorRunIds.includes(orchestratorSubmitRunId),
         noStatus,
     });
@@ -291,7 +301,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                     return (
                         <View style={styles.content}>
                             {showView && (
-                                <SpecificToolView tool={tool} metadata={props.metadata} messages={props.messages ?? []} sessionId={sessionId} messageId={messageId} />
+                                <SpecificToolView tool={tool} metadata={props.metadata} messages={props.messages ?? []} sessionId={childSessionId} messageId={messageId} />
                             )}
                             {showError && <ToolError message={toolResultText} />}
                         </View>
@@ -331,7 +341,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
 
             {/* Permission footer - always renders when permission exists to maintain consistent height */}
             {/* AskUserQuestion has its own Submit button UI - no permission footer needed */}
-            {tool.permission && sessionId && tool.name !== 'AskUserQuestion' && (
+            {showPermissionFooter && tool.permission && sessionId && (
                 <PermissionFooter permission={tool.permission} sessionId={sessionId} toolName={tool.name} toolInput={tool.input} metadata={props.metadata} />
             )}
         </View>

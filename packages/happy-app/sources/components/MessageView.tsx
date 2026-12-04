@@ -34,6 +34,7 @@ import { hapticsLight } from './haptics';
 import { TurnHeader } from './TurnHeader';
 import { SegmentFoldLine } from './SegmentFoldLine';
 import { useMessageTts } from '@/hooks/useMessageTts';
+import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { userTextPresentation, type CollapsedTextReason } from './messageCollapse';
 import { textGroupEndingAt } from './messageTextGroup';
 
@@ -244,6 +245,7 @@ function MessageActionBar(props: {
   ttsState?: 'idle' | 'loading' | 'playing' | 'queued';
 }) {
   const { theme } = useUnistyles();
+  const isTouchDevice = useIsTouchDevice();
   const ttsState = props.ttsState ?? 'idle';
   const [speakHovered, setSpeakHovered] = React.useState(false);
   const label = formatMessageTime(props.createdAt);
@@ -252,12 +254,12 @@ function MessageActionBar(props: {
     hapticsLight();
     showToast(fullTime, { icon: null });
   };
-  // Web: visible only on hover (but the row always occupies layout space).
-  // Native: always visible. While a fork is in progress, or TTS is
-  // loading/playing/queued, force the bar visible on web so the spinner /
-  // play state stays shown even if the cursor moved away.
+  // Desktop pointer: visible only on hover (but the row always occupies layout space).
+  // Touch devices (native mobile and touch web): always visible since there is no hover.
+  // While a fork is in progress, or TTS is loading/playing/queued, force the bar visible
+  // on desktop too so the spinner / play state stays shown even if the cursor moved away.
   const ttsActive = ttsState !== 'idle';
-  const contentVisible = Platform.OS !== 'web' || props.hovered || !!props.forkLoading || ttsActive
+  const contentVisible = isTouchDevice || props.hovered || !!props.forkLoading || ttsActive
     || !!props.isNewestMessage;
   // The time states the time and nothing more: no hover tooltip on web, here
   // or on the turn header above a reply — pressing it gives the full
@@ -278,7 +280,7 @@ function MessageActionBar(props: {
       style={[
         styles.actionBar,
         props.side === 'right' ? styles.actionBarRight : styles.actionBarLeft,
-        Platform.OS === 'web' && { opacity: contentVisible ? 1 : 0 },
+        !isTouchDevice && { opacity: contentVisible ? 1 : 0 },
       ]}
       pointerEvents={contentVisible ? 'auto' : 'none'}
     >
@@ -297,8 +299,8 @@ function MessageActionBar(props: {
         <Pressable
           style={styles.actionButton}
           onPress={ttsState === 'loading' ? undefined : () => { hapticsLight(); props.onSpeak?.(); }}
-          onHoverIn={Platform.OS === 'web' ? () => setSpeakHovered(true) : undefined}
-          onHoverOut={Platform.OS === 'web' ? () => setSpeakHovered(false) : undefined}
+          onHoverIn={!isTouchDevice ? () => setSpeakHovered(true) : undefined}
+          onHoverOut={!isTouchDevice ? () => setSpeakHovered(false) : undefined}
           disabled={ttsState === 'loading'}
           accessibilityLabel={
             ttsState === 'playing' ? t('message.stopVoice')
@@ -312,7 +314,7 @@ function MessageActionBar(props: {
           ) : ttsState === 'queued' ? (
             <ClockIcon size={ACTION_ICON_SIZE} color={theme.colors.textSecondary} />
           ) : ttsState === 'playing' ? (
-            Platform.OS === 'web' && speakHovered ? (
+            !isTouchDevice && speakHovered ? (
               <StopCircleIcon size={ACTION_ICON_SIZE} color={theme.colors.text} />
             ) : (
               <PlayingBarsIcon size={ACTION_ICON_SIZE} color={theme.colors.text} />
@@ -349,12 +351,13 @@ function MessageActionBar(props: {
 const HOVER_LEAVE_DEBOUNCE_MS = 200;
 
 function useMessageHover() {
+  const isTouchDevice = useIsTouchDevice();
   const [hovered, setHovered] = React.useState(false);
   const leaveTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => {
     if (leaveTimer.current) clearTimeout(leaveTimer.current);
   }, []);
-  const handlers = Platform.OS === 'web'
+  const handlers = !isTouchDevice
     ? {
       onMouseEnter: () => {
         if (leaveTimer.current) {
@@ -438,6 +441,7 @@ function RenderBlock(props: {
         metadata={props.metadata}
         sessionId={props.sessionId}
         getMessageById={props.getMessageById}
+        readOnly={props.readOnly}
       />;
 
     case 'agent-event':
@@ -734,7 +738,7 @@ function AgentTextBlock(props: {
           onCopy={messageText ? handleCopy : undefined}
           onFork={props.onFork}
           forkLoading={props.forkLoading}
-          onSpeak={messageText ? handleSpeak : undefined}
+          onSpeak={messageText && !props.readOnly ? handleSpeak : undefined}
           ttsState={ttsState}
         />
       )}
@@ -864,6 +868,7 @@ function ToolCallBlock(props: {
   metadata: Metadata | null;
   sessionId: string;
   getMessageById?: (id: string) => Message | null;
+  readOnly?: boolean;
 }) {
   const tool = props.message.tool;
   // Files the agent sent read as part of its reply, not as a tool call; a call the CLI granted
@@ -891,6 +896,7 @@ function ToolCallBlock(props: {
         sessionId={props.sessionId}
         messageId={props.message.id}
         localId={props.message.localId}
+        readOnly={props.readOnly}
       />
     </View>
   );
