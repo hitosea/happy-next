@@ -605,6 +605,9 @@ export async function runDeepSeek(opts: {
       }
 
       case 'tool-result': {
+        // If dsh finished or timed out a tool call while a permission / interactive request was
+        // still pending (e.g. HTTP MCP fallback), clear it immediately so the session doesn't stay yellow.
+        permissionHandler?.cancelRequest(msg.callId, 'Tool call finished before response');
         const result = msg.result;
         const output = Array.isArray(result) && result.length > 0 && result.every((item) => item?.type === 'content' && item?.content)
           ? { content: result.map((item) => item.content) }
