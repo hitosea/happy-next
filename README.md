@@ -280,6 +280,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Context usage tooltip on the context indicator showing token-count breakdown details
 - Resizable sidebar on web — drag the edge to adjust width
 - New session defaults now pick the best available machine automatically
+- New session: an MCP tools row picks which MCP servers the session gets — DooTask over its dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates from Context7 to Figma, custom HTTP or STDIO servers, and a paste-a-JSON import; the selection is remembered and travels with the session
 - Per-machine session tabs (sessions grouped by the machine they run on), each tab showing a stable status dot — orange when a session on that machine needs permission, reflecting the live thinking state — while the aggregate 'all' tab stays dot-free; session preview expand/collapse, metadata caching
 - Collapsible project folders group related sessions, with folder state retained locally
 - Machine tabs remain visible when shared sessions are present, and the Shared by me list refreshes after sharing changes
@@ -322,7 +323,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - A device that hides thinking keeps the turn's thinking off the server, saving bandwidth and CPU
 - A usage-limit reset names its timezone, and the navigation scroll edge stays soft on iOS 27
 
-- A turn's process folds into one line — how long it took and how many tool calls it hid — that opens on a tap, with the line naming what the agent is doing while the turn runs
+- A turn's process folds into one line — how long it took and how many tool calls it hid — that opens on a tap, with the line naming what the agent is doing while the turn runs; a settled turn's summary stays unfolded when the agent ends on a checklist tick, a title change or a reasoning step
 - A compacted conversation's summary collapses to a single tap-to-view line, however short it is
 - The landmark minimap rail is summoned by a swipe in from the right edge on touch — slide to pick a mark, release to jump — with a card previewing the mark under your finger
 - The composer's standalone abort button is gone: the round button becomes a stop button while the agent is busy and there is nothing to send, and Escape aborts on a double press
@@ -456,6 +457,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.25.0 runs scheduled tasks on the machine, rebuilds usage from local agent logs, unifies the orchestrator skill, badges command scopes, stages up to 20 images, and keeps large ACP edit diffs out of the session
 - Happy CLI v0.26.0 keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
 - Happy CLI v0.27.0 adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
+- Happy CLI v0.28.0 adds the session MCP tools selector to new sessions — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing

@@ -365,6 +365,7 @@ Extensive improvements to the chat and session management experience.
 - **Context usage tooltip**: hover the context indicator to see a token-count breakdown
 - **Resizable web sidebar**: drag the sidebar edge to adjust its width
 - **Smart session defaults**: new session creation automatically picks the best available machine
+- **Session MCP tools**: the new-session flow has an MCP tools selector — DooTask over its dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates (Context7, DeepWiki, Playwright, Chrome DevTools, Supabase, Figma and more), custom HTTP or STDIO servers, and a paste-a-JSON import; the choice travels with the session as `mcpServers` and is remembered for the next one
 - **Per-machine session tabs**: the active/inactive split is replaced by per-machine tabs that group sessions by the machine they run on, so multi-machine setups are easier to navigate; each tab carries a stable status dot — orange when a session on that machine needs permission, reflecting the live thinking state — while the aggregate 'all' tab stays dot-free
 - **Collapsible project folders**: related sessions are grouped into folders that can be collapsed, with folder state retained locally
 - **Project header action**: desktop project headers can start a new session directly
@@ -409,7 +410,7 @@ Extensive improvements to the chat and session management experience.
 - **Thinking stays off the server**: when the device that opened a turn hides thinking, the CLI drops thinking-only records before they are buffered or encrypted, saving bandwidth and CPU
 - **Small fixes**: a usage-limit reset names its timezone as UTC+8 instead of a glued GMT offset, and the navigation scroll edge stays soft on iOS 27
 
-- **Turn folding**: a long turn's tool calls, their output and the notes between them fold into one line reading how long the turn took and how many tool calls it hid; tapping opens it, and while the turn runs the line names the newest hidden step under a band of light travelling across it. A running turn folds from its first hidden row, while a settled one keeps the threshold — a rule about reading a turn, not about watching one work
+- **Turn folding**: a long turn's tool calls, their output and the notes between them fold into one line reading how long the turn took and how many tool calls it hid; tapping opens it, and while the turn runs the line names the newest hidden step under a band of light travelling across it. A running turn folds from its first hidden row, while a settled one keeps the threshold — a rule about reading a turn, not about watching one work. A settled turn's summary stays unfolded when the agent ends on a checklist tick, a title change or a reasoning step, so the report and any closing note stay visible
 - **Compaction summary collapse**: a post-compaction summary — a machine record of what the context window dropped, not something anyone typed — collapses to a single tap-to-view line however short it is, opening in the text-selection screen's rendered and as-authored tabs
 - **Landmark rail on touch**: the minimap rail is summoned by a swipe in from the right edge, the finger slides over a fixed window of marks while a card previews the mark under it, and release jumps. Web and touch light the same mark from one rule, so a question, an HTML preview or a compaction summary can no longer leave the rail dark or light the wrong mark
 - **Composer abort**: the standalone abort button is gone — the round button becomes a stop button while the agent is busy and there is nothing to send — and Escape aborts on a double press within 1.5s
@@ -568,6 +569,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.25.0**: runs scheduled tasks on the machine, rebuilds usage from local agent logs, unifies the orchestrator skill, badges command scopes, stages up to 20 images, and keeps large ACP edit diffs out of the session
 - **Happy CLI v0.26.0**: keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
 - **Happy CLI v0.27.0**: adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
+- **Happy CLI v0.28.0**: adds the session MCP tools selector — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 
 ## Server
 

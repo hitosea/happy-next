@@ -2,13 +2,15 @@
 
 ## Version 48 - 2026-12-04
 
-Happy Next v2.35.0 starts read-aloud sooner and reads replies more naturally, and marks a playing reply with bouncing equalizer bars.
+Happy Next v2.36.0 adds an MCP tools selector to the new-session flow, starts read-aloud sooner and reads replies more naturally, and keeps a folded turn's summary in view.
 
+- MCP: the new-session flow gets an MCP tools selector — DooTask over its dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates (Context7, DeepWiki, Playwright, Chrome DevTools, Supabase, Figma and more), custom HTTP or STDIO servers, and a paste-a-JSON import; the choice travels with the session and is remembered for the next one
 - Voice: reading a reply aloud starts sooner — the audio route switches while the speech stream is prepared rather than before it, the voice gateway token is cached and reused instead of fetched for every message, and an expired token is refreshed and retried once
 - Voice: the speech-cleanup prompt reads more naturally — it keeps the meaning and speaks `<options>` choices in plain words, and leaves out file paths, line numbers, commit hashes, UUIDs, URLs, raw code and large tables instead of spelling them out
 - Chat: a reply being read aloud shows three bouncing equalizer bars in place of the pause mark; on web, hovering the button turns it into a stop button
+- Chat: a settled turn's summary stays unfolded when the agent ends on a checklist tick, a title change or a reasoning step, so the report and any closing note remain visible
 - DeepSeek: questions and permission prompts run through the native bridge rather than MCP, so a DeepSeek session no longer stalls for 60 seconds on an interactive tool, and a request the agent abandons is marked canceled
-- CLI: Happy CLI v0.27.1
+- CLI: Happy CLI v0.28.0
 
 ## Version 47 - 2026-12-03
 
