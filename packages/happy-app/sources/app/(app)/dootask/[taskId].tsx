@@ -484,11 +484,6 @@ export default function DooTaskDetail() {
             contextPrompt: buildDooTaskPrompt(task),
             sessionTitle: `DooTask: ${task.name}`,
             sessionIcon: 'dootask',
-            mcpServers: [{
-                name: 'dootask',
-                url: `${profile.serverUrl}/apps/mcp_server/mcp`,
-                headers: { Authorization: `Bearer ${profile.token}` },
-            }],
             externalContext: {
                 source: 'dootask',
                 sourceUrl: profile.serverUrl,

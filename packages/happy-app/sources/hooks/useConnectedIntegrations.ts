@@ -125,7 +125,10 @@ export function useDooTaskConnection(options?: { onDisconnected?: () => void }) 
         if (!profile) return;
 
         void (async () => {
-            const { dootaskLogout, deleteDootaskFromServer } = await import('@/sync/dootask/api');
+            const { dootaskLogout, dootaskDeleteAccessToken, deleteDootaskFromServer } = await import('@/sync/dootask/api');
+            if (profile.mcpTokenId) {
+                await dootaskDeleteAccessToken(profile.serverUrl, profile.token, profile.mcpTokenId).catch(() => {});
+            }
             await Promise.allSettled([
                 dootaskLogout(profile.serverUrl, profile.token),
                 deleteDootaskFromServer(),

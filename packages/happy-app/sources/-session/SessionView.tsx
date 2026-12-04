@@ -56,6 +56,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import { useDeviceType, useIsLandscape, useIsTablet } from '@/utils/responsive';
 import { formatPathRelativeToHome, generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { canEditSession, canForkSession } from '@/utils/sessionLifecycle';
 import { ArchivedSessionBanner } from '@/components/ArchivedSessionBanner';
 import { sendFailureKey } from '@/utils/sendFailure';
@@ -884,6 +885,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             // Step 2: Spawn a new Happy session that resumes the forked Claude session
             const newSessionTitle = generateCopyTitle(getSessionName(session));
 
+            const mcpServers = await resolveResumeMcpServers(session.metadata?.externalContext);
             const spawnResult = await machineSpawnNewSession({
                 machineId,
                 directory: sessionPath,
@@ -893,6 +895,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 sessionTitle: newSessionTitle,
                 forkedFrom: { sessionId: session.id, title: getSessionName(session), contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
                 appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
+                ...(mcpServers?.length ? { mcpServers } : {}),
                 skipForkSession: true,
             });
 

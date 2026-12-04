@@ -562,9 +562,9 @@ export class ApiClient {
   /**
    * Fetch the account's latest DooTask connection profile (for dynamic MCP injection in scheduled tasks).
    */
-  async fetchDooTaskProfile(): Promise<{ serverUrl: string; token: string } | null> {
+  async fetchDooTaskProfile(): Promise<{ serverUrl: string; token: string; mcpToken?: string | null } | null> {
     try {
-      const response = await axios.get<{ profile: { serverUrl?: string; token?: string } | null }>(
+      const response = await axios.get<{ profile: { serverUrl?: string; token?: string; mcpToken?: string | null } | null }>(
         `${configuration.serverUrl}/v1/connect/dootask`,
         {
           headers: {
@@ -575,7 +575,11 @@ export class ApiClient {
       );
       const profile = response.data?.profile;
       if (profile && typeof profile.serverUrl === 'string' && typeof profile.token === 'string' && profile.serverUrl && profile.token) {
-        return { serverUrl: profile.serverUrl, token: profile.token };
+        return {
+          serverUrl: profile.serverUrl,
+          token: profile.token,
+          ...(typeof profile.mcpToken === 'string' && profile.mcpToken ? { mcpToken: profile.mcpToken } : {}),
+        };
       }
       return null;
     } catch (error) {

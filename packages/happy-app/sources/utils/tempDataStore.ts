@@ -1,5 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import type { ScheduleSpec } from 'happy-wire';
+import type { SpawnMcpServerConfig } from '@/sync/ops';
 
 export interface TempDataEntry {
     data: any;
@@ -30,11 +31,7 @@ export interface NewSessionData {
     taskTitle?: string;
     externalContext?: ExternalContext;
     githubRepo?: string;
-    mcpServers?: Array<{
-        name: string;
-        url: string;
-        headers?: Record<string, string>;
-    }>;
+    mcpServers?: Array<SpawnMcpServerConfig>;
     sessionTitle?: string;
     sessionIcon?: string;
     environmentVariables?: Record<string, string>;

@@ -12,6 +12,7 @@ import type { Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { copySessionMetadata, copySessionModeSettings, getSessionName } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 
 export function useSessionUpgrade(session: Session | null | undefined) {
     const router = useRouter();
@@ -109,6 +110,7 @@ export function useSessionUpgrade(session: Session | null | undefined) {
             }
 
             // Spawn new session with forked data
+            const mcpServers = await resolveResumeMcpServers(session.metadata?.externalContext);
             const result = await machineSpawnNewSession({
                 machineId,
                 directory: session.metadata?.path || '',
@@ -119,6 +121,7 @@ export function useSessionUpgrade(session: Session | null | undefined) {
                 sessionTitle: session.metadata?.summary?.text,
                 forkedFrom: { sessionId: session.id, title: session.metadata?.summary?.text || getSessionName(session), contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
                 appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
+                ...(mcpServers?.length ? { mcpServers } : {}),
             });
 
             if (result.type !== 'success') {

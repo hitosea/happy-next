@@ -520,6 +520,55 @@ export async function dootaskRefreshToken(serverUrl: string, token: string): Pro
     };
 }
 
+// --- Personal Access Tokens (for DooTask >= 1.11.0 MCP Server) ---
+
+export async function dootaskCreateAccessToken(
+    serverUrl: string,
+    token: string,
+    name = 'Happy MCP',
+    expireDays = 0,
+): Promise<{ id: number; token: string } | null> {
+    try {
+        const url = validateServerUrl(serverUrl);
+        const response = await fetch(`${url}/api/accesstoken/create`, {
+            method: 'POST',
+            headers: buildHeaders(token),
+            body: JSON.stringify({ name, expire_days: expireDays }),
+        });
+        if (!response.ok) return null;
+        const json: DooTaskResponse = await response.json();
+        if (json.ret === 1 && typeof json.data?.token === 'string' && json.data.token.startsWith('dtp_')) {
+            const id = Number(json.data.id);
+            return {
+                id: Number.isFinite(id) ? id : 0,
+                token: json.data.token,
+            };
+        }
+        return null;
+    } catch {
+        // Older DooTask (< 1.11.0) or transient error — callers fall back to login token.
+        return null;
+    }
+}
+
+export async function dootaskDeleteAccessToken(
+    serverUrl: string,
+    token: string,
+    id: number,
+): Promise<void> {
+    if (!Number.isFinite(id) || id <= 0) return;
+    try {
+        const url = validateServerUrl(serverUrl);
+        await fetch(`${url}/api/accesstoken/delete`, {
+            method: 'POST',
+            headers: buildHeaders(token),
+            body: JSON.stringify({ id }),
+        });
+    } catch {
+        // Best-effort cleanup on disconnect.
+    }
+}
+
 // --- Happy Server Sync ---
 
 type DootaskProfile = {
@@ -528,6 +577,8 @@ type DootaskProfile = {
     userId: number;
     username: string;
     avatar: string | null;
+    mcpToken?: string | null;
+    mcpTokenId?: number | null;
 };
 
 /** Sync DooTask profile to Happy server */

@@ -320,6 +320,8 @@ export function connectRoutes(app: Fastify) {
                 userId: z.number(),
                 username: z.string(),
                 avatar: z.string().nullable(),
+                mcpToken: z.string().nullable().optional(),
+                mcpTokenId: z.number().nullable().optional(),
             }),
             response: {
                 200: z.object({ success: z.literal(true) }),
@@ -349,6 +351,8 @@ export function connectRoutes(app: Fastify) {
                         userId: z.number(),
                         username: z.string(),
                         avatar: z.string().nullable(),
+                        mcpToken: z.string().nullable().optional(),
+                        mcpTokenId: z.number().nullable().optional(),
                     }).nullable(),
                 }),
             }

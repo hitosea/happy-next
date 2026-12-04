@@ -9,6 +9,10 @@ export const DooTaskProfileSchema = z.object({
     tokenExpiredAt: z.string().nullable().optional(),
     tokenRemainingSeconds: z.number().nullable().optional(),
     lastCheckedAt: z.string().nullable().optional(),
+    /** Personal access token (`dtp_...`) for DooTask >= 1.11.0 MCP server authentication */
+    mcpToken: z.string().nullable().optional(),
+    /** ID of the personal access token in DooTask so it can be revoked on disconnect */
+    mcpTokenId: z.number().nullable().optional(),
 });
 
 export type DooTaskProfile = z.infer<typeof DooTaskProfileSchema>;

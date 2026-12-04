@@ -10,6 +10,7 @@ import { Session } from '@/sync/storageTypes';
 import { useSessionMarkerColor, useSessionPinned } from '@/sync/storage';
 import { getSessionName, useSessionStatus, generateCopyTitle, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { promptRenameSession } from '@/utils/sessionRename';
 import { showToast } from './Toast';
 import { useRouter } from 'expo-router';
@@ -308,6 +309,7 @@ function useSessionQuickActions(session: Session) {
                 resumeSessionId = forkResult.newSessionId;
             }
 
+            const mcpServers = await resolveResumeMcpServers(session.metadata?.externalContext);
             const result = await machineSpawnNewSession({
                 machineId,
                 directory,
@@ -318,6 +320,7 @@ function useSessionQuickActions(session: Session) {
                 sessionTitle,
                 forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
                 appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
+                ...(mcpServers?.length ? { mcpServers } : {}),
                 skipForkSession: true,
             });
             if (result.type === 'requestToApproveDirectoryCreation') {

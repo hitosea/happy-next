@@ -158,6 +158,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: true
@@ -196,6 +200,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             });
         });
 
@@ -234,6 +242,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             };
             const delta: Partial<Settings> = {};
             expect(applySettings(currentSettings, delta)).toEqual(currentSettings);
@@ -274,6 +286,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: false
@@ -319,6 +335,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             };
             expect(applySettings(currentSettings, {})).toEqual(currentSettings);
         });
@@ -373,6 +393,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
             };
             const delta: any = {
                 wrapLinesInDiffs: false,
@@ -437,6 +461,10 @@ describe('settings', () => {
                 showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
+                customMcpServers: [],
+                lastUsedSessionMcpDooTask: false,
+                lastUsedSessionMcpGitHub: false,
+                lastUsedSessionMcpIds: [],
                 showThinkingMessages: false,
                 foldTurnProcess: true,
             });

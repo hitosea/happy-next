@@ -60,6 +60,17 @@ import { splitComposerFiles } from '@/utils/fileDrop';
 import { getDooTaskProjectId, getRecentDooTaskProjectConfig } from '@/utils/dootaskSessionDefaults';
 import { AGENT_CHOICES, agentChoiceOf, isAgentChoice, resolveAgentChoice, type AgentChoice, type AgentType, type QoderBuild } from '@/utils/agentChoice';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { useAuth } from '@/auth/AuthContext';
+import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
+import { McpIcon } from '@/components/McpIcon';
+import { computeNextMcpMemory, resolveSessionMcpServers } from '@/sync/mcp/sessionMcp';
+import {
+    initNewSessionMcpDraft,
+    setNewSessionMcpDooTaskLocked,
+    useNewSessionMcpDraft,
+} from '@/sync/mcp/newSessionMcpDraft';
+
+const HEADER_LEADING_ACTION_MARGIN = Platform.OS === 'web' ? 8 : 4;
 
 // Simple temporary state for passing selections back from picker screens
 let onMachineSelected: (machineId: string) => void = () => { };
@@ -231,9 +242,48 @@ function NewSessionWizard() {
     const persistedDraft = React.useRef(initialScheduleEntry ? null : loadNewSessionDraft()).current;
 
     // Settings and state
+    const auth = useAuth();
+    const { isDootaskConnected, dootaskProfile } = useDooTaskConnection();
+    const { isGitHubConnected } = useGitHubConnection();
     const recentMachinePaths = useSetting('recentMachinePaths');
     const lastUsedAgent = useSetting('lastUsedAgent');
+    const customMcpServers = useSetting('customMcpServers');
+    const lastUsedSessionMcpDooTask = useSetting('lastUsedSessionMcpDooTask');
+    const lastUsedSessionMcpGitHub = useSetting('lastUsedSessionMcpGitHub');
+    const lastUsedSessionMcpIds = useSetting('lastUsedSessionMcpIds');
     const sessionListSelectedTab = useLocalSetting('sessionListSelectedTab');
+
+    // Session MCP settings (remembered from the last normal session; locked ON when entered from a DooTask task)
+    const isDooTaskTaskEntry = activeTempData?.externalContext?.source === 'dootask';
+    const mcpDraft = useNewSessionMcpDraft();
+    const mcpDraftInitializedRef = React.useRef(false);
+    React.useEffect(() => {
+        if (!mcpDraftInitializedRef.current) {
+            mcpDraftInitializedRef.current = true;
+            initNewSessionMcpDraft({
+                dootaskEnabled: lastUsedSessionMcpDooTask,
+                githubEnabled: lastUsedSessionMcpGitHub,
+                enabledCustomIds: lastUsedSessionMcpIds,
+                dootaskLocked: isDooTaskTaskEntry,
+            });
+            return;
+        }
+        setNewSessionMcpDooTaskLocked(isDooTaskTaskEntry);
+    }, [isDooTaskTaskEntry, lastUsedSessionMcpDooTask, lastUsedSessionMcpGitHub, lastUsedSessionMcpIds]);
+
+    const effectiveDooTaskMcpEnabled = isDootaskConnected && (isDooTaskTaskEntry || mcpDraft.dootaskEnabled);
+    const effectiveGitHubMcpEnabled = isGitHubConnected && mcpDraft.githubEnabled;
+
+    const enabledMcpCount = React.useMemo(() => {
+        let count = 0;
+        if (effectiveDooTaskMcpEnabled) count += 1;
+        if (effectiveGitHubMcpEnabled) count += 1;
+        const enabledSet = new Set(mcpDraft.enabledCustomIds);
+        for (const srv of customMcpServers) {
+            if (enabledSet.has(srv.id)) count += 1;
+        }
+        return count;
+    }, [effectiveDooTaskMcpEnabled, effectiveGitHubMcpEnabled, mcpDraft.enabledCustomIds, customMcpServers]);
 
     const machines = useAllMachines();
     const dooTaskProjectId = React.useMemo(() => getDooTaskProjectId(tempSessionData), [tempSessionData]);
@@ -1076,7 +1126,13 @@ function NewSessionWizard() {
                             : {}),
                         autoPauseWhenCompleted: dooTaskActionsDraft.autoPauseWhenCompleted,
                     }
-                    : undefined;
+                    : effectiveDooTaskMcpEnabled
+                        ? {
+                            enableMcp: true,
+                            postSummaryToChat: false,
+                            autoPauseWhenCompleted: false,
+                        }
+                        : undefined;
 
                 const taskTitle = (
                     userPrompt
@@ -1234,11 +1290,35 @@ function NewSessionWizard() {
                 }
             }
 
-            // Save settings
+            // Resolve enabled MCP servers (DooTask with dtp_ token, GitHub, and user-managed HTTP/STDIO MCPs)
+            const resolvedMcpServers = await resolveSessionMcpServers({
+                enableDooTask: effectiveDooTaskMcpEnabled,
+                dootaskProfile,
+                enableGitHub: effectiveGitHubMcpEnabled,
+                githubConnected: isGitHubConnected,
+                credentials: auth.credentials,
+                customMcpServers,
+                enabledCustomIds: mcpDraft.enabledCustomIds,
+                passthroughServers: activeTempData?.mcpServers,
+            });
+
+            // Save settings (remember MCP selections; DooTask task entry never overwrites DooTask MCP memory)
             const updatedPaths = [{ machineId: selectedMachineId, path: selectedPath }, ...recentMachinePaths.filter(rp => rp.machineId !== selectedMachineId)].slice(0, 10);
+            const nextMcpMemory = computeNextMcpMemory({
+                lockedDooTask: isDooTaskTaskEntry,
+                dootaskConnected: isDootaskConnected,
+                enableDooTask: mcpDraft.dootaskEnabled,
+                previousDooTaskMemory: lastUsedSessionMcpDooTask,
+                githubConnected: isGitHubConnected,
+                enableGitHub: mcpDraft.githubEnabled,
+                previousGitHubMemory: lastUsedSessionMcpGitHub,
+                enabledCustomIds: mcpDraft.enabledCustomIds,
+                customMcpServers,
+            });
             sync.applySettings({
                 recentMachinePaths: updatedPaths,
                 lastUsedAgent: agentChoice,
+                ...nextMcpMemory,
             });
 
             const result = await machineSpawnNewSession({
@@ -1255,8 +1335,8 @@ function NewSessionWizard() {
                 } : {}),
                 // Pass workspace metadata for multi-repo sessions
                 ...(workspaceRepos ? { workspaceRepos, workspacePath, repoScripts } : {}),
-                // Pass through external MCP servers and session title
-                ...(activeTempData?.mcpServers ? { mcpServers: activeTempData.mcpServers } : {}),
+                // Pass through resolved MCP servers and session title
+                ...(resolvedMcpServers.length > 0 ? { mcpServers: resolvedMcpServers } : {}),
                 ...(activeTempData?.sessionTitle ? { sessionTitle: activeTempData.sessionTitle } : {}),
                 // Written to metadata only after the spawn, so the DooTask prompt is passed along here
                 appendSystemPrompt: buildAppendSystemPrompt(activeTempData?.externalContext),
@@ -1614,26 +1694,73 @@ function NewSessionWizard() {
                             ? t('scheduledTasks.newTask')
                             : t('newSession.title'),
                     headerRight: editScheduledTaskId ? undefined : () => (
-                        <Pressable
-                            onPress={() => setComposerMode((prev) => (prev === 'schedule' ? 'session' : 'schedule'))}
-                            hitSlop={12}
-                            accessibilityRole="button"
-                            accessibilityLabel={isScheduleMode ? t('scheduledTasks.modeInstantSession') : t('scheduledTasks.newTask')}
-                            style={{
-                                width: 38,
-                                height: 38,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                borderRadius: 19,
-                                marginRight: Platform.OS === 'web' ? 8 : 0,
-                            }}
-                        >
-                            <Ionicons
-                                name={isScheduleMode ? 'alarm' : 'alarm-outline'}
-                                size={26}
-                                color={isScheduleMode ? theme.colors.textLink : theme.colors.header.tint}
-                            />
-                        </Pressable>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: Platform.OS === 'web' ? 8 : 0 }}>
+                            <Pressable
+                                onPress={() => setComposerMode((prev) => (prev === 'schedule' ? 'session' : 'schedule'))}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel={isScheduleMode ? t('scheduledTasks.modeInstantSession') : t('scheduledTasks.newTask')}
+                                style={{
+                                    width: 38,
+                                    height: 38,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    marginRight: HEADER_LEADING_ACTION_MARGIN,
+                                }}
+                            >
+                                <Ionicons
+                                    name={isScheduleMode ? 'alarm' : 'alarm-outline'}
+                                    size={25}
+                                    color={isScheduleMode ? theme.colors.textLink : theme.colors.header.tint}
+                                />
+                            </Pressable>
+                            <Pressable
+                                onPress={() => router.push('/new/settings')}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('sessionMcp.title')}
+                                style={{
+                                    width: 38,
+                                    height: 38,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    position: 'relative',
+                                }}
+                            >
+                                <McpIcon
+                                    size={22}
+                                    color={theme.colors.header.tint}
+                                />
+                                {enabledMcpCount > 0 && (
+                                    <View
+                                        pointerEvents="none"
+                                        style={{
+                                            position: 'absolute',
+                                            top: 3,
+                                            right: 2,
+                                            minWidth: 15,
+                                            height: 15,
+                                            paddingHorizontal: 3.5,
+                                            borderRadius: 7.5,
+                                            backgroundColor: theme.colors.textLink,
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                        }}
+                                    >
+                                        <Text
+                                            style={{
+                                                color: '#FFFFFF',
+                                                fontSize: 10,
+                                                lineHeight: 11,
+                                                ...Typography.default('semiBold'),
+                                            }}
+                                        >
+                                            {enabledMcpCount > 9 ? '9+' : String(enabledMcpCount)}
+                                        </Text>
+                                    </View>
+                                )}
+                            </Pressable>
+                        </View>
                     ),
                 }}
             />

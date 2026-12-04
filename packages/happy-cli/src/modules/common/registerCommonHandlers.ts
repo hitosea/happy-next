@@ -165,13 +165,24 @@ export interface SpawnSessionOptions {
         archiveScript?: string;
         devServerScript?: string;
     }>;
-    // Extra MCP servers to inject (e.g., DooTask MCP)
-    mcpServers?: Array<{
+    // Extra MCP servers to inject (e.g., DooTask MCP, GitHub MCP, user-configured HTTP/STDIO MCPs)
+    mcpServers?: Array<ExtraMcpServerConfig>;
+}
+
+export type ExtraMcpServerConfig =
+    | {
         name: string;
+        type?: 'http';
         url: string;
         headers?: Record<string, string>;
-    }>;
-}
+    }
+    | {
+        name: string;
+        type: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+    };
 
 export type SpawnSessionResult =
     | { type: 'success'; sessionId: string }

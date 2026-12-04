@@ -13,6 +13,7 @@ import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDispl
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, getSessionAvatarId, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
 import { promptRenameSession } from '@/utils/sessionRename';
 import * as Clipboard from 'expo-clipboard';
@@ -354,6 +355,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 return;
             }
 
+            const mcpServers = await resolveResumeMcpServers(session.metadata?.externalContext);
             const result = await machineSpawnNewSession({
                 machineId,
                 directory,
@@ -364,6 +366,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 sessionTitle,
                 forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
                 appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
+                ...(mcpServers?.length ? { mcpServers } : {}),
                 skipForkSession: true,
             });
             if (result.type === 'requestToApproveDirectoryCreation') {

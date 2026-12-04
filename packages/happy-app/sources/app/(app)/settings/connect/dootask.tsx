@@ -32,7 +32,7 @@ import { QRCode } from '@/components/qr';
 import { storage } from '@/sync/storage';
 import { loadDooTaskLoginCache, saveDooTaskLoginCache } from '@/sync/persistence';
 import { t } from '@/text';
-import { dootaskLogin, dootaskGetTokenExpire, dootaskGetCaptcha, dootaskGetQrLoginStatus, syncDootaskToServer } from '@/sync/dootask/api';
+import { dootaskLogin, dootaskGetTokenExpire, dootaskGetCaptcha, dootaskGetQrLoginStatus, dootaskCreateAccessToken, syncDootaskToServer } from '@/sync/dootask/api';
 import type { DooTaskProfile } from '@/sync/dootask/types';
 
 function ensureHttpsPrefix(url: string): string {
@@ -161,6 +161,15 @@ export default React.memo(function DooTaskConnectPage() {
         } catch {
             // Expiration metadata is optional.
         }
+        try {
+            const accessToken = await dootaskCreateAccessToken(profile.serverUrl, profile.token, 'Happy MCP', 0);
+            if (accessToken) {
+                profile.mcpToken = accessToken.token;
+                profile.mcpTokenId = accessToken.id;
+            }
+        } catch {
+            // Optional on DooTask < 1.11.0; falls back to login token.
+        }
         storage.getState().setDootaskProfile(profile);
         await syncDootaskToServer({
             serverUrl: profile.serverUrl,
@@ -168,6 +177,8 @@ export default React.memo(function DooTaskConnectPage() {
             userId: profile.userId,
             username: profile.username,
             avatar: profile.avatar,
+            mcpToken: profile.mcpToken ?? null,
+            mcpTokenId: profile.mcpTokenId ?? null,
         }).catch(() => {});
         router.back();
     }, [router, serverUrl]);

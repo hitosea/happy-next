@@ -765,6 +765,22 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="new/settings/index"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('sessionMcp.title'),
+                }}
+            />
+            <Stack.Screen
+                name="new/settings/add"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('sessionMcp.addMcp'),
+                }}
+            />
+            <Stack.Screen
                 name="new/index"
                 options={{
                     ...softHeaderOptions,

@@ -8,6 +8,7 @@ import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { copySessionMetadata, copySessionModeSettings, generateCopyTitle, getSessionName } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
+import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 
 export type SessionForkMode = 'resume' | 'copy';
@@ -117,6 +118,7 @@ const forkSession = React.useCallback(async (session: Session, mode: SessionFork
             return;
         }
 
+        const mcpServers = await resolveResumeMcpServers(session.metadata?.externalContext);
         const result = await machineSpawnNewSession({
             machineId,
             directory,
@@ -127,6 +129,7 @@ const forkSession = React.useCallback(async (session: Session, mode: SessionFork
             sessionTitle,
             forkedFrom: { sessionId: session.id, title: originalTitle, contextWindowSize: session.agentState?.contextWindowSize ?? undefined },
             appendSystemPrompt: buildAppendSystemPrompt(session.metadata?.externalContext),
+            ...(mcpServers?.length ? { mcpServers } : {}),
             skipForkSession: true,
         });
         if (result.type === 'requestToApproveDirectoryCreation') {

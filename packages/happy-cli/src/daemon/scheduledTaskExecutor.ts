@@ -29,6 +29,8 @@ export interface ScheduledWorktreeResult {
 export interface DooTaskProfileLike {
     serverUrl: string;
     token: string;
+    /** Personal access token (`dtp_...`) required by DooTask >= 1.11.0 MCP plugin; falls back to `token` on older DooTask. */
+    mcpToken?: string | null;
 }
 
 export type DooTaskTaskCheckResult =
@@ -340,10 +342,11 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     }
 
                     if (envelope.dootaskActions?.enableMcp !== false) {
+                        const mcpAuthToken = dtProfile.mcpToken || dtProfile.token;
                         mcpServers = [{
                             name: 'dootask',
                             url: `${dtProfile.serverUrl.replace(/\/+$/, '')}/apps/mcp_server/mcp`,
-                            headers: { Authorization: `Bearer ${dtProfile.token}` },
+                            headers: { Authorization: `Bearer ${mcpAuthToken}` },
                         }];
                     }
                 }

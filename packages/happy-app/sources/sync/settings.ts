@@ -7,6 +7,22 @@ import * as z from 'zod';
 // Current schema version for backward compatibility
 export const SUPPORTED_SCHEMA_VERSION = 2;
 
+export const CustomMcpServerSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    label: z.string().optional(),
+    description: z.string().optional(),
+    transport: z.enum(['http', 'stdio']),
+    url: z.string().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    command: z.string().optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    source: z.enum(['curated', 'custom', 'registry']).optional(),
+});
+
+export type CustomMcpServer = z.infer<typeof CustomMcpServerSchema>;
+
 export const SettingsSchema = z.object({
     // Schema version for compatibility detection
     schemaVersion: z.number().default(SUPPORTED_SCHEMA_VERSION).describe('Settings schema version for compatibility checks'),
@@ -53,6 +69,12 @@ export const SettingsSchema = z.object({
         icon: z.string(),
         color: z.string(),
     })).describe('Preset avatar (icon and color keys) per machine ID; machines without one show their default look'),
+    // User-managed MCP servers (encrypted in account settings, usable across all agents)
+    customMcpServers: z.array(CustomMcpServerSchema).describe('User-configured HTTP/STDIO MCP servers'),
+    // Remembered MCP selections from the last normal session creation (never overwritten by DooTask task entry)
+    lastUsedSessionMcpDooTask: z.boolean().describe('Whether DooTask MCP was enabled in the last normal session'),
+    lastUsedSessionMcpGitHub: z.boolean().describe('Whether GitHub MCP was enabled in the last normal session'),
+    lastUsedSessionMcpIds: z.array(z.string()).describe('Enabled customMcpServers IDs from the last session'),
 });
 
 //
@@ -110,6 +132,10 @@ export const settingsDefaults: Settings = {
     showFullProjectPath: false,
     hideIdleMachines: false,
     machineAvatars: {},
+    customMcpServers: [],
+    lastUsedSessionMcpDooTask: false,
+    lastUsedSessionMcpGitHub: false,
+    lastUsedSessionMcpIds: [],
 };
 Object.freeze(settingsDefaults);
 

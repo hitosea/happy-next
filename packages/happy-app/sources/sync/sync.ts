@@ -451,11 +451,18 @@ class Sync {
                 && current.token === serverProfile.token
                 && current.userId === serverProfile.userId
                 && current.username === serverProfile.username
-                && current.avatar === serverProfile.avatar) {
+                && current.avatar === serverProfile.avatar
+                && (current.mcpToken ?? null) === (serverProfile.mcpToken ?? null)
+                && (current.mcpTokenId ?? null) === (serverProfile.mcpTokenId ?? null)) {
                 return;
             }
 
-            storage.getState().setDootaskProfile({ ...serverProfile, ...metadata });
+            storage.getState().setDootaskProfile({
+                ...serverProfile,
+                ...metadata,
+                mcpToken: serverProfile.mcpToken ?? current?.mcpToken ?? null,
+                mcpTokenId: serverProfile.mcpTokenId ?? current?.mcpTokenId ?? null,
+            });
         } catch {
             // A transient Happy Server/network failure must not log the user
             // out locally.  The next foreground event retries reconciliation.

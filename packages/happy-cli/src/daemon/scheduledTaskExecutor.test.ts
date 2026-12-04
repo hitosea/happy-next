@@ -139,6 +139,53 @@ describe('scheduledTaskExecutor', () => {
         executor.stopAll();
     });
 
+    it('prefers DooTask personal access token (mcpToken) over login token for MCP auth header', async () => {
+        const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_dtp' }));
+        const reportRun = vi.fn(async () => {});
+        const stopSession = vi.fn(() => true);
+
+        const executor = createScheduledTaskExecutor({
+            opener: createScheduledTaskEnvelopeOpener({
+                loadKey: async () => key,
+                machineId: 'machine_1',
+                seenFile: join(tempDir, 'seen-dtp.json'),
+            }),
+            loadKey: async () => key,
+            spawnSession,
+            stopSession,
+            reportRun,
+            fetchDooTaskProfile: async () => ({
+                serverUrl: 'https://dt.internal.local/',
+                token: 'login_token_old',
+                mcpToken: 'dtp_personal_token_999',
+            }),
+            checkDooTaskTaskCompleted: async () => ({ status: 'active' }),
+            bootstrapDir: join(tempDir, 'boot-dtp'),
+        });
+
+        const envelope = baseEnvelope({
+            dootaskActions: {
+                enableMcp: true,
+                postSummaryToChat: false,
+                autoPauseWhenCompleted: false,
+            },
+        });
+
+        const payload = makeDispatch(envelope);
+        await executor.dispatch(payload);
+
+        await vi.waitFor(() => {
+            expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+                mcpServers: [{
+                    name: 'dootask',
+                    url: 'https://dt.internal.local/apps/mcp_server/mcp',
+                    headers: { Authorization: 'Bearer dtp_personal_token_999' },
+                }],
+            }));
+        });
+        executor.stopAll();
+    });
+
     it('skips and auto-pauses when linked DooTask task is already completed', async () => {
         const spawnSession = vi.fn();
         const reportRun = vi.fn(async () => {});

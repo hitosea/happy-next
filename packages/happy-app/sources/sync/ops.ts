@@ -182,6 +182,22 @@ export type SpawnSessionResult =
     | { type: 'requestToApproveDirectoryCreation'; directory: string }
     | { type: 'error'; errorMessage: string };
 
+// Extra MCP server payload sent to CLI daemon (supports both HTTP and STDIO across all agents)
+export type SpawnMcpServerConfig =
+    | {
+        name: string;
+        type?: 'http';
+        url: string;
+        headers?: Record<string, string>;
+    }
+    | {
+        name: string;
+        type: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+    };
+
 // Options for spawning a session
 export interface SpawnSessionOptions {
     machineId: string;
@@ -205,12 +221,8 @@ export interface SpawnSessionOptions {
     // Worktree metadata - passed to CLI so it's included in initial metadata (avoids race condition)
     worktreeBasePath?: string;
     worktreeBranchName?: string;
-    // Extra MCP servers to inject (e.g., DooTask MCP)
-    mcpServers?: Array<{
-        name: string;
-        url: string;
-        headers?: Record<string, string>;
-    }>;
+    // Extra MCP servers to inject (e.g., DooTask MCP, GitHub MCP, user-configured HTTP/STDIO MCPs)
+    mcpServers?: Array<SpawnMcpServerConfig>;
     // Multi-repo workspace
     workspaceRepos?: Array<{
         repoId?: string;
