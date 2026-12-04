@@ -47,19 +47,31 @@ interface VoiceAuthTokenResponse {
     expiresAt: string;
 }
 
-async function getVoiceAuthToken(sessionId?: string): Promise<VoiceAuthTokenResponse> {
-    const credentials = await TokenStorage.getCredentials();
-    if (!credentials) {
-        throw new Error('Not authenticated');
-    }
+const VOICE_TOKEN_REFRESH_BUFFER_MS = 30_000;
 
-    const response = await fetch(`${getServerUrl()}/v1/voice/token`, {
+let cachedVoiceAuth: { cacheKey: string; auth: VoiceAuthTokenResponse; expiresAtMs: number } | null = null;
+let inflightVoiceAuth: { cacheKey: string; promise: Promise<VoiceAuthTokenResponse> } | null = null;
+
+/** Clear the cached session-less voice gateway auth token (e.g. after 401 or in tests). */
+export function clearVoiceAuthTokenCache(): void {
+    cachedVoiceAuth = null;
+    inflightVoiceAuth = null;
+}
+
+async function fetchVoiceAuthToken(
+    serverUrl: string,
+    authToken: string,
+    sessionId?: string,
+    signal?: AbortSignal,
+): Promise<VoiceAuthTokenResponse> {
+    const response = await fetch(`${serverUrl}/v1/voice/token`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${credentials.token}`,
+            'Authorization': `Bearer ${authToken}`,
         },
         body: JSON.stringify(sessionId ? { sessionId } : {}),
+        signal,
     });
 
     if (!response.ok) {
@@ -68,6 +80,49 @@ async function getVoiceAuthToken(sessionId?: string): Promise<VoiceAuthTokenResp
     }
 
     return await response.json();
+}
+
+async function getVoiceAuthToken(
+    sessionId?: string,
+    options?: { forceRefresh?: boolean; signal?: AbortSignal },
+): Promise<VoiceAuthTokenResponse> {
+    const credentials = await TokenStorage.getCredentials();
+    if (!credentials) {
+        throw new Error('Not authenticated');
+    }
+
+    const serverUrl = getServerUrl();
+    if (sessionId) {
+        return await fetchVoiceAuthToken(serverUrl, credentials.token, sessionId, options?.signal);
+    }
+
+    const cacheKey = `${serverUrl}::${credentials.token}`;
+    if (!options?.forceRefresh && cachedVoiceAuth && cachedVoiceAuth.cacheKey === cacheKey) {
+        if (Date.now() + VOICE_TOKEN_REFRESH_BUFFER_MS < cachedVoiceAuth.expiresAtMs) {
+            return cachedVoiceAuth.auth;
+        }
+    }
+
+    if (!options?.forceRefresh && inflightVoiceAuth && inflightVoiceAuth.cacheKey === cacheKey) {
+        return await inflightVoiceAuth.promise;
+    }
+
+    const promise = fetchVoiceAuthToken(serverUrl, credentials.token, undefined, options?.signal)
+        .then((auth) => {
+            const expiresAtMs = Date.parse(auth.expiresAt);
+            if (Number.isFinite(expiresAtMs)) {
+                cachedVoiceAuth = { cacheKey, auth, expiresAtMs };
+            }
+            return auth;
+        })
+        .finally(() => {
+            if (inflightVoiceAuth?.promise === promise) {
+                inflightVoiceAuth = null;
+            }
+        });
+
+    inflightVoiceAuth = { cacheKey, promise };
+    return await promise;
 }
 
 function getVoiceGatewayUrlFromAuth(auth: VoiceAuthTokenResponse) {
@@ -147,12 +202,22 @@ export interface HappyVoiceTtsResponse {
 
 export async function synthesizeSpeech(text: string): Promise<HappyVoiceTtsResponse> {
     const { voiceType, speechRate } = getVoicePrefs();
-    const voiceAuth = await getVoiceAuthToken();
-    const response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts`, {
+    let voiceAuth = await getVoiceAuthToken();
+    let response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts`, {
         method: 'POST',
         headers: getVoiceGatewayHeaders(voiceAuth),
         body: JSON.stringify({ text, voiceType, speechRate }),
     });
+
+    if (response.status === 401) {
+        clearVoiceAuthTokenCache();
+        voiceAuth = await getVoiceAuthToken(undefined, { forceRefresh: true });
+        response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts`, {
+            method: 'POST',
+            headers: getVoiceGatewayHeaders(voiceAuth),
+            body: JSON.stringify({ text, voiceType, speechRate }),
+        });
+    }
 
     if (!response.ok) {
         const errorText = await response.text();
@@ -171,14 +236,24 @@ export async function synthesizeSpeech(text: string): Promise<HappyVoiceTtsRespo
 export async function prepareSpeechStream(text: string, signal?: AbortSignal): Promise<{ url: string; hlsUrl?: string }> {
     const { voiceType, speechRate } = getVoicePrefs();
     const t0 = Date.now();
-    const voiceAuth = await getVoiceAuthToken();
+    let voiceAuth = await getVoiceAuthToken(undefined, { signal });
     const t1 = Date.now();
-    const response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts/stream/prepare`, {
+    let response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts/stream/prepare`, {
         method: 'POST',
         headers: getVoiceGatewayHeaders(voiceAuth),
         body: JSON.stringify({ text, voiceType, speechRate }),
         signal,
     });
+    if (response.status === 401) {
+        clearVoiceAuthTokenCache();
+        voiceAuth = await getVoiceAuthToken(undefined, { forceRefresh: true, signal });
+        response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts/stream/prepare`, {
+            method: 'POST',
+            headers: getVoiceGatewayHeaders(voiceAuth),
+            body: JSON.stringify({ text, voiceType, speechRate }),
+            signal,
+        });
+    }
     if (!response.ok) {
         const errorText = await response.text();
         throw new Error(`Failed to prepare speech stream: ${response.status} ${errorText}`);

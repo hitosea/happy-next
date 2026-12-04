@@ -61,6 +61,7 @@ interface TtsSubscriberState {
     subscriber: TtsAudioSubscriber;
     live: boolean;
     closed: boolean;
+    queuedBytes: number;
     tail: Promise<void>;
     drainWaiters: Array<() => void>;
 }
@@ -79,6 +80,8 @@ interface TtsStreamRecord extends PreparedTtsStream {
     hls: HlsSegmenter;
     hlsWaiters: Set<() => void>;
     hlsActive: boolean;
+    /** True once a client has subscribed or requested the HLS playlist. */
+    claimed: boolean;
     /** Milestones ("+123ms" since prepare) and labels, in insertion order, for the timing log line. */
     timing: Record<string, string>;
     subscribers: Map<TtsAudioSubscriber, TtsSubscriberState>;
@@ -232,6 +235,7 @@ export class TtsStreamSessionRegistry {
             hls: new HlsSegmenter(this.options.hlsFirstSegmentMaxSeconds, this.options.hlsSegmentMaxSeconds),
             hlsWaiters: new Set(),
             hlsActive: false,
+            claimed: false,
             timing: { chars: String(input.text.length) },
             subscribers: new Map(),
             controller: new AbortController(),
@@ -239,8 +243,11 @@ export class TtsStreamSessionRegistry {
         this.sessions.set(streamId, record);
         this.rescheduleExpiry(record);
         record.pendingTimer = unrefTimer(setTimeout(() => {
-            if (record.state === 'pending' && record.subscribers.size === 0) this.release(record);
+            if (!record.claimed) this.release(record);
         }, this.pendingClaimTimeoutMs));
+        // Start LLM cleaning and TTS handshake immediately while the client
+        // receives the prepare response and opens the audio/HLS stream.
+        this.start(record);
         return { streamId, expiresAt: record.expiresAt };
     }
 
@@ -275,6 +282,7 @@ export class TtsStreamSessionRegistry {
             if (!range) return { status: 'range_not_satisfiable', length };
         }
 
+        record.claimed = true;
         if (record.disconnectTimer) {
             clearTimeout(record.disconnectTimer);
             record.disconnectTimer = undefined;
@@ -289,6 +297,7 @@ export class TtsStreamSessionRegistry {
             subscriber,
             live: false,
             closed: false,
+            queuedBytes: 0,
             tail: Promise.resolve(),
             drainWaiters: [],
         };
@@ -340,6 +349,11 @@ export class TtsStreamSessionRegistry {
 
         const firstRequest = !record.hlsActive;
         record.hlsActive = true;
+        record.claimed = true;
+        if (record.pendingTimer) {
+            clearTimeout(record.pendingTimer);
+            record.pendingTimer = undefined;
+        }
         this.trace(record, 'subscribe');
         if (record.state === 'pending') this.start(record);
         this.touchHls(record);
@@ -473,10 +487,6 @@ export class TtsStreamSessionRegistry {
 
     private start(record: TtsStreamRecord) {
         record.state = 'running';
-        if (record.pendingTimer) {
-            clearTimeout(record.pendingTimer);
-            record.pendingTimer = undefined;
-        }
         void this.options.startPipeline(record.input, {
             onChunk: (chunk) => this.publish(record, chunk),
             trace: (key, value) => this.trace(record, key, value),
@@ -526,15 +536,25 @@ export class TtsStreamSessionRegistry {
             record.chunkBytes += stored.length;
             if (record.hls.sealReady(record.frames) > 0) this.notifyHlsWaiters(record);
         } else if (!record.nonReplayable) {
+            const prevChunkBytes = record.chunkBytes;
             record.chunks = [];
             record.chunkBytes = 0;
             record.nonReplayable = true;
+            // Promote any subscriber that already queued all stored bytes so it
+            // transitions cleanly to live delivery without missing this chunk.
+            for (const sub of record.subscribers.values()) {
+                if (!sub.live && !sub.closed && sub.queuedBytes >= prevChunkBytes) {
+                    sub.live = true;
+                }
+            }
             this.notifyHlsWaiters(record);
         }
         const targets = Array.from(record.subscribers.values())
-            .filter((state) => state.live || record.nonReplayable);
+            .filter((state) => state.live);
         await Promise.all(targets.map((state) => this.enqueueWrite(record, state, stored)));
-        if (record.subscribers.size === 0 && record.hlsWaiters.size === 0) this.scheduleDisconnectRelease(record);
+        if (record.claimed && record.subscribers.size === 0 && record.hlsWaiters.size === 0) {
+            this.scheduleDisconnectRelease(record);
+        }
     }
 
     /** Replays stored chunks over [startByte, endByte), then follows live audio. */
@@ -542,15 +562,21 @@ export class TtsStreamSessionRegistry {
         let index = 0;
         let offset = 0;
         try {
-            while (!state.closed && !record.nonReplayable && index < record.chunks.length && offset < endByte) {
+            while (!state.closed && !state.live && !record.nonReplayable && index < record.chunks.length && offset < endByte) {
                 const chunk = record.chunks[index];
-                if (offset + chunk.length > startByte) {
-                    await this.enqueueWrite(record, state, chunk.subarray(Math.max(0, startByte - offset), endByte - offset));
-                }
-                offset += chunk.length;
+                const nextOffset = offset + chunk.length;
                 index++;
+                if (nextOffset > startByte) {
+                    const slice = chunk.subarray(Math.max(0, startByte - offset), endByte - offset);
+                    offset = nextOffset;
+                    state.queuedBytes = offset;
+                    await this.enqueueWrite(record, state, slice);
+                } else {
+                    offset = nextOffset;
+                    state.queuedBytes = offset;
+                }
             }
-            if (state.closed || this.sessions.get(record.streamId) !== record) return;
+            if (state.closed || state.live || this.sessions.get(record.streamId) !== record) return;
             if (record.nonReplayable) {
                 this.dropSubscriber(record, state, 'destroy', new Error('TTS stream is no longer replayable'));
                 return;

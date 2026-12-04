@@ -23,9 +23,9 @@ export function getVoiceAuthSecret(): string | null {
 
 export function getVoiceTokenTtlSeconds(): number {
     const raw = process.env.VOICE_AUTH_TOKEN_TTL_SECONDS?.trim();
-    if (!raw) return 120;
+    if (!raw) return 3600;
     const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 120;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 3600;
 }
 
 export function isVoiceConfigured(): boolean {

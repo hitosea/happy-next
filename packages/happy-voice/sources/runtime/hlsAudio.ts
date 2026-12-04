@@ -5,8 +5,8 @@ import type { ByteSpan, Mp3FrameIndex } from './mp3FrameIndex';
 // #EXT-X-ENDLIST; each sealed segment is immutable and has a fixed byte length,
 // so AVPlayer never restarts from byte zero mid-playback.
 
-/** Shorter first segment minimizes time-to-first-audio (~0.33s of synthesis). */
-export const HLS_FIRST_SEGMENT_MAX_SECONDS = 1.5;
+/** Shorter first segment minimizes time-to-first-audio (~0.7s audio before first playlist seals). */
+export const HLS_FIRST_SEGMENT_MAX_SECONDS = 0.7;
 /** Every segment stays <= 2.0s so EXT-X-TARGETDURATION:2 is always valid and refreshes stay snappy. */
 export const HLS_SEGMENT_MAX_SECONDS = 2.0;
 export const HLS_TARGET_DURATION_SECONDS = 2;

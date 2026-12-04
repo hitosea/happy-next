@@ -173,10 +173,11 @@ describe('TtsStreamSessionRegistry', () => {
         ]);
     });
 
-    it('starts synthesis once, broadcasts live chunks, and replays from byte zero', async () => {
+    it('starts synthesis eagerly on prepare, broadcasts live chunks, and replays from byte zero', async () => {
         const pipeline = deferredPipeline();
         const store = new TtsStreamSessionRegistry({ startPipeline: pipeline.start });
         const prepared = store.prepare({ text: 'hello' })!;
+        expect(pipeline.start).toHaveBeenCalledOnce();
         const first = makeSubscriber();
         const second = makeSubscriber();
 
@@ -490,17 +491,21 @@ describe('TtsStreamSessionRegistry', () => {
         expect(store.has(prepared.streamId)).toBe(false);
     });
 
-    it('releases unclaimed pending streams after 60 seconds', () => {
+    it('releases and aborts unclaimed prepared streams after 60 seconds', () => {
         const pipeline = deferredPipeline();
         const store = new TtsStreamSessionRegistry({
             startPipeline: pipeline.start,
             pendingClaimTimeoutMs: 60_000,
         });
         const prepared = store.prepare({ text: 'hello' })!;
+        expect(pipeline.start).toHaveBeenCalledOnce();
+        const signal = pipeline.signal();
+        expect(signal.aborted).toBe(false);
         vi.advanceTimersByTime(59_999);
         expect(store.has(prepared.streamId)).toBe(true);
         vi.advanceTimersByTime(1);
         expect(store.has(prepared.streamId)).toBe(false);
+        expect(signal.aborted).toBe(true);
     });
 
     it('limits active prepared streams per authenticated user to two', () => {

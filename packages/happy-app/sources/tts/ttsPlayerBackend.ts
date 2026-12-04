@@ -64,13 +64,13 @@ export function startPlayback(text: string, cb: PlaybackCallbacks): PlaybackHand
 
     (async () => {
         // Force loudspeaker (iOS defaults to the earpiece; the voice flow can
-        // leave the session in record mode). Skip during a call — switching
-        // off recording would cut the call's mic.
-        if (!isVoiceSessionStarted()) {
-            await setPlaybackAudioMode();
-        }
-        if (stopped) return;
-        const { url, hlsUrl } = await prepareSpeechStream(text, ac.signal);
+        // leave the session in record mode) in parallel with preparing the
+        // gateway stream so audio mode switching doesn't delay synthesis start.
+        // Skip during a call — switching off recording would cut the call's mic.
+        const [, { url, hlsUrl }] = await Promise.all([
+            isVoiceSessionStarted() ? Promise.resolve() : setPlaybackAudioMode(),
+            prepareSpeechStream(text, ac.signal),
+        ]);
         if (stopped) return;
         // iOS AVPlayer treats chunked mp3 as non-rangeable and re-requests from
         // byte 0 mid-playback when its buffer rolls; HLS Event segments avoid it.
