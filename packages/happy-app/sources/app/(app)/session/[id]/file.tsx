@@ -7,7 +7,7 @@ import { SimpleSyntaxHighlighter } from '@/components/SimpleSyntaxHighlighter';
 import { CodeEditor } from '@/components/CodeEditor';
 import { Typography } from '@/constants/Typography';
 import { Ionicons } from '@expo/vector-icons';
-import { sessionReadFile, sessionBash, sessionWriteFile, sessionListDirectory } from '@/sync/ops';
+import { sessionReadFile, machineReadFile, sessionBash, sessionWriteFile, sessionListDirectory } from '@/sync/ops';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import { getSession, useSession, useSetting } from '@/sync/storage';
 import { Modal } from '@/modal';
@@ -23,6 +23,7 @@ import { showCopiedToast } from '@/components/Toast';
 import { formatPathRelativeToHome } from '@/utils/sessionUtils';
 import { shellEscape } from '@/utils/shellEscape';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
+import { resolveFileReadTarget } from '@/utils/sessionFileAccess';
 import { getExtensionFromMimeType, getImageMimeType, isPreviewableImage } from '@/utils/fileViewer';
 import { Image } from 'expo-image';
 import { selectFileViewerSharePayload } from '@/utils/fileViewerShare';
@@ -156,8 +157,15 @@ function LegacyFileScreen() {
 
     // Multi-repo: detect which repo this file belongs to for correct git cwd
     const workspaceRepos = getWorkspaceRepos(session?.metadata);
+    const readTarget = resolveFileReadTarget({ filePath, session, workspaceRepos });
+    const isExternalFile = readTarget.isExternal;
+    const externalMachineId = readTarget.machineId;
     const fileRepo = workspaceRepos.find(r => filePath.startsWith(r.path + '/'));
     const gitCwd = fileRepo?.path || sessionPath;
+    const effectiveDownloadRepoPath = externalMachineId ? readTarget.machineRootPath : (gitCwd || sessionPath);
+    const effectiveDownloadVersion = isExternalFile ? 'worktree' : (ref ? 'commit' : isStaged ? 'index' : 'worktree');
+    const effectiveDownloadRevision = isExternalFile ? undefined : ref;
+    const effectiveDownloadCompare = isExternalFile ? false : (preferredView === 'diff' || !!ref || isStaged);
 
     const [fileContent, setFileContent] = React.useState<FileContent | null>(null);
     const [diffContent, setDiffContent] = React.useState<string | null>(null);
@@ -171,7 +179,7 @@ function LegacyFileScreen() {
     const [worktreeExists, setWorktreeExists] = React.useState(false);
     const wordWrap = useSetting('wrapLinesInDiffs');
 
-    const fileName = filePath.split('/').pop() || filePath;
+    const fileName = filePath.split(/[\\/]/).pop() || filePath;
     const isPreviewImageFile = isPreviewableImage(filePath);
     const imagePreviewUri = imageBase64 ? `data:${imageMimeType};base64,${imageBase64}` : null;
     const imageViewerItems: ImageViewerImage[] = imagePreviewUri ? [{ uri: imagePreviewUri }] : [];
@@ -188,11 +196,11 @@ function LegacyFileScreen() {
     }, [filePath, gitCwd, sessionPath]);
     const download = useFileDownload(sessionId!, {
         path: filePath,
-        repoPath: gitCwd || sessionPath,
-        version: ref ? 'commit' : isStaged ? 'index' : 'worktree',
-        revision: ref,
-        compare: preferredView === 'diff' || !!ref || isStaged,
-    });
+        repoPath: effectiveDownloadRepoPath,
+        version: effectiveDownloadVersion,
+        revision: effectiveDownloadRevision,
+        compare: effectiveDownloadCompare,
+    }, undefined, externalMachineId);
 
     const shareImage = React.useCallback(async (base64: string, mimeType: string) => {
         const ext = getExtensionFromMimeType(mimeType);
@@ -246,7 +254,7 @@ function LegacyFileScreen() {
     }, [imageBase64, imageMimeType, fileContent, diffContent, fileName, shareImage]);
 
     const canModify = canMutateFile(session, ref ? 'commit' : isStaged ? 'index' : 'worktree',
-        worktreeExists && !isLoading && !error);
+        worktreeExists && !isLoading && !error, isExternalFile);
     const sharePayload = selectFileViewerSharePayload({ platform: Platform.OS, imageBase64, imageMimeType, fileContent, diffContent });
     const canShare = !isLoading && sharePayload.kind === 'text' && canShareFileText(sharePayload.text, Platform.OS,
         typeof navigator !== 'undefined' && typeof navigator.share === 'function');
@@ -265,7 +273,7 @@ function LegacyFileScreen() {
                 hapticsLight(); showCopiedToast();
             },
         },
-        history: !ref && (gitCwd || sessionPath) ? {
+        history: !isExternalFile && !ref && (gitCwd || sessionPath) ? {
             label: t('files.fileHistory'),
             onPress: () => {
                 router.push(`/session/${sessionId}/commits?file=${encodeURIComponent(relativePath)}`);
@@ -403,11 +411,15 @@ function LegacyFileScreen() {
                 setImageViewerVisible(false);
 
                 // Get session metadata for git commands
-                const session = getSession(sessionId!);
-                const sessionPath = session?.metadata?.path;
+                const latestSession = getSession(sessionId!);
+                const latestSessionPath = latestSession?.metadata?.path || sessionPath;
+                const readCurrentFile = () =>
+                    externalMachineId
+                        ? machineReadFile(externalMachineId, filePath)
+                        : sessionReadFile(sessionId!, filePath);
 
-                if (isPreviewImageFile && !ref) {
-                    const response = await sessionReadFile(sessionId!, filePath);
+                if (isPreviewImageFile && (!ref || isExternalFile)) {
+                    const response = await readCurrentFile();
                     if (!isCancelled) {
                         if (response && response.success && response.content) {
                             setWorktreeExists(true);
@@ -429,7 +441,7 @@ function LegacyFileScreen() {
                 // Check if file is likely binary before trying to read
                 if (isBinaryFile(filePath)) {
                     // Binary previews skip reads; check the directory entry before offering deletion.
-                    if (!ref && !isStaged) {
+                    if (!ref && !isStaged && !isExternalFile) {
                         const fullPath = filePath.startsWith('/') ? filePath : `${gitCwd}/${filePath}`;
                         const parent = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/';
                         const listing = await sessionListDirectory(sessionId!, parent);
@@ -449,8 +461,8 @@ function LegacyFileScreen() {
 
                 // Fetch git diff for the file
                 // Use repo-specific cwd for multi-repo workspaces
-                const effectiveCwd = gitCwd || sessionPath;
-                if (effectiveCwd && sessionId) {
+                const effectiveCwd = gitCwd || latestSessionPath;
+                if (!isExternalFile && effectiveCwd && sessionId) {
                     try {
                         const repoRelativePath = getRepoRelativePath(filePath, effectiveCwd);
                         const escapedPath = shellEscape(repoRelativePath);
@@ -473,7 +485,7 @@ function LegacyFileScreen() {
                     }
                 }
 
-                if (ref && effectiveCwd && sessionId) {
+                if (!isExternalFile && ref && effectiveCwd && sessionId) {
                     // For a specific commit ref, use git show to get file content at that revision
                     const relativePath = getRepoRelativePath(filePath, effectiveCwd);
                     const escapedShowTarget = shellEscape(`${ref}:${relativePath}`);
@@ -496,7 +508,7 @@ function LegacyFileScreen() {
                         }
                     }
                 } else {
-                    const response = await sessionReadFile(sessionId, filePath);
+                    const response = await readCurrentFile();
 
                     if (!isCancelled) {
                         if (response && response.success && response.content !== undefined) {
@@ -555,7 +567,7 @@ function LegacyFileScreen() {
         return () => {
             isCancelled = true;
         };
-    }, [sessionId, filePath, ref, isStaged, isBinaryFile, gitCwd, isPreviewImageFile, fileName]);
+    }, [sessionId, filePath, ref, isStaged, isBinaryFile, gitCwd, sessionPath, isPreviewImageFile, fileName, isExternalFile, externalMachineId]);
 
     // Show error modal if there's an error
     React.useEffect(() => {
@@ -762,21 +774,23 @@ function LegacyFileScreen() {
 
             {/* File path header - single line, scrollable, long press to copy */}
             <View style={{
-                paddingTop: softHeaderInset > 0 ? softHeaderInset : 0,
-                borderBottomWidth: Platform.select({ ios: StyleSheet.hairlineWidth, default: 1 }),
+                paddingTop: (softHeaderInset > 0 ? softHeaderInset : 0) + 8,
+                paddingBottom: !imagePreviewUri && diffContent ? 2 : 10,
+                borderBottomWidth: !imagePreviewUri && diffContent
+                    ? 0
+                    : Platform.select({ ios: StyleSheet.hairlineWidth, default: 1 }),
                 borderBottomColor: theme.colors.divider,
-                backgroundColor: theme.colors.surfaceHigh,
+                backgroundColor: theme.colors.surface,
                 flexDirection: 'row',
                 alignItems: 'center',
-                paddingVertical: 12,
             }}>
                 <View style={{ paddingLeft: 16 }}>
-                    <FileIcon fileName={fileName} size={20} />
+                    <FileIcon fileName={fileName} size={16} />
                 </View>
                 <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ paddingHorizontal: 8, paddingRight: 16, alignItems: 'center' }}
+                    contentContainerStyle={{ paddingLeft: 6, paddingRight: 16, alignItems: 'center' }}
                     style={{ flex: 1 }}
                 >
                     <Pressable
@@ -788,7 +802,7 @@ function LegacyFileScreen() {
                         }}
                     >
                         <Text style={{
-                            fontSize: 14,
+                            fontSize: 13,
                             color: theme.colors.textSecondary,
                             ...Typography.mono(),
                         }} numberOfLines={1} selectable={Platform.OS === 'web'}>

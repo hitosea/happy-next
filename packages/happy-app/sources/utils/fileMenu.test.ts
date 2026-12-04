@@ -49,6 +49,10 @@ describe('file mutation visibility', () => {
         expect(canMutateFile(null, 'worktree', true)).toBe(false);
         expect(canMutateFile({ metadata: { path: '/repo', host: 'test', lifecycleState: 'archived' } }, 'worktree', true)).toBe(false);
     });
+    it('hides mutations for external files outside the session workspace', () => {
+        expect(canMutateFile(owner, 'worktree', true, true)).toBe(false);
+        expect(canMutateFile({ ...owner, accessLevel: 'admin' }, 'worktree', true, true)).toBe(false);
+    });
 });
 
 describe('share content visibility', () => {

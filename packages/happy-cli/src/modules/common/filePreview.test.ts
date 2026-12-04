@@ -246,4 +246,27 @@ describe('bounded preview snapshots', () => {
             await handlers.chunk({ token: result.token, offset: 0 })
         ).toMatchObject({ success: false, code: 'expired' });
     });
+    it('supports root-scoped machine handlers for reading arbitrary non-.git files', async () => {
+        await writeFile(join(root, 'outside.md'), '# Outside workspace\n');
+        handlers = createFilePreviewHandlers('/');
+        expect(
+            await read({
+                path: join(root, 'outside.md'),
+                repoPath: '/',
+                version: 'worktree',
+                compare: false,
+            })
+        ).toMatchObject({ content: '# Outside workspace\n' });
+        await writeFile(join(root, '.git', 'secret.md'), 'secret');
+        expect(
+            await handlers.open(
+                request({
+                    path: join(root, '.git', 'secret.md'),
+                    repoPath: '/',
+                    version: 'worktree',
+                    compare: false,
+                })
+            )
+        ).toMatchObject({ success: false, code: 'denied' });
+    });
 });

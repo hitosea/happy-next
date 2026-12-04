@@ -19,6 +19,7 @@ export function parsePositiveInt(value?: string): number | undefined {
 
 const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
 const FILE_URL_PREFIX = /^file:\/\//i;
+const APP_INTERNAL_ROUTE_PREFIX = /^\/session(?:\/|$)/;
 
 function normalizeSlashes(path: string): string {
     return path.replace(/\\/g, '/');
@@ -131,13 +132,30 @@ export function isPathInsideDirectory(path: string, directory?: string | null): 
 export function isLikelyAbsoluteFilePath(path: string, context: {
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
-}): boolean {
+    isFileUrl?: boolean;
+} = {}): boolean {
     const isPosixAbsolute = path.startsWith('/') && !path.startsWith('//');
     const isWindowsAbsolute = WINDOWS_DRIVE_PATH.test(path);
     if (!isPosixAbsolute && !isWindowsAbsolute) return false;
+    if (isWindowsAbsolute) {
+        return normalizeSlashes(path).slice(3).replace(/^\/+/, '').length > 0;
+    }
+    if (path === '/') return false;
+    if (context.isFileUrl) return true;
     if (isPathInsideDirectory(path, context.sessionWorkingDirectory)) return true;
     if (isPathInsideDirectory(path, context.sessionHomeDirectory)) return true;
-    return false;
+    if (APP_INTERNAL_ROUTE_PREFIX.test(path)) return false;
+    const segments = path.split('/').filter(Boolean);
+    if (segments.length >= 2) return true;
+    return segments.length === 1 && segments[0].includes('.');
+}
+
+function expandHomeRelativePath(path: string, homeDirectory: string): string {
+    const normalizedHome = normalizeDirectoryPath(homeDirectory);
+    const rest = path.slice(2).replace(/^\/+/, '');
+    if (!normalizedHome) return path;
+    if (normalizedHome.endsWith('/')) return `${normalizedHome}${rest}`;
+    return `${normalizedHome}/${rest}`;
 }
 
 export function joinPosixPath(basePath: string, relativePath: string): string {
@@ -188,12 +206,14 @@ export function resolveMarkdownLink(args: {
         return { href: trimmed, target: '_blank' };
     }
 
-    if (FILE_URL_PREFIX.test(trimmed) || trimmed.startsWith('/')) {
+    const isFileUrl = FILE_URL_PREFIX.test(trimmed);
+    if (isFileUrl || trimmed.startsWith('/') || WINDOWS_DRIVE_PATH.test(trimmed)) {
         if (args.sessionId) {
             const parsed = parseLocalFileReference(trimmed);
             if (isLikelyAbsoluteFilePath(parsed.filePath, {
                 sessionWorkingDirectory: args.sessionWorkingDirectory,
                 sessionHomeDirectory: args.sessionHomeDirectory,
+                isFileUrl,
             })) {
                 return {
                     href: buildSessionFileHref({
@@ -206,6 +226,24 @@ export function resolveMarkdownLink(args: {
             }
         }
         return { href: trimmed };
+    }
+
+    if (trimmed.startsWith('~/') && args.sessionId && args.sessionHomeDirectory) {
+        const parsed = parseLocalFileReference(trimmed);
+        const expanded = expandHomeRelativePath(parsed.filePath, args.sessionHomeDirectory);
+        if (isLikelyAbsoluteFilePath(expanded, {
+            sessionWorkingDirectory: args.sessionWorkingDirectory,
+            sessionHomeDirectory: args.sessionHomeDirectory,
+        })) {
+            return {
+                href: buildSessionFileHref({
+                    sessionId: args.sessionId,
+                    filePath: expanded,
+                    line: parsed.line,
+                    column: parsed.column,
+                }),
+            };
+        }
     }
 
     if (args.sessionId && args.sessionWorkingDirectory && isLikelyRelativeFilePath(trimmed)) {

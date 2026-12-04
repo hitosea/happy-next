@@ -26,6 +26,18 @@ export async function sessionCloseFileDownload(sessionId: string, token: string)
     return apiSocket.sessionRPC(sessionId, 'closeFileDownload', { token, offset: 0 });
 }
 
+export async function machineOpenFileDownload(machineId: string, request: OpenFileDownloadRequest) {
+    return apiSocket.machineRPC<OpenFileDownloadResponse, OpenFileDownloadRequest>(machineId, 'openFileDownload', request, 65000);
+}
+
+export async function machineReadFileDownloadChunk(machineId: string, token: string, offset: number) {
+    return apiSocket.machineRPC<FilePreviewChunkResponse, { token: string; offset: number }>(machineId, 'readFileDownloadChunk', { token, offset });
+}
+
+export async function machineCloseFileDownload(machineId: string, token: string) {
+    return apiSocket.machineRPC(machineId, 'closeFileDownload', { token, offset: 0 });
+}
+
 export async function sessionOpenFileUpload(sessionId: string, request: OpenFileUploadRequest) {
     return apiSocket.sessionRPC<OpenFileUploadResponse, OpenFileUploadRequest>(sessionId, 'openFileUpload', request);
 }
@@ -48,6 +60,18 @@ export async function sessionReadFilePreviewChunk(sessionId: string, token: stri
 
 export async function sessionCloseFilePreview(sessionId: string, token: string) {
     return apiSocket.sessionRPC(sessionId, 'closeFilePreview', { token, offset: 0 });
+}
+
+export async function machineOpenFilePreview(machineId: string, request: OpenFilePreviewRequest) {
+    return apiSocket.machineRPC<OpenFilePreviewResponse, OpenFilePreviewRequest>(machineId, 'openFilePreview', request, 65000);
+}
+
+export async function machineReadFilePreviewChunk(machineId: string, token: string, offset: number) {
+    return apiSocket.machineRPC<FilePreviewChunkResponse, { token: string; offset: number }>(machineId, 'readFilePreviewChunk', { token, offset });
+}
+
+export async function machineCloseFilePreview(machineId: string, token: string) {
+    return apiSocket.machineRPC(machineId, 'closeFilePreview', { token, offset: 0 });
 }
 
 // Strict type definitions for all operations
@@ -965,6 +989,26 @@ export async function sessionReadFile(sessionId: string, path: string): Promise<
         const request: SessionReadFileRequest = { path };
         const response = await apiSocket.sessionRPC<SessionReadFileResponse, SessionReadFileRequest>(
             sessionId,
+            'readFile',
+            request
+        );
+        return response;
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error'
+        };
+    }
+}
+
+/**
+ * Read a file directly from a machine daemon (owner-only, root-scoped).
+ */
+export async function machineReadFile(machineId: string, path: string): Promise<SessionReadFileResponse> {
+    try {
+        const request: SessionReadFileRequest = { path };
+        const response = await apiSocket.machineRPC<SessionReadFileResponse, SessionReadFileRequest>(
+            machineId,
             'readFile',
             request
         );

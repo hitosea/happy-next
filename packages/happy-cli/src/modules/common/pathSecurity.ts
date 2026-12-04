@@ -1,4 +1,4 @@
-import { resolve } from 'path';
+import { resolve, sep } from 'path';
 
 export interface PathValidationResult {
     valid: boolean;
@@ -12,13 +12,19 @@ export interface PathValidationResult {
  * @returns Validation result
  */
 export function validatePath(targetPath: string, workingDirectory: string): PathValidationResult {
+    // Machine-level daemon handlers register with '/' to allow reading any path on the host
+    // (including other drives on Windows).
+    if (workingDirectory === '/') {
+        return { valid: true };
+    }
+
     // Resolve both paths to absolute paths to handle path traversal attempts
     const resolvedTarget = resolve(workingDirectory, targetPath);
     const resolvedWorkingDir = resolve(workingDirectory);
 
     // Check if the resolved target path starts with the working directory
     // This prevents access to files outside the working directory
-    const prefix = resolvedWorkingDir.endsWith('/') ? resolvedWorkingDir : resolvedWorkingDir + '/';
+    const prefix = resolvedWorkingDir.endsWith(sep) ? resolvedWorkingDir : resolvedWorkingDir + sep;
     if (!resolvedTarget.startsWith(prefix) && resolvedTarget !== resolvedWorkingDir) {
         return {
             valid: false,

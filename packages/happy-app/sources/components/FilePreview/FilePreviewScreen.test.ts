@@ -8,15 +8,35 @@ const state = vi.hoisted(() => ({
     dark: false,
     loaded: null as LoadedFilePreview | null,
     loadMermaidScript: vi.fn(async () => 'window.mermaid={};'),
+    session: { metadata: { path: '/repo', machineId: 'machine-1' } } as {
+        accessLevel?: 'view' | 'edit' | 'admin';
+        metadata: { path: string; machineId?: string; homeDir?: string };
+    },
+    sessionOpenFilePreview: vi.fn(),
+    machineOpenFilePreview: vi.fn(),
+    setStringAsync: vi.fn(async () => {}),
+    hapticsLight: vi.fn(),
+    showCopiedToast: vi.fn(),
+    useFileDownload: vi.fn((..._args: unknown[]) => ({
+        start: vi.fn(),
+        cancel: vi.fn(),
+        downloading: false,
+        progress: null,
+    })),
+    loadFilePreview: vi.fn(async (_request: unknown, rpc: { open: (req: unknown) => Promise<unknown> }) => {
+        await rpc.open(_request);
+        return state.loaded;
+    }),
 }));
 
 vi.mock('react-native', () => ({
     ActivityIndicator: 'ActivityIndicator',
     Modal: 'NativeModal',
-    Platform: { OS: 'web' },
+    Platform: { OS: 'web', select: (options: Record<string, unknown>) => options.web ?? options.default },
     Pressable: 'Pressable',
     ScrollView: 'ScrollView',
     Share: { share: vi.fn() },
+    StyleSheet: { hairlineWidth: 0.5 },
     useWindowDimensions: () => ({ width: 390 }),
     View: 'View',
 }));
@@ -29,7 +49,9 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('expo-asset', () => ({ Asset: { fromModule: vi.fn() } }));
 vi.mock('expo-file-system', () => ({ File: vi.fn() }));
-vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
+vi.mock('expo-clipboard', () => ({
+    setStringAsync: (...args: unknown[]) => state.setStringAsync(...(args as [])),
+}));
 vi.mock('react-native-unistyles', () => ({
     useUnistyles: () => ({
         theme: {
@@ -63,17 +85,25 @@ vi.mock('@/components/ActionMenuModal', () => ({ ActionMenuModal: 'ActionMenuMod
 vi.mock('@/modal', () => ({ Modal: { alert: vi.fn(), confirm: vi.fn() } }));
 vi.mock('@/text', () => ({ t: (key: string) => key }));
 vi.mock('@/sync/storage', () => ({
-    useSession: () => ({ metadata: { path: '/repo' } }),
+    useSession: () => state.session,
 }));
 vi.mock('@/sync/ops', () => ({
     sessionBash: vi.fn(),
-    sessionOpenFilePreview: vi.fn(),
+    sessionOpenFilePreview: (...args: unknown[]) => state.sessionOpenFilePreview(...args),
     sessionReadFilePreviewChunk: vi.fn(),
     sessionCloseFilePreview: vi.fn(),
+    machineOpenFilePreview: (...args: unknown[]) => state.machineOpenFilePreview(...args),
+    machineReadFilePreviewChunk: vi.fn(),
+    machineCloseFilePreview: vi.fn(),
 }));
 vi.mock('@/utils/workspaceRepos', () => ({ getWorkspaceRepos: () => [] }));
 vi.mock('@/utils/shellEscape', () => ({ shellEscape: (s: string) => s }));
-vi.mock('@/components/Toast', () => ({ showCopiedToast: vi.fn() }));
+vi.mock('@/components/Toast', () => ({
+    showCopiedToast: () => state.showCopiedToast(),
+}));
+vi.mock('@/components/haptics', () => ({
+    hapticsLight: () => state.hapticsLight(),
+}));
 vi.mock('@/utils/fileMenu', () => ({
     buildFileMenuItems: () => [],
     canMutateFile: () => false,
@@ -83,12 +113,7 @@ vi.mock('@/components/navigation/headerMenu', () => ({
     headerMenuOptions: () => ({}),
 }));
 vi.mock('./useFileDownload', () => ({
-    useFileDownload: () => ({
-        start: vi.fn(),
-        cancel: vi.fn(),
-        downloading: false,
-        progress: null,
-    }),
+    useFileDownload: (...args: unknown[]) => state.useFileDownload(...args),
 }));
 vi.mock('./FileDownloadProgress', () => ({ FileDownloadProgress: 'FileDownloadProgress' }));
 vi.mock('./FileViewTabs', () => ({
@@ -107,7 +132,7 @@ vi.mock('./loadFilePreview', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./loadFilePreview')>();
     return {
         ...actual,
-        loadFilePreview: vi.fn(async () => state.loaded),
+        loadFilePreview: (...args: unknown[]) => state.loadFilePreview(...(args as [unknown, { open: (req: unknown) => Promise<unknown> }])),
     };
 });
 
@@ -170,7 +195,15 @@ beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     state.dark = false;
     state.loaded = makeLoaded('markdown');
+    state.session = { metadata: { path: '/repo', machineId: 'machine-1' } };
     state.loadMermaidScript.mockClear();
+    state.sessionOpenFilePreview.mockClear();
+    state.machineOpenFilePreview.mockClear();
+    state.setStringAsync.mockClear();
+    state.hapticsLight.mockClear();
+    state.showCopiedToast.mockClear();
+    state.useFileDownload.mockClear();
+    state.loadFilePreview.mockClear();
 });
 
 afterEach(() => {
@@ -304,5 +337,66 @@ describe('FilePreviewScreen theme', () => {
         const doc = tree.root.findByType('SandboxDocument');
         expect(doc.props.scripts).toBe(false);
         expect(doc.props.html).toContain("script-src 'none'");
+    });
+
+    it('uses machineRPC with root repoPath for external files opened by the session owner', async () => {
+        state.session = {
+            metadata: { path: '/repo', machineId: 'machine-1', homeDir: '/home/coder' },
+        };
+        const tree = await renderScreen('/home/coder/.gemini/docs/skills.md');
+
+        expect(state.machineOpenFilePreview).toHaveBeenCalledWith('machine-1', {
+            path: '/home/coder/.gemini/docs/skills.md',
+            repoPath: '/',
+            version: 'worktree',
+            revision: undefined,
+            compare: false,
+        });
+        expect(state.sessionOpenFilePreview).not.toHaveBeenCalled();
+        expect(state.useFileDownload).toHaveBeenCalledWith(
+            'session-1',
+            {
+                path: '/home/coder/.gemini/docs/skills.md',
+                repoPath: '/',
+                version: 'worktree',
+                revision: undefined,
+                compare: false,
+            },
+            expect.anything(),
+            'machine-1'
+        );
+
+        const pathScroll = tree.root.findAllByType('ScrollView').find(
+            (node: { props: { horizontal?: boolean } }) => node.props.horizontal === true
+        );
+        expect(pathScroll).toBeDefined();
+        const pathText = pathScroll.findByType('Text');
+        expect(pathText.props.numberOfLines).toBe(1);
+        expect(pathText.props.children).toBe('~/.gemini/docs/skills.md');
+
+        const pathPressable = pathScroll.findByType('Pressable');
+        await act(async () => {
+            await pathPressable.props.onLongPress();
+        });
+        expect(state.setStringAsync).toHaveBeenCalledWith('/home/coder/.gemini/docs/skills.md');
+        expect(state.hapticsLight).toHaveBeenCalledTimes(1);
+        expect(state.showCopiedToast).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps shared-session viewers on sessionRPC for external files', async () => {
+        state.session = {
+            accessLevel: 'view',
+            metadata: { path: '/repo', machineId: 'machine-1' },
+        };
+        await renderScreen('/tmp/outside/plan.md');
+
+        expect(state.machineOpenFilePreview).not.toHaveBeenCalled();
+        expect(state.sessionOpenFilePreview).toHaveBeenCalledWith('session-1', {
+            path: '/tmp/outside/plan.md',
+            repoPath: '/repo',
+            version: 'worktree',
+            revision: undefined,
+            compare: false,
+        });
     });
 });

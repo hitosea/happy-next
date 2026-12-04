@@ -15,10 +15,12 @@ export function buildFileMenuItems(
 export function canMutateFile(
     session: Pick<Session, 'accessLevel' | 'metadata'> | null,
     version: 'worktree' | 'index' | 'commit',
-    exists: boolean
+    exists: boolean,
+    isExternal: boolean = false
 ): boolean {
     // Shared-session file writes and shell deletion both require admin, not edit.
-    return !!session && exists && version === 'worktree' &&
+    // External files outside the session workspace are always read-only.
+    return !!session && exists && !isExternal && version === 'worktree' &&
         session.metadata?.lifecycleState !== 'archived' &&
         (!session.accessLevel || session.accessLevel === 'admin');
 }

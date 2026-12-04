@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/StyledText';
 import { useUnistyles } from 'react-native-unistyles';
 
@@ -31,42 +31,48 @@ export function FileViewTabs<T extends string>({
                 flexDirection: 'row',
                 flexWrap: 'wrap',
                 alignItems: 'center',
-                paddingHorizontal: 12,
-                borderBottomWidth: 1,
+                paddingLeft: 6,
+                paddingRight: 8,
+                borderBottomWidth: Platform.select({
+                    ios: StyleSheet.hairlineWidth,
+                    default: 1,
+                }),
                 borderBottomColor: theme.colors.divider,
             }}
         >
             <View style={{ flexDirection: 'row', flexShrink: 0 }}>
-                {tabs.map((tab) => (
-                    <Pressable
-                        key={tab.value}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: value === tab.value }}
-                        onPress={() => onChange(tab.value)}
-                        style={{
-                            paddingHorizontal: 12,
-                            minHeight: 40,
-                            justifyContent: 'center',
-                            borderBottomWidth: 2,
-                            borderBottomColor:
-                                value === tab.value
+                {tabs.map((tab) => {
+                    const selected = value === tab.value;
+                    return (
+                        <Pressable
+                            key={tab.value}
+                            accessibilityRole="tab"
+                            accessibilityState={{ selected }}
+                            onPress={() => onChange(tab.value)}
+                            style={{
+                                paddingHorizontal: 10,
+                                minHeight: 38,
+                                justifyContent: 'center',
+                                borderBottomWidth: 2,
+                                borderBottomColor: selected
                                     ? theme.colors.textLink
                                     : 'transparent',
-                        }}
-                    >
-                        <Text
-                            style={{
-                                fontSize: 14,
-                                color:
-                                    value === tab.value
-                                        ? theme.colors.textLink
-                                        : theme.colors.textSecondary,
                             }}
                         >
-                            {tab.label}
-                        </Text>
-                    </Pressable>
-                ))}
+                            <Text
+                                style={{
+                                    fontSize: 14,
+                                    fontWeight: selected ? '600' : '400',
+                                    color: selected
+                                        ? theme.colors.textLink
+                                        : theme.colors.textSecondary,
+                                }}
+                            >
+                                {tab.label}
+                            </Text>
+                        </Pressable>
+                    );
+                })}
             </View>
             {trailing}
         </View>

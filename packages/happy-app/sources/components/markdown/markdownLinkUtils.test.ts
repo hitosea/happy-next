@@ -270,8 +270,22 @@ describe('isLikelyAbsoluteFilePath', () => {
     it('returns true for path in home directory', () => {
         expect(isLikelyAbsoluteFilePath('/home/coder/.config/settings.json', ctx)).toBe(true);
     });
-    it('returns false for path outside both directories', () => {
-        expect(isLikelyAbsoluteFilePath('/etc/hosts', ctx)).toBe(false);
+    it('returns true for multi-segment absolute path outside known directories', () => {
+        expect(isLikelyAbsoluteFilePath('/etc/hosts', ctx)).toBe(true);
+        expect(isLikelyAbsoluteFilePath('/tmp/report.md', ctx)).toBe(true);
+    });
+    it('returns false for single-segment bare routes without extension outside known dirs', () => {
+        expect(isLikelyAbsoluteFilePath('/settings', ctx)).toBe(false);
+        expect(isLikelyAbsoluteFilePath('/', ctx)).toBe(false);
+    });
+    it('returns false for app internal /session routes unless explicit file:// URL', () => {
+        expect(isLikelyAbsoluteFilePath('/session/abc/file', ctx)).toBe(false);
+        expect(isLikelyAbsoluteFilePath('/session/abc/file', { ...ctx, isFileUrl: true })).toBe(true);
+    });
+    it('returns true for Windows absolute paths with a file segment', () => {
+        expect(isLikelyAbsoluteFilePath('C:\\Users\\coder\\notes.md', ctx)).toBe(true);
+        expect(isLikelyAbsoluteFilePath('D:/tmp/report.pdf', ctx)).toBe(true);
+        expect(isLikelyAbsoluteFilePath('C:/', ctx)).toBe(false);
     });
     it('returns false for non-absolute path', () => {
         expect(isLikelyAbsoluteFilePath('relative/path', ctx)).toBe(false);
@@ -279,11 +293,11 @@ describe('isLikelyAbsoluteFilePath', () => {
     it('returns false for // prefix', () => {
         expect(isLikelyAbsoluteFilePath('//home/coder/project/file.ts', ctx)).toBe(false);
     });
-    it('returns false when context dirs are null', () => {
+    it('returns true for multi-segment path even when context dirs are null', () => {
         expect(isLikelyAbsoluteFilePath('/home/coder/file.ts', {
             sessionWorkingDirectory: null,
             sessionHomeDirectory: null,
-        })).toBe(false);
+        })).toBe(true);
     });
 });
 
@@ -434,14 +448,46 @@ describe('resolveMarkdownLink', () => {
         expect(result.target).toBeUndefined();
     });
 
-    it('does not resolve file:// URL outside known directories', () => {
+    it('resolves file:// URL outside working and home directories', () => {
         const result = resolveMarkdownLink({ rawUrl: 'file:///etc/hosts', ...ctx });
-        expect(result).toEqual({ href: 'file:///etc/hosts' });
+        expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+        expect(result.target).toBeUndefined();
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1].split('&')[0]);
+        expect(atob(encodedPath)).toBe('/etc/hosts');
     });
 
-    it('does not resolve absolute path outside known directories', () => {
+    it('resolves bare absolute path outside working and home directories', () => {
         const result = resolveMarkdownLink({ rawUrl: '/etc/hosts', ...ctx });
-        expect(result).toEqual({ href: '/etc/hosts' });
+        expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+        expect(result.target).toBeUndefined();
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1].split('&')[0]);
+        expect(atob(encodedPath)).toBe('/etc/hosts');
+    });
+
+    it('resolves bare Windows absolute path outside working directory', () => {
+        const result = resolveMarkdownLink({
+            rawUrl: 'D:/docs/report.md#L12',
+            sessionId: 'session-win',
+            sessionWorkingDirectory: 'C:\\Users\\coder\\project',
+            sessionHomeDirectory: 'C:\\Users\\coder',
+        });
+        expect(result.href).toMatch(/^\/session\/session-win\/file\?/);
+        expect(result.href).toContain('line=12');
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1].split('&')[0]);
+        expect(atob(encodedPath)).toBe('D:/docs/report.md');
+    });
+
+    it('resolves ~/ path using sessionHomeDirectory', () => {
+        const result = resolveMarkdownLink({ rawUrl: '~/.config/app.json:15', ...ctx });
+        expect(result.href).toMatch(/^\/session\/session-123\/file\?/);
+        expect(result.href).toContain('line=15');
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1].split('&')[0]);
+        expect(atob(encodedPath)).toBe('/home/coder/.config/app.json');
+    });
+
+    it('keeps internal app routes and single-segment bare paths untouched', () => {
+        expect(resolveMarkdownLink({ rawUrl: '/settings', ...ctx })).toEqual({ href: '/settings' });
+        expect(resolveMarkdownLink({ rawUrl: '/session/abc/file', ...ctx })).toEqual({ href: '/session/abc/file' });
     });
 
     it('resolves relative path to file route', () => {

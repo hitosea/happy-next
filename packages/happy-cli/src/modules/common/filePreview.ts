@@ -32,7 +32,16 @@ class PreviewError extends Error {
     }
 }
 
-function assertWithin(root: string, path: string) {
+function assertWithin(root: string, path: string, machineRoot: boolean = false) {
+    if (machineRoot) {
+        if (path.split(/[\\/]/).includes('.git')) {
+            throw new PreviewError(
+                'denied',
+                'File is outside the permitted workspace'
+            );
+        }
+        return;
+    }
     const rel = relative(root, path);
     if (
         rel === '..' ||
@@ -150,11 +159,12 @@ function createFileTransferHandlers(workingDirectory: string, download: boolean)
                         'unavailable',
                         'Unsupported preview type'
                     );
+                const machineRoot = workingDirectory === '/';
                 const root = await realpath(workingDirectory);
                 const lexicalRepo = resolve(workingDirectory, request.repoPath);
-                assertWithin(resolve(workingDirectory), lexicalRepo);
+                assertWithin(resolve(workingDirectory), lexicalRepo, machineRoot);
                 const repo = await realpath(lexicalRepo);
-                assertWithin(root, repo);
+                assertWithin(root, repo, machineRoot);
                 const absolutePath = resolve(lexicalRepo, request.path);
                 assertWithin(lexicalRepo, absolutePath);
                 const requestedPath = relative(lexicalRepo, absolutePath)
@@ -299,7 +309,7 @@ function createFileTransferHandlers(workingDirectory: string, download: boolean)
                 let data: Buffer;
                 if (version === 'worktree') {
                     const target = await realpath(resolve(repo, path));
-                    assertWithin(root, target);
+                    assertWithin(root, target, machineRoot);
                     const handle = await open(
                         target,
                         constants.O_RDONLY |

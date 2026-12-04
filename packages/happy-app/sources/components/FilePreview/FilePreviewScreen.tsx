@@ -6,6 +6,7 @@ import {
     Pressable,
     ScrollView,
     Share,
+    StyleSheet,
     useWindowDimensions,
     View,
 } from 'react-native';
@@ -33,10 +34,15 @@ import {
     sessionOpenFilePreview,
     sessionReadFilePreviewChunk,
     sessionCloseFilePreview,
+    machineOpenFilePreview,
+    machineReadFilePreviewChunk,
+    machineCloseFilePreview,
 } from '@/sync/ops';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
+import { formatDisplayFilePath, resolveFileReadTarget } from '@/utils/sessionFileAccess';
 import { shellEscape } from '@/utils/shellEscape';
 import { showCopiedToast } from '@/components/Toast';
+import { hapticsLight } from '@/components/haptics';
 import {
     loadFilePreview,
     FilePreviewLoadError,
@@ -79,16 +85,29 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     const router = useRouter();
     const session = useSession(sessionId);
     const sessionPath = session?.metadata?.path || '';
+    const workspaceRepos = getWorkspaceRepos(session?.metadata);
+    const readTarget = resolveFileReadTarget({ filePath, session, workspaceRepos });
+    const isExternalFile = readTarget.isExternal;
+    const externalMachineId = readTarget.machineId;
     const repoPath =
-        getWorkspaceRepos(session?.metadata)
+        workspaceRepos
             .filter((repo) => filePath.startsWith(`${repo.path}/`))
             .sort((a, b) => b.path.length - a.path.length)[0]?.path ||
         sessionPath;
-    const fileName = filePath.split('/').pop() || filePath;
+    const effectiveRepoPath = externalMachineId ? readTarget.machineRootPath : repoPath;
+    const effectiveVersion = isExternalFile
+        ? 'worktree'
+        : ref
+          ? 'commit'
+          : staged === '1'
+            ? 'index'
+            : 'worktree';
+    const effectiveRevision = isExternalFile ? undefined : ref;
+    const fileName = filePath.split(/[\\/]/).pop() || filePath;
     const relativePath = filePath.startsWith(`${repoPath}/`)
         ? filePath.slice(repoPath.length + 1)
         : filePath;
-    const compare = view === 'diff' || !!ref || staged === '1';
+    const compare = isExternalFile ? false : view === 'diff' || !!ref || staged === '1';
     const [loaded, setLoaded] = React.useState<LoadedFilePreview | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const [attempt, setAttempt] = React.useState(0);
@@ -108,11 +127,11 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     const [fullscreenMermaidContent, setFullscreenMermaidContent] = React.useState<string | null>(null);
     const download = useFileDownload(sessionId, {
         path: filePath,
-        repoPath,
-        version: ref ? 'commit' : staged === '1' ? 'index' : 'worktree',
-        revision: ref,
+        repoPath: effectiveRepoPath,
+        version: effectiveVersion,
+        revision: effectiveRevision,
         compare,
-    }, loaded);
+    }, loaded, externalMachineId);
     const handleExport = download.start;
     const exporting = download.downloading;
 
@@ -127,17 +146,36 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         void loadFilePreview(
             {
                 path: filePath,
-                repoPath,
-                version: ref ? 'commit' : staged === '1' ? 'index' : 'worktree',
-                revision: ref,
+                repoPath: effectiveRepoPath,
+                version: effectiveVersion,
+                revision: effectiveRevision,
                 compare,
             },
-            {
-                open: (request) => sessionOpenFilePreview(sessionId, request),
-                chunk: (token, offset) =>
-                    sessionReadFilePreviewChunk(sessionId, token, offset),
-                close: (token) => sessionCloseFilePreview(sessionId, token),
-            },
+            externalMachineId
+                ? {
+                      open: (request) =>
+                          machineOpenFilePreview(externalMachineId, request),
+                      chunk: (token, offset) =>
+                          machineReadFilePreviewChunk(
+                              externalMachineId,
+                              token,
+                              offset
+                          ),
+                      close: (token) =>
+                          machineCloseFilePreview(externalMachineId, token),
+                  }
+                : {
+                      open: (request) =>
+                          sessionOpenFilePreview(sessionId, request),
+                      chunk: (token, offset) =>
+                          sessionReadFilePreviewChunk(
+                              sessionId,
+                              token,
+                              offset
+                          ),
+                      close: (token) =>
+                          sessionCloseFilePreview(sessionId, token),
+                  },
             controller.signal
         )
             .then((result) => {
@@ -171,10 +209,11 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         return () => controller.abort();
     }, [
         sessionId,
+        externalMachineId,
         filePath,
-        repoPath,
-        ref,
-        staged,
+        effectiveRepoPath,
+        effectiveVersion,
+        effectiveRevision,
         compare,
         view,
         params.line,
@@ -182,8 +221,9 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     ]);
 
     const canModify = canMutateFile(session,
-        ref ? 'commit' : staged === '1' ? 'index' : 'worktree',
-        !!loaded && loaded.metadata.version === 'worktree' && !loaded.metadata.deleted);
+        effectiveVersion,
+        !!loaded && loaded.metadata.version === 'worktree' && !loaded.metadata.deleted,
+        isExternalFile);
     const shareText = loaded?.text || loaded?.metadata.diff || '';
     const canShare = canShareFileText(shareText, Platform.OS,
         typeof navigator !== 'undefined' && typeof navigator.share === 'function');
@@ -192,6 +232,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
             label: t('files.copyRelativePath'),
             onPress: async () => {
                 await Clipboard.setStringAsync(relativePath);
+                hapticsLight();
                 showCopiedToast();
             },
         },
@@ -199,10 +240,11 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
             label: t('files.copyFileName'),
             onPress: async () => {
                 await Clipboard.setStringAsync(fileName);
+                hapticsLight();
                 showCopiedToast();
             },
         },
-        history: !ref && repoPath ? {
+        history: !isExternalFile && !ref && repoPath ? {
             label: t('files.fileHistory'),
             onPress: () =>
                 router.push(
@@ -378,7 +420,8 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         name: React.ComponentProps<typeof Ionicons>['name'],
         label: string,
         onPress: () => void,
-        disabled = false
+        disabled = false,
+        color?: string
     ) {
         return (
             <Pressable
@@ -388,18 +431,19 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                 onPress={onPress}
                 {...(Platform.OS === 'web' ? { title: label } : {})}
                 style={{
-                    width: 38,
-                    height: 38,
+                    width: 36,
+                    height: 36,
                     alignItems: 'center',
                     justifyContent: 'center',
                     opacity: disabled ? 0.4 : 1,
                 }}
             >
-                <Ionicons name={name} size={20} color={theme.colors.text} />
+                <Ionicons name={name} size={19} color={color ?? theme.colors.text} />
             </Pressable>
         );
     }
 
+    const toolbarIconColor = theme.colors.textSecondary;
     const imageTools = (
         <>
             {kind === 'svg' && (
@@ -409,27 +453,44 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                         t('files.preview.zoomOut'),
                         () =>
                             setSvgZoom((value) => Math.max(0.5, value - 0.25)),
-                        svgZoom <= 0.5
+                        svgZoom <= 0.5,
+                        toolbarIconColor
                     )}
                     {icon(
                         'add-outline',
                         t('files.preview.zoomIn'),
                         () => setSvgZoom((value) => Math.min(4, value + 0.25)),
-                        svgZoom >= 4
+                        svgZoom >= 4,
+                        toolbarIconColor
                     )}
-                    {icon('scan-outline', t('files.preview.fit'), () =>
-                        setSvgZoom(1)
+                    {icon(
+                        'scan-outline',
+                        t('files.preview.fit'),
+                        () => setSvgZoom(1),
+                        false,
+                        toolbarIconColor
                     )}
                 </>
             )}
             {kind &&
-                icon('contrast-outline', t('files.preview.background'), () =>
-                    setDarkBackgroundOverride((value) => {
-                        const next = !(value ?? theme.dark);
-                        return next === theme.dark ? null : next;
-                    })
+                icon(
+                    'contrast-outline',
+                    t('files.preview.background'),
+                    () =>
+                        setDarkBackgroundOverride((value) => {
+                            const next = !(value ?? theme.dark);
+                            return next === theme.dark ? null : next;
+                        }),
+                    false,
+                    toolbarIconColor
                 )}
-            {icon('download-outline', t('files.preview.download'), handleExport, exporting || !loaded)}
+            {icon(
+                'download-outline',
+                t('files.preview.download'),
+                handleExport,
+                exporting || !loaded,
+                toolbarIconColor
+            )}
         </>
     );
 
@@ -585,30 +646,66 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
             {!fullscreen && <FileDownloadProgress progress={download.progress} onCancel={download.cancel} />}
             <View
                 style={{
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
+                    paddingTop: 8,
+                    paddingBottom: loaded && !error ? 2 : 10,
                     flexDirection: 'row',
                     alignItems: 'center',
-                    gap: 8,
-                    borderBottomWidth: 1,
+                    borderBottomWidth:
+                        loaded && !error
+                            ? 0
+                            : Platform.select({
+                                  ios: StyleSheet.hairlineWidth,
+                                  default: 1,
+                              }),
                     borderBottomColor: theme.colors.divider,
                 }}
             >
-                <FileIcon
-                    fileName={loaded?.metadata.path || fileName}
-                    size={20}
-                />
-                <Text
-                    selectable
-                    style={{
-                        flex: 1,
-                        color: theme.colors.textSecondary,
-                        fontSize: 13,
+                <View style={{ paddingLeft: 16 }}>
+                    <FileIcon
+                        fileName={loaded?.metadata.path || fileName}
+                        size={16}
+                    />
+                </View>
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ flex: 1 }}
+                    contentContainerStyle={{
+                        paddingLeft: 6,
+                        paddingRight: 16,
+                        alignItems: 'center',
                     }}
-                    numberOfLines={2}
                 >
-                    {loaded?.metadata.path || relativePath}
-                </Text>
+                    <Pressable
+                        onLongPress={async () => {
+                            try {
+                                await Clipboard.setStringAsync(
+                                    isExternalFile ? filePath : relativePath
+                                );
+                                hapticsLight();
+                                showCopiedToast();
+                            } catch {
+                                /* ignore */
+                            }
+                        }}
+                    >
+                        <Text
+                            selectable={Platform.OS === 'web'}
+                            style={{
+                                color: theme.colors.textSecondary,
+                                fontSize: 13,
+                            }}
+                            numberOfLines={1}
+                        >
+                            {isExternalFile
+                                ? formatDisplayFilePath(
+                                      filePath,
+                                      session?.metadata?.homeDir
+                                  )
+                                : loaded?.metadata.path || relativePath}
+                        </Text>
+                    </Pressable>
+                </ScrollView>
             </View>
             {error ? (
                 <View
@@ -660,7 +757,9 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                                         () =>
                                             kind === 'image'
                                                 ? setImageVisible(true)
-                                                : setFullscreen(true)
+                                                : setFullscreen(true),
+                                        false,
+                                        toolbarIconColor
                                     )}
                                 </View>
                             )
