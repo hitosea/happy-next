@@ -1,5 +1,15 @@
 # Changelog
 
+## Version 48 - 2026-12-04
+
+Happy Next v2.35.0 starts read-aloud sooner and reads replies more naturally, and marks a playing reply with bouncing equalizer bars.
+
+- Voice: reading a reply aloud starts sooner — the audio route switches while the speech stream is prepared rather than before it, the voice gateway token is cached and reused instead of fetched for every message, and an expired token is refreshed and retried once
+- Voice: the speech-cleanup prompt reads more naturally — it keeps the meaning and speaks `<options>` choices in plain words, and leaves out file paths, line numbers, commit hashes, UUIDs, URLs, raw code and large tables instead of spelling them out
+- Chat: a reply being read aloud shows three bouncing equalizer bars in place of the pause mark; on web, hovering the button turns it into a stop button
+- DeepSeek: questions and permission prompts run through the native bridge rather than MCP, so a DeepSeek session no longer stalls for 60 seconds on an interactive tool, and a request the agent abandons is marked canceled
+- CLI: Happy CLI v0.27.1
+
 ## Version 47 - 2026-12-03
 
 Happy Next v2.34.0 closes the scheduled task run loop with bound sessions and grouped lists, groups models by provider with a silent refresh, and lets Antigravity and DeepSeek take a steer into the running turn.

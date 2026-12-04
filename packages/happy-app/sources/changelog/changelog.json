@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": 48,
+      "date": "2026-12-04",
+      "summary": "Happy Next v2.35.0 starts read-aloud sooner and reads replies more naturally, and marks a playing reply with bouncing equalizer bars.",
+      "changes": [
+        "Voice: reading a reply aloud starts sooner — the audio route switches while the speech stream is prepared rather than before it, the voice gateway token is cached and reused instead of fetched for every message, and an expired token is refreshed and retried once",
+        "Voice: the speech-cleanup prompt reads more naturally — it keeps the meaning and speaks `<options>` choices in plain words, and leaves out file paths, line numbers, commit hashes, UUIDs, URLs, raw code and large tables instead of spelling them out",
+        "Chat: a reply being read aloud shows three bouncing equalizer bars in place of the pause mark; on web, hovering the button turns it into a stop button",
+        "DeepSeek: questions and permission prompts run through the native bridge rather than MCP, so a DeepSeek session no longer stalls for 60 seconds on an interactive tool, and a request the agent abandons is marked canceled",
+        "CLI: Happy CLI v0.27.1"
+      ],
+      "rawMarkdown": "## Version 48 - 2026-12-04\n\n\nHappy Next v2.35.0 starts read-aloud sooner and reads replies more naturally, and marks a playing reply with bouncing equalizer bars.\n\n- Voice: reading a reply aloud starts sooner — the audio route switches while the speech stream is prepared rather than before it, the voice gateway token is cached and reused instead of fetched for every message, and an expired token is refreshed and retried once\n- Voice: the speech-cleanup prompt reads more naturally — it keeps the meaning and speaks `<options>` choices in plain words, and leaves out file paths, line numbers, commit hashes, UUIDs, URLs, raw code and large tables instead of spelling them out\n- Chat: a reply being read aloud shows three bouncing equalizer bars in place of the pause mark; on web, hovering the button turns it into a stop button\n- DeepSeek: questions and permission prompts run through the native bridge rather than MCP, so a DeepSeek session no longer stalls for 60 seconds on an interactive tool, and a request the agent abandons is marked canceled\n- CLI: Happy CLI v0.27.1"
+    },
+    {
       "version": 47,
       "date": "2026-12-03",
       "summary": "Happy Next v2.34.0 closes the scheduled task run loop with bound sessions and grouped lists, groups models by provider with a silent refresh, and lets Antigravity and DeepSeek take a steer into the running turn.",
@@ -890,5 +903,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 47
+  "latestVersion": 48
 }
