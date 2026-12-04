@@ -2,7 +2,7 @@ import * as React from "react";
 import { View, Text, Pressable, Platform, ActivityIndicator } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from '@expo/vector-icons';
-import { ClockIcon, CopyIcon, ForkIcon, PauseIcon, SpeakerIcon } from './MessageActionIcons';
+import { ClockIcon, CopyIcon, ForkIcon, PlayingBarsIcon, SpeakerIcon, StopCircleIcon } from './MessageActionIcons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { ImageViewer } from "./ImageViewer";
@@ -245,6 +245,7 @@ function MessageActionBar(props: {
 }) {
   const { theme } = useUnistyles();
   const ttsState = props.ttsState ?? 'idle';
+  const [speakHovered, setSpeakHovered] = React.useState(false);
   const label = formatMessageTime(props.createdAt);
   const fullTime = formatFullMessageTime(props.createdAt);
   const showFullTime = () => {
@@ -296,6 +297,8 @@ function MessageActionBar(props: {
         <Pressable
           style={styles.actionButton}
           onPress={ttsState === 'loading' ? undefined : () => { hapticsLight(); props.onSpeak?.(); }}
+          onHoverIn={Platform.OS === 'web' ? () => setSpeakHovered(true) : undefined}
+          onHoverOut={Platform.OS === 'web' ? () => setSpeakHovered(false) : undefined}
           disabled={ttsState === 'loading'}
           accessibilityLabel={
             ttsState === 'playing' ? t('message.stopVoice')
@@ -309,7 +312,11 @@ function MessageActionBar(props: {
           ) : ttsState === 'queued' ? (
             <ClockIcon size={ACTION_ICON_SIZE} color={theme.colors.textSecondary} />
           ) : ttsState === 'playing' ? (
-            <PauseIcon size={ACTION_ICON_SIZE} color={theme.colors.textSecondary} />
+            Platform.OS === 'web' && speakHovered ? (
+              <StopCircleIcon size={ACTION_ICON_SIZE} color={theme.colors.text} />
+            ) : (
+              <PlayingBarsIcon size={ACTION_ICON_SIZE} color={theme.colors.text} />
+            )
           ) : (
             <SpeakerIcon size={ACTION_ICON_SIZE} color={theme.colors.textSecondary} />
           )}

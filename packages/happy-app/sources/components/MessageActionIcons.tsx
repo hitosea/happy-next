@@ -1,10 +1,21 @@
 import * as React from 'react';
-import Svg, { Circle, Path } from 'react-native-svg';
+import { View } from 'react-native';
+import Animated, {
+    cancelAnimation,
+    Easing,
+    useAnimatedStyle,
+    useReducedMotion,
+    useSharedValue,
+    withRepeat,
+    withSequence,
+    withTiming,
+} from 'react-native-reanimated';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 // The icons of a message's action bar, in one hand: ChatGPT's own glyphs for
 // copy, read aloud and branch — filled outlines on a 24 grid, a 2-unit line
 // with round ends, each filling its canvas — and the bar's passing states,
-// pause and queued, drawn to match.
+// playing equalizer, hover stop and queued, drawn to match.
 
 type IconProps = { size: number; color: string };
 const ICON_STYLE = { flexShrink: 0 } as const;
@@ -56,11 +67,96 @@ export const SpeakerIcon = React.memo(function SpeakerIcon(props: IconProps) {
     return <FilledIcon {...props} d={SPEAKER} evenOdd />;
 });
 
-export const PauseIcon = React.memo(function PauseIcon(props: IconProps) {
+const BAR_EASING = Easing.inOut(Easing.ease);
+
+// Three rounded equalizer bars bouncing smoothly while a message is being read aloud.
+export const PlayingBarsIcon = React.memo(function PlayingBarsIcon(props: IconProps) {
+    const reducedMotion = useReducedMotion();
+    const b1 = useSharedValue(reducedMotion ? 0.55 : 0.35);
+    const b2 = useSharedValue(0.95);
+    const b3 = useSharedValue(0.45);
+
+    React.useEffect(() => {
+        if (reducedMotion) {
+            b1.value = 0.55;
+            b2.value = 0.95;
+            b3.value = 0.45;
+            return;
+        }
+        b1.value = withRepeat(
+            withSequence(
+                withTiming(0.95, { duration: 380, easing: BAR_EASING }),
+                withTiming(0.50, { duration: 260, easing: BAR_EASING }),
+                withTiming(0.35, { duration: 210, easing: BAR_EASING }),
+            ),
+            -1,
+            false,
+        );
+        b2.value = withRepeat(
+            withSequence(
+                withTiming(0.32, { duration: 360, easing: BAR_EASING }),
+                withTiming(0.95, { duration: 360, easing: BAR_EASING }),
+            ),
+            -1,
+            false,
+        );
+        b3.value = withRepeat(
+            withSequence(
+                withTiming(0.92, { duration: 320, easing: BAR_EASING }),
+                withTiming(0.28, { duration: 320, easing: BAR_EASING }),
+                withTiming(0.45, { duration: 280, easing: BAR_EASING }),
+            ),
+            -1,
+            false,
+        );
+        return () => {
+            cancelAnimation(b1);
+            cancelAnimation(b2);
+            cancelAnimation(b3);
+        };
+    }, [reducedMotion, b1, b2, b3]);
+
+    const s1 = useAnimatedStyle(() => ({ transform: [{ scaleY: b1.value }] }));
+    const s2 = useAnimatedStyle(() => ({ transform: [{ scaleY: b2.value }] }));
+    const s3 = useAnimatedStyle(() => ({ transform: [{ scaleY: b3.value }] }));
+
+    const barWidth = Math.max(2, Math.round(props.size * 0.13 * 10) / 10);
+    const barHeight = Math.round(props.size * 0.76);
+    const gap = Math.max(2, Math.round(props.size * 0.13 * 10) / 10);
+    const barBase = {
+        width: barWidth,
+        height: barHeight,
+        borderRadius: barWidth,
+        backgroundColor: props.color,
+    };
+
     return (
-        <StrokedIcon {...props}>
-            <Path d="M8 3V21M16 3V21" />
-        </StrokedIcon>
+        <View
+            style={[
+                ICON_STYLE,
+                {
+                    width: props.size,
+                    height: props.size,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap,
+                },
+            ]}
+        >
+            <Animated.View style={[barBase, s1]} />
+            <Animated.View style={[barBase, s2]} />
+            <Animated.View style={[barBase, s3]} />
+        </View>
+    );
+});
+
+export const StopCircleIcon = React.memo(function StopCircleIcon(props: IconProps) {
+    return (
+        <Svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" style={ICON_STYLE}>
+            <Circle cx={12} cy={12} r={9.5} stroke={props.color} strokeWidth={2} />
+            <Rect x={8.5} y={8.5} width={7} height={7} rx={1.6} fill={props.color} />
+        </Svg>
     );
 });
 
