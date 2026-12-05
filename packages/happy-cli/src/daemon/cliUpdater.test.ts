@@ -54,11 +54,12 @@ describe('startCliUpdater', () => {
     let installed: number;
     let updater: ReturnType<typeof startCliUpdater> | null;
 
-    const start = () => {
+    const start = (extra?: Partial<Parameters<typeof startCliUpdater>[0]>) => {
         updater = startCliUpdater({
             getActivity: () => activity,
             reportStatus: (s) => statuses.push(s),
             onInstalled: () => installed++,
+            ...extra,
         });
         return updater;
     };
@@ -188,5 +189,60 @@ describe('startCliUpdater', () => {
         env.latest = '0.12.0';
         await expect(start().updateNow()).resolves.toMatchObject({ status: 'up-to-date' });
         expect(env.installs).toBe(0);
+    });
+
+    it('queues behind active agent CLI updates and installs once they finish', async () => {
+        let agentActive = true;
+        let finishAgents!: () => void;
+        const agentsDone = new Promise<void>((resolve) => {
+            finishAgents = () => {
+                agentActive = false;
+                resolve();
+            };
+        });
+        env.lockFree = false;
+
+        const updater = start({
+            isAgentUpdateActive: () => agentActive,
+            waitForAgentUpdates: () => agentsDone,
+        });
+
+        await expect(updater.updateNow()).resolves.toMatchObject({ status: 'started', latestVersion: '0.13.0' });
+        expect(last()).toMatchObject({ state: 'queued', targetVersion: '0.13.0' });
+        await expect(updater.preflight()).resolves.toMatchObject({ installing: true });
+        await expect(updater.updateNow()).resolves.toMatchObject({ status: 'busy' });
+        expect(env.installs).toBe(0);
+
+        env.lockFree = true;
+        finishAgents();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(statuses.some((s) => s.state === 'installing' && s.targetVersion === '0.13.0')).toBe(true);
+        expect(env.installs).toBe(1);
+        expect(installed).toBe(1);
+    });
+
+    it('reports failed if lock remains held by another process after agent updates finish', async () => {
+        let agentActive = true;
+        let finishAgents!: () => void;
+        const agentsDone = new Promise<void>((resolve) => {
+            finishAgents = () => {
+                agentActive = false;
+                resolve();
+            };
+        });
+        env.lockFree = false;
+
+        const updater = start({
+            isAgentUpdateActive: () => agentActive,
+            waitForAgentUpdates: () => agentsDone,
+        });
+
+        await expect(updater.updateNow()).resolves.toMatchObject({ status: 'started', latestVersion: '0.13.0' });
+        expect(last()).toMatchObject({ state: 'queued', targetVersion: '0.13.0' });
+
+        finishAgents();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(last()).toMatchObject({ state: 'failed', targetVersion: '0.13.0' });
+        expect(installed).toBe(0);
     });
 });

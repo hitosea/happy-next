@@ -327,7 +327,7 @@ export const DaemonStateSchema = z.object({
     shutdownRequestedAt: z.number().optional(),
     shutdownSource: z.string().optional(),
     // The daemon's CLI update check and install (see happy-cli/src/daemon/cliUpdater.ts); absent on older CLIs.
-    // State is idle / installing / failed; 0.12 daemons report available, up-to-date and others instead.
+    // State is idle / queued / installing / failed; 0.12 daemons report available, up-to-date and others instead.
     cliUpdate: z.object({
         state: z.string(),
         latestVersion: z.string().optional(),

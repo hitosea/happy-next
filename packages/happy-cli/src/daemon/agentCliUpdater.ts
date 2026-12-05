@@ -187,6 +187,7 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
     let checkedAt: number | undefined;
     let inflight: Promise<AgentCliStatus[]> | null = null;
     let draining = false;
+    let drainDone: Promise<void> | null = null;
     let lockAttempt: Promise<boolean> | null = null;
     let lockReleasing: Promise<void> | null = null;
     let timer: NodeJS.Timeout | null = null;
@@ -306,7 +307,7 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
         const first = claimNext();
         publish();
 
-        void (async () => {
+        const runDrain = (async () => {
             try {
                 let current = first;
                 while (current) {
@@ -323,6 +324,10 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
                 await releasing;
             }
         })();
+        drainDone = runDrain;
+        void runDrain.finally(() => {
+            if (drainDone === runDrain) drainDone = null;
+        });
     };
 
     // A fresh daemon has nothing in progress: clear whatever the previous one left behind
@@ -376,6 +381,14 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
                 return acquired ? { status: 'started' } : { status: 'busy' };
             } finally {
                 if (lockAttempt === attempt) lockAttempt = null;
+            }
+        },
+        isBusy: (): boolean => draining || lockAttempt !== null || lockReleasing !== null || drainDone !== null,
+        waitUntilIdle: async (): Promise<void> => {
+            while (draining || lockAttempt || lockReleasing || drainDone) {
+                if (lockAttempt) await lockAttempt;
+                if (drainDone) await drainDone;
+                if (lockReleasing) await lockReleasing;
             }
         },
         stop: () => {

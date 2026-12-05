@@ -1,11 +1,43 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Machine } from '@/sync/storageTypes';
 
-vi.mock('@/sync/storage', () => ({ storage: { getState: () => ({ machines: {} }), subscribe: () => () => {} } }));
-vi.mock('@/sync/ops', () => ({ machineCheckCliUpdate: vi.fn() }));
+const mockState = vi.hoisted(() => ({
+    machines: {} as Record<string, Machine>,
+    listeners: new Set<() => void>(),
+    updateCli: vi.fn(),
+}));
+
+vi.mock('@/sync/storage', () => ({
+    storage: {
+        getState: () => ({ machines: mockState.machines }),
+        subscribe: (listener: () => void) => {
+            mockState.listeners.add(listener);
+            return () => mockState.listeners.delete(listener);
+        },
+    },
+}));
+vi.mock('@/sync/ops', () => ({
+    machineCheckCliUpdate: vi.fn(),
+    machineUpdateCli: (...args: unknown[]) => mockState.updateCli(...args),
+}));
 vi.mock('@/text', () => ({ t: (key: string) => key }));
 
-import { getMachineCliUpdate, getMachineUpdates, getSessionCliUpgrade, resolveCliUpdateModalView } from './cliUpdate';
+import {
+    clearLocalQueuedCliUpdate,
+    enqueueLocalCliUpdate,
+    getEffectiveMachineCliUpdate,
+    getLocalQueuedCliUpdate,
+    getMachineCliUpdate,
+    getMachineUpdates,
+    getSessionCliUpgrade,
+    resolveCliUpdateModalView,
+    setMachineLocalAgentActivity,
+} from './cliUpdate';
+
+function setMachine(m: Machine) {
+    mockState.machines[m.id] = m;
+    for (const listener of [...mockState.listeners]) listener();
+}
 
 function machine(running: string, cliUpdate: Record<string, unknown> | undefined, active = true, agentClis?: Record<string, unknown>[]): Machine {
     return {
@@ -30,6 +62,12 @@ describe('getMachineCliUpdate', () => {
     it('keeps an install shown while the daemon restarts offline, and drops it once the new version runs', () => {
         expect(getMachineCliUpdate(machine('0.12.0', { state: 'installing', targetVersion: '0.13.0' }, false))).toEqual({ state: 'installing', version: '0.13.0' });
         expect(getMachineCliUpdate(machine('0.13.0', { state: 'installing', targetVersion: '0.13.0' }))).toEqual({ state: 'none' });
+    });
+
+    it('reports a queued Happy CLI update only while the machine is online', () => {
+        expect(getMachineCliUpdate(machine('0.12.0', { state: 'queued', targetVersion: '0.13.0' }))).toEqual({ state: 'queued', version: '0.13.0' });
+        expect(getMachineCliUpdate(machine('0.12.0', { state: 'queued', targetVersion: '0.13.0' }, false))).toEqual({ state: 'none' });
+        expect(getMachineCliUpdate(machine('0.13.0', { state: 'queued', targetVersion: '0.13.0' }))).toEqual({ state: 'none' });
     });
 
     it('reports a failed install with its error, only while the machine is online', () => {
@@ -92,6 +130,14 @@ describe('getMachineUpdates', () => {
         ]);
     });
 
+    it('treats a queued Happy CLI update as in-progress in getMachineUpdates', () => {
+        const updates = getMachineUpdates(machine('0.12.0', { state: 'queued', targetVersion: '0.13.0' }, true, [
+            { agent: 'codex', state: 'installing' },
+        ]));
+        expect(updates.state).toBe('installing');
+        expect(updates.cli).toEqual({ state: 'queued', version: '0.13.0' });
+    });
+
     it('ignores the agent CLIs of an offline machine and agents the app does not know', () => {
         const agents = [{ agent: 'codex', state: 'failed', error: 'x' }, { agent: 'opencode', version: '1.0.0', latestVersion: '2.0.0', updatable: true, state: 'idle' }];
         expect(getMachineUpdates(machine('0.13.0', upToDate, false, agents)).agents).toEqual([]);
@@ -138,6 +184,16 @@ describe('resolveCliUpdateModalView', () => {
         })).toBe('failed');
     });
 
+    it('shows queued when startedVersion is set and updateState is queued', () => {
+        expect(resolveCliUpdateModalView({
+            updateState: 'queued',
+            running: '0.12.0',
+            startedVersion: '0.13.0',
+            startedFromFailed: false,
+            sawInstalling: true,
+        })).toBe('queued');
+    });
+
     it('shows success once the daemon runs the started version', () => {
         expect(resolveCliUpdateModalView({
             updateState: 'none',
@@ -146,5 +202,93 @@ describe('resolveCliUpdateModalView', () => {
             startedFromFailed: false,
             sawInstalling: true,
         })).toBe('success');
+    });
+});
+
+describe('getEffectiveMachineCliUpdate', () => {
+    it('overlays a client-side queued fallback onto available/failed states while online', () => {
+        expect(getEffectiveMachineCliUpdate(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }), '0.13.0')).toEqual({
+            state: 'queued',
+            version: '0.13.0',
+        });
+        expect(getEffectiveMachineCliUpdate(machine('0.12.0', { state: 'installing', targetVersion: '0.13.0' }), '0.13.0')).toEqual({
+            state: 'installing',
+            version: '0.13.0',
+        });
+        expect(getEffectiveMachineCliUpdate(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, false), '0.13.0')).toEqual({
+            state: 'none',
+        });
+    });
+});
+
+describe('enqueueLocalCliUpdate', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        mockState.machines = {};
+        mockState.listeners.clear();
+        mockState.updateCli.mockReset();
+        setMachineLocalAgentActivity('m1', false);
+        clearLocalQueuedCliUpdate('m1');
+    });
+
+    afterEach(() => {
+        clearLocalQueuedCliUpdate('m1');
+        setMachineLocalAgentActivity('m1', false);
+        vi.useRealTimers();
+    });
+
+    it('waits until active agent CLI updates finish, then dispatches machineUpdateCli', async () => {
+        mockState.updateCli.mockResolvedValue({ status: 'started', latestVersion: '0.13.0' });
+        const onStarted = vi.fn();
+
+        setMachine(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, true, [
+            { agent: 'codex', state: 'installing', version: '1.0.0', latestVersion: '1.1.0', updatable: true },
+        ]));
+
+        enqueueLocalCliUpdate('m1', '0.13.0', { onStarted });
+        expect(getLocalQueuedCliUpdate('m1')).toBe('0.13.0');
+        expect(mockState.updateCli).not.toHaveBeenCalled();
+
+        // Agent CLI finishes
+        setMachine(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, true, [
+            { agent: 'codex', state: 'idle', version: '1.1.0', latestVersion: '1.1.0', updatable: true },
+        ]));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(mockState.updateCli).toHaveBeenCalledTimes(1);
+        expect(mockState.updateCli).toHaveBeenCalledWith('m1');
+        expect(onStarted).toHaveBeenCalledWith('0.13.0');
+        expect(getLocalQueuedCliUpdate('m1')).toBeNull();
+    });
+
+    it('also waits for local client-side agent CLI queue activity before dispatching', async () => {
+        mockState.updateCli.mockResolvedValue({ status: 'started', latestVersion: '0.13.0' });
+        setMachine(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, true, [
+            { agent: 'codex', state: 'idle', version: '1.0.0', latestVersion: '1.1.0', updatable: true },
+        ]));
+        setMachineLocalAgentActivity('m1', true);
+
+        enqueueLocalCliUpdate('m1', '0.13.0');
+        expect(mockState.updateCli).not.toHaveBeenCalled();
+
+        setMachineLocalAgentActivity('m1', false);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(mockState.updateCli).toHaveBeenCalledTimes(1);
+        expect(getLocalQueuedCliUpdate('m1')).toBeNull();
+    });
+
+    it('clears the local queue immediately if the machine goes offline', () => {
+        setMachine(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, true, [
+            { agent: 'codex', state: 'installing' },
+        ]));
+        enqueueLocalCliUpdate('m1', '0.13.0');
+        expect(getLocalQueuedCliUpdate('m1')).toBe('0.13.0');
+
+        setMachine(machine('0.12.0', { state: 'idle', latestVersion: '0.13.0' }, false, []));
+        expect(getLocalQueuedCliUpdate('m1')).toBeNull();
+        expect(mockState.updateCli).not.toHaveBeenCalled();
     });
 });

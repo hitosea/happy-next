@@ -237,4 +237,36 @@ describe('startAgentCliUpdater queue', () => {
         expect(res).toEqual({ status: 'busy' });
         expect(stateOf('codex')).toBe('idle');
     });
+
+    it('reports isBusy and resolves waitUntilIdle only after the full queue finishes and releases the lock', async () => {
+        const codexGate = deferred();
+        const geminiGate = deferred();
+        env.installGates['@openai/codex'] = codexGate;
+        env.installGates['@google/gemini-cli'] = geminiGate;
+
+        updater = startAgentCliUpdater({ reportStatus: (s) => reports.push(s) });
+        await updater.check(0);
+
+        expect(updater.isBusy()).toBe(false);
+        await updater.updateNow('codex');
+        expect(updater.isBusy()).toBe(true);
+
+        let idleResolved = false;
+        const idlePromise = updater.waitUntilIdle().then(() => {
+            idleResolved = true;
+        });
+
+        await updater.updateNow('gemini');
+        codexGate.resolve();
+        await flushMicrotasks();
+        expect(updater.isBusy()).toBe(true);
+        expect(idleResolved).toBe(false);
+
+        geminiGate.resolve();
+        await flushMicrotasks();
+        await idlePromise;
+        expect(updater.isBusy()).toBe(false);
+        expect(idleResolved).toBe(true);
+        expect(env.lockReleases).toBe(1);
+    });
 });

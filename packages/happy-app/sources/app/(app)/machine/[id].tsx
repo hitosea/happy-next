@@ -1038,13 +1038,22 @@ export default function MachineDetailScreen() {
 
                 {/* CLI versions: the happy CLI, then the agent CLIs */}
                 <View onLayout={(event) => { cliGroupY.current = event.nativeEvent.layout.y; scrollToCliGroup(); }}>
-                    <MachineCliGroup machine={machine} highlighted={highlightCli} onCheck={cliUpdate.checkNow} checking={cliUpdate.checking}>
+                    <MachineCliGroup
+                        machine={machine}
+                        highlighted={highlightCli}
+                        onCheck={cliUpdate.checkNow}
+                        checking={cliUpdate.checking}
+                        happyCliUpdatable={cliUpdate.canAutoUpdate}
+                        onUpdateAllWithHappyCli={cliUpdate.openDetails}
+                    >
                         {/* The daemon refreshes happyCliVersion in machine metadata on every start */}
                         {machine.metadata?.happyCliVersion ? (
                             <Item
                                 title={t('cliUpdate.happyCli')}
-                                subtitle={machine.metadata.happyCliVersion}
-                                onPress={cliUpdate.update.state === 'none' ? undefined : cliUpdate.openDetails}
+                                subtitle={cliUpdate.update.state !== 'none'
+                                    ? `${machine.metadata.happyCliVersion} → ${cliUpdate.update.version}`
+                                    : machine.metadata.happyCliVersion}
+                                onPress={cliUpdate.update.state === 'none' ? undefined : () => cliUpdate.openDetails()}
                                 showChevron={false}
                                 style={highlightCli && cliUpdate.update.state !== 'none' ? styles.cliItemHighlight : undefined}
                                 rightElement={cliUpdate.update.state === 'installing' ? (
@@ -1052,13 +1061,18 @@ export default function MachineDetailScreen() {
                                         <ActivityIndicator size={Platform.OS === 'ios' ? "small" : 16 as any} color={theme.colors.textSecondary} />
                                         <Text style={styles.cliStatusText}>{t('cliUpdate.installing')}</Text>
                                     </View>
+                                ) : cliUpdate.update.state === 'queued' ? (
+                                    <View style={styles.cliStatus}>
+                                        <Ionicons name="time-outline" size={16} color={theme.colors.textSecondary} />
+                                        <Text style={styles.cliStatusText}>{t('cliUpdate.queued')}</Text>
+                                    </View>
                                 ) : cliUpdate.update.state === 'failed' ? (
                                     <View style={styles.cliStatus}>
                                         <Ionicons name="alert-circle" size={18} color={theme.colors.textDestructive} />
                                         <Text style={[styles.cliStatusText, styles.cliStatusFailed]}>{t('cliUpdate.failed')}</Text>
                                     </View>
                                 ) : cliUpdate.update.state === 'available' ? (
-                                    <Pressable style={[styles.cliButton, styles.cliButtonPrimary]} onPress={cliUpdate.openDetails} hitSlop={6}>
+                                    <Pressable style={[styles.cliButton, styles.cliButtonPrimary]} onPress={() => cliUpdate.openDetails()} hitSlop={6}>
                                         <Text style={[styles.cliButtonText, styles.cliButtonPrimaryText]}>{t('cliUpdate.itemUpdate')}</Text>
                                     </Pressable>
                                 ) : isMachineOnline(machine) ? (

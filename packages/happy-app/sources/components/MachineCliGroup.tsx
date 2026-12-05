@@ -4,6 +4,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { showAgentCliInstallModal } from '@/components/AgentCliInstallModal';
+import type { CliUpdateModalOptions } from '@/components/CliUpdateModal';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { showCopiedToast } from '@/components/Toast';
@@ -47,6 +48,10 @@ type MachineCliGroupProps = {
     /** Looks every CLI up again (the happy CLI's check) */
     onCheck: () => void;
     checking: boolean;
+    /** Whether Happy CLI itself has an available update that can be included in "Update all" */
+    happyCliUpdatable?: boolean;
+    /** Opens the Happy CLI confirmation dialog in Update All mode (starts agent CLIs first, then Happy CLI) */
+    onUpdateAllWithHappyCli?: (options: CliUpdateModalOptions) => void;
     children?: React.ReactNode;
 };
 
@@ -91,7 +96,15 @@ const ExpandToggleRow = React.memo(({
     );
 });
 
-export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, checking, children }: MachineCliGroupProps) => {
+export const MachineCliGroup = React.memo(({
+    machine,
+    highlighted,
+    onCheck,
+    checking,
+    happyCliUpdatable,
+    onUpdateAllWithHappyCli,
+    children,
+}: MachineCliGroupProps) => {
     const { theme } = useUnistyles();
     const { clis, pendingAgents, queuedAgents, update } = useMachineAgentClis(machine);
     const [showUninstalled, setShowUninstalled] = React.useState(false);
@@ -119,12 +132,24 @@ export const MachineCliGroup = React.memo(({ machine, highlighted, onCheck, chec
         && !pendingAgents.has(cli.agent)
         && !queuedAgents.has(cli.agent),
     );
+    const includeHappyCli = !!happyCliUpdatable && !!onUpdateAllWithHappyCli;
+    const totalUpdatable = remainingUpdatable.length + (includeHappyCli ? 1 : 0);
+    const handleUpdateAll = () => {
+        if (includeHappyCli) {
+            onUpdateAllWithHappyCli({
+                agentNames: remainingUpdatable.map((cli) => t(`agentInput.agent.${cli.agent}`)),
+                onStartAgents: () => update(),
+            });
+            return;
+        }
+        void update();
+    };
     const spinner = <ActivityIndicator size={Platform.OS === 'ios' ? 'small' : 16 as any} color={theme.colors.textSecondary} />;
 
     return (
         <ItemGroup
             title={t('cliUpdate.clis')}
-            headerAction={online && remainingUpdatable.length > 1 ? { label: t('cliUpdate.updateAll'), onPress: () => void update() } : undefined}
+            headerAction={online && totalUpdatable > 1 ? { label: t('cliUpdate.updateAll'), onPress: handleUpdateAll } : undefined}
         >
             {children}
             {clis.map((cli) => {

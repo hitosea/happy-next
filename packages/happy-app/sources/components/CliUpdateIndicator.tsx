@@ -24,7 +24,9 @@ export function cliUpdateLabel(updates: MachineUpdates): string {
                 ? t('cliUpdate.bannerAvailableWithAgents', { version: cli.version, count: inState.length })
                 : t('cliUpdate.bannerAvailable', { version: cli.version });
         case 'installing':
-            return cli.state === 'installing' ? t('cliUpdate.bannerInstalling', { version: cli.version }) : t('cliUpdate.agentBannerInstalling', { names });
+            if (cli.state === 'installing') return t('cliUpdate.bannerInstalling', { version: cli.version });
+            if (inState.length) return t('cliUpdate.agentBannerInstalling', { names });
+            return cli.state === 'queued' ? t('cliUpdate.bannerInstalling', { version: cli.version }) : '';
         case 'failed':
             return cli.state === 'failed' ? t('cliUpdate.bannerFailed') : t('cliUpdate.agentBannerFailed', { names });
         default: return '';

@@ -72,6 +72,7 @@ export type CliUpdatePreflight = {
 
 type Phase =
     | { state: 'idle' }
+    | { state: 'queued'; targetVersion: string }
     | { state: 'installing'; targetVersion: string }
     | { state: 'failed'; targetVersion: string; error: string };
 
@@ -80,6 +81,10 @@ export function startCliUpdater(options: {
     reportStatus: (status: CliUpdateStatus) => void;
     /** The new version is on disk: restart on it */
     onInstalled: () => void;
+    /** Whether agent CLI updates are currently active in this daemon */
+    isAgentUpdateActive?: () => boolean;
+    /** Resolves once in-flight agent CLI updates finish and release the update lock */
+    waitForAgentUpdates?: () => Promise<void>;
 }) {
     const currentVersion = configuration.currentCliVersion;
     let latestVersion: string | null = null;
@@ -87,6 +92,7 @@ export function startCliUpdater(options: {
     let phase: Phase = { state: 'idle' };
     // Set from an install request until its install fails (a successful one ends in a restart)
     let busy = false;
+    let stopped = false;
     let inflight: Promise<string | null> | null = null;
     let timer: NodeJS.Timeout | null = null;
     let lastReported = '';
@@ -147,6 +153,36 @@ export function startCliUpdater(options: {
         options.onInstalled();
     };
 
+    const waitAndInstall = async (targetVersion: string, support: Extract<AutoUpdateSupport, { supported: true }>) => {
+        try {
+            let release: (() => Promise<void>) | null = null;
+            while (!stopped) {
+                if (options.isAgentUpdateActive?.()) {
+                    await options.waitForAgentUpdates?.();
+                    if (stopped) return;
+                }
+                release = await acquireUpdateLock();
+                if (release) break;
+                if (options.isAgentUpdateActive?.()) continue;
+                phase = { state: 'failed', targetVersion, error: 'Another update is already in progress' };
+                busy = false;
+                publish();
+                return;
+            }
+            if (stopped || !release) {
+                if (release) await release();
+                return;
+            }
+            phase = { state: 'installing', targetVersion };
+            publish();
+            await install(targetVersion, support, release);
+        } catch (error) {
+            phase = { state: 'failed', targetVersion, error: error instanceof Error ? error.message : String(error) };
+            busy = false;
+            publish();
+        }
+    };
+
     // A fresh daemon has nothing in progress: clear whatever the previous one left behind
     publish();
     schedule(FIRST_CHECK_MIN_DELAY_MS + Math.random() * FIRST_CHECK_JITTER_MS);
@@ -162,7 +198,7 @@ export function startCliUpdater(options: {
                 currentVersion,
                 latestVersion: fetched,
                 checkedAt,
-                installing: phase.state === 'installing',
+                installing: phase.state === 'installing' || phase.state === 'queued',
                 support,
                 manualCommand: support.supported || support.reason === 'no-permission'
                     ? 'happy update'
@@ -189,8 +225,20 @@ export function startCliUpdater(options: {
                 if (compareVersions(fetched, currentVersion) <= 0) {
                     return { status: 'up-to-date', latestVersion: fetched };
                 }
+                if (options.isAgentUpdateActive?.()) {
+                    phase = { state: 'queued', targetVersion: fetched };
+                    publish();
+                    void waitAndInstall(fetched, support);
+                    return { status: 'started', latestVersion: fetched };
+                }
                 const release = await acquireUpdateLock();
                 if (!release) {
+                    if (options.isAgentUpdateActive?.()) {
+                        phase = { state: 'queued', targetVersion: fetched };
+                        publish();
+                        void waitAndInstall(fetched, support);
+                        return { status: 'started', latestVersion: fetched };
+                    }
                     return { status: 'busy' };
                 }
                 phase = { state: 'installing', targetVersion: fetched };
@@ -198,10 +246,11 @@ export function startCliUpdater(options: {
                 void install(fetched, support, release);
                 return { status: 'started', latestVersion: fetched };
             } finally {
-                busy = phase.state === 'installing';
+                busy = phase.state === 'installing' || phase.state === 'queued';
             }
         },
         stop: () => {
+            stopped = true;
             if (timer) clearTimeout(timer);
         },
     };

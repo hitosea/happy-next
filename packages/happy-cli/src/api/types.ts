@@ -223,7 +223,7 @@ export const DaemonStateSchema = z.object({
     ]).optional(),
   cliUpdate: z.object({
     state: z.union([
-      z.enum(['idle', 'installing', 'failed']),
+      z.enum(['idle', 'queued', 'installing', 'failed']),
       z.string() // Forward compatibility
     ]),
     // Latest published version, from the last successful check

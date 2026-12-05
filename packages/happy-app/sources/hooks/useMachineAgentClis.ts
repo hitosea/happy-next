@@ -4,7 +4,7 @@ import { showToast } from '@/components/Toast';
 import { machineUpdateAgentCli } from '@/sync/ops';
 import type { AgentCliStatus, Machine } from '@/sync/storageTypes';
 import { isAgentChoice, type AgentChoice } from '@/utils/agentChoice';
-import { agentCliHasUpdate } from '@/utils/cliUpdate';
+import { agentCliHasUpdate, setMachineLocalAgentActivity } from '@/utils/cliUpdate';
 import { t } from '@/text';
 
 export type MachineAgentCli = AgentCliStatus & { agent: AgentChoice };
@@ -133,9 +133,9 @@ export function useMachineAgentClis(machine: Machine | null | undefined) {
         });
     }, []);
 
-    const update = React.useCallback(async (agent?: AgentChoice) => {
+    const update = React.useCallback(async (agent?: AgentChoice): Promise<'started' | 'queued' | 'none' | 'up-to-date' | 'busy' | 'failed'> => {
         const targetMachineId = machineIdRef.current;
-        if (!targetMachineId) return;
+        if (!targetMachineId) return 'none';
 
         const currentClis = clisRef.current;
         const targets: AgentChoice[] = agent
@@ -151,13 +151,13 @@ export function useMachineAgentClis(machine: Machine | null | undefined) {
                 )
                 .map((cli) => cli.agent);
 
-        if (!targets.length) return;
+        if (!targets.length) return 'none';
 
         const versionSnapshot = new Map(currentClis.map((cli) => [cli.agent, cli.version]));
         addInFlight(targets);
         try {
             const { status } = await machineUpdateAgentCli(targetMachineId, agent);
-            if (machineIdRef.current !== targetMachineId) return;
+            if (machineIdRef.current !== targetMachineId) return 'none';
             if (status === 'started') {
                 // Hold the optimistic updating/queued state until `daemonState.agentClis` catches up
                 // with the RPC response, preventing a flash back to the "Update" button.
@@ -179,23 +179,30 @@ export function useMachineAgentClis(machine: Machine | null | undefined) {
                         return next;
                     });
                 }
+                return 'started';
             } else if (status === 'busy') {
                 // Older daemons reject a second agent CLI update while one is already installing;
                 // fall back to a local queue when another agent CLI is what holds the lock.
                 const daemonAgentBusy = clisRef.current.some((cli) => cli.state === 'installing' || cli.state === 'queued');
                 if (daemonAgentBusy) {
                     enqueueLocal(targets);
+                    return 'queued';
                 } else {
                     showToast(t('cliUpdate.busy'), { icon: null });
+                    return 'busy';
                 }
             } else if (status === 'up-to-date') {
                 showToast(t('cliUpdate.upToDate'));
+                return 'up-to-date';
             } else if (status === 'unsupported') {
                 Modal.alert(t('common.error'), t('cliUpdate.agentUnsupported'));
+                return 'failed';
             }
+            return 'failed';
         } catch (error) {
-            if (machineIdRef.current !== targetMachineId) return;
+            if (machineIdRef.current !== targetMachineId) return 'none';
             Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+            return 'failed';
         } finally {
             if (machineIdRef.current === targetMachineId) {
                 removeInFlight(targets);
@@ -250,6 +257,15 @@ export function useMachineAgentClis(machine: Machine | null | undefined) {
         setLocalQueue(rest);
         void update(nextAgent);
     }, [clis, localQueue, online, pendingAgents.size, update]);
+
+    React.useEffect(() => {
+        if (!machineId) return;
+        const active = online && (localQueue.length > 0 || pendingAgents.size > 0);
+        setMachineLocalAgentActivity(machineId, active);
+        return () => {
+            setMachineLocalAgentActivity(machineId, false);
+        };
+    }, [machineId, online, localQueue.length, pendingAgents.size]);
 
     const queuedAgents = React.useMemo(() => new Set(localQueue), [localQueue]);
 

@@ -7,11 +7,19 @@ import * as WebBrowser from 'expo-web-browser';
 import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
 import { t } from '@/text';
-import { useMachine } from '@/sync/storage';
+import { storage, useMachine } from '@/sync/storage';
 import { machineCliUpdatePreflight, machineUpdateCli, type CliUpdatePreflight } from '@/sync/ops';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { showCopiedToast, showToast } from '@/components/Toast';
-import { getMachineCliUpdate, resolveCliUpdateModalView, watchCliInstall } from '@/utils/cliUpdate';
+import {
+    enqueueLocalCliUpdate,
+    getEffectiveMachineCliUpdate,
+    getLocalQueuedCliUpdate,
+    isAnyAgentCliActive,
+    resolveCliUpdateModalView,
+    subscribeLocalQueuedCliUpdates,
+    watchCliInstall,
+} from '@/utils/cliUpdate';
 
 const CHANGELOG_URL = 'https://github.com/hitosea/happy-next/commits/main/packages/happy-cli';
 const FALLBACK_MANUAL_COMMAND = 'happy update';
@@ -22,12 +30,18 @@ const openDialogs = new Set<string>();
 // Each machine's last preflight. The dialog opens on it while it asks again, instead of opening on
 // a spinner and growing once the answer comes in.
 const preflights = new Map<string, CliUpdatePreflight | null>();
+const preflightListeners = new Set<() => void>();
+
+function notifyPreflights() {
+    for (const listener of preflightListeners) listener();
+}
 
 function loadPreflight(machineId: string): Promise<CliUpdatePreflight | null> {
     return machineCliUpdatePreflight(machineId)
         .catch(() => null)
         .then((result) => {
             preflights.set(machineId, result);
+            notifyPreflights();
             return result;
         });
 }
@@ -37,20 +51,70 @@ export function prefetchCliUpdatePreflight(machineId: string) {
     void loadPreflight(machineId);
 }
 
+/** Reactive read of the cached preflight for a machine (undefined while still loading). */
+export function useCliUpdatePreflight(machineId: string | undefined): CliUpdatePreflight | null | undefined {
+    const [, bump] = React.useState(0);
+    React.useEffect(() => {
+        const listener = () => bump((n) => n + 1);
+        preflightListeners.add(listener);
+        return () => {
+            preflightListeners.delete(listener);
+        };
+    }, []);
+    return machineId ? preflights.get(machineId) : undefined;
+}
+
+export type CliUpdateModalOptions = {
+    /** Agent CLI names that will be updated first when confirming an "Update all". */
+    agentNames?: string[];
+    /** Starts the remaining agent CLI updates before queueing/installing Happy CLI. */
+    onStartAgents?: () => Promise<'started' | 'queued' | 'none' | 'up-to-date' | 'busy' | 'failed'>;
+};
+
 /**
  * The CLI update dialog for a machine: what an update interrupts (from the daemon's preflight),
  * then the install's progress and outcome. It can be closed at any point; an install started
  * here then ends in a toast.
  */
-export function showCliUpdateModal(machineId: string) {
-    Modal.show({ component: CliUpdateModalContent, props: { machineId } });
+export function showCliUpdateModal(machineId: string, options?: CliUpdateModalOptions) {
+    Modal.show({ component: CliUpdateModalContent, props: { machineId, ...options } });
 }
 
-function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onClose: () => void }) {
+function watchInstallForToast(machineId: string, version: string) {
+    watchCliInstall(machineId, version, (outcome) => {
+        if (openDialogs.has(machineId)) return;
+        if (outcome === 'installed') {
+            showToast(t('cliUpdate.success', { version }));
+        } else {
+            showToast(t('cliUpdate.failedToast', { version }), { icon: 'alert-circle' });
+        }
+    });
+}
+
+function CliUpdateModalContent({
+    machineId,
+    agentNames,
+    onStartAgents,
+    onClose,
+}: {
+    machineId: string;
+    agentNames?: string[];
+    onStartAgents?: () => Promise<'started' | 'queued' | 'none' | 'up-to-date' | 'busy' | 'failed'>;
+    onClose: () => void;
+}) {
     const { theme } = useUnistyles();
     const machine = useMachine(machineId);
-    const update = getMachineCliUpdate(machine);
+    const [localQueuedVersion, setLocalQueuedVersion] = React.useState<string | null>(() => getLocalQueuedCliUpdate(machineId));
+    React.useEffect(() => {
+        setLocalQueuedVersion(getLocalQueuedCliUpdate(machineId));
+        return subscribeLocalQueuedCliUpdates(() => {
+            setLocalQueuedVersion(getLocalQueuedCliUpdate(machineId));
+        });
+    }, [machineId]);
+
+    const update = getEffectiveMachineCliUpdate(machine, localQueuedVersion);
     const running = machine?.metadata?.happyCliVersion ?? '';
+    const isUpdateAll = !!onStartAgents && !!agentNames?.length;
     // undefined while loading; null for daemons before 0.13 (or when it could not be loaded)
     const [preflight, setPreflight] = React.useState<CliUpdatePreflight | null | undefined>(() => preflights.get(machineId));
     const [startedVersion, setStartedVersion] = React.useState<string | null>(null);
@@ -58,9 +122,17 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
     const [sawInstalling, setSawInstalling] = React.useState(false);
     const [unsupportedReason, setUnsupportedReason] = React.useState<string | null>(null);
     const [notice, setNotice] = React.useState<string | null>(null);
+    const mountedRef = React.useRef(true);
 
     React.useEffect(() => {
-        if (update.state === 'installing') setSawInstalling(true);
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    React.useEffect(() => {
+        if (update.state === 'installing' || update.state === 'queued') setSawInstalling(true);
     }, [update.state]);
 
     React.useEffect(() => {
@@ -83,37 +155,93 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
     const [starting, startUpdate] = useHappyAction(React.useCallback(async () => {
         setNotice(null);
         const retryingFromFailed = update.state === 'failed';
+        let agentsStarted = false;
+        if (onStartAgents) {
+            const agentOutcome = await onStartAgents();
+            if (agentOutcome === 'busy') {
+                setNotice(t('cliUpdate.busy'));
+                return;
+            }
+            if (agentOutcome === 'failed') {
+                return;
+            }
+            agentsStarted = agentOutcome === 'started' || agentOutcome === 'queued';
+        }
+
         const result = await machineUpdateCli(machineId);
         switch (result.status) {
             case 'started': {
                 const version = result.latestVersion ?? targetVersion ?? '';
-                setStartedVersion(version);
-                setStartedFromFailed(retryingFromFailed);
-                setSawInstalling(update.state === 'installing');
-                watchCliInstall(machineId, version, (outcome) => {
-                    if (openDialogs.has(machineId)) return;
-                    if (outcome === 'installed') {
-                        showToast(t('cliUpdate.success', { version }));
-                    } else {
-                        showToast(t('cliUpdate.failedToast', { version }), { icon: 'alert-circle' });
-                    }
-                });
+                watchInstallForToast(machineId, version);
+                if (isUpdateAll) {
+                    onClose();
+                } else {
+                    setStartedVersion(version);
+                    setStartedFromFailed(retryingFromFailed);
+                    setSawInstalling(update.state === 'installing' || update.state === 'queued');
+                }
                 break;
             }
             case 'up-to-date':
-                showToast(t('cliUpdate.upToDate'));
+                if (!agentsStarted) {
+                    showToast(t('cliUpdate.upToDate'));
+                }
                 onClose();
                 break;
-            case 'busy':
-                setNotice(t('cliUpdate.busy'));
+            case 'busy': {
+                const currentMachine = storage.getState().machines[machineId];
+                const agentBusy = agentsStarted || isAnyAgentCliActive(currentMachine);
+                const version = targetVersion ?? '';
+                if (agentBusy && version) {
+                    enqueueLocalCliUpdate(machineId, version, {
+                        expectAgentStart: agentsStarted,
+                        onStarted: (startedVer) => {
+                            watchInstallForToast(machineId, startedVer);
+                        },
+                        onUpToDate: () => {
+                            if (mountedRef.current) {
+                                showToast(t('cliUpdate.upToDate'));
+                                onClose();
+                            } else if (!openDialogs.has(machineId)) {
+                                showToast(t('cliUpdate.upToDate'));
+                            }
+                        },
+                        onUnsupported: (reason) => {
+                            if (mountedRef.current) {
+                                setStartedVersion(null);
+                                setUnsupportedReason(reason);
+                            } else if (!openDialogs.has(machineId)) {
+                                showToast(t('cliUpdate.failedToast', { version }), { icon: 'alert-circle' });
+                            }
+                        },
+                        onFailed: () => {
+                            if (mountedRef.current) {
+                                setStartedVersion(null);
+                                setNotice(t('cliUpdate.checkFailed'));
+                            } else if (!openDialogs.has(machineId)) {
+                                showToast(t('cliUpdate.failedToast', { version }), { icon: 'alert-circle' });
+                            }
+                        },
+                    });
+                    if (isUpdateAll) {
+                        onClose();
+                    } else {
+                        setStartedVersion(version);
+                        setStartedFromFailed(retryingFromFailed);
+                        setSawInstalling(true);
+                    }
+                } else {
+                    setNotice(t('cliUpdate.busy'));
+                }
                 break;
+            }
             case 'unsupported':
                 setUnsupportedReason(result.reason ?? 'no-permission');
                 break;
             default:
                 setNotice(t('cliUpdate.checkFailed'));
         }
-    }, [machineId, targetVersion, onClose, update.state]));
+    }, [machineId, targetVersion, onClose, update.state, onStartAgents, isUpdateAll]));
 
     const view = resolveCliUpdateModalView({
         updateState: update.state,
@@ -149,6 +277,14 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
                 <View style={styles.statusRow}>
                     <Ionicons name="checkmark-circle" size={22} color={theme.colors.success} />
                     <Text style={styles.statusText}>{t('cliUpdate.success', { version: startedVersion ?? running })}</Text>
+                </View>
+            );
+            break;
+        case 'queued':
+            body = (
+                <View style={styles.statusRow}>
+                    <Ionicons name="time-outline" size={20} color={theme.colors.textSecondary} />
+                    <Text style={styles.statusText}>{t('cliUpdate.queuedMessage', { version: update.state === 'queued' ? update.version : targetVersion ?? '' })}</Text>
                 </View>
             );
             break;
@@ -194,6 +330,14 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
             // Still loading, the update button spins in its place
             body = (
                 <View style={styles.impacts}>
+                    {!!agentNames?.length && (
+                        <View style={styles.impactRow}>
+                            <Ionicons name="layers-outline" size={18} color={theme.colors.textSecondary} />
+                            <Text style={styles.impactText}>
+                                {t('cliUpdate.updateAllAgentNotice', { names: agentNames.join(t('cliUpdate.agentListSeparator')) })}
+                            </Text>
+                        </View>
+                    )}
                     {!!activity?.executions && (
                         <View style={styles.impactRow}>
                             <Ionicons name="alert-circle" size={18} color={theme.colors.textDestructive} />
@@ -215,7 +359,7 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
                 </View>
             );
             canUpdate = preflight !== undefined;
-            primaryLabel = t('cliUpdate.update');
+            primaryLabel = isUpdateAll ? t('cliUpdate.updateAll') : t('cliUpdate.update');
             break;
         default:
             body = <Text style={styles.message}>{t('cliUpdate.upToDate')}</Text>;
@@ -223,7 +367,7 @@ function CliUpdateModalContent({ machineId, onClose }: { machineId: string; onCl
 
     return (
         <View style={styles.container}>
-            <Text style={styles.title}>{t('cliUpdate.title')}</Text>
+            <Text style={styles.title}>{isUpdateAll && view === 'available' && !unsupported ? t('cliUpdate.updateAll') : t('cliUpdate.title')}</Text>
             <Text style={styles.versions}>
                 {targetVersion && view !== 'none' ? `v${running} → v${targetVersion}` : `v${running}`}
             </Text>

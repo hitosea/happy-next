@@ -1178,6 +1178,15 @@ export async function startDaemon(): Promise<void> {
       process.exit(0);
     };
 
+    // Check the installed agent CLIs for updates; these too install only when asked for from the app
+    const agentCliUpdater = startAgentCliUpdater({
+      reportStatus: (agentClis) => {
+        apiMachine.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', agentClis })).catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to report agent CLI update status', error);
+        });
+      },
+    });
+
     // Check for new CLI releases; installs happen when asked for from the app
     const cliUpdater = startCliUpdater({
       getActivity: () => ({
@@ -1191,15 +1200,8 @@ export async function startDaemon(): Promise<void> {
         });
       },
       onInstalled: () => void handOverToInstalledVersion(),
-    });
-
-    // Check the installed agent CLIs for updates; these too install only when asked for from the app
-    const agentCliUpdater = startAgentCliUpdater({
-      reportStatus: (agentClis) => {
-        apiMachine.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', agentClis })).catch((error) => {
-          logger.debug('[DAEMON RUN] Failed to report agent CLI update status', error);
-        });
-      },
+      isAgentUpdateActive: agentCliUpdater.isBusy,
+      waitForAgentUpdates: agentCliUpdater.waitUntilIdle,
     });
 
     // Scan local agent logs and sync hourly usage buckets to the server
