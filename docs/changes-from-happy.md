@@ -243,6 +243,7 @@ The app now includes a full code browsing and git management experience.
 - **Bulk git action feedback**: loading indicator shown while bulk git operations run
 - **Git status file focus**: opening Files from git status focuses the relevant changed files
 - **Steady folder picker**: the folder picker holds still when going into or out of a folder, with a back button beside home
+- **External file preview**: session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
 
 ## Session Sharing
 
@@ -262,6 +263,7 @@ Share AI coding sessions with others through direct invites or public links, wit
 - **Server-side access control** module with permission validation for messages, RPC calls, and voice
 - **Access logging** for public share views
 - **Shared-session image uploads**: recipients of a session shared with them can upload chat images
+- **Public share tool folding & touch actions**: public share pages fold tool runs like active sessions, and tool/diff action buttons stay visible on touch devices instead of relying on hover
 
 ## DooTask Integration
 
@@ -491,6 +493,9 @@ Extensive improvements to the chat and session management experience.
 - **Image viewer panning**: zoomed images pan in any direction with momentum and edge resistance, and pinching stays under your fingers
 - **File preview tables**: markdown tables align, `<br>` line breaks work, and Mermaid diagrams zoom offline
 - **HTML preview on the web**: HTML previews from session resources and `preview_html` open on the web in a sandboxed frame
+- **Session image gallery swipe**: tapping any uploaded, agent-sent, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe through them
+- **Unified Update all**: "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
+- **Consistent device language detection**: language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 
 ## CLI Improvements
 
@@ -570,6 +575,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.26.0**: keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
 - **Happy CLI v0.27.0**: adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
 - **Happy CLI v0.28.0**: adds the session MCP tools selector — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
+- **Happy CLI v0.29.0**: queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
 
 ## Server
 

@@ -225,6 +225,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Opening Files from git status focuses the relevant changed files
 - The folder picker holds still when going into or out of a folder, with a back button beside home
 - Long paths in the file list are shortened in the middle, so their start and end stay readable
+- Session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
 
 ### Session Sharing
 - Share sessions with friends via direct invite or public link
@@ -234,6 +235,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - "All / Shared with me / Shared by me" filter tabs and share indicator in session list
 - Public share web viewer for link-based access, with paginated message loading so long shared conversations open faster
 - Recipients of a shared session can upload chat images, and a failed send names the real reason
+- Public share pages fold tool runs like active sessions, and tool/diff action buttons stay visible on touch devices instead of relying on hover
 
 ### DooTask Integration
 - Task list with filters, search, pagination, and status workflows
@@ -411,6 +413,9 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Zoomed images pan in any direction in the image viewer, with momentum and edge resistance, and pinching stays under your fingers
 - File previews align markdown tables, honor `<br>` line breaks, and zoom Mermaid diagrams offline
 - HTML previews from session resources and `preview_html` open on the web, in a sandboxed frame
+- Tapping any uploaded, agent-sent, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe through them
+- "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
+- Language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -465,6 +470,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.26.0 keeps the appended system prompt (including DooTask context) when sessions are spawned, copied, resumed or forked, so Antigravity, Qoder and DeepSeek no longer restart on the first message; scheduled task runs time out on inactivity
 - Happy CLI v0.27.0 adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
 - Happy CLI v0.28.0 adds the session MCP tools selector to new sessions — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
+- Happy CLI v0.29.0 queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing

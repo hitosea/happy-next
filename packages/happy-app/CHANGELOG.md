@@ -1,5 +1,17 @@
 # Changelog
 
+## Version 49 - 2026-12-05
+
+Happy Next v2.37.0 lets you swipe across all loaded images in a session, opens external files outside the workspace for session owners, and folds Happy CLI into "Update all" queued behind agent CLI updates.
+
+- Images: tapping any uploaded image, agent-sent image, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe straight through them
+- Files: session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
+- CLI updates: "Update all" on the machine page now includes Happy CLI, queueing it to install and restart the daemon after any agent CLI updates finish
+- Sharing & touch: public share pages fold tool runs like active sessions, and tool/diff action buttons stay visible on touch devices instead of relying on hover
+- Settings & copy: language settings now use the same device-locale detection as app startup (handling Simplified and Traditional Chinese cleanly with shorter `简体中文` / `繁體中文` labels), and welcome and help copy reflects all supported AI coding agents
+- DeepSeek: clears any pending permission or interactive prompt as soon as a tool call finishes or times out so the session does not stay stuck waiting
+- CLI: Happy CLI v0.29.0
+
 ## Version 48 - 2026-12-04
 
 Happy Next v2.36.0 adds an MCP tools selector to the new-session flow, starts read-aloud sooner and reads replies more naturally, and keeps a folded turn's summary in view.
