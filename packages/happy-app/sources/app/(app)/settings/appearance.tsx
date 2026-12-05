@@ -6,10 +6,9 @@ import { useSettingMutable, useLocalSettingMutable } from '@/sync/storage';
 import { useCompactSessionViewMutable } from '@/hooks/useCompactSessionView';
 import { useRouter } from 'expo-router';
 import { Platform } from 'react-native';
-import * as Localization from 'expo-localization';
 import { useUnistyles } from 'react-native-unistyles';
 import { Switch } from '@/components/Switch';
-import { t, getLanguageNativeName, SUPPORTED_LANGUAGES } from '@/text';
+import { t, getLanguageNativeName, detectDeviceLanguage, SUPPORTED_LANGUAGES } from '@/text';
 import { useIsTablet } from '@/utils/responsive';
 
 // Define known avatar styles for this version of the app
@@ -41,17 +40,11 @@ export default function AppearanceSettingsScreen() {
     
     // Language display
     const getLanguageDisplayText = () => {
-        if (preferredLanguage === null) {
-            const deviceLocale = Localization.getLocales()?.[0]?.languageTag ?? 'en-US';
-            const deviceLanguage = deviceLocale.split('-')[0].toLowerCase();
-            const detectedLanguageName = deviceLanguage in SUPPORTED_LANGUAGES ? 
-                                        getLanguageNativeName(deviceLanguage as keyof typeof SUPPORTED_LANGUAGES) : 
-                                        getLanguageNativeName('en');
-            return `${t('settingsLanguage.automatic')} (${detectedLanguageName})`;
-        } else if (preferredLanguage && preferredLanguage in SUPPORTED_LANGUAGES) {
+        if (preferredLanguage && preferredLanguage in SUPPORTED_LANGUAGES) {
             return getLanguageNativeName(preferredLanguage as keyof typeof SUPPORTED_LANGUAGES);
         }
-        return t('settingsLanguage.automatic');
+        const detectedLanguageName = getLanguageNativeName(detectDeviceLanguage());
+        return `${t('settingsLanguage.automatic')} (${detectedLanguageName})`;
     };
     return (
         <ItemList style={{ paddingTop: 0 }}>

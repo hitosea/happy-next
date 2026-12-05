@@ -5,10 +5,9 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { useSettingMutable } from '@/sync/storage';
 import { useUnistyles } from 'react-native-unistyles';
-import { t, getLanguageNativeName, SUPPORTED_LANGUAGES, SUPPORTED_LANGUAGE_CODES, type SupportedLanguage } from '@/text';
+import { t, getLanguageNativeName, detectDeviceLanguage, SUPPORTED_LANGUAGE_CODES, type SupportedLanguage } from '@/text';
 import { Modal } from '@/modal';
 import { useUpdates } from '@/hooks/useUpdates';
-import * as Localization from 'expo-localization';
 
 type LanguageOption = 'auto' | SupportedLanguage;
 
@@ -24,11 +23,7 @@ export default function LanguageSettingsScreen() {
     const { reloadApp } = useUpdates();
 
     // Get device locale for automatic detection
-    const deviceLocale = Localization.getLocales()?.[0]?.languageTag ?? 'en-US';
-    const deviceLanguage = deviceLocale.split('-')[0].toLowerCase();
-    const detectedLanguageName = deviceLanguage in SUPPORTED_LANGUAGES ? 
-                                 getLanguageNativeName(deviceLanguage as keyof typeof SUPPORTED_LANGUAGES) : 
-                                 getLanguageNativeName('en');
+    const detectedLanguageName = getLanguageNativeName(detectDeviceLanguage());
 
     // Current selection
     const currentSelection: LanguageOption = preferredLanguage === null ? 'auto' : 
