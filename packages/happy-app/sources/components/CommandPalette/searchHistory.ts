@@ -1,4 +1,5 @@
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvDelete, safeMmkvSet } from '@/sync/safeMmkv';
 
 // Local only — queries can contain message text, so they never leave the device
 const mmkv = new MMKV();
@@ -17,9 +18,9 @@ export function loadSearchHistory(): string[] {
 
 export function saveSearchHistory(history: string[]): void {
     if (history.length === 0) {
-        mmkv.delete(SEARCH_HISTORY_KEY);
+        safeMmkvDelete(mmkv, SEARCH_HISTORY_KEY);
     } else {
-        mmkv.set(SEARCH_HISTORY_KEY, JSON.stringify(history));
+        safeMmkvSet(mmkv, SEARCH_HISTORY_KEY, JSON.stringify(history));
     }
 }
 

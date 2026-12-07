@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvDelete, safeMmkvSet } from '@/sync/safeMmkv';
 import { useLocalSearchParams } from 'expo-router';
 import { SessionHistoryCard } from '@/components/SessionHistoryCard';
 import { useSessionFork } from '@/hooks/useSessionFork';
@@ -261,14 +262,14 @@ function SessionHistory() {
 
     React.useEffect(() => {
         if (selectedMachineId) {
-            mmkv.set(SELECTED_MACHINE_KEY, selectedMachineId);
+            safeMmkvSet(mmkv, SELECTED_MACHINE_KEY, selectedMachineId);
         } else {
-            mmkv.delete(SELECTED_MACHINE_KEY);
+            safeMmkvDelete(mmkv, SELECTED_MACHINE_KEY);
         }
     }, [selectedMachineId]);
 
     React.useEffect(() => {
-        mmkv.set(SELECTED_AGENT_KEY, selectedAgent);
+        safeMmkvSet(mmkv, SELECTED_AGENT_KEY, selectedAgent);
     }, [selectedAgent]);
 
     const mergedSessions = React.useMemo(() => {

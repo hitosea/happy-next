@@ -36,6 +36,7 @@ import { t } from '@/text';
 import { sync } from '@/sync/sync';
 import { formatPathRelativeToHome, formatSessionTime } from '@/utils/sessionUtils';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvSet } from '@/sync/safeMmkv';
 import { NativeMenu } from '@/components/NativeMenu';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { SearchField } from '@/components/SearchField';
@@ -311,13 +312,13 @@ export default function AgentHistoryPage() {
 
     React.useEffect(() => {
         if (selectedMachineId) {
-            mmkv.set(SELECTED_MACHINE_KEY, selectedMachineId);
+            safeMmkvSet(mmkv, SELECTED_MACHINE_KEY, selectedMachineId);
         }
     }, [selectedMachineId]);
 
     // Tab persistence
     React.useEffect(() => {
-        mmkv.set(SELECTED_TAB_KEY, activeTab);
+        safeMmkvSet(mmkv, SELECTED_TAB_KEY, activeTab);
     }, [activeTab]);
 
     // Clean up debounce timer on unmount

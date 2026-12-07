@@ -24,6 +24,8 @@ import { getOrchestratorRun, pendOrchestratorRun } from '@/sync/apiOrchestrator'
 import { sync } from '@/sync/sync';
 import { create } from 'zustand';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvDelete, safeMmkvSet } from '@/sync/safeMmkv';
+import { deleteWebCacheItem, isWebCacheStoreAvailable, readWebCacheWithLegacyMigration, setWebCacheItem } from '@/sync/webCacheStore';
 
 interface ToolOutputDetailProps {
     tool: ToolCall;
@@ -233,25 +235,91 @@ const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 // Persisted cache: runId → latest known run state (stale-while-revalidate)
 const mmkv = new MMKV();
 const RUN_CACHE_KEY = 'orchestrator-run-cache';
+const RUN_CACHE_MAX_ENTRIES = 50;
+const RUN_CACHE_MAX_SERIALIZED_CHARS = 256 * 1024;
 
 interface OrchestratorRunCacheState {
     runs: Record<string, ParsedOrchestratorRun>;
 }
 
-function loadRunCache(): Record<string, ParsedOrchestratorRun> {
+function trimRunCache(runs: Record<string, ParsedOrchestratorRun>): Record<string, ParsedOrchestratorRun> {
+    const entries = Object.entries(runs);
+    if (entries.length <= RUN_CACHE_MAX_ENTRIES) {
+        return runs;
+    }
+    return Object.fromEntries(entries.slice(-RUN_CACHE_MAX_ENTRIES));
+}
+
+function serializeBoundedRunCache(runs: Record<string, ParsedOrchestratorRun>): string | null {
+    const entries = Object.entries(runs).slice(-RUN_CACHE_MAX_ENTRIES);
+    while (entries.length > 0) {
+        const serialized = JSON.stringify(Object.fromEntries(entries));
+        if (serialized.length <= RUN_CACHE_MAX_SERIALIZED_CHARS) {
+            return serialized;
+        }
+        entries.shift();
+    }
+    return null;
+}
+
+function parseRunCacheRaw(raw: string | undefined): Record<string, ParsedOrchestratorRun> {
+    if (!raw) return {};
     try {
-        const raw = mmkv.getString(RUN_CACHE_KEY);
-        if (raw) return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return trimRunCache(parsed as Record<string, ParsedOrchestratorRun>);
+        }
     } catch { /* ignore */ }
     return {};
+}
+
+function loadRunCache(): Record<string, ParsedOrchestratorRun> {
+    if (isWebCacheStoreAvailable()) return {};
+    return parseRunCacheRaw(mmkv.getString(RUN_CACHE_KEY));
 }
 
 const useOrchestratorRunCache = create<OrchestratorRunCacheState>()(() => ({
     runs: loadRunCache(),
 }));
 
+let hydratingRunCache = false;
+if (isWebCacheStoreAvailable()) {
+    void readWebCacheWithLegacyMigration(
+        RUN_CACHE_KEY,
+        () => mmkv.getString(RUN_CACHE_KEY),
+        () => safeMmkvDelete(mmkv, RUN_CACHE_KEY),
+    ).then((raw) => {
+        const restored = parseRunCacheRaw(raw);
+        if (Object.keys(restored).length === 0) return;
+        hydratingRunCache = true;
+        try {
+            useOrchestratorRunCache.setState((state) => ({
+                // Keep newer in-memory runs on top of hydrated ones
+                runs: trimRunCache({ ...restored, ...state.runs }),
+            }));
+        } finally {
+            hydratingRunCache = false;
+        }
+    }).catch(() => { /* best effort */ });
+}
+
 useOrchestratorRunCache.subscribe((state) => {
-    mmkv.set(RUN_CACHE_KEY, JSON.stringify(state.runs));
+    if (hydratingRunCache) return;
+    const serialized = serializeBoundedRunCache(state.runs);
+    if (isWebCacheStoreAvailable()) {
+        if (mmkv.getString(RUN_CACHE_KEY) !== undefined) safeMmkvDelete(mmkv, RUN_CACHE_KEY);
+        if (serialized) {
+            void setWebCacheItem(RUN_CACHE_KEY, serialized);
+        } else {
+            void deleteWebCacheItem(RUN_CACHE_KEY);
+        }
+        return;
+    }
+    if (serialized) {
+        safeMmkvSet(mmkv, RUN_CACHE_KEY, serialized, { evictSessionsCache: false });
+    } else {
+        safeMmkvDelete(mmkv, RUN_CACHE_KEY);
+    }
 });
 
 function cacheRun(run: ParsedOrchestratorRun) {
@@ -259,7 +327,8 @@ function cacheRun(run: ParsedOrchestratorRun) {
     const runId = run.runId;
     useOrchestratorRunCache.setState((state) => {
         if (state.runs[runId] === run) return state;
-        return { runs: { ...state.runs, [runId]: run } };
+        const { [runId]: _previous, ...rest } = state.runs;
+        return { runs: trimRunCache({ ...rest, [runId]: run }) };
     });
 }
 

@@ -1,4 +1,5 @@
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvSet } from '@/sync/safeMmkv';
 
 const mmkv = new MMKV();
 
@@ -9,7 +10,7 @@ export function getLastViewedVersion(): number {
 }
 
 export function setLastViewedVersion(version: number): void {
-    mmkv.set(LAST_VIEWED_VERSION_KEY, version);
+    safeMmkvSet(mmkv, LAST_VIEWED_VERSION_KEY, version);
 }
 
 export function hasUnreadChangelog(latestVersion: number): boolean {

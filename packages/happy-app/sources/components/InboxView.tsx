@@ -201,7 +201,8 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
         const profileKey = `${dootaskProfile.serverUrl}|${dootaskProfile.userId}`;
         const cachedUsers = dootaskInboxCache?.key === profileKey
             ? dootaskInboxCache.users
-            : loadDooTaskInboxUsersCache(profileKey);
+            : await loadDooTaskInboxUsersCache(profileKey);
+        if (`${dootaskProfile.serverUrl}|${dootaskProfile.userId}` !== profileKey) return;
         if (cachedUsers) {
             setDootaskUsers(cachedUsers);
         }

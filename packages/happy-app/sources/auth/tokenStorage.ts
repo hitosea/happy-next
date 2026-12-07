@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { clearNativeCredentials } from '@/sync/nativeCredentials';
+import { safeLocalStorageSet } from '@/sync/safeMmkv';
 
 const AUTH_KEY = 'auth_credentials';
 
@@ -30,8 +31,7 @@ export const TokenStorage = {
 
     async setCredentials(credentials: AuthCredentials): Promise<boolean> {
         if (Platform.OS === 'web') {
-            localStorage.setItem(AUTH_KEY, JSON.stringify(credentials));
-            return true;
+            return safeLocalStorageSet(AUTH_KEY, JSON.stringify(credentials));
         }
         try {
             const json = JSON.stringify(credentials);

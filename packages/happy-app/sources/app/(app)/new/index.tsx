@@ -314,6 +314,7 @@ function NewSessionWizard() {
     // This runs after agentType state is updated, ensuring the value is stable
     React.useEffect(() => {
         if (isScheduleMode || editScheduledTaskId) return;
+        if (storage.getState().settings.lastUsedAgent === agentChoice) return;
         sync.applySettings({ lastUsedAgent: agentChoice });
     }, [agentChoice, isScheduleMode, editScheduledTaskId]);
 

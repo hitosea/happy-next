@@ -662,7 +662,7 @@ class Sync {
             });
         }
 
-        const cachedSessions = loadSessionsCache(this.serverID);
+        const cachedSessions = await loadSessionsCache(this.serverID);
         if (cachedSessions) {
             storage.getState().applyCachedSessions(cachedSessions.sessions, cachedSessions.sharedSessions);
             await this.restoreSessionEncryptionFromCache(cachedSessions.sessionDataKeys);

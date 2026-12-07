@@ -1,4 +1,5 @@
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvDelete, safeMmkvSet } from './safeMmkv';
 
 // Separate MMKV instance for server config that persists across logouts
 const serverConfigStorage = new MMKV({ id: 'server-config' });
@@ -196,9 +197,9 @@ export function onServerUrlChanged(listener: (serverUrl: string) => void): () =>
 
 export function setServerUrl(url: string | null): void {
     if (url && url.trim()) {
-        serverConfigStorage.set(SERVER_KEY, url.trim());
+        safeMmkvSet(serverConfigStorage, SERVER_KEY, url.trim());
     } else {
-        serverConfigStorage.delete(SERVER_KEY);
+        safeMmkvDelete(serverConfigStorage, SERVER_KEY);
     }
     resolvedServerUrl = null;
     resolvedVoiceConfig = {};

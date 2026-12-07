@@ -57,7 +57,7 @@ export function AuthProvider({ children, initialCredentials }: { children: React
         setCredentials(null);
         setIsAuthenticated(false);
         clearGithubSession();
-        await measureLogoutStage('clear-persistence', async () => { clearPersistence(); });
+        await measureLogoutStage('clear-persistence', () => clearPersistence());
         await measureLogoutStage('clear-messages', () => messageRepository.clearAll()).catch(() => {});
         await measureLogoutStage('remove-credentials', () => TokenStorage.removeCredentials());
 

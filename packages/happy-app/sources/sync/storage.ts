@@ -19,7 +19,8 @@ import { applySettings, Settings } from "./settings";
 import { LocalSettings, applyLocalSettings } from "./localSettings";
 import { Profile } from "./profile";
 import { UserProfile } from "./friendTypes";
-import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage, loadScheduledTaskLastViewedAt, saveScheduledTaskLastViewedAt } from "./persistence";
+import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, loadDooTaskUserCacheAsync, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, loadDooTaskProjectsAsync, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, loadDooTaskPrioritiesAsync, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, loadDooTaskColumnsAsync, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage, loadScheduledTaskLastViewedAt, saveScheduledTaskLastViewedAt } from "./persistence";
+import { isWebCacheStoreAvailable } from "./webCacheStore";
 import { getAggregatedScheduledTaskDot, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { DooTaskProfile, DooTaskProject, DooTaskItem, DooTaskFilters, DooTaskPager, DooTaskPriority, DooTaskColumn } from './dootask/types';
 import { dootaskFetchProjects, dootaskFetchTasks, dootaskFetchUsersBasic, dootaskFetchPriorities, dootaskFetchProjectColumns } from './dootask/api';
@@ -499,7 +500,19 @@ const DOOTASK_DEFAULT_PAGER: DooTaskPager = { page: 1, pagesize: 20, total: 0, h
 const dootaskTasksCache = createPersistedLruCache<DooTaskTasksCacheEntry>({
     maxSize: DOOTASK_TASKS_CACHE_MAX_SIZE,
     maxAgeMs: DOOTASK_TASKS_CACHE_MAX_AGE_MS,
+    maxSerializedChars: 128 * 1024,
     storage: dootaskTasksCacheStorage(),
+    onHydrated: () => {
+        const state = storage.getState();
+        if (!state.dootaskProfile || state.dootaskTasks.length > 0) return;
+        const cached = readDootaskTasksCache(state.dootaskProfile, state.dootaskFilters);
+        if (!cached) return;
+        storage.setState((current) => {
+            if (!current.dootaskProfile || current.dootaskTasks.length > 0) return current;
+            if (!sameDootaskFilters(current.dootaskFilters, state.dootaskFilters)) return current;
+            return { dootaskTasks: cached.tasks, dootaskPager: cached.pager };
+        });
+    },
 });
 // Bumped by every first-page request so older responses cannot overwrite newer ones.
 let dootaskTasksRequestSeq = 0;
@@ -2599,6 +2612,41 @@ export const storage = create<StorageState>()((set, get) => {
         }),
     }
 });
+
+// On Web / macOS desktop, bulk DooTask caches live in IndexedDB rather than localStorage.
+// Hydrate them asynchronously without clobbering fresher server responses.
+if (isWebCacheStoreAvailable()) {
+    void Promise.all([
+        loadDooTaskProjectsAsync(),
+        loadDooTaskUserCacheAsync(),
+        loadDooTaskPrioritiesAsync(),
+        loadDooTaskColumnsAsync(),
+    ]).then(([projects, users, priorities, columns]) => {
+        storage.setState((state) => {
+            if (!state.dootaskProfile) return state;
+            const patch: Partial<StorageState> = {};
+            if (state.dootaskProjectsFetchedAt === null && projects.fetchedAt !== null) {
+                patch.dootaskProjects = projects.projects;
+                patch.dootaskProjectsFetchedAt = projects.fetchedAt;
+            }
+            if (state.dootaskUserCacheFetchedAt === null && users.fetchedAt !== null) {
+                patch.dootaskUserCache = users.cache;
+                patch.dootaskUserAvatars = users.avatars;
+                patch.dootaskUserDisabledAt = users.disabledAt;
+                patch.dootaskUserCacheFetchedAt = users.fetchedAt;
+            }
+            if (state.dootaskPrioritiesFetchedAt === null && priorities.fetchedAt !== null) {
+                patch.dootaskPriorities = priorities.priorities as DooTaskPriority[];
+                patch.dootaskPrioritiesFetchedAt = priorities.fetchedAt;
+            }
+            if (Object.keys(state.dootaskColumnsFetchedAt).length === 0 && Object.keys(columns.fetchedAt).length > 0) {
+                patch.dootaskColumns = columns.columns as Record<number, DooTaskColumn[]>;
+                patch.dootaskColumnsFetchedAt = columns.fetchedAt;
+            }
+            return Object.keys(patch).length > 0 ? patch : state;
+        });
+    }).catch(() => { /* best effort */ });
+}
 
 export function useSessions() {
     return storage(useShallow((state) => state.isDataReady ? state.sessionsData : null));

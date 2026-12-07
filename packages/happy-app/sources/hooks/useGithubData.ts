@@ -32,9 +32,23 @@ function githubPersistence() {
 // count badges can render immediately from cache.
 type PageCache<T> = { items: T[]; totalCount?: number };
 
+let dataCacheHydrated = false;
+const cacheHydrationListeners = new Set<() => void>();
+function onDataCacheHydrated(listener: () => void): () => void {
+    cacheHydrationListeners.add(listener);
+    return () => { cacheHydrationListeners.delete(listener); };
+}
+
 const dataCache = createPersistedLruCache<unknown>({
-    maxSize: 100,
+    maxSize: 50,
+    maxSerializedChars: 256 * 1024,
     storage: githubPersistence()?.githubDataCacheStorage(),
+    onHydrated: () => {
+        dataCacheHydrated = true;
+        for (const listener of cacheHydrationListeners) {
+            try { listener(); } catch { /* ignore */ }
+        }
+    },
 });
 // Share requests between concurrently mounted screens/hooks. Without this,
 // navigation transitions can issue the same GitHub query several times.
@@ -88,10 +102,12 @@ function useGithubFetch<T>(
     const mountedRef = useRef(true);
     const prevKeyRef = useRef(key);
     const requestIdRef = useRef(0);
+    const hasFreshDataRef = useRef(dataCache.has(key));
 
     if (prevKeyRef.current !== key) {
         prevKeyRef.current = key;
         const cached = dataCache.get(key);
+        hasFreshDataRef.current = cached !== undefined;
         if (cached !== undefined) {
             setData(cached as T);
             setLoading(false);
@@ -100,6 +116,23 @@ function useGithubFetch<T>(
             setLoading(enabled);
         }
     }
+
+    useEffect(() => {
+        if (!enabled || hasFreshDataRef.current) return;
+        const applyHydrated = () => {
+            if (!mountedRef.current || prevKeyRef.current !== key || hasFreshDataRef.current) return;
+            const cached = dataCache.get(key);
+            if (cached !== undefined) {
+                setData(cached as T);
+                setLoading(false);
+            }
+        };
+        if (dataCacheHydrated) {
+            applyHydrated();
+            return;
+        }
+        return onDataCacheHydrated(applyHydrated);
+    }, [key, enabled]);
 
     const load = useCallback(async (force?: boolean) => {
         if (!enabled) return;
@@ -112,6 +145,7 @@ function useGithubFetch<T>(
         try {
             const result = await requestOnce(key, fetcher, force);
             if (isCurrent()) {
+                hasFreshDataRef.current = true;
                 setData(result);
                 dataCache.set(key, result);
                 setTokenExpired(false);
@@ -140,6 +174,7 @@ function useGithubFetch<T>(
     const keyRef = useRef(key);
     keyRef.current = key;
     const mutate = useCallback((updater: (prev: T) => T) => {
+        hasFreshDataRef.current = true;
         setData((prev) => {
             const next = updater(prev);
             dataCache.set(keyRef.current, next);
@@ -187,11 +222,13 @@ function useGithubPaginatedFetch<T>(
     const loadingMoreRef = useRef(false);
     const requestIdRef = useRef(0);
     const moreIdRef = useRef(0);
+    const hasFreshDataRef = useRef(dataCache.has(key));
 
     if (prevKeyRef.current !== key) {
         prevKeyRef.current = key;
         cursorRef.current = null;
         const cached = dataCache.get(key) as PageCache<T> | undefined;
+        hasFreshDataRef.current = cached !== undefined;
         if (cached !== undefined) {
             setData(cached.items);
             setLoading(false);
@@ -205,6 +242,25 @@ function useGithubPaginatedFetch<T>(
         totalCountRef.current = cached?.totalCount;
         setError(null);
     }
+
+    useEffect(() => {
+        if (!enabled || hasFreshDataRef.current) return;
+        const applyHydrated = () => {
+            if (!mountedRef.current || prevKeyRef.current !== key || hasFreshDataRef.current) return;
+            const cached = dataCache.get(key) as PageCache<T> | undefined;
+            if (cached !== undefined) {
+                setData(cached.items);
+                setTotalCount(cached.totalCount);
+                totalCountRef.current = cached.totalCount;
+                setLoading(false);
+            }
+        };
+        if (dataCacheHydrated) {
+            applyHydrated();
+            return;
+        }
+        return onDataCacheHydrated(applyHydrated);
+    }, [key, enabled]);
 
     const loadFirst = useCallback(async (force?: boolean) => {
         if (!enabled) return;
@@ -225,6 +281,7 @@ function useGithubPaginatedFetch<T>(
             // lists share the same in-flight request.
             const result = await requestOnce(key, () => fetcher(undefined, force), force);
             if (isCurrent()) {
+                hasFreshDataRef.current = true;
                 const nextTotal = result.totalCount ?? totalCountRef.current;
                 setData(result.items);
                 dataCache.set(key, { items: result.items, totalCount: nextTotal } satisfies PageCache<T>);
@@ -301,6 +358,7 @@ function useGithubPaginatedFetch<T>(
     const keyRef = useRef(key);
     keyRef.current = key;
     const mutate = useCallback((updater: (prev: T[]) => T[]) => {
+        hasFreshDataRef.current = true;
         setData((prev) => {
             const next = updater(prev);
             dataCache.set(keyRef.current, { items: next, totalCount: totalCountRef.current } satisfies PageCache<T>);

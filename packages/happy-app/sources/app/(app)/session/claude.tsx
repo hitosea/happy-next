@@ -18,6 +18,7 @@ import { t } from '@/text';
 import { sync } from '@/sync/sync';
 import { formatPathRelativeToHome } from '@/utils/sessionUtils';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvSet } from '@/sync/safeMmkv';
 
 const mmkv = new MMKV();
 const SELECTED_MACHINE_KEY = 'claude-history-selected-machine';
@@ -148,7 +149,7 @@ export default function ClaudeSessionHistory() {
 
     React.useEffect(() => {
         if (selectedMachineId) {
-            mmkv.set(SELECTED_MACHINE_KEY, selectedMachineId);
+            safeMmkvSet(mmkv, SELECTED_MACHINE_KEY, selectedMachineId);
         }
     }, [selectedMachineId]);
 

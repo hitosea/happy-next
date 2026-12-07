@@ -26,6 +26,7 @@ const WEB_SVG_MEMORY_CACHE_MAX = 60;
 const persistedSizeCache = createPersistedLruCache<CachedMermaidSize>({
     maxSize: SIZE_CACHE_MAX_ENTRIES,
     maxAgeMs: SIZE_CACHE_MAX_AGE_MS,
+    maxSerializedChars: 64 * 1024,
     storage: mermaidSizeCacheStorage(),
 });
 

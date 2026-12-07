@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvSet } from './safeMmkv';
 
 /**
  * Shared images kept on the device, so one the user has seen loads again without the network —
@@ -39,7 +40,7 @@ export function peekCachedSharedFile(key: string): string | null {
         index.delete(key);
         return null;
     }
-    if (Date.now() - entry.usedAt > TOUCH_INTERVAL_MS) index.set(key, JSON.stringify({ ...entry, usedAt: Date.now() }));
+    if (Date.now() - entry.usedAt > TOUCH_INTERVAL_MS) safeMmkvSet(index, key, JSON.stringify({ ...entry, usedAt: Date.now() }));
     return file.uri;
 }
 
@@ -76,7 +77,7 @@ export async function cacheSharedFile(key: string, data: Uint8Array, mimeType: s
     if (previous) {
         try { new File(directory, previous.name).delete(); } catch { /* Replaced either way */ }
     }
-    index.set(key, JSON.stringify({ name, size: data.length, usedAt: Date.now() } satisfies Entry));
+    safeMmkvSet(index, key, JSON.stringify({ name, size: data.length, usedAt: Date.now() } satisfies Entry));
     evict();
     return file.uri;
 }

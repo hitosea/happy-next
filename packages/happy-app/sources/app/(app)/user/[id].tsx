@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, ActivityIndicator, Pressable, Platform, ActionSheetIOS, RefreshControl } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Text } from '@/components/StyledText';
@@ -79,12 +79,20 @@ export default function UserProfileScreen() {
     const projectLabel = useSessionProjectLabels(listedSessions);
 
     // Load cached "shared by me" data immediately, then refresh from API
+    const sharedByMeLoadedFromApiRef = useRef(false);
     useEffect(() => {
         if (!id) return;
-        const cached = loadSharedByMeCache(id);
-        if (cached.length > 0) {
-            setSharedByMeData(cached);
-        }
+        let cancelled = false;
+        sharedByMeLoadedFromApiRef.current = false;
+        void loadSharedByMeCache(id).then((cached) => {
+            if (cancelled || sharedByMeLoadedFromApiRef.current) return;
+            if (cached.length > 0) {
+                setSharedByMeData(cached);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [id]);
 
     // Load profile and shared data
@@ -94,6 +102,7 @@ export default function UserProfileScreen() {
             const profile = await getUserProfile(credentials, id);
             setUserProfile(profile);
             fetchSessionsSharedByMe(credentials, id).then((data) => {
+                sharedByMeLoadedFromApiRef.current = true;
                 setSharedByMeData(data);
                 saveSharedByMeCache(id, data);
             }).catch(() => {});

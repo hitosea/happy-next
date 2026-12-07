@@ -3,11 +3,14 @@ import { ToolCall } from '@/sync/typesMessage';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { create } from 'zustand';
 import { MMKV } from 'react-native-mmkv';
+import { safeMmkvDelete, safeMmkvSet } from '@/sync/safeMmkv';
+import { isWebCacheStoreAvailable, readWebCacheWithLegacyMigration, setWebCacheItem } from '@/sync/webCacheStore';
 import { parseMcpResult } from '../parseMcpResult';
 import { extractOrchestratorSubmitTitle } from '../orchestratorRunId';
 
 const mmkv = new MMKV();
 const TITLE_CACHE_KEY = 'orchestrator-title-cache';
+const TITLE_CACHE_MAX_ENTRIES = 300;
 
 function snakeToPascalWithSpaces(str: string): string {
     return str
@@ -20,26 +23,69 @@ interface OrchestratorTitleState {
     titles: Record<string, string>;
 }
 
-function loadTitleCache(): Record<string, string> {
+function trimTitleCache(titles: Record<string, string>): Record<string, string> {
+    const entries = Object.entries(titles);
+    if (entries.length <= TITLE_CACHE_MAX_ENTRIES) {
+        return titles;
+    }
+    return Object.fromEntries(entries.slice(-TITLE_CACHE_MAX_ENTRIES));
+}
+
+function parseTitleCacheRaw(raw: string | undefined): Record<string, string> {
+    if (!raw) return {};
     try {
-        const raw = mmkv.getString(TITLE_CACHE_KEY);
-        if (raw) return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return trimTitleCache(parsed as Record<string, string>);
+        }
     } catch { /* ignore */ }
     return {};
+}
+
+function loadTitleCache(): Record<string, string> {
+    if (isWebCacheStoreAvailable()) return {};
+    return parseTitleCacheRaw(mmkv.getString(TITLE_CACHE_KEY));
 }
 
 const useOrchestratorTitleStore = create<OrchestratorTitleState>()(() => ({
     titles: loadTitleCache(),
 }));
 
+let hydratingTitleCache = false;
+if (isWebCacheStoreAvailable()) {
+    void readWebCacheWithLegacyMigration(
+        TITLE_CACHE_KEY,
+        () => mmkv.getString(TITLE_CACHE_KEY),
+        () => safeMmkvDelete(mmkv, TITLE_CACHE_KEY),
+    ).then((raw) => {
+        const restored = parseTitleCacheRaw(raw);
+        if (Object.keys(restored).length === 0) return;
+        hydratingTitleCache = true;
+        try {
+            useOrchestratorTitleStore.setState((state) => ({
+                titles: trimTitleCache({ ...restored, ...state.titles }),
+            }));
+        } finally {
+            hydratingTitleCache = false;
+        }
+    }).catch(() => { /* best effort */ });
+}
+
 useOrchestratorTitleStore.subscribe((state) => {
-    mmkv.set(TITLE_CACHE_KEY, JSON.stringify(state.titles));
+    if (hydratingTitleCache) return;
+    const serialized = JSON.stringify(trimTitleCache(state.titles));
+    if (isWebCacheStoreAvailable()) {
+        if (mmkv.getString(TITLE_CACHE_KEY) !== undefined) safeMmkvDelete(mmkv, TITLE_CACHE_KEY);
+        void setWebCacheItem(TITLE_CACHE_KEY, serialized);
+        return;
+    }
+    safeMmkvSet(mmkv, TITLE_CACHE_KEY, serialized, { evictSessionsCache: false });
 });
 
 function cacheTitle(id: string, title: string) {
     useOrchestratorTitleStore.setState((state) => {
         if (state.titles[id]) return state;
-        return { titles: { ...state.titles, [id]: title } };
+        return { titles: trimTitleCache({ ...state.titles, [id]: title }) };
     });
 }
 
