@@ -1,5 +1,16 @@
 import * as React from "react";
-import { Modal, View, Pressable, useWindowDimensions, Platform, FlatList, ActivityIndicator } from "react-native";
+import {
+  Modal,
+  View,
+  Pressable,
+  useWindowDimensions,
+  Platform,
+  ScrollView,
+  ActivityIndicator,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { Image } from "expo-image";
 import { StyleSheet } from "react-native-unistyles";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,7 +28,13 @@ import Animated, {
   interpolate,
   SharedValue,
 } from "react-native-reanimated";
-import { clampImageViewerIndex } from "./imageViewerPosition";
+import {
+  clampImageViewerIndex,
+  imageViewerPageFromOffset,
+  isImageViewerLayoutReadyForIndex,
+  resolveImageViewerScrollUpdate,
+  shouldRenderImageViewerPage,
+} from "./imageViewerPosition";
 
 export type ImageViewerImage = {
   /** Null while the picture is still loading; a spinner holds its page. */
@@ -66,32 +83,8 @@ function glide(value: number, velocity: number, max: number) {
 }
 
 export function ImageViewer({ images, visible, initialIndex = 0, onClose, onIndexChange, footer }: Props) {
-  const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
-  const flatListRef = React.useRef<FlatList>(null);
   const [iosModalVisible, setIosModalVisible] = React.useState(false);
   const modalVisible = Platform.OS === "ios" ? iosModalVisible : visible;
-
-  React.useEffect(() => {
-    if (visible) onIndexChange?.(currentIndex);
-  }, [visible, currentIndex, onIndexChange]);
-
-  // Shared value for background opacity (controlled by child)
-  const dismissProgress = useSharedValue(0);
-
-  // Track if image is zoomed to disable FlatList scrolling
-  const [isZoomed, setIsZoomed] = React.useState(false);
-
-  // Reset index when opening
-  React.useEffect(() => {
-    if (visible) {
-      const index = clampImageViewerIndex(initialIndex, images.length);
-      setCurrentIndex(index);
-      dismissProgress.value = 0;
-      setIsZoomed(false);
-    }
-  }, [visible, initialIndex, images.length]);
 
   React.useEffect(() => {
     if (Platform.OS !== "ios") return;
@@ -115,76 +108,204 @@ export function ImageViewer({ images, visible, initialIndex = 0, onClose, onInde
     };
   }, [visible]);
 
+  if (!modalVisible || images.length === 0) return null;
+
+  return (
+    <ImageViewerModal
+      images={images}
+      initialIndex={initialIndex}
+      onClose={onClose}
+      onIndexChange={onIndexChange}
+      footer={footer}
+    />
+  );
+}
+
+type ModalProps = Omit<Props, "visible">;
+
+function ImageViewerModal({ images, initialIndex = 0, onClose, onIndexChange, footer }: ModalProps) {
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const initialTarget = clampImageViewerIndex(initialIndex, images.length);
+  const [currentIndex, setCurrentIndex] = React.useState(initialTarget);
+  const currentIndexRef = React.useRef(currentIndex);
+  currentIndexRef.current = currentIndex;
+
+  const scrollViewRef = React.useRef<ScrollView>(null);
+  const layoutWidthRef = React.useRef(0);
+  const contentWidthRef = React.useRef(0);
+  // Guards against pre-layout offset=0 events and mid-animation offsets during programmatic jumps.
+  const pendingScrollTargetRef = React.useRef<number | null>(initialTarget > 0 ? initialTarget : null);
+  const pendingScrollAppliedRef = React.useRef(false);
+  const pendingScrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevInitialIndexRef = React.useRef(initialIndex);
+  const prevWidthRef = React.useRef(width);
+
+  // Captured once on mount so iOS renders the first frame at the selected page without resetting on re-renders.
+  const [iosInitialContentOffset] = React.useState(() =>
+    Platform.OS === "ios" ? { x: initialTarget * width, y: 0 } : undefined
+  );
+
   React.useEffect(() => {
-    if (!modalVisible || images.length === 0) return;
+    onIndexChange?.(currentIndex);
+  }, [currentIndex, onIndexChange]);
 
-    flatListRef.current?.scrollToIndex({
-      index: clampImageViewerIndex(initialIndex, images.length),
-      animated: false,
-    });
-  }, [modalVisible, initialIndex, images.length]);
+  // Shared value for background opacity (controlled by child)
+  const dismissProgress = useSharedValue(0);
 
-  const onViewableItemsChanged = React.useCallback(({ viewableItems }: { viewableItems: Array<{ index: number | null }> }) => {
-    if (viewableItems.length > 0 && viewableItems[0].index !== null) {
-      setCurrentIndex(viewableItems[0].index);
+  // Track if image is zoomed to disable ScrollView paging
+  const [isZoomed, setIsZoomed] = React.useState(false);
+
+  const clearPendingScrollTimer = React.useCallback(() => {
+    if (pendingScrollTimerRef.current !== null) {
+      clearTimeout(pendingScrollTimerRef.current);
+      pendingScrollTimerRef.current = null;
     }
   }, []);
 
-  const goTo = React.useCallback((index: number) => {
-    const next = clampImageViewerIndex(index, images.length);
+  React.useEffect(() => clearPendingScrollTimer, [clearPendingScrollTimer]);
+
+  const scheduleReleasePendingScroll = React.useCallback((target: number, delayMs: number) => {
+    clearPendingScrollTimer();
+    pendingScrollTimerRef.current = setTimeout(() => {
+      pendingScrollTimerRef.current = null;
+      if (pendingScrollTargetRef.current === target) {
+        pendingScrollTargetRef.current = null;
+      }
+    }, delayMs);
+  }, [clearPendingScrollTimer]);
+
+  const tryApplyPendingInitialScroll = React.useCallback(() => {
+    const target = pendingScrollTargetRef.current;
+    if (target === null || pendingScrollAppliedRef.current) return;
+    if (!isImageViewerLayoutReadyForIndex(layoutWidthRef.current, contentWidthRef.current, width, target)) {
+      return;
+    }
+
+    pendingScrollAppliedRef.current = true;
+    scrollViewRef.current?.scrollTo({
+      x: target * width,
+      y: 0,
+      animated: false,
+    });
+    scheduleReleasePendingScroll(target, 200);
+  }, [width, scheduleReleasePendingScroll]);
+
+  // If the caller updates initialIndex while the modal is already open, jump to the new page.
+  React.useEffect(() => {
+    if (prevInitialIndexRef.current === initialIndex) return;
+    prevInitialIndexRef.current = initialIndex;
+
+    const next = clampImageViewerIndex(initialIndex, images.length);
     setIsZoomed(false);
     setCurrentIndex(next);
-    flatListRef.current?.scrollToIndex({ index: next, animated: true });
-  }, [images.length]);
+    pendingScrollTargetRef.current = next;
+    pendingScrollAppliedRef.current = false;
+    tryApplyPendingInitialScroll();
+  }, [initialIndex, images.length, tryApplyPendingInitialScroll]);
+
+  // Keep currentIndex within bounds if images shrink while open, without resetting the user's page.
+  React.useEffect(() => {
+    const clamped = clampImageViewerIndex(currentIndexRef.current, images.length);
+    if (clamped !== currentIndexRef.current) {
+      setCurrentIndex(clamped);
+      pendingScrollTargetRef.current = clamped;
+      pendingScrollAppliedRef.current = true;
+      scrollViewRef.current?.scrollTo({ x: clamped * width, y: 0, animated: false });
+      scheduleReleasePendingScroll(clamped, 200);
+    }
+  }, [images.length, width, scheduleReleasePendingScroll]);
+
+  // Re-align the active page when the viewport width changes (window resize / orientation change).
+  React.useEffect(() => {
+    if (prevWidthRef.current === width) return;
+    prevWidthRef.current = width;
+    if (width <= 0) return;
+
+    const target = currentIndexRef.current;
+    pendingScrollTargetRef.current = target;
+    pendingScrollAppliedRef.current = true;
+    scrollViewRef.current?.scrollTo({ x: target * width, y: 0, animated: false });
+    scheduleReleasePendingScroll(target, 200);
+  }, [width, scheduleReleasePendingScroll]);
+
+  const handleScrollViewLayout = React.useCallback((event: LayoutChangeEvent) => {
+    layoutWidthRef.current = event.nativeEvent.layout.width;
+    tryApplyPendingInitialScroll();
+  }, [tryApplyPendingInitialScroll]);
+
+  const handleContentSizeChange = React.useCallback((contentWidth: number) => {
+    contentWidthRef.current = contentWidth;
+    tryApplyPendingInitialScroll();
+  }, [tryApplyPendingInitialScroll]);
+
+  const handleScrollBeginDrag = React.useCallback(() => {
+    clearPendingScrollTimer();
+    pendingScrollTargetRef.current = null;
+  }, [clearPendingScrollTimer]);
+
+  const handleScroll = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (images.length === 0 || width <= 0) return;
+    const { nextIndex, reachedPendingTarget } = resolveImageViewerScrollUpdate({
+      offsetX: event.nativeEvent.contentOffset.x,
+      pageWidth: width,
+      imageCount: images.length,
+      pendingTarget: pendingScrollTargetRef.current,
+    });
+    if (reachedPendingTarget) {
+      clearPendingScrollTimer();
+      pendingScrollTargetRef.current = null;
+    }
+    if (nextIndex !== null && nextIndex !== currentIndexRef.current) {
+      setCurrentIndex(nextIndex);
+    }
+  }, [images.length, width, clearPendingScrollTimer]);
+
+  const handleMomentumScrollEnd = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (images.length === 0 || width <= 0) return;
+    if (pendingScrollTargetRef.current !== null && !pendingScrollAppliedRef.current) return;
+    clearPendingScrollTimer();
+    pendingScrollTargetRef.current = null;
+    const nextIndex = imageViewerPageFromOffset(event.nativeEvent.contentOffset.x, width, images.length);
+    if (nextIndex !== currentIndexRef.current) {
+      setCurrentIndex(nextIndex);
+    }
+  }, [images.length, width, clearPendingScrollTimer]);
+
+  const goTo = React.useCallback((index: number) => {
+    const next = clampImageViewerIndex(index, images.length);
+    const animated = Math.abs(next - currentIndexRef.current) <= 2;
+    setIsZoomed(false);
+    setCurrentIndex(next);
+    pendingScrollTargetRef.current = next;
+    pendingScrollAppliedRef.current = true;
+    scrollViewRef.current?.scrollTo({ x: next * width, y: 0, animated });
+    scheduleReleasePendingScroll(next, animated ? 500 : 200);
+  }, [images.length, width, scheduleReleasePendingScroll]);
 
   // Arrow keys step through the images on the web and desktop
   React.useEffect(() => {
-    if (!IS_WEB || !modalVisible || images.length < 2) return;
+    if (!IS_WEB || images.length < 2) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       event.stopPropagation();
-      goTo(currentIndex + (event.key === "ArrowLeft" ? -1 : 1));
+      goTo(currentIndexRef.current + (event.key === "ArrowLeft" ? -1 : 1));
     };
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [modalVisible, images.length, currentIndex, goTo]);
-
-  const viewabilityConfig = React.useMemo(() => ({
-    itemVisiblePercentThreshold: 50,
-  }), []);
-
-  const getItemLayout = React.useCallback((_: unknown, index: number) => ({
-    length: width,
-    offset: width * index,
-    index,
-  }), [width]);
+  }, [images.length, goTo]);
 
   const backgroundStyle = useAnimatedStyle(() => ({
     backgroundColor: `rgba(0, 0, 0, ${interpolate(dismissProgress.value, [0, 1], [0.95, 0])})`,
   }));
 
-  const renderItem = React.useCallback(({ item, index }: { item: ImageViewerImage; index: number }) => (
-    <ZoomableImage
-      uri={item.uri}
-      width={width}
-      height={height}
-      onClose={onClose}
-      dismissProgress={dismissProgress}
-      onZoomChange={setIsZoomed}
-      isActive={index === currentIndex}
-      isZoomed={isZoomed && index === currentIndex}
-    />
-  ), [width, height, onClose, dismissProgress, currentIndex, isZoomed]);
-
-  if (!modalVisible || images.length === 0) return null;
-
   return (
     <Modal
-      visible={modalVisible}
+      visible
       transparent
       animationType="fade"
       onRequestClose={onClose}
@@ -201,21 +322,40 @@ export function ImageViewer({ images, visible, initialIndex = 0, onClose, onInde
             </Pressable>
           )}
 
-          {/* Image gallery with FlatList for smooth scrolling */}
-          <FlatList
-            ref={flatListRef}
-            data={images}
-            renderItem={renderItem}
-            keyExtractor={(_, index) => index.toString()}
+          {/* Fixed-slot paged ScrollView: every page has an exact width and snap point from frame 1,
+              while only pages near currentIndex mount ZoomableImage. */}
+          <ScrollView
+            ref={scrollViewRef}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
-            getItemLayout={getItemLayout}
-            onViewableItemsChanged={onViewableItemsChanged}
-            viewabilityConfig={viewabilityConfig}
             scrollEnabled={!isZoomed}
+            scrollEventThrottle={16}
+            contentOffset={iosInitialContentOffset}
+            onLayout={handleScrollViewLayout}
+            onContentSizeChange={handleContentSizeChange}
+            onScrollBeginDrag={handleScrollBeginDrag}
+            onScroll={handleScroll}
+            onMomentumScrollEnd={handleMomentumScrollEnd}
             style={styles.flex}
-          />
+          >
+            {images.map((item, index) => (
+              <View key={index} style={{ width, height }}>
+                {shouldRenderImageViewerPage(index, currentIndex) ? (
+                  <ZoomableImage
+                    uri={item.uri}
+                    width={width}
+                    height={height}
+                    onClose={onClose}
+                    dismissProgress={dismissProgress}
+                    onZoomChange={setIsZoomed}
+                    isActive={index === currentIndex}
+                    isZoomed={isZoomed && index === currentIndex}
+                  />
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
 
           {/* Previous / next buttons - web only */}
           {IS_WEB && currentIndex > 0 && (
