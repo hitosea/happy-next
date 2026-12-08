@@ -314,6 +314,9 @@ const scrollerStyle = {
     left: 0,
     right: 0,
     bottom: 0,
+    // Isolate a stacking context so children with z-index (e.g. markdown code blocks)
+    // can never paint over or intercept clicks from floating controls above the list.
+    zIndex: 0,
     overflowY: 'auto',
     // Clips the shake feedback's ±4px horizontal excursion (with overflow-y
     // auto, a visible x-axis would compute to auto and flash a scrollbar).
@@ -1222,6 +1225,35 @@ const ChatListInternal = React.memo((props: {
             proxyDraggingRef.current = false;
             syncProxyFromRealRef.current();
         };
+        // Releasing a native scrollbar thumb in Chrome and WebKit does not deliver
+        // pointerup to window; the next move with no buttons pressed (or a press
+        // elsewhere, or window blur) ends the stale drag without re-applying the
+        // proxy's frozen offset.
+        const finishStaleProxyDrag = (cancelIntent: boolean) => {
+            if (!proxyDraggingRef.current) return;
+            proxyDraggingRef.current = false;
+            if (cancelIntent) {
+                proxyScrollIntentRef.current.cancel();
+            } else {
+                proxyScrollIntentRef.current.pointerUp(performance.now());
+            }
+            syncProxyFromRealRef.current();
+        };
+        const onWindowPointerMove = (event: PointerEvent) => {
+            if (proxyDraggingRef.current && event.buttons === 0) {
+                finishStaleProxyDrag(false);
+            }
+        };
+        const onWindowPointerDown = (event: PointerEvent) => {
+            if (!proxyDraggingRef.current) return;
+            const target = event.target;
+            if (target instanceof Node ? !el.contains(target) : target !== el) {
+                finishStaleProxyDrag(true);
+            }
+        };
+        const onWindowBlur = () => {
+            finishStaleProxyDrag(true);
+        };
         const onWheel = () => {
             proxyScrollIntentRef.current.input(performance.now());
             proxySelfWriteRef.current = null;
@@ -1235,14 +1267,21 @@ const ChatListInternal = React.memo((props: {
         el.addEventListener('keydown', onKeyDown);
         window.addEventListener('pointerup', onPointerUp, { passive: true });
         window.addEventListener('pointercancel', onPointerUp, { passive: true });
+        window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+        window.addEventListener('pointerdown', onWindowPointerDown, { capture: true, passive: true });
+        window.addEventListener('blur', onWindowBlur);
         detachProxyListenersRef.current = () => {
             el.removeEventListener('scroll', onScroll);
             el.removeEventListener('pointerdown', onPointerDown);
             el.removeEventListener('wheel', onWheel);
             el.removeEventListener('keydown', onKeyDown);
+            proxyDraggingRef.current = false;
             proxyScrollIntentRef.current.cancel();
             window.removeEventListener('pointerup', onPointerUp);
             window.removeEventListener('pointercancel', onPointerUp);
+            window.removeEventListener('pointermove', onWindowPointerMove);
+            window.removeEventListener('pointerdown', onWindowPointerDown, { capture: true });
+            window.removeEventListener('blur', onWindowBlur);
         };
     }, []);
     const handleProxyGhostEl = useCallback((el: HTMLDivElement | null) => {
@@ -2455,16 +2494,61 @@ const ChatListInternal = React.memo((props: {
     // runs — the destination is the bottom, they'd be overwritten anyway.
     const handleScrollToBottom = useCallback(() => {
         const scroller = scrollerElRef.current;
-        if (!scroller) return;
+        if (!scroller || scroller.clientHeight === 0) return;
+        const clickedAtMs = performance.now();
         pendingRestoreRef.current = null;
+        activeJumpTargetRef.current = null;
+        if (pendingJumpRef.current) {
+            pendingJumpRef.current = null;
+            setPendingJump(null);
+        }
+        proxyDraggingRef.current = false;
+        proxyScrollIntentRef.current.cancel();
         cancelScrollAnimation();
+        releaseCanvasHold();
         const start = Math.abs(scroller.scrollTop);
         if (start <= RESTORE_TOLERANCE_PX
             || start > SCROLL_TO_BOTTOM_ANIMATE_MAX_VIEWPORTS * scroller.clientHeight) {
             // Already there — or too far for the animation to read as motion: land instantly.
             // Distance 0 is estimate-free in bottom-anchored coordinates, so the teleport is exact.
-            setRawDistance(0);
-            updateViewportRef.current(0, scroller.clientHeight);
+            const landAtBottom = (el: HTMLDivElement) => {
+                setRawDistance(0);
+                // Column-reverse scrollers in WebKit/Chrome can occasionally ignore a direct
+                // write to 0 from a large negative offset or mid-momentum; nudging off 0 first
+                // breaks the boundary lock.
+                if (Math.abs(el.scrollTop) > 1) {
+                    el.scrollTop = -1;
+                    setRawDistance(0);
+                }
+                atBottomRef.current = true;
+                updateViewportRef.current(0, el.clientHeight);
+                syncProxyFromRealRef.current();
+                visibilityControllerRef.current?.update(false);
+            };
+            landAtBottom(scroller);
+            // Residual compositor momentum (e.g. macOS trackpad inertia) or a post-commit layout
+            // pass can overwrite a single synchronous scrollTop = 0 write on the next frame.
+            // Re-assert briefly until two consecutive frames rest at 0, yielding immediately to
+            // any new user input (`cancelScrollAnimation` / `lastUserInputAtRef`).
+            let settledFrames = 0;
+            let checks = 0;
+            const MAX_SETTLE_CHECKS = 8;
+            const verifyBottom = () => {
+                scrollAnimationFrameRef.current = null;
+                const el = scrollerElRef.current;
+                if (!el || el.clientHeight === 0 || lastUserInputAtRef.current > clickedAtMs) return;
+                if (Math.abs(el.scrollTop) > 1) {
+                    settledFrames = 0;
+                    landAtBottom(el);
+                } else {
+                    settledFrames += 1;
+                }
+                checks += 1;
+                if (settledFrames < 2 && checks < MAX_SETTLE_CHECKS) {
+                    scrollAnimationFrameRef.current = window.requestAnimationFrame(verifyBottom);
+                }
+            };
+            scrollAnimationFrameRef.current = window.requestAnimationFrame(verifyBottom);
             return;
         }
         isAnimatingScrollRef.current = true;
@@ -2490,10 +2574,12 @@ const ChatListInternal = React.memo((props: {
                 // settled here rather than left at whatever frame it stopped on.
                 setRawDistance(0);
                 updateViewportRef.current(0, el.clientHeight);
+                syncProxyFromRealRef.current();
+                visibilityControllerRef.current?.update(false);
             }
         };
         scrollAnimationFrameRef.current = window.requestAnimationFrame(step);
-    }, []);
+    }, [releaseCanvasHold]);
 
     // ---- Render ----
 
@@ -2745,6 +2831,7 @@ const ChatListInternal = React.memo((props: {
                         left: 0,
                         right: 0,
                         alignItems: 'center',
+                        zIndex: 2,
                     }}
                 >
                     <View
@@ -2780,6 +2867,7 @@ const ChatListInternal = React.memo((props: {
                         left: 0,
                         right: 0,
                         alignItems: 'center',
+                        zIndex: 2,
                     }}
                 >
                     <View

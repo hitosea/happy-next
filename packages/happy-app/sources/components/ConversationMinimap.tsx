@@ -73,19 +73,38 @@ const MIN_CONTENT_WIDTH = 840;
 /** Breathing room the rail keeps from the card's top and bottom edges, per side. */
 const RAIL_EDGE_INSET = 12;
 
+// react-native-web compiles `pointerEvents="none"` only to the element and its direct children,
+// so nested `Pressable` / `pointerEvents="box-none"` descendants inside `MinimapListCard`
+// re-enable `pointer-events: auto` and steal clicks from controls underneath (e.g. the
+// scroll-to-bottom button) while the card is faded out or hiding. Force the whole subtree out
+// of hit-testing whenever the card is not visible.
+let minimapHiddenCardStyleInjected = false;
+function ensureMinimapHiddenCardStyle() {
+    if (minimapHiddenCardStyleInjected || typeof document === 'undefined') return;
+    minimapHiddenCardStyleInjected = true;
+    const style = document.createElement('style');
+    style.textContent = '[data-minimap-card-hidden="true"], [data-minimap-card-hidden="true"] * { pointer-events: none !important; }';
+    document.head.appendChild(style);
+}
+
 /**
  * The hover card's entrance and exit: a fade rather than a pop. The layer mounts on first show and
  * then stays, so coming back only reverses the fade instead of rebuilding the card.
  */
 function HoverCardLayer({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+    ensureMinimapHiddenCardStyle();
     const progress = React.useRef(new Animated.Value(0)).current;
     // Once shown, the card stays mounted and only fades: building every row again on each hover is
     // what made the card stutter in, and a hidden card costs nothing while nothing about it changes.
     const [mounted, setMounted] = React.useState(visible);
+    // Once the fade-out finishes, `visibility: hidden` takes the whole subtree out of painting and
+    // hit-testing while preserving its layout and scroll measurements for the next hover.
+    const [renderedVisible, setRenderedVisible] = React.useState(visible);
 
     React.useEffect(() => {
         if (visible) {
             setMounted(true);
+            setRenderedVisible(true);
             Animated.timing(progress, {
                 toValue: 1,
                 duration: 150,
@@ -99,7 +118,11 @@ function HoverCardLayer({ visible, children }: { visible: boolean; children: Rea
             duration: 120,
             easing: Easing.in(Easing.cubic),
             useNativeDriver: false,
-        }).start();
+        }).start(({ finished }) => {
+            if (finished) {
+                setRenderedVisible(false);
+            }
+        });
     }, [visible, progress]);
 
     if (!mounted) {
@@ -110,10 +133,12 @@ function HoverCardLayer({ visible, children }: { visible: boolean; children: Rea
         <Animated.View
             pointerEvents={visible ? 'auto' : 'none'}
             aria-hidden={!visible}
+            {...({ dataSet: visible ? undefined : { minimapCardHidden: 'true' } } as any)}
             style={{
                 opacity: progress,
+                visibility: renderedVisible ? 'visible' : 'hidden',
                 transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
-            }}
+            } as any}
         >
             {children}
         </Animated.View>
@@ -333,6 +358,7 @@ function WebMinimap(props: ConversationMinimapProps) {
             </View>
 
             <View
+                pointerEvents={cardVisible ? 'box-none' : 'none'}
                 style={{
                     position: 'absolute',
                     // Beside the rail rather than under it, ending where the narrowed rail begins,
@@ -341,7 +367,6 @@ function WebMinimap(props: ConversationMinimapProps) {
                     top: 0,
                     bottom: 0,
                     justifyContent: 'center',
-                    pointerEvents: 'box-none',
                 }}
             >
                 <HoverCardLayer visible={cardVisible}>

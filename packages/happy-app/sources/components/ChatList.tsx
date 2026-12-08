@@ -720,6 +720,7 @@ const ChatListInternal = React.memo((props: {
     const handleScrollToBottom = useCallback(() => {
         const list = listRef.current;
         if (!list) return;
+        activeJumpTargetRef.current = null;
         stickToEnd.stick();
         void list.scrollToEnd(chatScrollToEndOptions(list.getState()));
     }, [stickToEnd.stick]);
