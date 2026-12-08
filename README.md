@@ -414,6 +414,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - File previews align markdown tables, honor `<br>` line breaks, and zoom Mermaid diagrams offline
 - HTML previews from session resources and `preview_html` open on the web, in a sandboxed frame
 - Tapping any uploaded, agent-sent, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe through them
+- Opening a gallery from a tapped image starts on that image, and only the pages around it render, so a long conversation's gallery opens faster
+- A faded-out conversation minimap hover card no longer catches clicks on web, so the scroll-to-bottom button works whether or not the card has been shown
 - "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - Language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 
@@ -478,6 +480,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - DooPush mobile notifications with registration cleanup when switching accounts or signing out
 - Security: shell command injection fix, plan mode permission handling
 - Performance: payload trimming for mobile, lazy-load diffs, rendering optimization, incremental session catch-up on open
+- Web and desktop keep large caches in IndexedDB, and a write that would exceed the browser's storage quota evicts expendable caches instead of breaking the app
 - Android no longer hangs at startup from oversized update logs, and the web text shimmer no longer stalls in WebKit
 
 ### UI & Polish

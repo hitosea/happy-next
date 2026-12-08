@@ -494,6 +494,8 @@ Extensive improvements to the chat and session management experience.
 - **File preview tables**: markdown tables align, `<br>` line breaks work, and Mermaid diagrams zoom offline
 - **HTML preview on the web**: HTML previews from session resources and `preview_html` open on the web in a sandboxed frame
 - **Session image gallery swipe**: tapping any uploaded, agent-sent, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe through them
+- **Gallery starts on the tapped image**: opening the viewer from a picture lands on that picture instead of the first one, and only the pages around the one you are on render, so a long conversation's gallery opens faster
+- **Minimap card out of the way of clicks**: on web, a faded-out conversation minimap hover card no longer catches clicks, so the scroll-to-bottom button works whether or not the card has been shown
 - **Unified Update all**: "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - **Consistent device language detection**: language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 
@@ -752,6 +754,7 @@ Over 255 bug fixes landed. The following are grouped by area.
 - Enable `removeClippedSubviews` for session list FlatList
 - Git status retry no longer infinite; resets on session focus
 - Android no longer hangs at startup from oversized update logs, and the web text shimmer no longer stalls in WebKit
+- Web and desktop keep large reconstructible caches — the session cache, GitHub and DooTask data, orchestrator runs and titles — in IndexedDB, and a write that would exceed the browser's ~5 MB localStorage quota evicts expendable caches instead of breaking the app
 
 ## Repo Hygiene
 

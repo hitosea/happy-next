@@ -1,9 +1,12 @@
 # Changelog
 
-## Version 49 - 2026-12-05
+## Version 49 - 2026-12-08
 
-Happy Next v2.37.0 lets you swipe across all loaded images in a session, opens external files outside the workspace for session owners, and folds Happy CLI into "Update all" queued behind agent CLI updates.
+Happy Next v2.37.1 opens a session's image gallery on the picture you tapped, keeps a hidden conversation minimap out of the way of web clicks, and keeps large web caches within the browser's storage limit. It also includes the image swipe-through, external files outside the workspace and Happy CLI in "Update all" introduced in v2.37.0.
 
+- Images: opening the gallery from a tapped image starts on that image, and only the pages around the one you are on render, so a long conversation's gallery opens faster
+- Web: a faded-out conversation minimap hover card no longer catches clicks, so the scroll-to-bottom button works whether or not the card has been shown
+- Web & desktop: large reconstructible caches (session cache, GitHub and DooTask data, orchestrator runs and titles) live in IndexedDB, and a write that would exceed the browser's ~5 MB localStorage quota evicts expendable caches instead of breaking the app
 - Images: tapping any uploaded image, agent-sent image, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe straight through them
 - Files: session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
 - CLI updates: "Update all" on the machine page now includes Happy CLI, queueing it to install and restart the daemon after any agent CLI updates finish
