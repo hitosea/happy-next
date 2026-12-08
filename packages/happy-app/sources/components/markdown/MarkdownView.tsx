@@ -3,7 +3,7 @@ import { resolveMarkdownLink } from './markdownLinkUtils';
 import { useWebHorizontalScroll } from '@/hooks/useWebHorizontalScroll';
 import { Link } from 'expo-router';
 import * as React from 'react';
-import { Pressable, ScrollView, View, Platform, ActivityIndicator } from 'react-native';
+import { Pressable, ScrollView, View, Platform, ActivityIndicator, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -23,6 +23,7 @@ import { ImageViewer } from '@/components/ImageViewer';
 import { t } from '@/text';
 import { LongPressCopy } from '@/components/LongPressCopy';
 import { SharedImage as SharedImageView, SharedFileCard } from '@/components/sharedFiles/SharedFiles';
+import { calculateChatImageSize, chatImageHitSlop, resolveChatImageMaxWidth } from '@/components/sharedFiles/chatImageSize';
 import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
 import { showsAsImage } from 'happy-wire';
 import { localImagePathFromMarkdownUrl, type SharedImage } from 'happy-wire';
@@ -642,46 +643,57 @@ function getBlockquoteItemStyle(depth: number) {
     };
 }
 
-function RenderImageBlock(props: { url: string; alt: string; slot: string }) {
-    const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
+function RenderExternalImage(props: { url: string; alt: string; slot: string; inline?: boolean }) {
+    const { width: windowWidth } = useWindowDimensions();
+    const [naturalSize, setNaturalSize] = React.useState<{ width: number; height: number } | null>(null);
+    const [containerWidth, setContainerWidth] = React.useState<number | null>(null);
     const onImagePress = React.useContext(MarkdownImageContext);
-    const shared = useSharedMarkdownImage(props.url);
-    if (shared) return <RenderSharedImage {...shared} alt={props.alt} slot={props.slot} />;
+    const handleRowLayout = React.useCallback((event: LayoutChangeEvent) => {
+        const measured = Math.floor(event.nativeEvent.layout.width);
+        if (measured > 0) {
+            setContainerWidth((prev) => (prev === measured ? prev : measured));
+        }
+    }, []);
+    const maxWidth = resolveChatImageMaxWidth(containerWidth, windowWidth);
+    const size = calculateChatImageSize(naturalSize?.width ?? 0, naturalSize?.height ?? 0, maxWidth);
+    const hitSlop = chatImageHitSlop(size);
+    const borderRadius = props.inline ? 6 : 8;
     return (
-        <Pressable style={style.imageBlock} onPress={() => onImagePress(props.url, props.slot, props.alt)}>
-            <Image
-                source={{ uri: props.url }}
-                style={{ width: '100%', aspectRatio, borderRadius: 8 }}
-                contentFit="contain"
-                transition={200}
-                onLoad={(e) => {
-                    const { width, height } = e.source;
-                    if (width && height) setAspectRatio(width / height);
-                }}
-            />
-        </Pressable>
+        <View style={props.inline ? style.inlineImageRow : style.imageBlockRow} onLayout={handleRowLayout}>
+            <Pressable
+                style={[props.inline ? style.inlineImage : style.imageBlock, { width: size.width, height: size.height }]}
+                hitSlop={hitSlop}
+                onPress={() => onImagePress(props.url, props.slot, props.alt)}
+            >
+                <Image
+                    source={{ uri: props.url }}
+                    style={{ width: '100%', height: '100%', borderRadius }}
+                    contentFit="contain"
+                    transition={200}
+                    onLoad={(e) => {
+                        const { width, height } = e.source;
+                        if (width > 0 && height > 0) {
+                            setNaturalSize((prev) =>
+                                prev && prev.width === width && prev.height === height ? prev : { width, height }
+                            );
+                        }
+                    }}
+                />
+            </Pressable>
+        </View>
     );
 }
 
-function RenderInlineImage(props: { url: string; alt: string; slot: string }) {
-    const [aspectRatio, setAspectRatio] = React.useState(16 / 9);
-    const onImagePress = React.useContext(MarkdownImageContext);
+function RenderImageBlock(props: { url: string; alt: string; slot: string }) {
     const shared = useSharedMarkdownImage(props.url);
     if (shared) return <RenderSharedImage {...shared} alt={props.alt} slot={props.slot} />;
-    return (
-        <Pressable style={style.inlineImage} onPress={() => onImagePress(props.url, props.slot, props.alt)}>
-            <Image
-                source={{ uri: props.url }}
-                style={{ width: '100%', aspectRatio, borderRadius: 6 }}
-                contentFit="contain"
-                transition={200}
-                onLoad={(e) => {
-                    const { width, height } = e.source;
-                    if (width && height) setAspectRatio(width / height);
-                }}
-            />
-        </Pressable>
-    );
+    return <RenderExternalImage {...props} />;
+}
+
+function RenderInlineImage(props: { url: string; alt: string; slot: string }) {
+    const shared = useSharedMarkdownImage(props.url);
+    if (shared) return <RenderSharedImage {...shared} alt={props.alt} slot={props.slot} />;
+    return <RenderExternalImage {...props} inline />;
 }
 
 function RenderSpans(props: { spans: MarkdownSpan[], baseStyle?: any, isHeader?: boolean, disableCodeLineHeight?: boolean }) {
@@ -1054,19 +1066,23 @@ const style = StyleSheet.create((theme) => ({
         lineHeight: 24,
         color: theme.colors.textSecondary,
     },
-    imageBlock: {
+    imageBlockRow: {
+        width: '100%',
         marginVertical: 8,
+    },
+    imageBlock: {
         borderRadius: 8,
         overflow: 'hidden',
-        maxWidth: '100%',
         backgroundColor: theme.colors.divider,
     },
-    inlineImage: {
+    inlineImageRow: {
+        width: '100%',
         marginVertical: 4,
+    },
+    inlineImage: {
         borderRadius: 6,
         backgroundColor: theme.colors.divider,
         overflow: 'hidden',
-        maxWidth: '100%',
     },
     horizontalRule: {
         height: 1,

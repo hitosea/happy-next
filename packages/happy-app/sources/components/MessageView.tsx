@@ -690,6 +690,12 @@ function AgentTextBlock(props: {
     () => props.message.text.includes('```') && /```+\s*mermaid\b/i.test(props.message.text),
     [props.message.text]
   );
+  const hasImage = React.useMemo(
+    () => Boolean(props.message.meta?.sharedImages?.length)
+      || props.message.text.includes('![')
+      || /<img\b/i.test(props.message.text),
+    [props.message.meta?.sharedImages?.length, props.message.text]
+  );
   const { hovered, handlers: hoverHandlers } = useMessageHover();
   const messageText = props.message.text;
   // Copy, read aloud and long-press take this row with the run of texts right above it, looked up
@@ -724,7 +730,7 @@ function AgentTextBlock(props: {
         // The turn header carries a rule under it, so the row that opens a turn
         // has to fill the column — a short first line would otherwise leave the
         // rule stopping in the middle of it.
-        (hasOptions || hasMermaid || props.isTurnStart) && styles.agentMessageContainerStretch,
+        (hasOptions || hasMermaid || hasImage || props.isTurnStart) && styles.agentMessageContainerStretch,
       ]}
       {...hoverHandlers}
     >

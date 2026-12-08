@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -14,46 +14,54 @@ import { useSharedImage } from '@/hooks/useSharedImage';
 import { sharedFileRpc } from '@/sync/sharedFiles';
 import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
 import { t } from '@/text';
-
-/** Tallest a shared image is drawn in the chat; a taller one is scaled down to fit. */
-const MAX_IMAGE_HEIGHT = 360;
+import { calculateChatImageSize, chatImageHitSlop, resolveChatImageMaxWidth } from './chatImageSize';
 
 /**
- * A shared image in the chat. Its box takes the image's proportions before anything loads, so the
- * list does not jump; the thumbnail fills it and a tap opens the original full screen.
+ * A shared image in the chat. Its box takes the image's exact fitted dimensions before anything loads,
+ * so the list does not jump and Yoga never distorts aspect ratios; a tap opens the original full screen.
  */
 export const SharedImage = React.memo(function SharedImage(props: { sessionId: string; file: SharedFile; alt?: string; onPress?: () => void }) {
     const { theme } = useUnistyles();
+    const { width: windowWidth } = useWindowDimensions();
     const { file } = props;
     const [viewerOpen, setViewerOpen] = React.useState(false);
+    const [containerWidth, setContainerWidth] = React.useState<number | null>(null);
     const usesExternalViewer = !!props.onPress;
     const ref = React.useMemo(() => ({ path: file.path, version: file.version }), [file.path, file.version]);
     const preview = useSharedImage(props.sessionId, ref, file.thumbnail ? 'thumbnail' : 'original');
     const original = useSharedImage(props.sessionId, ref, 'original', !usesExternalViewer && viewerOpen && !!file.thumbnail);
-    const width = file.image?.width ?? 1;
-    const height = file.image?.height ?? 1;
-    const ratio = width / height;
+    const handleRowLayout = React.useCallback((event: LayoutChangeEvent) => {
+        const measured = Math.floor(event.nativeEvent.layout.width);
+        if (measured > 0) {
+            setContainerWidth((prev) => (prev === measured ? prev : measured));
+        }
+    }, []);
+    const maxWidth = resolveChatImageMaxWidth(containerWidth, windowWidth);
+    const size = calculateChatImageSize(file.image?.width ?? 0, file.image?.height ?? 0, maxWidth);
+    const hitSlop = chatImageHitSlop(size);
+    const placeholderIconSize = Math.min(28, Math.max(14, Math.floor(Math.min(size.width, size.height) * 0.5)));
     const viewerUri = (file.thumbnail ? original.uri : preview.uri) ?? preview.uri;
 
     if (preview.failure) return <SharedFileCard sessionId={props.sessionId} file={file} />;
     return (
-        <View style={styles.imageRow}>
+        <View style={styles.imageRow} onLayout={handleRowLayout}>
             <Pressable
                 onPress={props.onPress ?? (() => setViewerOpen(true))}
                 disabled={!preview.uri}
+                hitSlop={hitSlop}
                 accessibilityRole="imagebutton"
                 accessibilityLabel={props.alt || file.name}
-                style={[styles.imageBox, { maxWidth: Math.min(width, MAX_IMAGE_HEIGHT * ratio), aspectRatio: ratio }]}
+                style={[styles.imageBox, { width: size.width, height: size.height }]}
             >
                 {preview.uri ? (
                     <Image
                         source={{ uri: preview.uri }}
                         style={{ width: '100%', height: '100%', borderRadius: 8 }}
-                        contentFit="cover"
+                        contentFit="contain"
                         transition={150}
                     />
                 ) : (
-                    <Ionicons name="image-outline" size={28} color={theme.colors.textSecondary} />
+                    <Ionicons name="image-outline" size={placeholderIconSize} color={theme.colors.textSecondary} />
                 )}
             </Pressable>
             {!usesExternalViewer && viewerUri && (
@@ -120,7 +128,6 @@ const styles = StyleSheet.create((theme) => ({
         marginVertical: 4,
     },
     imageBox: {
-        width: '100%',
         borderRadius: 8,
         overflow: 'hidden',
         alignItems: 'center',
