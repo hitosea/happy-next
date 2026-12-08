@@ -418,6 +418,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - A faded-out conversation minimap hover card no longer catches clicks on web, so the scroll-to-bottom button works whether or not the card has been shown
 - "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - Language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
+- Chat images fit the conversation width at their true proportions — no cropping, no stretching — and a very thin or small image keeps a comfortable tap target
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions

@@ -2,8 +2,9 @@
 
 ## Version 49 - 2026-12-08
 
-Happy Next v2.37.1 opens a session's image gallery on the picture you tapped, keeps a hidden conversation minimap out of the way of web clicks, and keeps large web caches within the browser's storage limit. It also includes the image swipe-through, external files outside the workspace and Happy CLI in "Update all" introduced in v2.37.0.
+Happy Next v2.37.2 sizes every chat image to the conversation width at its true proportions, so shared, agent-sent and markdown images are no longer cropped or stretched. It also includes the image gallery, minimap click and web cache changes introduced in v2.37.1.
 
+- Images: shared, agent-sent and markdown images in the chat fit the conversation width at their own proportions — never cropped, never stretched — and a very thin or small image keeps a comfortable tap target
 - Images: opening the gallery from a tapped image starts on that image, and only the pages around the one you are on render, so a long conversation's gallery opens faster
 - Web: a faded-out conversation minimap hover card no longer catches clicks, so the scroll-to-bottom button works whether or not the card has been shown
 - Web & desktop: large reconstructible caches (session cache, GitHub and DooTask data, orchestrator runs and titles) live in IndexedDB, and a write that would exceed the browser's ~5 MB localStorage quota evicts expendable caches instead of breaking the app

@@ -498,6 +498,7 @@ Extensive improvements to the chat and session management experience.
 - **Minimap card out of the way of clicks**: on web, a faded-out conversation minimap hover card no longer catches clicks, so the scroll-to-bottom button works whether or not the card has been shown
 - **Unified Update all**: "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - **Consistent device language detection**: language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
+- **Chat images keep their proportions**: shared, agent-sent and markdown images are sized to the conversation column at their true aspect ratio, so nothing is cropped or stretched, and a very thin or small image keeps a comfortable tap target
 
 ## CLI Improvements
 
