@@ -4,6 +4,7 @@ import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
     assertCleanProductionBundle,
+    buildExportArgs,
     collectDisallowedLocalDevUrls,
     composeBuildEnv,
 } from './ota';
@@ -106,5 +107,29 @@ describe('ota publish env & bundle guards', () => {
         fs.writeFileSync(bundle, Buffer.from('...https://api.happy-next.com...'));
 
         expect(() => assertCleanProductionBundle(bundle, {}, [dir])).not.toThrow();
+    });
+
+    it('builds per-platform export args clearing Metro cache only on the first platform', () => {
+        expect(buildExportArgs('ios', '/tmp/dist-ios', true)).toEqual([
+            'expo',
+            'export',
+            '--clear',
+            '--max-workers',
+            '4',
+            '--platform',
+            'ios',
+            '--output-dir',
+            '/tmp/dist-ios',
+        ]);
+        expect(buildExportArgs('android', '/tmp/dist-android', false)).toEqual([
+            'expo',
+            'export',
+            '--max-workers',
+            '4',
+            '--platform',
+            'android',
+            '--output-dir',
+            '/tmp/dist-android',
+        ]);
     });
 });

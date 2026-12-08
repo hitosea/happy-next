@@ -236,6 +236,20 @@ function runtimeVersion(platform: Platform, env: NodeJS.ProcessEnv) {
     return value;
 }
 
+export function buildExportArgs(platform: Platform, outputDir: string, clearCache: boolean): string[] {
+    return [
+        'expo',
+        'export',
+        ...(clearCache ? ['--clear'] : []),
+        '--max-workers',
+        '4',
+        '--platform',
+        platform,
+        '--output-dir',
+        outputDir,
+    ];
+}
+
 async function publish(flags: Record<string, string>) {
     const channel = flags.channel ?? 'production';
     const platforms: Platform[] = !flags.platform || flags.platform === 'all'
@@ -253,13 +267,17 @@ async function publish(flags: Record<string, string>) {
         if (channel === 'production' && env.EXPO_PUBLIC_HAPPY_SERVER_URL?.trim()) {
             die(`refusing to publish production OTA with EXPO_PUBLIC_HAPPY_SERVER_URL=${env.EXPO_PUBLIC_HAPPY_SERVER_URL.trim()}`);
         }
-        const dist = path.join(tmp, 'dist');
-        console.log(`→ expo export --clear (${platforms.join(', ')})`);
-        run('npx', ['expo', 'export', '--clear', '--max-workers', '4', ...platforms.flatMap((p) => ['--platform', p]), '--output-dir', dist], env);
         const expoClient = JSON.parse(run('npx', ['expo', 'config', '--type', 'public', '--json'], env, true));
-        const metadata = JSON.parse(fs.readFileSync(path.join(dist, 'metadata.json'), 'utf8'));
+        const prepared: Array<{ platform: Platform; runtime: string; launch: Asset; assets: Asset[] }> = [];
 
-        for (const platform of platforms) {
+        // Export one platform at a time so cold cache builds stay well within container memory.
+        // Clear Metro's cache on the first platform; subsequent platforms share that clean cache.
+        for (const [index, platform] of platforms.entries()) {
+            const dist = path.join(tmp, `dist-${platform}`);
+            const clearCache = index === 0;
+            console.log(`→ expo export${clearCache ? ' --clear' : ''} (${platform})`);
+            run('npx', buildExportArgs(platform, dist, clearCache), env);
+            const metadata = JSON.parse(fs.readFileSync(path.join(dist, 'metadata.json'), 'utf8'));
             const files = metadata.fileMetadata?.[platform];
             if (!files?.bundle) die(`expo export wrote no ${platform} bundle`);
             const bundlePath = path.join(dist, files.bundle);
@@ -271,6 +289,10 @@ async function publish(flags: Record<string, string>) {
             const launch = fileAsset(bundlePath, 'bundle');
             launch.contentType = 'application/javascript';
             const assets: Asset[] = files.assets.map((a: { path: string; ext: string }) => fileAsset(path.join(dist, a.path), a.ext));
+            prepared.push({ platform, runtime, launch, assets });
+        }
+
+        for (const { platform, runtime, launch, assets } of prepared) {
             await uploadMissing([launch, ...assets]);
 
             const id = randomUUID();
