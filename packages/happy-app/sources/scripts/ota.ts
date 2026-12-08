@@ -88,7 +88,7 @@ async function api<T>(method: string, route: string, body?: unknown): Promise<T>
     return JSON.parse(text) as T;
 }
 
-function parseEnvFile(file: string) {
+export function parseEnvFile(file: string) {
     const env: Record<string, string> = {};
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
         const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
@@ -100,6 +100,31 @@ function parseEnvFile(file: string) {
     return env;
 }
 
+/**
+ * Composes the OTA build environment from the host env plus the channel's pulled env.
+ * Strips every EXPO_PUBLIC_* from the host env and sets EXPO_NO_DOTENV=1 so local dev shell
+ * variables or stray .env files can never leak into a published OTA bundle.
+ */
+export function composeBuildEnv(
+    baseEnv: Record<string, string | undefined>,
+    pulledEnv: Record<string, string>,
+    channel: string,
+): NodeJS.ProcessEnv {
+    const cleanBase: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(baseEnv)) {
+        if (key.startsWith('EXPO_PUBLIC_')) continue;
+        cleanBase[key] = value;
+    }
+    return {
+        ...cleanBase,
+        ...pulledEnv,
+        APP_ENV: channel,
+        NODE_ENV: 'production',
+        CI: '1',
+        EXPO_NO_DOTENV: '1',
+    };
+}
+
 /** The channel's build env: APP_ENV picks the variant in app.config.js, the rest is EAS's */
 function buildEnv(channel: string, envFile: string | undefined, tmp: string): NodeJS.ProcessEnv {
     let file = envFile;
@@ -108,7 +133,66 @@ function buildEnv(channel: string, envFile: string | undefined, tmp: string): No
         console.log(`→ eas env:pull ${channel}`);
         run('npx', ['eas-cli', 'env:pull', channel, '--path', file, '--non-interactive'], process.env);
     }
-    return { ...process.env, ...parseEnvFile(file), APP_ENV: channel, NODE_ENV: 'production', CI: '1' };
+    return composeBuildEnv(process.env, parseEnvFile(file), channel);
+}
+
+const LOCAL_ENV_FILES = [
+    '.env',
+    '.env.local',
+    '.env.development',
+    '.env.development.local',
+    '.env.production',
+    '.env.production.local',
+] as const;
+
+const GUARDED_DEV_URL_KEYS = [
+    'EXPO_PUBLIC_HAPPY_SERVER_URL',
+    'EXPO_PUBLIC_VOICE_BASE_URL',
+] as const;
+
+export function collectDisallowedLocalDevUrls(
+    buildEnvVars: Record<string, string | undefined>,
+    searchDirs: string[],
+): string[] {
+    const urls = new Set<string>();
+    for (const dir of searchDirs) {
+        for (const name of LOCAL_ENV_FILES) {
+            const file = path.join(dir, name);
+            if (!fs.existsSync(file)) continue;
+            const parsed = parseEnvFile(file);
+            for (const key of GUARDED_DEV_URL_KEYS) {
+                const candidate = parsed[key]?.trim();
+                if (!candidate) continue;
+                const expected = buildEnvVars[key]?.trim();
+                if (candidate !== expected) {
+                    urls.add(candidate);
+                }
+            }
+        }
+    }
+    return [...urls];
+}
+
+export function assertCleanProductionBundle(
+    bundleFile: string,
+    buildEnvVars: Record<string, string | undefined>,
+    searchDirs: string[] = [APP_DIR, path.resolve(APP_DIR, '../..')],
+): void {
+    const serverOverride = buildEnvVars.EXPO_PUBLIC_HAPPY_SERVER_URL?.trim();
+    if (serverOverride) {
+        throw new Error(
+            `refusing to publish production OTA with EXPO_PUBLIC_HAPPY_SERVER_URL=${serverOverride}`,
+        );
+    }
+    const disallowedUrls = collectDisallowedLocalDevUrls(buildEnvVars, searchDirs);
+    if (disallowedUrls.length === 0) return;
+    const bundleBytes = fs.readFileSync(bundleFile);
+    const leaked = disallowedUrls.filter((url) => bundleBytes.includes(Buffer.from(url, 'utf8')));
+    if (leaked.length > 0) {
+        throw new Error(
+            `refusing to publish production OTA: exported bundle ${path.basename(bundleFile)} contains local dev URL(s): ${leaked.join(', ')}`,
+        );
+    }
 }
 
 function fileAsset(file: string, ext: string): Asset {
@@ -166,18 +250,25 @@ async function publish(flags: Record<string, string>) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'happy-ota-'));
     try {
         const env = buildEnv(channel, flags['env-file'], tmp);
+        if (channel === 'production' && env.EXPO_PUBLIC_HAPPY_SERVER_URL?.trim()) {
+            die(`refusing to publish production OTA with EXPO_PUBLIC_HAPPY_SERVER_URL=${env.EXPO_PUBLIC_HAPPY_SERVER_URL.trim()}`);
+        }
         const dist = path.join(tmp, 'dist');
-        console.log(`→ expo export (${platforms.join(', ')})`);
-        run('npx', ['expo', 'export', ...platforms.flatMap((p) => ['--platform', p]), '--output-dir', dist], env);
+        console.log(`→ expo export --clear (${platforms.join(', ')})`);
+        run('npx', ['expo', 'export', '--clear', '--max-workers', '4', ...platforms.flatMap((p) => ['--platform', p]), '--output-dir', dist], env);
         const expoClient = JSON.parse(run('npx', ['expo', 'config', '--type', 'public', '--json'], env, true));
         const metadata = JSON.parse(fs.readFileSync(path.join(dist, 'metadata.json'), 'utf8'));
 
         for (const platform of platforms) {
             const files = metadata.fileMetadata?.[platform];
             if (!files?.bundle) die(`expo export wrote no ${platform} bundle`);
+            const bundlePath = path.join(dist, files.bundle);
+            if (channel === 'production') {
+                assertCleanProductionBundle(bundlePath, env);
+            }
             const runtime = runtimeVersion(platform, env);
             console.log(`→ ${platform}: runtime ${runtime}`);
-            const launch = fileAsset(path.join(dist, files.bundle), 'bundle');
+            const launch = fileAsset(bundlePath, 'bundle');
             launch.contentType = 'application/javascript';
             const assets: Asset[] = files.assets.map((a: { path: string; ext: string }) => fileAsset(path.join(dist, a.path), a.ext));
             await uploadMissing([launch, ...assets]);
@@ -261,4 +352,6 @@ async function main() {
     }
 }
 
-main().catch((error) => die(error instanceof Error ? error.message : String(error)));
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+    main().catch((error) => die(error instanceof Error ? error.message : String(error)));
+}
