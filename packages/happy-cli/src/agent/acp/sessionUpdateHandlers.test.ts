@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMessage } from '../core';
+import { AntigravityTransport } from '../factories/antigravity';
 import { QoderTransport } from '../factories/qoder';
 import { DefaultTransport } from '../transport';
 import type { TransportHandler } from '../transport';
@@ -48,6 +49,31 @@ describe('handleToolCall', () => {
 
     expect(handler.toolCalls()).toEqual([{ type: 'tool-call', toolName: 'mcp__happy__preview_html', args: { path: '/tmp/a.html' }, callId: 'call_00_a' }]);
     expect(ctx.toolCallIdToNameMap.get('call_00_a')).toBe('mcp__happy__preview_html');
+  });
+
+  it('emits the tool an Antigravity call_mcp_tool runs, with flat arguments and no wrapper title', () => {
+    const handler = context(new AntigravityTransport('antigravity'));
+    ctx = handler.ctx;
+
+    handleToolCall({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_00_ag',
+      kind: 'execute',
+      title: 'MCP Tool preview_html',
+      rawInput: {
+        ServerName: 'happy',
+        ToolName: 'preview_html',
+        Arguments: { filePath: '/tmp/a.html', title: 'Preview' },
+      },
+    }, ctx);
+
+    expect(handler.toolCalls()).toEqual([{
+      type: 'tool-call',
+      toolName: 'mcp__happy__preview_html',
+      args: { filePath: '/tmp/a.html', title: 'Preview' },
+      callId: 'call_00_ag',
+    }]);
+    expect(ctx.toolCallIdToNameMap.get('call_00_ag')).toBe('mcp__happy__preview_html');
   });
 
   it('keeps rawInput and the title as description for calls the transport does not unwrap', () => {

@@ -12,7 +12,7 @@ vi.mock('@/antigravity/constants', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/antigravity/constants')>()),
   resolveAntigravityCommand: () => '/opt/agy/agy',
 }));
-import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, antigravityStepsToTodos, createAntigravityBackend, resolveAntigravityAcpMode } from './antigravity';
+import { ANTIGRAVITY_ACP_MODES, AntigravityTransport, antigravityMcpToolName, antigravityStepsToTodos, createAntigravityBackend, resolveAntigravityAcpMode, unwrapAntigravityMcpCall } from './antigravity';
 
 describe('createAntigravityBackend', () => {
   it('passes systemPrompt via ACP _meta.antigravity.systemPrompt.append when provided', () => {
@@ -47,8 +47,28 @@ describe('AntigravityTransport.identifyToolCall', () => {
     expect(identify('read', { Path: '/a.ts' }, 'File a.ts')).toEqual({ name: 'Read', input: { file_path: '/a.ts' } });
     expect(identify('edit', { Path: '/a.ts', Target: 'x', Replacement: 'y' }, 'File a.ts'))
       .toEqual({ name: 'Edit', input: { file_path: '/a.ts', old_string: 'x', new_string: 'y' } });
+    expect(identify('edit', {
+      Path: '/a.ts',
+      Edits: [
+        { Target: 'a', Replacement: 'b' },
+        { Target: 'c', Replacement: 'd' },
+      ],
+    }, 'File a.ts')).toEqual({
+      name: 'MultiEdit',
+      input: {
+        file_path: '/a.ts',
+        edits: [
+          { old_string: 'a', new_string: 'b' },
+          { old_string: 'c', new_string: 'd' },
+        ],
+      },
+    });
     expect(identify('edit', { Path: '/a.ts', Content: 'hi' }, 'File a.ts'))
       .toEqual({ name: 'Write', input: { file_path: '/a.ts', content: 'hi' } });
+    expect(identify('search', { query: 'happy next', domain: 'github.com' }, '"happy next" on Web'))
+      .toEqual({ name: 'WebSearch', input: { query: 'happy next', allowed_domains: ['github.com'] } });
+    expect(identify('search', { query: 'happy next' }, '"happy next" on Web'))
+      .toEqual({ name: 'WebSearch', input: { query: 'happy next' } });
   });
 
   it('leaves out fields agy did not send', () => {
@@ -58,6 +78,50 @@ describe('AntigravityTransport.identifyToolCall', () => {
   it('names MCP tools by their title, without agy\'s summary in the input', () => {
     expect(identify('other', { title: 'Notes', toolSummary: 'Set chat session title' }, 'Run mcp_happy_change_title'))
       .toEqual({ name: 'mcp__happy__change_title', input: { title: 'Notes' } });
+  });
+
+  it('unwraps agy lazy call_mcp_tool payloads into mcp__<server>__<tool> with flat arguments', () => {
+    expect(identify('execute', {
+      ServerName: 'happy',
+      ToolName: 'preview_html',
+      Arguments: { filePath: '/tmp/demo.html', title: 'Demo' },
+    }, 'MCP Tool preview_html')).toEqual({
+      name: 'mcp__happy__preview_html',
+      input: { filePath: '/tmp/demo.html', title: 'Demo' },
+    });
+
+    expect(identify('execute', {
+      ServerName: 'happy',
+      ToolName: 'change_title',
+      Arguments: { title: 'New title' },
+    }, 'Allow MCP Tool change_title?')).toEqual({
+      name: 'mcp__happy__change_title',
+      input: { title: 'New title' },
+    });
+
+    expect(identify('execute', {
+      ServerName: 'happy',
+      ToolName: 'orchestrator_get_context',
+    }, 'MCP Tool orchestrator_get_context')).toEqual({
+      name: 'mcp__happy__orchestrator_get_context',
+      input: {},
+    });
+
+    expect(identify('execute', {
+      ServerName: 'happy',
+      ToolName: 'preview_html',
+      Arguments: '{"filePath":"/tmp/demo.html","title":"Demo"}',
+    }, 'MCP Tool preview_html')).toEqual({
+      name: 'mcp__happy__preview_html',
+      input: { filePath: '/tmp/demo.html', title: 'Demo' },
+    });
+  });
+
+  it('does not unwrap unrelated payloads lacking Arguments and MCP Tool title', () => {
+    expect(unwrapAntigravityMcpCall({ ServerName: 'happy', ToolName: 'preview_html' }, 'Some other tool')).toBeNull();
+    expect(unwrapAntigravityMcpCall({ ServerName: '', ToolName: 'preview_html', Arguments: {} }, 'MCP Tool preview_html')).toBeNull();
+    expect(unwrapAntigravityMcpCall({ ServerName: 'happy', ToolName: 'preview_html', Arguments: 'not-json' }, 'MCP Tool preview_html'))
+      .toEqual({ name: 'mcp__happy__preview_html', input: {} });
   });
 
   it('maps update_steps to TodoWrite with backward-compatible statuses and stepStatus for skipped/failed', () => {
@@ -97,6 +161,8 @@ describe('AntigravityTransport.identifyToolCall', () => {
 
   it('leaves other tools to their kind', () => {
     expect(identify('search', { Query: 'x' }, 'Search x')).toBeNull();
+    expect(identify('search', { query: '   ' }, 'Search')).toBeNull();
+    expect(identify('edit', { Path: '/a.ts', Edits: [] }, 'File a.ts')).toBeNull();
     expect(identify('other', {}, 'Run something')).toBeNull();
     expect(identify('other', { steps: [] }, 'Run something')).toBeNull();
   });

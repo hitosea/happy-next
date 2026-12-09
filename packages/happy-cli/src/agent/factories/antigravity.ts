@@ -8,7 +8,8 @@
  * agy's tool calls carry no tool name: only an ACP `kind` (`read`, `execute`, `edit`,
  * `other`), a `title`, and its own input in `rawInput` (`{ CommandLine }`, `{ Path, Target,
  * Replacement }`, ...). The tools the app has cards for are told apart by kind and input and
- * given the names and input those cards read; MCP tools by their title, `Run mcp_<server>_<tool>`.
+ * given the names and input those cards read; MCP tools by their title, `Run mcp_<server>_<tool>`,
+ * or by the lazy `call_mcp_tool` wrapper `{ ServerName, ToolName, Arguments }`.
  */
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
@@ -148,7 +149,28 @@ function antigravityCardTool(kind: unknown, input: AntigravityInput, title?: unk
   if (kind === 'edit' && input.Target !== undefined) {
     return { name: 'Edit', input: { file_path: input.Path, old_string: input.Target, new_string: input.Replacement } };
   }
+  if (kind === 'edit' && Array.isArray(input.Edits)) {
+    const edits = input.Edits.flatMap((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+      const record = entry as AntigravityInput;
+      if (typeof record.Target !== 'string' || typeof record.Replacement !== 'string') return [];
+      return [{ old_string: record.Target, new_string: record.Replacement }];
+    });
+    if (edits.length > 0) {
+      return { name: 'MultiEdit', input: { file_path: input.Path, edits } };
+    }
+  }
   if (kind === 'edit' && input.Content !== undefined) return { name: 'Write', input: { file_path: input.Path, content: input.Content } };
+  if (kind === 'search' && typeof input.query === 'string' && input.query.trim().length > 0) {
+    const domain = typeof input.domain === 'string' && input.domain.trim() ? input.domain.trim() : undefined;
+    return {
+      name: 'WebSearch',
+      input: {
+        query: input.query,
+        ...(domain ? { allowed_domains: [domain] } : {}),
+      },
+    };
+  }
   const titleStr = typeof title === 'string' ? title.trim() : '';
   const isUpdateStepsTitle = /^(?:Run )?update_steps$/i.test(titleStr);
   const isMcpTitle = titleStr.length > 0 && antigravityMcpToolName(titleStr) !== null;
@@ -170,6 +192,43 @@ export function antigravityMcpToolName(title: string): string | null {
   return match ? `mcp__${match[1]}__${match[2]}` : null;
 }
 
+/**
+ * Unwraps agy's lazy MCP meta-tool (`call_mcp_tool`), which arrives over ACP with
+ * `kind: 'execute'`, `title: 'MCP Tool <tool>'` and `rawInput: { ServerName, ToolName, Arguments }`.
+ * Returns the MCP tool in `mcp__<server>__<tool>` form with its unwrapped arguments, or null.
+ */
+export function unwrapAntigravityMcpCall(rawInput: unknown, title?: unknown): IdentifiedToolCall | null {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return null;
+  const record = rawInput as AntigravityInput;
+  const serverName = typeof record.ServerName === 'string' ? record.ServerName.trim() : '';
+  const toolName = typeof record.ToolName === 'string' ? record.ToolName.trim() : '';
+  if (!serverName || !toolName) return null;
+
+  const hasArguments = 'Arguments' in record;
+  const hasMcpTitle = typeof title === 'string' && /^MCP Tool\b/i.test(title.trim());
+  if (!hasArguments && !hasMcpTitle) return null;
+
+  let args: AntigravityInput = {};
+  const rawArgs = record.Arguments;
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    args = rawArgs as AntigravityInput;
+  } else if (typeof rawArgs === 'string' && rawArgs.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        args = parsed as AntigravityInput;
+      }
+    } catch {
+      // Leave args empty when a stringified payload does not parse as a JSON object.
+    }
+  }
+
+  return {
+    name: `mcp__${serverName}__${toolName}`,
+    input: args,
+  };
+}
+
 export class AntigravityTransport extends DefaultTransport {
   identifyToolCall(toolCall: IdentifiableToolCall): IdentifiedToolCall | null {
     const input = toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)
@@ -178,10 +237,12 @@ export class AntigravityTransport extends DefaultTransport {
     const card = antigravityCardTool(toolCall.kind, input, toolCall.title);
     if (card) return { name: card.name, input: Object.fromEntries(Object.entries(card.input ?? {}).filter(([, value]) => value !== undefined)) };
     const mcpName = typeof toolCall.title === 'string' ? antigravityMcpToolName(toolCall.title) : null;
-    if (!mcpName) return null;
-    // toolSummary is agy's own note on the call, not the tool's input.
-    const { toolSummary: _summary, ...mcpInput } = input;
-    return { name: mcpName, input: mcpInput };
+    if (mcpName) {
+      // toolSummary is agy's own note on the call, not the tool's input.
+      const { toolSummary: _summary, ...mcpInput } = input;
+      return { name: mcpName, input: mcpInput };
+    }
+    return unwrapAntigravityMcpCall(input, toolCall.title);
   }
 }
 
