@@ -951,6 +951,7 @@ export const ja: TranslationStructure = {
         },
         addMenuTitle: '追加',
         scheduleMessage: 'メッセージを予約',
+        stashToPending: '送信待ちに一時保存',
         pasteFromClipboard: 'クリップボードから貼り付け',
         sharing: {
             title: '共有',
@@ -1041,6 +1042,8 @@ export const ja: TranslationStructure = {
         save: '保存',
         editingPausedNotice: '編集中は一時停止中 — 送信されません',
         saved: '保存しました',
+        stashed: '送信待ちに一時保存しました',
+        stashEmpty: '先にメッセージを入力してください',
         scheduledAt: ({ time }: { time: string }) => `予約 · ${time}`,
         scheduledDue: '予約時刻を過ぎました · 送信待ち',
         reschedule: '送信時刻を変更',

@@ -950,6 +950,7 @@ export const zhHant: TranslationStructure = {
         },
         addMenuTitle: '新增',
         scheduleMessage: '定時訊息',
+        stashToPending: '暫存訊息',
         pasteFromClipboard: '從剪貼簿貼上',
         sharing: {
             title: '共享',
@@ -1040,6 +1041,8 @@ export const zhHant: TranslationStructure = {
         save: '儲存',
         editingPausedNotice: '編輯期間已暫停，不會被發送',
         saved: '已儲存',
+        stashed: '已暫存至待發列表',
+        stashEmpty: '請先輸入訊息內容',
         scheduledAt: ({ time }: { time: string }) => `定時 · ${time}`,
         scheduledDue: '已到時間 · 等待傳送',
         reschedule: '修改傳送時間',

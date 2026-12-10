@@ -949,6 +949,7 @@ export const es: TranslationStructure = {
         },
         addMenuTitle: 'Añadir',
         scheduleMessage: 'Programar mensaje',
+        stashToPending: 'Guardar en pendientes',
         pasteFromClipboard: 'Pegar desde el portapapeles',
         sharing: {
             title: 'Compartir',
@@ -1039,6 +1040,8 @@ export const es: TranslationStructure = {
         save: 'Guardar',
         editingPausedNotice: 'En pausa durante la edición: no se enviará',
         saved: 'Guardado',
+        stashed: 'Guardado en pendientes',
+        stashEmpty: 'Escribe un mensaje primero',
         scheduledAt: ({ time }: { time: string }) => `Programado · ${time}`,
         scheduledDue: 'Hora cumplida · esperando envío',
         reschedule: 'Cambiar hora de envío',

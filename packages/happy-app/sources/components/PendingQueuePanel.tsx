@@ -176,12 +176,12 @@ export const PendingQueuePanel: React.FC<PendingQueuePanelProps> = React.memo((p
                 onPress: () => void runAction(message.id, 'steer', onSteer),
             });
         }
+        items.push({
+            label: isBusy ? t('pendingQueue.sendNowInterrupt') : t('pendingQueue.sendNow'),
+            icon: { ionicon: 'paper-plane-outline', sfSymbol: 'paperplane' },
+            onPress: () => void runAction(message.id, 'send-now', onSendNow),
+        });
         if (!isPaused) {
-            items.push({
-                label: isBusy ? t('pendingQueue.sendNowInterrupt') : t('pendingQueue.sendNow'),
-                icon: { ionicon: 'paper-plane-outline', sfSymbol: 'paperplane' },
-                onPress: () => void runAction(message.id, 'send-now', onSendNow),
-            });
             items.push({
                 label: t('pendingQueue.pin'),
                 icon: { ionicon: 'push-outline', sfSymbol: 'arrow.up.to.line' },

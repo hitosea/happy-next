@@ -103,6 +103,7 @@ export async function enqueuePendingMessage(params: {
     sentByName: string | null;
     trackCliDelivery: boolean;
     deliverAt?: Date | null;
+    pausedAt?: Date | null;
 }): Promise<{ message: PendingMessageRecord; created: boolean }> {
     const existing = await findPendingMessageBySessionLocalId(params.sessionId, params.localId);
     if (existing) {
@@ -122,6 +123,7 @@ export async function enqueuePendingMessage(params: {
                 sentByName: params.sentByName,
                 trackCliDelivery: params.trackCliDelivery,
                 deliverAt: params.deliverAt ?? null,
+                pausedAt: params.pausedAt ?? null,
             },
             select: pendingMessageSelect,
         });

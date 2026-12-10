@@ -1756,7 +1756,8 @@ class Sync {
         existingLocalId?: string,
         onBeforeApply?: () => void,
         deliverAt?: number,
-        attachments?: MessageAttachment[]
+        attachments?: MessageAttachment[],
+        paused?: boolean
     ): Promise<SendOrQueueResult> {
         const prepared = await this.prepareOutgoingMessage(sessionId, text, displayText, images, existingLocalId, attachments);
         if ('error' in prepared) {
@@ -1787,7 +1788,8 @@ class Sync {
                             content: encryptedRawRecord,
                             localId,
                             trackCliDelivery: true,
-                            ...(deliverAt !== undefined ? { deliverAt } : {})
+                            ...(deliverAt !== undefined ? { deliverAt } : {}),
+                            ...(paused ? { paused: true } : {})
                         })
                     }
                 );

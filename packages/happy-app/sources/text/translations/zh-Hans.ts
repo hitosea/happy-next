@@ -951,6 +951,7 @@ export const zhHans: TranslationStructure = {
         },
         addMenuTitle: '添加',
         scheduleMessage: '定时消息',
+        stashToPending: '暂存消息',
         pasteFromClipboard: '从剪贴板粘贴',
         sharing: {
             title: '共享',
@@ -1041,6 +1042,8 @@ export const zhHans: TranslationStructure = {
         save: '保存',
         editingPausedNotice: '编辑期间已暂停，不会被发送',
         saved: '已保存',
+        stashed: '已暂存到待发列表',
+        stashEmpty: '请先输入消息内容',
         scheduledAt: ({ time }: { time: string }) => `定时 · ${time}`,
         scheduledDue: '已到时间 · 等待发送',
         reschedule: '修改发送时间',

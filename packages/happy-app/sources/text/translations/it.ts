@@ -948,6 +948,7 @@ export const it: TranslationStructure = {
         },
         addMenuTitle: 'Aggiungi',
         scheduleMessage: 'Pianifica messaggio',
+        stashToPending: 'Salva in coda di invio',
         pasteFromClipboard: 'Incolla dagli appunti',
         sharing: {
             title: 'Condivisione',
@@ -1038,6 +1039,8 @@ export const it: TranslationStructure = {
         save: 'Salva',
         editingPausedNotice: 'In pausa durante la modifica — non verrà inviato',
         saved: 'Salvato',
+        stashed: 'Salvato in coda di invio',
+        stashEmpty: 'Inserisci prima un messaggio',
         scheduledAt: ({ time }: { time: string }) => `Pianificato · ${time}`,
         scheduledDue: 'Ora raggiunta · in attesa di invio',
         reschedule: 'Cambia ora di invio',

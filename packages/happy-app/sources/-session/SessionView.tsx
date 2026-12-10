@@ -27,6 +27,7 @@ import type { ActionMenuItem } from '@/components/ActionMenu';
 import { EmptyMessages } from '@/components/EmptyMessages';
 import { PendingQueuePanel } from '@/components/PendingQueuePanel';
 import { ScheduleMessageSheet } from '@/components/ScheduleMessageSheet';
+import { showToast } from '@/components/Toast';
 import { subscribeScheduleAtLimit } from '@/sync/usageLimitNotice';
 import { VoiceAssistantStatusBar } from '@/components/VoiceAssistantStatusBar';
 import { useDraft } from '@/hooks/useDraft';
@@ -1203,6 +1204,13 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const handleCloseImagePickerSheet = React.useCallback(() => setImagePickerSheetVisible(false), []);
     const handleCloseScheduleSheet = React.useCallback(() => setScheduleSheet((current) => ({ ...current, visible: false })), []);
 
+    // Stash what the user typed (plus any attached images/files) into the pending queue as a
+    // paused draft so it will not auto-dispatch until explicitly resumed or sent.
+    const handleStashPendingRef = React.useRef<() => Promise<void>>(async () => {});
+    const handleStashPending = React.useCallback(() => {
+        void handleStashPendingRef.current();
+    }, []);
+
     const imagePickerMenuItems: ActionMenuItem[] = React.useMemo(() => [
         ...(Platform.OS === 'web' ? [] : [{ label: t('session.takePhoto'), icon: { ionicon: 'camera-outline', sfSymbol: 'camera' }, onPress: pickFromCamera, disabled: !supportsImages } satisfies ActionMenuItem]),
         {
@@ -1212,8 +1220,13 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             disabled: !supportsImages,
         },
         ...(canAttachFiles ? [{ label: t('session.files.menu'), icon: { ionicon: 'document-outline', sfSymbol: 'doc' }, onPress: () => void pickFiles() } satisfies ActionMenuItem] : []),
+        {
+            label: t('session.stashToPending'),
+            icon: { ionicon: 'pause-circle-outline', sfSymbol: 'pause.circle' },
+            onPress: handleStashPending,
+        },
         { label: t('session.scheduleMessage'), icon: { ionicon: 'time-outline', sfSymbol: 'clock' }, onPress: () => handleOpenScheduleSheet() },
-    ], [pickFromCamera, pickFromGallery, addVideos, supportsImages, canAttachFiles, pickFiles, handleOpenScheduleSheet]);
+    ], [pickFromCamera, pickFromGallery, addVideos, supportsImages, canAttachFiles, pickFiles, handleStashPending, handleOpenScheduleSheet]);
 
     // Files dropped or pasted into the composer (web): images the AI can see go as images, the
     // rest upload to the machine as files.
@@ -1465,6 +1478,55 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             setIsUploadingImages(false);
         }
     }, [clearDraft, clearImages, clearFiles, attachments, filesBlockSend, images, session.upgrading, sessionId, waitForImages]);
+
+    handleStashPendingRef.current = async () => {
+        if (session.upgrading) {
+            Modal.alert(t('sessionInfo.cliUpgradeAvailable'), t('sessionInfo.cliUpgradeSendBlocked'));
+            return;
+        }
+        if (isSending) return;
+
+        const messageToStash = message.trim();
+        if (!messageToStash && images.length === 0 && fileAttachments.files.length === 0) {
+            showToast(t('pendingQueue.stashEmpty'));
+            inputRef.current?.focus();
+            return;
+        }
+        if (filesBlockSend()) return;
+
+        const hasImages = images.length > 0;
+        setIsSending(true);
+        if (hasImages) {
+            setIsUploadingImages(true);
+        }
+        try {
+            const readyImages = hasImages ? await waitForImages() : [];
+            const imagesToSend = readyImages.length > 0 ? readyImages : undefined;
+            if (!messageToStash && !imagesToSend && attachments.length === 0) {
+                return;
+            }
+            const result = await sync.sendOrQueueMessage(
+                sessionId, messageToStash, undefined, imagesToSend, undefined,
+                () => {
+                    setMessage('');
+                    clearDraft();
+                    clearImages();
+                    clearFiles();
+                },
+                undefined,
+                attachments,
+                true,
+            );
+            if (!result.success) {
+                Modal.alert(t('common.error'), t(sendFailureKey(result.reason)));
+                return;
+            }
+            showToast(t('pendingQueue.stashed'));
+        } finally {
+            setIsSending(false);
+            setIsUploadingImages(false);
+        }
+    };
 
     const handleRescheduleSubmit = React.useCallback(async (pendingId: string, deliverAt: number) => {
         const success = await sync.updatePendingMessageDeliverAt(sessionId, pendingId, deliverAt);

@@ -949,6 +949,7 @@ export const pt: TranslationStructure = {
         },
         addMenuTitle: 'Adicionar',
         scheduleMessage: 'Agendar mensagem',
+        stashToPending: 'Salvar na fila pendente',
         pasteFromClipboard: 'Colar da área de transferência',
         sharing: {
             title: 'Compartilhamento',
@@ -1039,6 +1040,8 @@ export const pt: TranslationStructure = {
         save: 'Salvar',
         editingPausedNotice: 'Em pausa durante a edição — não será enviada',
         saved: 'Salvo',
+        stashed: 'Salvo na fila pendente',
+        stashEmpty: 'Digite uma mensagem primeiro',
         scheduledAt: ({ time }: { time: string }) => `Agendado · ${time}`,
         scheduledDue: 'Hora atingida · aguardando envio',
         reschedule: 'Alterar horário de envio',
