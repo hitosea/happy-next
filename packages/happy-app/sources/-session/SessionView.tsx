@@ -3,8 +3,9 @@ import { layout } from '@/components/layout';
 import { AgentInput } from '@/components/AgentInput';
 import { AskUserQuestionDock } from '@/components/AskUserQuestionPanel';
 import { BotAskCardDock } from '@/components/bots/BotAskCardDock';
-import { BotSessionHeaderAction, BotSessionLeaseBanner } from '@/components/bots/BotSessionLeaseBanner';
-import { findBotByHomeSessionId, findPendingAskForBot, useBotStore } from '@/sync/bots/botStore';
+import { BotSessionHeaderAction, BotSessionLeaseBanner, useHasBotLeaseBanner } from '@/components/bots/BotSessionLeaseBanner';
+import { BotAvatar } from '@/components/bots/BotVisuals';
+import { findBotByHomeSessionId, findPendingAskForBot, useBotStore, type BotRecord } from '@/sync/bots/botStore';
 import { fetchBotItems, reportSessionTyping } from '@/sync/bots/botOps';
 import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
 import { Avatar } from '@/components/Avatar';
@@ -113,10 +114,17 @@ export const SessionView = React.memo((props: { id: string }) => {
     const shouldUseTransparentNativeHeader = Platform.OS === 'ios' && !isRunningOnMac() && !shouldHideHeader;
     const realtimeStatus = useRealtimeStatus();
     const isTablet = useIsTablet();
+    const headerBots = useBotStore((s) => s.bots);
+    const hasAnyBot = useBotStore((s) => s.botOrder.length > 0);
+    const headerHomeBot = React.useMemo(
+        () => findBotByHomeSessionId(headerBots, sessionId),
+        [headerBots, sessionId],
+    );
     // Voice status bar below header - not on tablet (shown in sidebar), hidden in landscape phone
     const showVoiceStatusBar = !(shouldUseCompactLandscapeSessionLayout && Platform.OS !== 'web') && !isTablet && realtimeStatus !== 'disconnected';
-    // On iOS the conversation runs under the transparent header. The voice bar is a fixed row, so
-    // while it shows it takes the header's place at the top and the list starts below it.
+    // On iOS the conversation runs under the transparent header so the soft glass scroll-edge blur
+    // stays active. The voice bar is a fixed row; the Bot lease banner floats cleanly below the
+    // header without breaking `listUnderHeader`.
     const headerInset = shouldUseTransparentNativeHeader ? headerHeight : 0;
     const listUnderHeader = shouldUseTransparentNativeHeader && !showVoiceStatusBar;
     const { width: screenWidth } = useWindowDimensions();
@@ -145,10 +153,12 @@ export const SessionView = React.memo((props: { id: string }) => {
         }
     }, [navigation, router]);
 
+    const showsBotHeaderAction = Boolean(session && !session.accessLevel && (headerHomeBot || hasAnyBot));
+    const rightActionCount = headerHomeBot ? 2 : (showsBotHeaderAction ? 3 : 2);
     const baseHeaderTitleWidth = getNativeHeaderTitleWidth({
         screenWidth: Math.min(screenWidth, layout.headerMaxWidth),
         leftActionCount: Platform.OS === 'web' ? 1 : undefined,
-        rightActionCount: 2,
+        rightActionCount,
     });
     // iOS uses the system header: UIKit shifts the fixed-width title to avoid overlapping the
     // header-right buttons, which breaks centering when the leading action gap grows past the
@@ -209,12 +219,19 @@ export const SessionView = React.memo((props: { id: string }) => {
     // these, and new options re-render the whole stack navigator.
     const headerTitle = !isDataReady
         ? ''
-        : session
-            ? getSessionName(session)
-            : (sessionNotFound ? t('errors.sessionDeleted') : '');
-    const headerSubtitle = isDataReady && session?.metadata?.path
-        ? formatPathRelativeToHome(session.metadata.path, session.metadata?.homeDir)
-        : undefined;
+        : headerHomeBot?.config?.name
+            ? headerHomeBot.config.name
+            : session
+                ? getSessionName(session)
+                : (sessionNotFound ? t('errors.sessionDeleted') : '');
+    const hostDisplayName = machine?.metadata?.displayName || session?.metadata?.host;
+    const headerSubtitle = !isDataReady
+        ? undefined
+        : headerHomeBot
+            ? `${hostDisplayName ? `${hostDisplayName} · ` : ''}${headerHomeBot.scopeMode === 'global' ? '全局管理' : '指定范围'}`
+            : session?.metadata?.path
+                ? formatPathRelativeToHome(session.metadata.path, session.metadata?.homeDir)
+                : undefined;
     const headerAvatarId = isDataReady && session ? getSessionAvatarId(session) : undefined;
     const headerConnected = isDataReady && session?.presence === 'online';
     const hasHeaderSession = isDataReady && !!session;
@@ -232,8 +249,8 @@ export const SessionView = React.memo((props: { id: string }) => {
     const hasSession = !!session;
     const isSharedSession = !!session?.accessLevel;
     // The + opens /new pre-filled with this session's machine and path, which only works on a
-    // machine of my own — a session shared with me points at the owner's.
-    const headerNewSession = isSharedSession ? undefined : handleNewSession;
+    // regular session on a machine of my own — not shared sessions or Bot home sessions.
+    const headerNewSession = isSharedSession || Boolean(headerHomeBot) ? undefined : handleNewSession;
     const { items: headerMenu, archiveMenu: headerArchiveMenu } = useChatHeaderMenu(session, {
         onDetails: headerProps.onAvatarPress,
         onOpenRuns: hasRuns ? handleOpenSessionRuns : undefined,
@@ -279,6 +296,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                 <BotSessionHeaderAction session={session} />
                 <ChatHeaderRight
                     avatarId={headerProps.avatarId}
+                    homeBot={headerHomeBot}
                     isConnected={headerProps.isConnected}
                     onAvatarPress={headerProps.onAvatarPress}
                     cliUpgrade={headerCliUpgrade}
@@ -292,7 +310,7 @@ export const SessionView = React.memo((props: { id: string }) => {
             </View>
         ) : undefined,
     }), [
-        shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, headerProps, leftAlignTitleWidth,
+        shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, headerProps, headerHomeBot, leftAlignTitleWidth,
         headerTitleWidth, headerSubtitleColor, headerTintColor, handleBackPress, hasSession, hasRuns, runningTaskCount, handleOpenSessionRuns,
         headerNewSession, headerCliUpgrade, headerMenu, openHeaderMenu,
     ]);
@@ -1366,6 +1384,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         [],
     );
 
+    const hasBotLeaseBanner = useHasBotLeaseBanner(session);
+    const botLeaseBannerInset = hasBotLeaseBanner ? 52 : 0;
+
     let content = (
         <>
             <Deferred>
@@ -1385,7 +1406,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                         onMinimapItemsChange={setMinimapItems}
                         onActiveMessageIdChange={setMinimapActiveMessageId}
                         onRegisterMinimapJump={handleRegisterMinimapJump}
-                        headerOverlayInset={listUnderHeader ? headerInset : 0}
+                        headerOverlayInset={(listUnderHeader ? headerInset : 0) + botLeaseBannerInset}
                         keyboardChatScroll={useNativeChatLayout}
                         composerInset={useFloatingComposer ? composerHeight : undefined}
                         emptyComponent={emptyComponent}
@@ -1738,7 +1759,11 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 {...edgeTouchHandlers}
                 style={{ flexBasis: 0, flexGrow: 1, position: 'relative', paddingBottom: useNativeChatLayout ? 0 : safeArea.bottom + ((isRunningOnMac() || Platform.OS === 'web') ? 8 : 0) }}
             >
-                <BotSessionLeaseBanner session={session} />
+                <BotSessionLeaseBanner
+                    session={session}
+                    floating
+                    topInset={listUnderHeader ? headerInset : 0}
+                />
                 <AgentContentView
                     safeAreaLayout={useNativeChatLayout}
                     floatingInput={useFloatingComposer}
@@ -1865,6 +1890,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
  */
 const ChatHeaderRight = React.memo((props: {
     avatarId?: string;
+    homeBot?: BotRecord | null;
     isConnected?: boolean;
     onAvatarPress?: () => void;
     /** The CLI version this session can restart on; its icon then takes the avatar's place. */
@@ -1936,6 +1962,18 @@ const ChatHeaderRight = React.memo((props: {
                     accessibilityLabel={t('sessionInfo.sessionUpgradeBanner', { version: props.cliUpgrade })}
                 >
                     <Ionicons name="arrow-up-circle-outline" size={30} color={theme.colors.box.success.text} />
+                </HeaderButton>
+            ) : props.homeBot && props.onAvatarPress ? (
+                <HeaderButton
+                    onPress={props.onAvatarPress}
+                    menu={menu}
+                >
+                    <BotAvatar
+                        bot={props.homeBot}
+                        size={36}
+                        shape="circle"
+                        hideStatusDot
+                    />
                 </HeaderButton>
             ) : props.avatarId && props.onAvatarPress && (
                 <HeaderButton

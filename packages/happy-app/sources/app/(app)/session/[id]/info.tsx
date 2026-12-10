@@ -47,6 +47,8 @@ import { HappyError } from '@/utils/errors';
 import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, FAST_MODE_ICON_COLOR } from 'happy-wire';
 import { NativeMenu } from '@/components/NativeMenu';
 import { StatusDot } from '@/components/StatusDot';
+import { findBotByHomeSessionId, useBotStore } from '@/sync/bots/botStore';
+import { BotAvatar } from '@/components/bots/BotVisuals';
 
 function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
     const { theme } = useUnistyles();
@@ -58,7 +60,16 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const hasOrchestratorRuns = useOrchestratorHasRuns(session.id);
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
-    const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
+    const bots = useBotStore((s) => s.bots);
+    const watchesByBotId = useBotStore((s) => s.watchesByBotId);
+    const openBotPanel = useBotStore((s) => s.openBotPanel);
+    const homeBot = React.useMemo(() => findBotByHomeSessionId(bots, session.id), [bots, session.id]);
+    const isBotHomeSession = Boolean(homeBot);
+    const botWatches = homeBot ? (watchesByBotId[homeBot.id] ?? []) : [];
+    const botManagedCount = botWatches.filter((w) => w.mode === 'manage').length;
+    const botObservedCount = botWatches.filter((w) => w.mode === 'observe').length;
+    const botNeedsYouCount = homeBot?.itemCounts?.needs_you ?? 0;
+    const showRepository = !isBotHomeSession && isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
     const sessionResources = useSessionResources(session.id);
     const resourceCount = sessionResources.resources.length;
     const gitStatus = useSessionGitStatus(session.id);
@@ -99,8 +110,8 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
         scheduledTaskMeta
         && !linkedScheduledTasks.some((task) => task.id === scheduledTaskMeta.taskId),
     );
-    const canCreateScheduledTask = isOwner && Boolean(session.metadata?.machineId && session.metadata?.path);
-    const hasScheduledTasks = linkedScheduledTasks.length > 0 || missingOriginScheduledTask;
+    const canCreateScheduledTask = !isBotHomeSession && isOwner && Boolean(session.metadata?.machineId && session.metadata?.path);
+    const hasScheduledTasks = !isBotHomeSession && (linkedScheduledTasks.length > 0 || missingOriginScheduledTask);
 
     React.useEffect(() => {
         if (!isOwner || scheduledTasksLoaded) return;
@@ -710,7 +721,11 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 {/* Session Header */}
                 <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
                     <View style={{ alignItems: 'center', paddingVertical: 24, marginBottom: 8, marginTop: 16 }}>
-                        <Avatar id={getSessionAvatarId(session)} size={80} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                        {homeBot ? (
+                            <BotAvatar bot={homeBot} size={80} hasNeedsYou={botNeedsYouCount > 0} />
+                        ) : (
+                            <Avatar id={getSessionAvatarId(session)} size={80} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                        )}
                         <Pressable onPress={handleRenameSession} style={{ marginTop: 12, paddingHorizontal: 16 }}>
                             <Text style={{
                                 fontSize: 20,
@@ -719,7 +734,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                 color: theme.colors.text,
                                 ...Typography.default('semiBold')
                             }}>
-                                {sessionName}
+                                {homeBot?.config?.name || sessionName}
                             </Text>
                         </Pressable>
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
@@ -733,8 +748,43 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                 {sessionStatus.statusText}
                             </Text>
                         </View>
+                        {homeBot && (
+                            <Text style={{
+                                fontSize: 13,
+                                color: theme.colors.textSecondary,
+                                marginTop: 4,
+                                ...Typography.default(),
+                            }}>
+                                {`${homeBot.scopeMode === 'global' ? '全局管理' : '指定范围'} · 托管 ${botManagedCount} · 监听 ${botObservedCount}`}
+                            </Text>
+                        )}
                     </View>
                 </View>
+
+                {/* Bot Control Panel Entries */}
+                {homeBot && (
+                    <ItemGroup title="Bot 面板">
+                        <Item
+                            title="打开 Bot 面板"
+                            subtitle="查看托管会话、待拍板事项与动态"
+                            detail={botNeedsYouCount > 0 ? `${botNeedsYouCount} 待拍板` : (botManagedCount + botObservedCount > 0 ? `${botManagedCount + botObservedCount} 个会话` : undefined)}
+                            icon={<Ionicons name="options-outline" size={29} color="#007AFF" />}
+                            onPress={() => openBotPanel(homeBot.id, 'watches')}
+                        />
+                        <Item
+                            title="人格与记忆"
+                            subtitle="查看或编辑 SOUL.md 与 MEMORY.md"
+                            icon={<Ionicons name="document-text-outline" size={29} color="#5856D6" />}
+                            onPress={() => openBotPanel(homeBot.id, 'memory')}
+                        />
+                        <Item
+                            title="定时巡检与设置"
+                            subtitle="管理自动巡检、夜间整理与管理范围"
+                            icon={<Ionicons name="time-outline" size={29} color="#FF9500" />}
+                            onPress={() => openBotPanel(homeBot.id, 'settings')}
+                        />
+                    </ItemGroup>
+                )}
 
                 {/* CLI Upgrade Available - shown when machine has newer CLI than session */}
                 {isUpgradeAvailable && (session.active || isUpgrading) && (
@@ -750,7 +800,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 )}
 
                 {/* Code, commits and the session's resources */}
-                <ItemGroup>
+                <ItemGroup title={isBotHomeSession ? '资料附件' : '会话内容'}>
                     {showRepository && (
                         <Item
                             title={t('sessionInfo.browseCode')}
@@ -778,7 +828,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
                 {/* Quick actions sit right under the content: they're used far more than the details below */}
                 <ItemGroup title={t('sessionInfo.quickActions')}>
-                    {isOwner && (
+                    {!isBotHomeSession && isOwner && (
                         <Item
                             title={t('sessionInfo.newSession')}
                             subtitle={t('sessionInfo.newSessionSubtitle')}
@@ -786,7 +836,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={handleNewSession}
                         />
                     )}
-                    {isOwner && session.metadata?.machineId && (
+                    {!isBotHomeSession && isOwner && session.metadata?.machineId && (
                         <Item
                             title={t('sessionInfo.openTerminal')}
                             subtitle={t('sessionInfo.openTerminalSubtitle')}
@@ -802,7 +852,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={handleOpenOrchestratorRuns}
                         />
                     )}
-                    {isAdmin && (
+                    {!isBotHomeSession && isAdmin && (
                         <Item
                             title={t('session.sharing.manageSharing')}
                             subtitle={t('session.sharing.manageSharingSubtitle')}
@@ -829,7 +879,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                 onPress={() => router.push(`/machine/${session.metadata?.machineId}`)}
                             />
                         )}
-                        {isOwner && (session.metadata?.claudeSessionId || session.metadata?.flavor === 'gemini' || session.metadata?.codexSessionId || session.metadata?.qoderSessionId || session.metadata?.antigravitySessionId || session.metadata?.deepseekSessionId) && session.metadata?.machineId && session.metadata?.path && (
+                        {!isBotHomeSession && isOwner && (session.metadata?.claudeSessionId || session.metadata?.flavor === 'gemini' || session.metadata?.codexSessionId || session.metadata?.qoderSessionId || session.metadata?.antigravitySessionId || session.metadata?.deepseekSessionId) && session.metadata?.machineId && session.metadata?.path && (
                             <Item
                                 title={session.active ? t('sessionInfo.copySession') : t('sessionInfo.resumeSession')}
                                 subtitle={session.active ? t('sessionInfo.copySessionSubtitle') : t('sessionInfo.resumeSessionSubtitle')}
@@ -863,7 +913,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 </ItemGroup>
 
                 {/* Worktree Info & Actions */}
-                {isMultiRepo && (
+                {!isBotHomeSession && isMultiRepo && (
                     <View style={{ alignItems: 'center' }}>
                         <View style={{ width: '100%', maxWidth: layout.maxWidth, paddingHorizontal: Platform.select({ ios: 0, default: 4 }), marginHorizontal: Platform.select({ ios: 16, default: 12 }), marginTop: 20 }}>
                             <RepoSelector
@@ -874,7 +924,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         </View>
                     </View>
                 )}
-                {isWorktree && worktreeBranch && (
+                {!isBotHomeSession && isWorktree && worktreeBranch && (
                     <ItemGroup title={t('sessionInfo.worktree.title')} headerStyle={isMultiRepo ? { paddingTop: 12 } : undefined}>
                         <Item
                             title={t('sessionInfo.worktree.branch')}
@@ -900,7 +950,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         )}
                     </ItemGroup>
                 )}
-                {isOwner && isWorktree && worktreeMachineId && worktreeBranch && (
+                {!isBotHomeSession && isOwner && isWorktree && worktreeMachineId && worktreeBranch && (
                     <ItemGroup title={t('sessionInfo.worktree.actions')}>
                         <Item
                             title={t('sessionInfo.worktree.pushBranch')}
@@ -1054,14 +1104,16 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             showChevron={false}
                             onPress={() => session.metadata?.host && copyValue(session.metadata.host)}
                         />
-                        <Item
-                            title={t('sessionInfo.path')}
-                            detail={formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
-                            detailEllipsizeMode="middle"
-                            icon={<Ionicons name="folder-outline" size={29} color="#5856D6" />}
-                            showChevron={false}
-                            onPress={() => session.metadata?.path && copyValue(session.metadata.path)}
-                        />
+                        {!isBotHomeSession && (
+                            <Item
+                                title={t('sessionInfo.path')}
+                                detail={formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
+                                detailEllipsizeMode="middle"
+                                icon={<Ionicons name="folder-outline" size={29} color="#5856D6" />}
+                                showChevron={false}
+                                onPress={() => session.metadata?.path && copyValue(session.metadata.path)}
+                            />
+                        )}
                         {session.metadata.version && (
                             <Item
                                 title={t('sessionInfo.cliVersion')}

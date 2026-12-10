@@ -1,9 +1,9 @@
 import React from 'react';
 import {
     ActivityIndicator,
+    Platform,
     Pressable,
     ScrollView,
-    Switch,
     TextInput,
     View,
 } from 'react-native';
@@ -11,12 +11,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
+import { Item } from '@/components/Item';
+import { ItemGroup } from '@/components/ItemGroup';
+import { Switch } from '@/components/Switch';
+import { MachineIcon } from '@/components/MachineAvatar';
+import { ActionMenuModal } from '@/components/ActionMenuModal';
+import type { ActionMenuItem } from '@/components/ActionMenu';
 import { Modal } from '@/modal';
 import { useAllMachines, useSessions } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { getSessionName } from '@/utils/sessionUtils';
-import { useBotStore, type BotPanelTab, type BotRecord } from '@/sync/bots/botStore';
+import { isMachineOnline } from '@/utils/machineUtils';
+import { useBotStore, type BotPanelTab, type BotRecord, type BotWatchRecord } from '@/sync/bots/botStore';
 import {
     attachSessionWatch,
     deleteBot,
@@ -32,21 +39,34 @@ import {
     updateBotSettings,
     type BotScheduledTaskSummary,
 } from '@/sync/bots/botOps';
-import { BotAvatar } from './BotVisuals';
+import { BotAvatar, BotHeaderStatusIcon, SessionAgentCircleIcon } from './BotVisuals';
 import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 import type { Session } from '@/sync/storageTypes';
 
 const styles = StyleSheet.create((theme) => ({
     root: {
         flex: 1,
-        backgroundColor: theme.colors.surface,
+        backgroundColor: theme.colors.groupped.background,
     },
-    header: {
+    headerBar: {
+        backgroundColor: theme.colors.surface,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.divider,
+        paddingBottom: 12,
+    },
+    headerBarEmbedded: {
+        backgroundColor: theme.colors.groupped.background,
+        borderBottomWidth: 0,
+        paddingTop: 8,
+        paddingBottom: 4,
+    },
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 16,
-        paddingVertical: 12,
+        paddingTop: 12,
+        paddingBottom: 10,
     },
     headerLeft: {
         flexDirection: 'row',
@@ -56,46 +76,51 @@ const styles = StyleSheet.create((theme) => ({
         minWidth: 0,
     },
     title: {
-        fontSize: 15,
+        fontSize: 16,
         color: theme.colors.text,
         ...Typography.default('semiBold'),
     },
     subtitle: {
         fontSize: 12,
         color: theme.colors.textSecondary,
+        marginTop: 1,
         ...Typography.default(),
     },
     closeBtn: {
-        width: 30,
-        height: 30,
-        borderRadius: 8,
+        width: 32,
+        height: 32,
+        borderRadius: 16,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    tabBar: {
+    segmentedTrack: {
         flexDirection: 'row',
-        marginHorizontal: 14,
-        marginBottom: 10,
+        marginHorizontal: 16,
         padding: 3,
         borderRadius: 10,
-        backgroundColor: theme.colors.input.background,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(118, 118, 128, 0.10)',
     },
-    tab: {
+    segmentedTab: {
         flex: 1,
         height: 30,
-        borderRadius: 8,
+        borderRadius: 7.5,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    tabActive: {
-        backgroundColor: theme.colors.surface,
+    segmentedTabActive: {
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF',
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: theme.dark ? 0.22 : 0.08,
+        shadowRadius: 2,
+        elevation: 1,
     },
-    tabText: {
-        fontSize: 12.5,
+    segmentedText: {
+        fontSize: 13,
         color: theme.colors.textSecondary,
         ...Typography.default('medium'),
     },
-    tabTextActive: {
+    segmentedTextActive: {
         color: theme.colors.text,
         ...Typography.default('semiBold'),
     },
@@ -103,122 +128,43 @@ const styles = StyleSheet.create((theme) => ({
         flex: 1,
     },
     scrollContent: {
-        paddingHorizontal: 14,
-        paddingBottom: 28,
-        gap: 10,
+        paddingBottom: 40,
     },
-    sectionLabel: {
-        fontSize: 11.5,
-        color: theme.colors.textSecondary,
-        letterSpacing: 0.3,
-        marginTop: 4,
-        ...Typography.default('semiBold'),
-    },
-    card: {
-        borderRadius: 11,
-        backgroundColor: theme.colors.input.background,
-        padding: 11,
-        gap: 8,
-    },
-    watchRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-    },
-    watchInfo: {
-        flex: 1,
-        minWidth: 0,
-    },
-    watchName: {
-        fontSize: 13.5,
-        color: theme.colors.text,
-        ...Typography.default('medium'),
-    },
-    watchMeta: {
-        fontSize: 11.5,
-        color: theme.colors.textSecondary,
-        marginTop: 2,
-        ...Typography.default(),
-    },
-    actionRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 6,
-    },
-    chipBtn: {
-        paddingHorizontal: 9,
-        height: 26,
-        borderRadius: 7,
-        backgroundColor: theme.colors.surface,
+    rowActionBtn: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
         alignItems: 'center',
         justifyContent: 'center',
-        flexDirection: 'row',
-        gap: 4,
     },
-    chipBtnText: {
-        fontSize: 11.5,
-        color: theme.colors.text,
-        ...Typography.default('medium'),
-    },
-    primaryBtn: {
-        height: 34,
-        borderRadius: 9,
-        backgroundColor: theme.colors.textLink,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexDirection: 'row',
-        gap: 6,
-        paddingHorizontal: 12,
-    },
-    primaryBtnText: {
-        fontSize: 13,
-        color: '#FFFFFF',
-        ...Typography.default('semiBold'),
-    },
-    secondaryBtn: {
-        height: 34,
-        borderRadius: 9,
-        backgroundColor: theme.colors.input.background,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexDirection: 'row',
-        gap: 6,
-        paddingHorizontal: 12,
-    },
-    secondaryBtnText: {
-        fontSize: 13,
-        color: theme.colors.text,
-        ...Typography.default('medium'),
+    editorWrap: {
+        paddingHorizontal: 16,
+        paddingVertical: 14,
     },
     editor: {
-        minHeight: 260,
-        borderRadius: 10,
-        padding: 12,
-        backgroundColor: theme.colors.input.background,
+        minHeight: 240,
         color: theme.colors.text,
-        fontSize: 13,
-        lineHeight: 19,
+        fontSize: 13.5,
+        lineHeight: 20,
         textAlignVertical: 'top',
+        padding: 0,
+        margin: 0,
         ...Typography.mono(),
     },
-    switchRow: {
+    memoryHeaderRow: {
+        height: 20,
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingVertical: 4,
+        gap: 6,
     },
-    switchLabel: {
-        fontSize: 13,
-        color: theme.colors.text,
-        ...Typography.default(),
-    },
-    emptyText: {
-        fontSize: 12.5,
-        color: theme.colors.textSecondary,
-        textAlign: 'center',
-        paddingVertical: 16,
-        ...Typography.default(),
+    memoryHeaderTitle: {
+        ...Typography.default('regular'),
+        color: theme.colors.groupped.sectionTitle,
+        fontSize: Platform.select({ ios: 13, default: 14 }),
+        lineHeight: Platform.select({ ios: 18, default: 20 }),
+        letterSpacing: Platform.select({ ios: -0.08, default: 0.1 }),
+        textTransform: 'uppercase',
+        fontWeight: Platform.select({ ios: 'normal', default: '500' }),
     },
 }));
 
@@ -231,9 +177,15 @@ const TABS: Array<{ key: BotPanelTab; label: string }> = [
 export const BotPanel = React.memo(({
     bot,
     onClose,
+    embedded = false,
+    headerTopInset = 0,
 }: {
     bot: BotRecord;
     onClose: () => void;
+    /** True when hosted inside a native Stack page (`bot/[id]/panel`) that owns the title/back bar. */
+    embedded?: boolean;
+    /** Top inset for transparent native iOS header when `embedded` is true. */
+    headerTopInset?: number;
 }) => {
     const { theme } = useUnistyles();
     const activeTab = useBotStore((s) => s.activePanelTab);
@@ -259,6 +211,9 @@ export const BotPanel = React.memo(({
     const [showOnboardingSync, setShowOnboardingSync] = React.useState(false);
     const [schedules, setSchedules] = React.useState<BotScheduledTaskSummary[]>([]);
     const [syncingSchedules, setSyncingSchedules] = React.useState(false);
+
+    // Action menus for clean native iOS-style sheets instead of cramped inline chip buttons
+    const [actionMenu, setActionMenu] = React.useState<{ title?: string; items: ActionMenuItem[] } | null>(null);
 
     React.useEffect(() => {
         if (activeTab !== 'settings') return;
@@ -324,7 +279,7 @@ export const BotPanel = React.memo(({
     const attachableSessions = React.useMemo(() => {
         const list: Session[] = [];
         for (const s of sessionsById.values()) {
-            if (s.accessLevel || s.id === bot.homeSessionId) continue;
+            if (!s.active || s.accessLevel || s.id === bot.homeSessionId) continue;
             if (s.botDataKey === null) continue;
             if (watchedIds.has(s.id)) continue;
             list.push(s);
@@ -335,6 +290,7 @@ export const BotPanel = React.memo(({
     const hostLabel = bot.hostMachineId ? (machineNames.get(bot.hostMachineId) ?? bot.hostMachineId) : '未指定节点';
 
     const handleSaveMemory = async () => {
+        if (memorySaving) return;
         setMemorySaving(true);
         try {
             const res = await saveBotMemoryDoc(bot.id, memoryTarget, memoryText);
@@ -352,6 +308,7 @@ export const BotPanel = React.memo(({
     };
 
     const handleUndoMemory = async () => {
+        if (memorySaving) return;
         setMemorySaving(true);
         try {
             const res = await undoBotMemoryDoc(bot.id);
@@ -368,443 +325,582 @@ export const BotPanel = React.memo(({
         }
     };
 
+    const openWatchMenu = (w: BotWatchRecord, name: string) => {
+        const isManaged = w.mode === 'manage';
+        const isPaused = isManaged && w.manageState === 'paused_by_human';
+        const items: ActionMenuItem[] = [
+            {
+                label: '前往会话',
+                icon: { ionicon: 'chatbubble-outline', sfSymbol: 'bubble.left' },
+                onPress: () => {
+                    onClose();
+                    navigateToSession(w.sessionId);
+                },
+            },
+            isManaged
+                ? {
+                    label: isPaused ? '交回 Bot 托管' : '暂停自动托管',
+                    icon: isPaused
+                        ? { ionicon: 'play-outline', sfSymbol: 'play' }
+                        : { ionicon: 'pause-outline', sfSymbol: 'pause' },
+                    onPress: () => {
+                        const fn = isPaused ? resumeBotLease : pauseBotLease;
+                        void fn(w.sessionId).catch((e) =>
+                            Modal.alert('操作失败', e instanceof Error ? e.message : String(e)),
+                        );
+                    },
+                }
+                : {
+                    label: '升级为托管模式',
+                    icon: {
+                        ionicon: 'heart-outline',
+                        sfSymbol: 'heart',
+                        render: (color, size) => <BotHeaderStatusIcon variant="managed" size={size} color={color} />,
+                    },
+                    onPress: () => {
+                        void attachSessionWatch(bot.id, w.sessionId, 'manage', { forceTransfer: true }).catch((e) =>
+                            Modal.alert('切换失败', e instanceof Error ? e.message : String(e)),
+                        );
+                    },
+                },
+            {
+                label: '移除监管绑定',
+                startsSection: true,
+                destructive: true,
+                icon: { ionicon: 'unlink-outline', sfSymbol: 'link' },
+                onPress: () => {
+                    void detachSessionWatch(bot.id, w.sessionId).catch((e) =>
+                        Modal.alert('移除失败', e instanceof Error ? e.message : String(e)),
+                    );
+                },
+            },
+        ];
+        setActionMenu({ title: name, items });
+    };
+
+    const openAttachMenu = (session: Session) => {
+        const name = getSessionName(session);
+        setActionMenu({
+            title: name,
+            items: [
+                {
+                    label: `交给 ${bot.config.name} 托管`,
+                    icon: {
+                        ionicon: 'heart-outline',
+                        sfSymbol: 'heart',
+                        render: (color, size) => <BotHeaderStatusIcon variant="managed" size={size} color={color} />,
+                    },
+                    onPress: () => {
+                        void attachSessionWatch(bot.id, session.id, 'manage', { forceTransfer: true })
+                            .then(() => setShowAttachPicker(false))
+                            .catch((e) => Modal.alert('托管失败', e instanceof Error ? e.message : String(e)));
+                    },
+                },
+                {
+                    label: `让 ${bot.config.name} 只读监听`,
+                    icon: {
+                        ionicon: 'eye-outline',
+                        sfSymbol: 'eye',
+                        render: (color, size) => <BotHeaderStatusIcon variant="observe" size={size} color={color} />,
+                    },
+                    onPress: () => {
+                        void attachSessionWatch(bot.id, session.id, 'observe')
+                            .then(() => setShowAttachPicker(false))
+                            .catch((e) => Modal.alert('监听失败', e instanceof Error ? e.message : String(e)));
+                    },
+                },
+            ],
+        });
+    };
+
+    const openLookAroundIntervalMenu = () => {
+        setActionMenu({
+            title: '只读巡检频率',
+            items: [2, 4, 8].map((hours) => ({
+                label: `每 ${hours} 小时`,
+                selected: lookAroundCfg.intervalHours === hours,
+                onPress: () => {
+                    void applyScheduleConfigPatch({
+                        lookAround: { ...lookAroundCfg, intervalHours: hours },
+                    });
+                },
+            })),
+        });
+    };
+
+    const openTidyUpScheduleMenu = () => {
+        const presets: Array<{ cadence: 'daily' | 'weekly'; hour: number; label: string }> = [
+            { cadence: 'daily', hour: 2, label: '每天 02:00' },
+            { cadence: 'daily', hour: 3, label: '每天 03:00' },
+            { cadence: 'daily', hour: 4, label: '每天 04:00' },
+            { cadence: 'weekly', hour: 3, label: '每周 03:00' },
+        ];
+        setActionMenu({
+            title: '夜间记忆整理时间',
+            items: presets.map((opt) => ({
+                label: opt.label,
+                selected: tidyUpCfg.cadence === opt.cadence && tidyUpCfg.hour === opt.hour,
+                onPress: () => {
+                    void applyScheduleConfigPatch({
+                        tidyUp: { ...tidyUpCfg, cadence: opt.cadence, hour: opt.hour },
+                    });
+                },
+            })),
+        });
+    };
+
+    const tidyUpSummary = `${tidyUpCfg.cadence === 'weekly' ? '每周' : '每天'} 0${tidyUpCfg.hour}:00`;
+
     return (
         <View style={styles.root}>
-            {/* Top Bot identity bar */}
-            <View style={styles.header}>
-                <View style={styles.headerLeft}>
-                    <BotAvatar bot={bot} size={34} hasNeedsYou={bot.itemCounts.needs_you > 0} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.title} numberOfLines={1}>
-                            {bot.config.name}
-                        </Text>
-                        <Text style={styles.subtitle} numberOfLines={1}>
-                            @{bot.slug} · {hostLabel}
-                        </Text>
-                    </View>
-                </View>
-                <Pressable style={styles.closeBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="关闭面板">
-                    <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
-                </Pressable>
-            </View>
-
-            {/* Streamlined 3-tab bar: 监管 / 记忆 / 设置 */}
-            <View style={styles.tabBar}>
-                {TABS.map((tab) => {
-                    const active = activeTab === tab.key;
-                    return (
+            {/* Native-style top header (omitted in embedded page mode where Stack owns the header) */}
+            <View
+                style={[
+                    styles.headerBar,
+                    embedded && styles.headerBarEmbedded,
+                    embedded && headerTopInset > 0 && { paddingTop: headerTopInset + 8 },
+                ]}
+            >
+                {!embedded && (
+                    <View style={styles.headerRow}>
+                        <View style={styles.headerLeft}>
+                            <BotAvatar bot={bot} size={32} hasNeedsYou={bot.itemCounts.needs_you > 0} />
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={styles.title} numberOfLines={1}>
+                                    {bot.config.name}
+                                </Text>
+                                <Text style={styles.subtitle} numberOfLines={1}>
+                                    @{bot.slug} · {hostLabel}
+                                </Text>
+                            </View>
+                        </View>
                         <Pressable
-                            key={tab.key}
-                            style={[styles.tab, active && styles.tabActive]}
-                            onPress={() => setPanelTab(tab.key)}
+                            style={styles.closeBtn}
+                            onPress={onClose}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel="关闭面板"
                         >
-                            <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
+                            <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
                         </Pressable>
-                    );
-                })}
+                    </View>
+                )}
+
+                <View style={styles.segmentedTrack}>
+                    {TABS.map((tab) => {
+                        const active = activeTab === tab.key;
+                        return (
+                            <Pressable
+                                key={tab.key}
+                                style={[styles.segmentedTab, active && styles.segmentedTabActive]}
+                                onPress={() => setPanelTab(tab.key)}
+                            >
+                                <Text style={[styles.segmentedText, active && styles.segmentedTextActive]}>
+                                    {tab.label}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
             </View>
 
-            <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
+            >
                 {activeTab === 'watches' && (
                     <>
-                        <Pressable
-                            style={styles.primaryBtn}
-                            onPress={() => setShowAttachPicker((v) => !v)}
+                        <ItemGroup
+                            title={`当前监管会话（${watches.length}）`}
+                            headerAction={{
+                                label: showAttachPicker ? '收起' : '添加会话',
+                                highlighted: showAttachPicker,
+                                onPress: () => setShowAttachPicker((v) => !v),
+                            }}
+                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
                         >
-                            <Ionicons name={showAttachPicker ? 'chevron-up' : 'add'} size={16} color="#FFFFFF" />
-                            <Text style={styles.primaryBtnText}>
-                                {showAttachPicker ? '收起会话选择' : '托管 / 监听其他会话'}
-                            </Text>
-                        </Pressable>
+                            {watches.length === 0 ? (
+                                <Item
+                                    title="暂未监管任何会话"
+                                    subtitle="点击右上角「添加会话」即可跨机托管或只读监听"
+                                    icon={<BotHeaderStatusIcon variant="idle" size={24} color={theme.colors.textSecondary} />}
+                                    showChevron={false}
+                                />
+                            ) : (
+                                watches.map((w) => {
+                                    const sess = sessionsById.get(w.sessionId);
+                                    const name = sess ? getSessionName(sess) : w.sessionId;
+                                    const machine = sess?.metadata?.machineId
+                                        ? (machineNames.get(sess.metadata.machineId) ?? sess.metadata.machineId)
+                                        : null;
+                                    const isManaged = w.mode === 'manage';
+                                    const isPaused = isManaged && w.manageState === 'paused_by_human';
+                                    const stateLabel = isPaused
+                                        ? '已软接管暂停'
+                                        : isManaged
+                                            ? `托管中 · ${w.autoTurnCount}/${w.maxAutoTurns} 轮`
+                                            : '只读监听';
+                                    const subtitle = machine ? `${stateLabel} · ${machine}` : stateLabel;
+
+                                    return (
+                                        <Item
+                                            key={w.id}
+                                            title={name}
+                                            subtitle={subtitle}
+                                            icon={
+                                                <SessionAgentCircleIcon
+                                                    flavor={sess?.metadata?.flavor}
+                                                    size={30}
+                                                    connected={sess?.presence === 'online'}
+                                                />
+                                            }
+                                            onPress={() => {
+                                                onClose();
+                                                navigateToSession(w.sessionId);
+                                            }}
+                                            showChevron={false}
+                                            rightElement={
+                                                <Pressable
+                                                    style={styles.rowActionBtn}
+                                                    hitSlop={8}
+                                                    onPress={(e) => {
+                                                        e.stopPropagation?.();
+                                                        openWatchMenu(w, name);
+                                                    }}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel="更多操作"
+                                                >
+                                                    <Ionicons
+                                                        name="ellipsis-horizontal"
+                                                        size={18}
+                                                        color={theme.colors.textSecondary}
+                                                    />
+                                                </Pressable>
+                                            }
+                                        />
+                                    );
+                                })
+                            )}
+                        </ItemGroup>
 
                         {showAttachPicker && (
-                            <View style={styles.card}>
-                                <Text style={styles.sectionLabel}>可接入的非私密会话（跨机）</Text>
+                            <ItemGroup
+                                title="可接入的活跃会话"
+                                footer="仅列出已同步 Bot 密钥的活跃会话；点击选择托管或只读监听。"
+                            >
                                 {attachableSessions.length === 0 ? (
-                                    <Text style={styles.emptyText}>暂无其他可接入的非私密会话</Text>
+                                    <Item
+                                        title="暂无其他可接入会话"
+                                        subtitle="可在「设置 → 同步活跃历史会话密钥」中授权已有会话"
+                                        icon={<Ionicons name="folder-open-outline" size={24} color={theme.colors.textSecondary} />}
+                                        showChevron={false}
+                                    />
                                 ) : (
-                                    attachableSessions.map((s) => (
-                                        <View key={s.id} style={styles.watchRow}>
-                                            <View style={styles.watchInfo}>
-                                                <Text style={styles.watchName} numberOfLines={1}>
-                                                    {getSessionName(s)}
-                                                </Text>
-                                                <Text style={styles.watchMeta} numberOfLines={1}>
-                                                    {s.metadata?.machineId ? (machineNames.get(s.metadata.machineId) ?? s.metadata.machineId) : '未知机器'}
-                                                </Text>
-                                            </View>
-                                            <View style={styles.actionRow}>
-                                                <Pressable
-                                                    style={styles.chipBtn}
-                                                    onPress={() => {
-                                                        void attachSessionWatch(bot.id, s.id, 'manage', { forceTransfer: true })
-                                                            .then(() => setShowAttachPicker(false))
-                                                            .catch((e) => Modal.alert('托管失败', e instanceof Error ? e.message : String(e)));
-                                                    }}
-                                                >
-                                                    <Text style={styles.chipBtnText}>托管</Text>
-                                                </Pressable>
-                                                <Pressable
-                                                    style={styles.chipBtn}
-                                                    onPress={() => {
-                                                        void attachSessionWatch(bot.id, s.id, 'observe')
-                                                            .then(() => setShowAttachPicker(false))
-                                                            .catch((e) => Modal.alert('监听失败', e instanceof Error ? e.message : String(e)));
-                                                    }}
-                                                >
-                                                    <Text style={styles.chipBtnText}>只读</Text>
-                                                </Pressable>
-                                            </View>
-                                        </View>
-                                    ))
+                                    attachableSessions.map((s) => {
+                                        const machineLabel = s.metadata?.machineId
+                                            ? (machineNames.get(s.metadata.machineId) ?? s.metadata.machineId)
+                                            : '未知机器';
+                                        return (
+                                            <Item
+                                                key={s.id}
+                                                title={getSessionName(s)}
+                                                subtitle={machineLabel}
+                                                icon={
+                                                    <SessionAgentCircleIcon
+                                                        flavor={s.metadata?.flavor}
+                                                        size={30}
+                                                        connected={s.presence === 'online'}
+                                                    />
+                                                }
+                                                onPress={() => openAttachMenu(s)}
+                                            />
+                                        );
+                                    })
                                 )}
-                            </View>
-                        )}
-
-                        <Text style={styles.sectionLabel}>当前监管会话（{watches.length}）</Text>
-                        {watches.length === 0 ? (
-                            <Text style={styles.emptyText}>暂未托管或监听任何会话，可点上方按钮接入。</Text>
-                        ) : (
-                            watches.map((w) => {
-                                const sess = sessionsById.get(w.sessionId);
-                                const name = sess ? getSessionName(sess) : w.sessionId;
-                                const machine = sess?.metadata?.machineId
-                                    ? (machineNames.get(sess.metadata.machineId) ?? sess.metadata.machineId)
-                                    : null;
-                                const isManaged = w.mode === 'manage';
-                                const isPaused = isManaged && w.manageState === 'paused_by_human';
-
-                                return (
-                                    <View key={w.id} style={styles.card}>
-                                        <Pressable
-                                            style={styles.watchRow}
-                                            onPress={() => navigateToSession(w.sessionId)}
-                                        >
-                                            <View style={styles.watchInfo}>
-                                                <Text style={styles.watchName} numberOfLines={1}>{name}</Text>
-                                                <Text style={styles.watchMeta} numberOfLines={1}>
-                                                    {isPaused
-                                                        ? '✋ 已软接管暂停'
-                                                        : isManaged
-                                                            ? `🤖 托管中 · 自动轮次 ${w.autoTurnCount}/${w.maxAutoTurns}`
-                                                            : '👁 只读监听'}
-                                                    {machine ? ` · ${machine}` : ''}
-                                                </Text>
-                                            </View>
-                                            <Ionicons name="chevron-forward" size={14} color={theme.colors.textSecondary} />
-                                        </Pressable>
-                                        <View style={styles.actionRow}>
-                                            {isManaged ? (
-                                                <Pressable
-                                                    style={styles.chipBtn}
-                                                    onPress={() => {
-                                                        const fn = isPaused ? resumeBotLease : pauseBotLease;
-                                                        void fn(w.sessionId).catch((e) =>
-                                                            Modal.alert('操作失败', e instanceof Error ? e.message : String(e)),
-                                                        );
-                                                    }}
-                                                >
-                                                    <Text style={styles.chipBtnText}>{isPaused ? '交回托管' : '暂停托管'}</Text>
-                                                </Pressable>
-                                            ) : (
-                                                <Pressable
-                                                    style={styles.chipBtn}
-                                                    onPress={() => {
-                                                        void attachSessionWatch(bot.id, w.sessionId, 'manage', { forceTransfer: true }).catch((e) =>
-                                                            Modal.alert('切换失败', e instanceof Error ? e.message : String(e)),
-                                                        );
-                                                    }}
-                                                >
-                                                    <Text style={styles.chipBtnText}>升级托管</Text>
-                                                </Pressable>
-                                            )}
-                                            <Pressable
-                                                style={styles.chipBtn}
-                                                onPress={() => {
-                                                    void detachSessionWatch(bot.id, w.sessionId).catch((e) =>
-                                                        Modal.alert('移除失败', e instanceof Error ? e.message : String(e)),
-                                                    );
-                                                }}
-                                            >
-                                                <Text style={styles.chipBtnText}>移除</Text>
-                                            </Pressable>
-                                        </View>
-                                    </View>
-                                );
-                            })
+                            </ItemGroup>
                         )}
                     </>
                 )}
 
                 {activeTab === 'memory' && (
                     <>
-                        <View style={styles.actionRow}>
-                            <Pressable
-                                style={[styles.chipBtn, memoryTarget === 'memory' && { backgroundColor: theme.colors.textLink }]}
+                        <ItemGroup
+                            title="文档选择"
+                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
+                        >
+                            <Item
+                                title="MEMORY.md"
+                                subtitle="长期研发偏好、项目约定与整理记忆"
+                                icon={<Ionicons name="book-outline" size={24} color="#007AFF" />}
+                                showChevron={false}
+                                rightElement={
+                                    memoryTarget === 'memory'
+                                        ? <Ionicons name="checkmark" size={20} color="#007AFF" />
+                                        : undefined
+                                }
                                 onPress={() => setMemoryTarget('memory')}
-                            >
-                                <Text style={[styles.chipBtnText, memoryTarget === 'memory' && { color: '#FFFFFF' }]}>
-                                    MEMORY.md
-                                </Text>
-                            </Pressable>
-                            <Pressable
-                                style={[styles.chipBtn, memoryTarget === 'soul' && { backgroundColor: theme.colors.textLink }]}
+                            />
+                            <Item
+                                title="SOUL.md"
+                                subtitle="Bot 角色人格、汇报风格与操作边界"
+                                icon={<Ionicons name="sparkles-outline" size={24} color="#5856D6" />}
+                                showChevron={false}
+                                rightElement={
+                                    memoryTarget === 'soul'
+                                        ? <Ionicons name="checkmark" size={20} color="#007AFF" />
+                                        : undefined
+                                }
                                 onPress={() => setMemoryTarget('soul')}
-                            >
-                                <Text style={[styles.chipBtnText, memoryTarget === 'soul' && { color: '#FFFFFF' }]}>
-                                    SOUL.md
-                                </Text>
-                            </Pressable>
-                        </View>
+                            />
+                        </ItemGroup>
 
-                        {memoryLoading ? (
-                            <ActivityIndicator style={{ marginVertical: 32 }} />
-                        ) : (
-                            <>
+                        <ItemGroup
+                            title={
+                                <View style={styles.memoryHeaderRow}>
+                                    <Text style={styles.memoryHeaderTitle}>
+                                        {memoryTarget === 'memory' ? 'MEMORY.md 内容' : 'SOUL.md 内容'}
+                                    </Text>
+                                    {memoryLoading && (
+                                        <ActivityIndicator
+                                            size="small"
+                                            color={theme.colors.textSecondary}
+                                            style={{ transform: [{ scale: 0.72 }] }}
+                                        />
+                                    )}
+                                </View>
+                            }
+                            footer="已加密同步至云端；保存前自动拦截疑似密钥或 Token。"
+                        >
+                            <View style={styles.editorWrap}>
                                 <TextInput
-                                    style={styles.editor}
+                                    style={[styles.editor, memoryLoading && { opacity: 0.45 }]}
                                     multiline
+                                    editable={!memoryLoading && !memorySaving}
                                     value={memoryText}
                                     onChangeText={setMemoryText}
                                     placeholder={
                                         memoryTarget === 'memory'
-                                            ? '记录长期研发偏好、项目约定（自动拦截疑似密钥/Token）…'
+                                            ? '记录长期研发偏好、项目约定…'
                                             : '定义 Bot 的角色人格、汇报风格与边界…'
                                     }
                                     placeholderTextColor={theme.colors.textSecondary}
                                 />
-                                <View style={styles.actionRow}>
-                                    <Pressable
-                                        style={[styles.primaryBtn, { flex: 1 }]}
-                                        disabled={memorySaving}
-                                        onPress={handleSaveMemory}
-                                    >
-                                        <Text style={styles.primaryBtnText}>
-                                            {memorySaving ? '保存中…' : '加密保存'}
-                                        </Text>
-                                    </Pressable>
-                                    {memoryTarget === 'memory' && memoryHasUndo && (
-                                        <Pressable
-                                            style={styles.secondaryBtn}
-                                            disabled={memorySaving}
-                                            onPress={handleUndoMemory}
-                                        >
-                                            <Ionicons name="arrow-undo-outline" size={14} color={theme.colors.text} />
-                                            <Text style={styles.secondaryBtnText}>Undo</Text>
-                                        </Pressable>
-                                    )}
-                                </View>
-                            </>
-                        )}
+                            </View>
+                        </ItemGroup>
+
+                        <ItemGroup title="保存与版本">
+                            <Item
+                                title={memorySaving ? '保存中…' : '加密保存'}
+                                icon={<Ionicons name="checkmark-circle-outline" size={26} color="#007AFF" />}
+                                loading={memorySaving}
+                                disabled={memorySaving || memoryLoading}
+                                showChevron={false}
+                                onPress={handleSaveMemory}
+                            />
+                            {memoryTarget === 'memory' && memoryHasUndo && (
+                                <Item
+                                    title="恢复到上一版本（Undo）"
+                                    subtitle="回滚至上一次自动整理或手动保存前的快照"
+                                    icon={<Ionicons name="arrow-undo-outline" size={26} color="#FF9500" />}
+                                    disabled={memorySaving || memoryLoading}
+                                    showChevron={false}
+                                    onPress={handleUndoMemory}
+                                />
+                            )}
+                        </ItemGroup>
                     </>
                 )}
 
                 {activeTab === 'settings' && (
                     <>
-                        <Text style={styles.sectionLabel}>宿主机一键迁移（账号级资产）</Text>
-                        <View style={styles.card}>
+                        <ItemGroup
+                            title="运行控制"
+                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
+                        >
+                            <Item
+                                title="管理全部会话"
+                                subtitle="自动发现非私密会话；关闭则仅管理手动指定会话"
+                                icon={<Ionicons name="globe-outline" size={26} color="#007AFF" />}
+                                showChevron={false}
+                                rightElement={
+                                    <Switch
+                                        value={bot.scopeMode === 'global'}
+                                        onValueChange={(v) => {
+                                            void updateBotSettings(bot.id, { scopeMode: v ? 'global' : 'scoped' });
+                                        }}
+                                    />
+                                }
+                            />
+                            <Item
+                                title="启用 Bot 运行"
+                                subtitle="暂停后将停止自动发言与后台定时巡检"
+                                icon={<Ionicons name="power-outline" size={26} color="#34C759" />}
+                                showChevron={false}
+                                rightElement={
+                                    <Switch
+                                        value={bot.status === 'active'}
+                                        onValueChange={(v) => {
+                                            void updateBotSettings(bot.id, { status: v ? 'active' : 'paused' });
+                                        }}
+                                    />
+                                }
+                            />
+                        </ItemGroup>
+
+                        <ItemGroup
+                            title="宿主机节点"
+                            footer="Bot 属于账号级资产，可一键迁移至任意在线机器。"
+                        >
                             {allMachines.map((m) => {
                                 const isCurrent = bot.hostMachineId === m.id;
+                                const isOnline = isMachineOnline(m);
                                 const label = m.metadata?.displayName || m.metadata?.host || m.id;
+                                const statusColor = isOnline
+                                    ? theme.colors.status.connected
+                                    : theme.colors.status.disconnected;
                                 return (
-                                    <Pressable
+                                    <Item
                                         key={m.id}
-                                        style={styles.watchRow}
+                                        title={label}
+                                        icon={
+                                            <MachineIcon
+                                                machineId={m.id}
+                                                size={29}
+                                                statusColor={statusColor}
+                                                fallback={
+                                                    <Ionicons
+                                                        name="desktop-outline"
+                                                        size={29}
+                                                        color={statusColor}
+                                                    />
+                                                }
+                                            />
+                                        }
+                                        showChevron={false}
+                                        rightElement={
+                                            isCurrent
+                                                ? <Ionicons name="checkmark" size={20} color="#007AFF" />
+                                                : undefined
+                                        }
                                         onPress={() => {
                                             if (isCurrent) return;
                                             void migrateBotHost(bot.id, m.id).catch((e) =>
                                                 Modal.alert('迁移失败', e instanceof Error ? e.message : String(e)),
                                             );
                                         }}
-                                    >
-                                        <Text style={styles.watchName} numberOfLines={1}>{label}</Text>
-                                        <Ionicons
-                                            name={isCurrent ? 'checkmark-circle' : 'ellipse-outline'}
-                                            size={18}
-                                            color={isCurrent ? theme.colors.textLink : theme.colors.textSecondary}
-                                        />
-                                    </Pressable>
+                                    />
                                 );
                             })}
-                        </View>
+                        </ItemGroup>
 
-                        <Text style={styles.sectionLabel}>运行控制</Text>
-                        <View style={styles.card}>
-                            <View style={styles.switchRow}>
-                                <Text style={styles.switchLabel}>全局管理非私密会话</Text>
-                                <Switch
-                                    value={bot.scopeMode === 'global'}
-                                    onValueChange={(v) => {
-                                        void updateBotSettings(bot.id, { scopeMode: v ? 'global' : 'scoped' });
-                                    }}
-                                />
-                            </View>
-                            <View style={styles.switchRow}>
-                                <Text style={styles.switchLabel}>启用 Bot 自动运行</Text>
-                                <Switch
-                                    value={bot.status === 'active'}
-                                    onValueChange={(v) => {
-                                        void updateBotSettings(bot.id, { status: v ? 'active' : 'paused' });
-                                    }}
-                                />
-                            </View>
-                        </View>
-
-                        <Text style={styles.sectionLabel}>自主后台任务（复用 ScheduledTask）</Text>
-                        <View style={styles.card}>
-                            <View style={styles.switchRow}>
-                                <View style={{ flex: 1, paddingRight: 8 }}>
-                                    <Text style={styles.switchLabel}>Look around 只读巡检</Text>
-                                    <Text style={styles.watchMeta}>
-                                        硬只读（MCP 写工具不注册）
-                                        {lookAroundSchedule?.lastRunStatus ? ` · 上次：${lookAroundSchedule.lastRunStatus}` : ''}
-                                    </Text>
-                                </View>
-                                <Switch
-                                    disabled={syncingSchedules}
-                                    value={lookAroundCfg.enabled}
-                                    onValueChange={(enabled) => {
-                                        void applyScheduleConfigPatch({
-                                            lookAround: { ...lookAroundCfg, enabled },
-                                        });
-                                    }}
-                                />
-                            </View>
+                        <ItemGroup title="后台自主任务">
+                            <Item
+                                title="定时只读巡检"
+                                subtitle={
+                                    lookAroundSchedule?.lastRunStatus
+                                        ? `只读汇总卡点 · 上次：${lookAroundSchedule.lastRunStatus}`
+                                        : '只读巡检各机器会话，无异常不打扰'
+                                }
+                                icon={<Ionicons name="eye-outline" size={26} color="#007AFF" />}
+                                showChevron={false}
+                                rightElement={
+                                    <Switch
+                                        disabled={syncingSchedules}
+                                        value={lookAroundCfg.enabled}
+                                        onValueChange={(enabled) => {
+                                            void applyScheduleConfigPatch({
+                                                lookAround: { ...lookAroundCfg, enabled },
+                                            });
+                                        }}
+                                    />
+                                }
+                            />
                             {lookAroundCfg.enabled && (
-                                <View style={styles.actionRow}>
-                                    {[2, 4, 8].map((hours) => (
-                                        <Pressable
-                                            key={hours}
-                                            style={[
-                                                styles.chipBtn,
-                                                lookAroundCfg.intervalHours === hours && { backgroundColor: theme.colors.textLink },
-                                            ]}
-                                            disabled={syncingSchedules}
-                                            onPress={() => {
-                                                void applyScheduleConfigPatch({
-                                                    lookAround: { ...lookAroundCfg, intervalHours: hours },
-                                                });
-                                            }}
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.chipBtnText,
-                                                    lookAroundCfg.intervalHours === hours && { color: '#FFFFFF' },
-                                                ]}
-                                            >
-                                                每 {hours} 小时
-                                            </Text>
-                                        </Pressable>
-                                    ))}
-                                </View>
-                            )}
-
-                            <View style={[styles.switchRow, { marginTop: 6 }]}>
-                                <View style={{ flex: 1, paddingRight: 8 }}>
-                                    <Text style={styles.switchLabel}>Tidy-up 夜间记忆整理</Text>
-                                    <Text style={styles.watchMeta}>
-                                        零工具运行 · 原子补丁 + 一键 Undo
-                                        {tidyUpSchedule?.lastRunStatus ? ` · 上次：${tidyUpSchedule.lastRunStatus}` : ''}
-                                    </Text>
-                                </View>
-                                <Switch
+                                <Item
+                                    title="巡检频率"
+                                    detail={`每 ${lookAroundCfg.intervalHours} 小时`}
+                                    icon={<Ionicons name="timer-outline" size={24} color="#007AFF" />}
                                     disabled={syncingSchedules}
-                                    value={tidyUpCfg.enabled}
-                                    onValueChange={(enabled) => {
-                                        void applyScheduleConfigPatch({
-                                            tidyUp: { ...tidyUpCfg, enabled },
-                                        });
-                                    }}
+                                    onPress={openLookAroundIntervalMenu}
                                 />
-                            </View>
-                            {tidyUpCfg.enabled && (
-                                <View style={styles.actionRow}>
-                                    {([
-                                        { cadence: 'daily' as const, label: '每天' },
-                                        { cadence: 'weekly' as const, label: '每周' },
-                                    ]).map((opt) => (
-                                        <Pressable
-                                            key={opt.cadence}
-                                            style={[
-                                                styles.chipBtn,
-                                                tidyUpCfg.cadence === opt.cadence && { backgroundColor: theme.colors.textLink },
-                                            ]}
-                                            disabled={syncingSchedules}
-                                            onPress={() => {
-                                                void applyScheduleConfigPatch({
-                                                    tidyUp: { ...tidyUpCfg, cadence: opt.cadence },
-                                                });
-                                            }}
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.chipBtnText,
-                                                    tidyUpCfg.cadence === opt.cadence && { color: '#FFFFFF' },
-                                                ]}
-                                            >
-                                                {opt.label}
-                                            </Text>
-                                        </Pressable>
-                                    ))}
-                                    {[2, 3, 4].map((hour) => (
-                                        <Pressable
-                                            key={hour}
-                                            style={[
-                                                styles.chipBtn,
-                                                tidyUpCfg.hour === hour && { backgroundColor: theme.colors.textLink },
-                                            ]}
-                                            disabled={syncingSchedules}
-                                            onPress={() => {
-                                                void applyScheduleConfigPatch({
-                                                    tidyUp: { ...tidyUpCfg, hour },
-                                                });
-                                            }}
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.chipBtnText,
-                                                    tidyUpCfg.hour === hour && { color: '#FFFFFF' },
-                                                ]}
-                                            >
-                                                0{hour}:00
-                                            </Text>
-                                        </Pressable>
-                                    ))}
-                                </View>
                             )}
-                        </View>
+                            <Item
+                                title="夜间记忆整理"
+                                subtitle={
+                                    tidyUpSchedule?.lastRunStatus
+                                        ? `自动整理 MEMORY.md · 上次：${tidyUpSchedule.lastRunStatus}`
+                                        : '定时归纳 MEMORY.md，支持一键撤销'
+                                }
+                                icon={<Ionicons name="moon-outline" size={25} color="#5856D6" />}
+                                showChevron={false}
+                                rightElement={
+                                    <Switch
+                                        disabled={syncingSchedules}
+                                        value={tidyUpCfg.enabled}
+                                        onValueChange={(enabled) => {
+                                            void applyScheduleConfigPatch({
+                                                tidyUp: { ...tidyUpCfg, enabled },
+                                            });
+                                        }}
+                                    />
+                                }
+                            />
+                            {tidyUpCfg.enabled && (
+                                <Item
+                                    title="整理时间"
+                                    detail={tidyUpSummary}
+                                    icon={<Ionicons name="calendar-outline" size={24} color="#5856D6" />}
+                                    disabled={syncingSchedules}
+                                    onPress={openTidyUpScheduleMenu}
+                                />
+                            )}
+                        </ItemGroup>
 
-                        <Pressable
-                            style={styles.secondaryBtn}
-                            onPress={() => setShowOnboardingSync(true)}
-                        >
-                            <Ionicons name="key-outline" size={15} color={theme.colors.text} />
-                            <Text style={styles.secondaryBtnText}>历史会话加密授权引导（支持排除私密）</Text>
-                        </Pressable>
+                        <ItemGroup title="历史会话授权">
+                            <Item
+                                title="同步活跃历史会话"
+                                subtitle="勾选允许 Bot 查看的活跃会话，未勾选保持私密"
+                                icon={<Ionicons name="key-outline" size={25} color="#FF9500" />}
+                                onPress={() => setShowOnboardingSync(true)}
+                            />
+                        </ItemGroup>
 
-                        <Pressable
-                            style={[styles.secondaryBtn, { backgroundColor: theme.dark ? 'rgba(239,68,68,0.16)' : 'rgba(239,68,68,0.10)' }]}
-                            onPress={() => {
-                                Modal.alert('删除 Bot', `确定永久删除「${bot.config.name}」及其所有托管监听吗？`, [
-                                    { text: '取消', style: 'cancel' },
-                                    {
-                                        text: '删除',
-                                        style: 'destructive',
-                                        onPress: () => {
-                                            void deleteBot(bot.id).catch((e) =>
-                                                Modal.alert('删除失败', e instanceof Error ? e.message : String(e)),
-                                            );
+                        <ItemGroup title="危险操作">
+                            <Item
+                                title="删除此 Bot"
+                                subtitle="永久删除 Bot 配置与监管绑定，不会删除被托管的普通会话"
+                                icon={<Ionicons name="trash-outline" size={25} color="#FF3B30" />}
+                                destructive
+                                showChevron={false}
+                                onPress={() => {
+                                    Modal.alert('删除 Bot', `确定永久删除「${bot.config.name}」及其所有托管监听吗？`, [
+                                        { text: '取消', style: 'cancel' },
+                                        {
+                                            text: '删除',
+                                            style: 'destructive',
+                                            onPress: () => {
+                                                void deleteBot(bot.id)
+                                                    .then(() => onClose())
+                                                    .catch((e) =>
+                                                        Modal.alert('删除失败', e instanceof Error ? e.message : String(e)),
+                                                    );
+                                            },
                                         },
-                                    },
-                                ]);
-                            }}
-                        >
-                            <Ionicons name="trash-outline" size={15} color="#EF4444" />
-                            <Text style={[styles.secondaryBtnText, { color: '#EF4444' }]}>删除此 Bot</Text>
-                        </Pressable>
+                                    ]);
+                                }}
+                            />
+                        </ItemGroup>
                     </>
                 )}
             </ScrollView>
+
+            <ActionMenuModal
+                visible={actionMenu !== null}
+                title={actionMenu?.title}
+                items={actionMenu?.items ?? []}
+                onClose={() => setActionMenu(null)}
+            />
             <BotOnboardingSyncModal
                 visible={showOnboardingSync}
                 onClose={() => setShowOnboardingSync(false)}

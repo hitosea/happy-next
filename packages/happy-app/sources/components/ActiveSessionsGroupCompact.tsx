@@ -733,14 +733,15 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                     >
                         {sessionName}
                     </Text>
-                    <View style={{ marginLeft: 6 }}>
-                        <SessionBotBadge
-                            compact
-                            watch={primaryWatch}
-                            botName={primaryWatchBotName}
-                            isPrivate={isPrivateSession}
-                        />
-                    </View>
+                    {primaryWatch && (
+                        <View style={{ marginLeft: 6 }}>
+                            <SessionBotBadge
+                                compact
+                                watch={primaryWatch}
+                                botName={primaryWatchBotName}
+                            />
+                        </View>
+                    )}
                     {/* Delegated tasks running under this session, before the status mark. */}
                     {runningTaskCount > 0 && (
                         <View style={styles.taskMark}>

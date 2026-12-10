@@ -423,16 +423,25 @@ export async function toggleSessionPrivate(sessionId: string, makePrivate: boole
 }
 
 /**
- * Bulk-seals `botDataKey` for existing owned non-private sessions when the user enables Bots.
+ * Bulk-seals `botDataKey` for existing active (unarchived), owned non-private regular sessions
+ * when the user enables Bots.
  */
 export async function syncExistingSessionsBotKeys(
     excludeSessionIds: ReadonlySet<string> = new Set(),
 ): Promise<{ updatedCount: number }> {
     const sessions = Object.values(storage.getState().sessions);
+    const bots = useBotStore.getState().bots;
+    const botHomeIds = new Set(
+        Object.values(bots)
+            .map((b) => b.homeSessionId)
+            .filter((id): id is string => Boolean(id)),
+    );
     const entries: Array<{ sessionId: string; botDataKey: string }> = [];
 
     for (const session of sessions) {
+        if (!session.active) continue; // Skip archived/inactive sessions
         if (session.accessLevel || session.ownerProfile) continue; // Skip shared sessions
+        if (botHomeIds.has(session.id)) continue; // Skip Bot home sessions
         if (excludeSessionIds.has(session.id)) continue;
         if (session.botDataKey) continue; // Already synced
         const sessionKey = sync.getSessionDataKey(session.id);
@@ -583,13 +592,19 @@ export async function undoBotMemoryDoc(botId: string): Promise<{ ok: boolean; co
 }
 
 /**
- * Returns owned, non-shared sessions that do not yet have a `botDataKey` synced
- * (typically historical sessions created before the user enabled Bots).
+ * Returns active (unarchived), owned, non-shared regular sessions that do not yet have a `botDataKey` synced
+ * (typically historical active sessions created before the user enabled Bots).
  */
 export function listUnsyncedHistoricalSessions(): Session[] {
     const sessions = Object.values(storage.getState().sessions);
+    const bots = useBotStore.getState().bots;
+    const botHomeIds = new Set(
+        Object.values(bots)
+            .map((b) => b.homeSessionId)
+            .filter((id): id is string => Boolean(id)),
+    );
     return sessions
-        .filter((s) => !s.accessLevel && !s.ownerProfile && !s.botDataKey)
+        .filter((s) => s.active && !s.accessLevel && !s.ownerProfile && !s.botDataKey && !botHomeIds.has(s.id))
         .sort((a, b) => (b.lastMessageAt ?? b.updatedAt) - (a.lastMessageAt ?? a.updatedAt));
 }
 

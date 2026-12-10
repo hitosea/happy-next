@@ -9,6 +9,7 @@ import { isMachineOnline } from '@/utils/machineUtils';
 import { useIsTablet } from '@/utils/responsive';
 import { useArchivingSessionIds } from '@/sync/archiveSessionFromApp';
 import { useVisibleSessionListViewData, useSharedSessionListViewData, useSharedByMeSessionListViewData } from '@/hooks/useVisibleSessionListViewData';
+import { useBotStore } from '@/sync/bots/botStore';
 import {
     buildSessionMachineGroups,
     getSessionScopeDot,
@@ -76,9 +77,17 @@ export function useSessionListScope(): SessionListScope {
     // One being archived stays out, or a live one would pass through here on its way out.
     const allDisconnected = useDisconnectedSessions();
     const archivingIds = useArchivingSessionIds();
+    const bots = useBotStore((s) => s.bots);
+    const botHomeSessionIds = React.useMemo(() => {
+        const ids = new Set<string>();
+        for (const bot of Object.values(bots)) {
+            if (bot.homeSessionId) ids.add(bot.homeSessionId);
+        }
+        return ids;
+    }, [bots]);
     const disconnectedSessions = React.useMemo(
-        () => allDisconnected.filter(session => !archivingIds[session.id]),
-        [allDisconnected, archivingIds],
+        () => allDisconnected.filter(session => !archivingIds[session.id] && !botHomeSessionIds.has(session.id)),
+        [allDisconnected, archivingIds, botHomeSessionIds],
     );
     const machineSessions = React.useMemo(
         () => [...activeSessions, ...disconnectedSessions],

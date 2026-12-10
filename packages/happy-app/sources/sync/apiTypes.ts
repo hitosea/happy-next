@@ -423,6 +423,15 @@ export const ApiEphemeralScheduledTaskRunUpdatedSchema = z.object({
     sessionId: z.string().nullable().optional(),
 });
 
+export const ApiEphemeralBotWakeupSchema = z.object({
+    type: z.literal('bot-wakeup'),
+    botId: z.string(),
+    homeSessionId: z.string().nullable().optional(),
+    hostMachineId: z.string().nullable().optional(),
+    reason: z.string().optional(),
+    digests: z.array(z.record(z.string(), z.unknown())).optional(),
+});
+
 export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralActivityUpdateSchema,
     ApiEphemeralUsageUpdateSchema,
@@ -439,6 +448,7 @@ export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralMachineStatusSchema,
     ApiEphemeralScheduledTaskUpdatedSchema,
     ApiEphemeralScheduledTaskRunUpdatedSchema,
+    ApiEphemeralBotWakeupSchema,
 ]);
 
 export type ApiEphemeralActivityUpdate = z.infer<typeof ApiEphemeralActivityUpdateSchema>;

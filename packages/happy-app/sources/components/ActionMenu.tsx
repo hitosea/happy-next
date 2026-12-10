@@ -17,10 +17,12 @@ import type { Button as SwiftUIButton } from '@expo/ui/swift-ui';
 
 type SFSymbol = NonNullable<React.ComponentProps<typeof SwiftUIButton>['systemImage']>;
 
-/** A row's icon, named for each place it renders: Ionicons in the sheet, an SF Symbol in iOS's native menu. */
+/** A row's icon, named for each place it renders: Ionicons or custom SVG in the sheet, an SF Symbol in iOS's native menu. */
 export interface ActionMenuIcon {
     ionicon: React.ComponentProps<typeof Ionicons>['name'];
     sfSymbol: SFSymbol;
+    /** Optional custom vector renderer (e.g. custom SVG) used in the JS ActionMenu sheet. */
+    render?: (color: string, size: number) => React.ReactNode;
 }
 
 export interface ActionMenuItem {
@@ -160,16 +162,15 @@ export function ActionMenu({ items, onClose, title, headerContent, footerContent
                             onPress={() => handleItemPress(item)}
                         >
                             <View style={styles.itemContent}>
-                                {item.icon ? (
-                                    <Ionicons
-                                        name={item.icon.ionicon}
-                                        size={22}
-                                        color={item.color
-                                            || (item.destructive ? theme.colors.textDestructive
-                                                : item.secondary ? theme.colors.textSecondary
-                                                    : theme.colors.textLink)}
-                                    />
-                                ) : null}
+                                {item.icon ? (() => {
+                                    const iconColor = item.color
+                                        || (item.destructive ? theme.colors.textDestructive
+                                            : item.secondary ? theme.colors.textSecondary
+                                                : theme.colors.textLink);
+                                    return item.icon.render
+                                        ? item.icon.render(iconColor, 22)
+                                        : <Ionicons name={item.icon.ionicon} size={22} color={iconColor} />;
+                                })() : null}
                                 <Text
                                     style={[
                                         styles.itemText,

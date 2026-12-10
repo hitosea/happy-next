@@ -815,6 +815,14 @@ export default function RootLayout() {
             {/* Every machine's shells, one tab each. `/terminal` is a different
                 feature — pairing a device — so this lives under the plural. */}
             <Stack.Screen
+                name="bot/[id]/panel"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: 'Bot 面板',
+                }}
+            />
+            <Stack.Screen
                 name="terminals/index"
                 options={{
                     ...softHeaderOptions,

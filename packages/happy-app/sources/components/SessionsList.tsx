@@ -743,11 +743,18 @@ export function SessionsList() {
             selected: selectedSessionId === (item.type === 'session' ? item.session.id : null)
         }));
     }, [selectable, tabData, selectedSessionId]);
+    // The iOS phone list leads with a search field; the sidebar has its own, and elsewhere the phone
+    // header has a search button beside its "+".
+    const showsSearchRow = !isTablet && Platform.OS === 'ios';
+    const hasListHeader = showsSearchRow || !isSharingSelection(activeTab);
     // The machine dividers of the "All machines" view stay pinned while their sessions scroll by.
+    // FlatList counts `ListHeaderComponent` as index 0, so shift data indices by +1 when present
+    // so `machine-header` (not the BOTS header) is what sticks.
     const stickyHeaderIndices = React.useMemo(() => {
         if (!groupByMachine || !dataWithSelected) return undefined;
-        return dataWithSelected.flatMap((item, index) => item.type === 'machine-header' ? [index] : []);
-    }, [groupByMachine, dataWithSelected]);
+        const offset = hasListHeader ? 1 : 0;
+        return dataWithSelected.flatMap((item, index) => item.type === 'machine-header' ? [index + offset] : []);
+    }, [groupByMachine, dataWithSelected, hasListHeader]);
 
     const listRef = React.useRef<FlatList<ListItem> | null>(null);
     const listViewportRef = React.useRef<View | null>(null);
@@ -768,9 +775,6 @@ export function SessionsList() {
         const max = Math.max(-top, contentHeightRef.current + bottom - viewportHeightRef.current);
         return Math.min(Math.max(offset, -top), max);
     }, [getVisibleInsets]);
-    // The iOS phone list leads with a search field; the sidebar has its own, and elsewhere the phone
-    // header has a search button beside its "+".
-    const showsSearchRow = !isTablet && Platform.OS === 'ios';
     // The first row starts 16 down where machines head their sessions with bands — under the sidebar's
     // search field, whose own 8 below it makes 24 — and 12 down in any other list, the phone's "All
     // machines" included. The iOS phone's search field heads the
@@ -1239,13 +1243,13 @@ export function SessionsList() {
                             isEmpty && emptyContentStyle,
                         ]}
                         ListHeaderComponent={
-                            (showsSearchRow || !isSharingSelection(activeTab)) ? (
+                            hasListHeader ? (
                                 <View>
                                     {showsSearchRow && <SessionsSearchField />}
                                     {!isSharingSelection(activeTab) && (
                                         <BotSidebarSection
                                             compact={compactSessionView}
-                                            selectedSessionId={selectedSessionId}
+                                            selectedSessionId={selectable ? selectedSessionId : undefined}
                                         />
                                     )}
                                 </View>

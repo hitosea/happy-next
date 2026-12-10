@@ -7,6 +7,8 @@ import { useSessionStatus, formatPathRelativeToHome } from '@/utils/sessionUtils
 import { useMachine, useSession } from '@/sync/storage';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
+import { findBotByHomeSessionId, useBotStore } from '@/sync/bots/botStore';
+import { BotAvatar } from '@/components/bots/BotVisuals';
 
 const stylesheet = StyleSheet.create((theme) => ({
     container: {
@@ -103,28 +105,49 @@ function EmptyMessagesContent({ session }: { session: Session }) {
     const startedTime = formatRelativeTime(session.createdAt);
     const machine = useMachine(session.metadata?.machineId ?? '');
     const hostDisplayName = machine?.metadata?.displayName || session.metadata?.host;
+    const bots = useBotStore((s) => s.bots);
+    const homeBot = React.useMemo(() => findBotByHomeSessionId(bots, session.id), [bots, session.id]);
 
     return (
         <View style={styles.container}>
             {!isCompactHeight && (
                 <>
-                    <Ionicons
-                        name={osIcon}
-                        size={72}
-                        color={theme.colors.textSecondary}
-                        style={styles.iconContainer}
-                    />
-
-                    {hostDisplayName && (
-                        <Text style={styles.hostText}>
-                            {hostDisplayName}
-                        </Text>
+                    {homeBot ? (
+                        <View style={styles.iconContainer}>
+                            <BotAvatar bot={homeBot} size={64} />
+                        </View>
+                    ) : (
+                        <Ionicons
+                            name={osIcon}
+                            size={72}
+                            color={theme.colors.textSecondary}
+                            style={styles.iconContainer}
+                        />
                     )}
 
-                    {session.metadata?.path && (
-                        <Text style={styles.pathText}>
-                            {formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
-                        </Text>
+                    {homeBot ? (
+                        <>
+                            <Text style={styles.hostText}>
+                                {homeBot.config?.name || homeBot.slug}
+                            </Text>
+                            <Text style={styles.pathText}>
+                                {`${hostDisplayName ? `${hostDisplayName} · ` : ''}${homeBot.scopeMode === 'global' ? '全局管理' : '指定范围'}`}
+                            </Text>
+                        </>
+                    ) : (
+                        <>
+                            {hostDisplayName && (
+                                <Text style={styles.hostText}>
+                                    {hostDisplayName}
+                                </Text>
+                            )}
+
+                            {session.metadata?.path && (
+                                <Text style={styles.pathText}>
+                                    {formatPathRelativeToHome(session.metadata.path, session.metadata.homeDir)}
+                                </Text>
+                            )}
+                        </>
                     )}
                 </>
             )}

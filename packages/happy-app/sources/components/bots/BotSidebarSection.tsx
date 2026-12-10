@@ -8,12 +8,19 @@ import { Typography } from '@/constants/Typography';
 import { useBotStore, type BotRecord } from '@/sync/bots/botStore';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
-import { useSessions } from '@/sync/storage';
+import { useIsTablet } from '@/utils/responsive';
+import { PressHighlight } from '@/components/PressHighlight';
+import { SESSION_SELECTION_BAR_GRAY } from '@/components/SessionColorMarker';
 import { BotAvatar } from './BotVisuals';
-import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 
 const ROW_INSET = 8;
+const ROW_RADIUS = 6;
 const LIST_INSET = 16;
+const ROW_HEIGHT = Platform.OS === 'web' ? 54 : 60;
+const ROW_HEIGHT_COMPACT = 40;
+const MARKER_HEIGHT = 20;
+const MARKER_INSET = (ROW_HEIGHT - MARKER_HEIGHT) / 2;
+const MARKER_INSET_COMPACT = (ROW_HEIGHT_COMPACT - 18) / 2;
 
 const styles = StyleSheet.create((theme) => ({
     section: {
@@ -58,20 +65,27 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    rowOuter: {
+        position: 'relative',
+    },
     rowFrame: {
         marginHorizontal: ROW_INSET,
+        marginBottom: 4,
+    },
+    rowFrameCompact: {
         marginBottom: 2,
     },
     row: {
-        height: Platform.OS === 'web' ? 54 : 60,
+        height: ROW_HEIGHT,
         paddingHorizontal: LIST_INSET - ROW_INSET,
-        borderRadius: 8,
+        borderRadius: ROW_RADIUS,
+        overflow: 'hidden',
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
     },
     rowCompact: {
-        height: 40,
+        height: ROW_HEIGHT_COMPACT,
         gap: 8,
     },
     rowSelected: {
@@ -79,6 +93,19 @@ const styles = StyleSheet.create((theme) => ({
     },
     rowHover: {
         backgroundColor: theme.colors.sessionList.rowHover,
+    },
+    selectionBar: {
+        position: 'absolute',
+        left: 0,
+        top: MARKER_INSET,
+        bottom: MARKER_INSET + 4,
+        width: 3,
+        borderRadius: 1.5,
+        backgroundColor: SESSION_SELECTION_BAR_GRAY,
+    },
+    selectionBarCompact: {
+        top: MARKER_INSET_COMPACT,
+        bottom: MARKER_INSET_COMPACT + 2,
     },
     content: {
         flex: 1,
@@ -137,31 +164,6 @@ const styles = StyleSheet.create((theme) => ({
         color: '#FFFFFF',
         ...Typography.default('semiBold'),
     },
-    panelTrigger: {
-        width: 26,
-        height: 26,
-        borderRadius: 6,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    onboardingBanner: {
-        marginHorizontal: ROW_INSET,
-        marginTop: 4,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 8,
-        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.14)' : 'rgba(37, 99, 235, 0.08)',
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 6,
-    },
-    onboardingText: {
-        fontSize: 11.5,
-        color: theme.dark ? '#93C5FD' : '#1D4ED8',
-        flex: 1,
-        ...Typography.default('medium'),
-    },
 }));
 
 /**
@@ -180,11 +182,11 @@ export const BotSidebarSection = React.memo(({
     const navigateToSession = useNavigateToSession();
     const machineNames = useMachineNameMap();
     const { theme } = useUnistyles();
+    const isTablet = useIsTablet();
 
     const botOrder = useBotStore((s) => s.botOrder);
     const bots = useBotStore((s) => s.bots);
     const watchesByBotId = useBotStore((s) => s.watchesByBotId);
-    const highlightedBotId = useBotStore((s) => s.highlightedBotId);
     const activePanelBotId = useBotStore((s) => s.activePanelBotId);
     const desktopPanelOpen = useBotStore((s) => s.desktopPanelOpen);
     const setHighlightedBotId = useBotStore((s) => s.setHighlightedBotId);
@@ -200,26 +202,16 @@ export const BotSidebarSection = React.memo(({
         [botList],
     );
 
-    const rawSessions = useSessions();
-    const unsyncedCount = React.useMemo(() => {
-        if (!rawSessions || botList.length === 0) return 0;
-        let count = 0;
-        for (const item of rawSessions) {
-            if (typeof item !== 'string' && !item.accessLevel && !item.ownerProfile && !item.botDataKey) {
-                count += 1;
-            }
-        }
-        return count;
-    }, [rawSessions, botList.length]);
-    const [dismissedOnboarding, setDismissedOnboarding] = React.useState(false);
-    const [showOnboardingModal, setShowOnboardingModal] = React.useState(false);
-
     if (botList.length === 0) {
         return null;
     }
 
     const handleBotPress = (bot: BotRecord) => {
-        setHighlightedBotId(highlightedBotId === bot.id ? null : bot.id);
+        if (isTablet) {
+            setHighlightedBotId(bot.id);
+        } else {
+            setHighlightedBotId(null);
+        }
         if (bot.homeSessionId) {
             navigateToSession(bot.homeSessionId);
         } else {
@@ -260,10 +252,12 @@ export const BotSidebarSection = React.memo(({
                 const managedCount = watches.filter((w) => w.mode === 'manage').length;
                 const observedCount = watches.filter((w) => w.mode === 'observe').length;
                 const needsYou = bot.itemCounts?.needs_you ?? 0;
-                const isSelected =
+                // Match regular session rows: only paint persistent selected fill on desktop/tablet split-view,
+                // never leave a Bot row stuck highlighted on single-column phones.
+                const isSelected = isTablet && (
                     (bot.homeSessionId !== null && selectedSessionId === bot.homeSessionId) ||
-                    (desktopPanelOpen && activePanelBotId === bot.id) ||
-                    highlightedBotId === bot.id;
+                    (desktopPanelOpen && activePanelBotId === bot.id)
+                );
                 const hostLabel = bot.hostMachineId ? machineNames.get(bot.hostMachineId) : null;
 
                 const subParts: string[] = [];
@@ -273,85 +267,60 @@ export const BotSidebarSection = React.memo(({
                 if (hostLabel) subParts.push(hostLabel);
 
                 return (
-                    <View key={bot.id} style={styles.rowFrame}>
-                        <Pressable
-                            onPress={() => handleBotPress(bot)}
-                            style={({ hovered, pressed }: any) => [
-                                styles.row,
-                                compact && styles.rowCompact,
-                                Platform.OS === 'web' && (hovered || pressed) && styles.rowHover,
-                                isSelected && styles.rowSelected,
-                            ]}
-                        >
-                            <BotAvatar
-                                bot={bot}
-                                size={compact ? 24 : (Platform.OS === 'web' ? 34 : 40)}
-                                hasNeedsYou={needsYou > 0}
-                            />
-                            <View style={styles.content}>
-                                <View style={styles.nameRow}>
-                                    <Text style={[styles.name, compact && styles.nameCompact]} numberOfLines={1}>
-                                        {bot.config?.name || bot.slug}
-                                    </Text>
-                                </View>
-                                {!compact && (
-                                    <Text style={styles.subtext} numberOfLines={1}>
-                                        {subParts.join(' · ')}
-                                    </Text>
+                    <View key={bot.id} style={styles.rowOuter}>
+                        <View style={[styles.rowFrame, compact && styles.rowFrameCompact]}>
+                            <Pressable
+                                onPress={() => handleBotPress(bot)}
+                                style={({ hovered }: any) => [
+                                    styles.row,
+                                    compact && styles.rowCompact,
+                                    Platform.OS === 'web' && hovered && styles.rowHover,
+                                    isSelected && styles.rowSelected,
+                                ]}
+                            >
+                                {({ pressed }) => (
+                                    <>
+                                        {Platform.OS !== 'web' && pressed && <PressHighlight />}
+                                        <BotAvatar
+                                            bot={bot}
+                                            size={compact ? 24 : (Platform.OS === 'web' ? 34 : 40)}
+                                            hasNeedsYou={needsYou > 0}
+                                        />
+                                        <View style={styles.content}>
+                                            <View style={styles.nameRow}>
+                                                <Text style={[styles.name, compact && styles.nameCompact]} numberOfLines={1}>
+                                                    {bot.config?.name || bot.slug}
+                                                </Text>
+                                            </View>
+                                            {!compact && (
+                                                <Text style={styles.subtext} numberOfLines={1}>
+                                                    {subParts.join(' · ')}
+                                                </Text>
+                                            )}
+                                        </View>
+                                        {(needsYou > 0 || (managedCount + observedCount) > 0) && (
+                                            <View style={styles.right}>
+                                                {needsYou > 0 ? (
+                                                    <View style={styles.needsYouDot}>
+                                                        <Text style={styles.needsYouDotText}>{needsYou}</Text>
+                                                    </View>
+                                                ) : (
+                                                    <View style={styles.countPill}>
+                                                        <Text style={styles.countText}>{managedCount + observedCount}</Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                        )}
+                                    </>
                                 )}
-                            </View>
-                            <View style={styles.right}>
-                                {needsYou > 0 ? (
-                                    <View style={styles.needsYouDot}>
-                                        <Text style={styles.needsYouDotText}>{needsYou}</Text>
-                                    </View>
-                                ) : (managedCount + observedCount) > 0 ? (
-                                    <View style={styles.countPill}>
-                                        <Text style={styles.countText}>{managedCount + observedCount}</Text>
-                                    </View>
-                                ) : null}
-                                <Pressable
-                                    style={styles.panelTrigger}
-                                    onPress={(e) => {
-                                        e.stopPropagation?.();
-                                        openBotPanel(bot.id, 'watches');
-                                    }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="打开 Bot 面板"
-                                >
-                                    <Ionicons name="options-outline" size={15} color={theme.colors.textSecondary} />
-                                </Pressable>
-                            </View>
-                        </Pressable>
+                            </Pressable>
+                        </View>
+                        {isSelected && (
+                            <View style={[styles.selectionBar, compact && styles.selectionBarCompact]} />
+                        )}
                     </View>
                 );
             })}
-
-            {!dismissedOnboarding && unsyncedCount > 0 && (
-                <Pressable
-                    style={styles.onboardingBanner}
-                    onPress={() => setShowOnboardingModal(true)}
-                >
-                    <Ionicons name="key-outline" size={13} color={theme.dark ? '#93C5FD' : '#1D4ED8'} />
-                    <Text style={styles.onboardingText} numberOfLines={1}>
-                        {unsyncedCount} 个历史会话未同步 Bot 密钥 · 去勾选
-                    </Text>
-                    <Pressable
-                        hitSlop={8}
-                        onPress={(e) => {
-                            e.stopPropagation?.();
-                            setDismissedOnboarding(true);
-                        }}
-                    >
-                        <Ionicons name="close" size={13} color={theme.dark ? '#93C5FD' : '#1D4ED8'} />
-                    </Pressable>
-                </Pressable>
-            )}
-
-            <BotOnboardingSyncModal
-                visible={showOnboardingModal}
-                onClose={() => setShowOnboardingModal(false)}
-            />
         </View>
     );
 });

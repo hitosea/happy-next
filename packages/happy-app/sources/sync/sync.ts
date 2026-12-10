@@ -5891,6 +5891,13 @@ class Sync {
             }
         }
 
+        if (updateData.type === 'bot-wakeup') {
+            // Wakeup events carry soft-takeover / lifecycle digests; refresh bot watch states silently.
+            void import('./bots/botOps')
+                .then(({ fetchBotsAndHydrate }) => fetchBotsAndHydrate())
+                .catch(() => {});
+        }
+
         // daemon-status ephemeral updates are deprecated, machine status is handled via machine-activity
     }
 

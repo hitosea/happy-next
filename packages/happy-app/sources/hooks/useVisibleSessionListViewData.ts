@@ -2,10 +2,22 @@ import * as React from 'react';
 import { SessionListViewItem, useSessionListViewData, useSharedSessions, useOwnSessionsSharedByMe } from '@/sync/storage';
 import { Session } from '@/sync/storageTypes';
 import { compareSessionsByLastMessage, sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
+import { useBotStore } from '@/sync/bots/botStore';
 
-// Returns only active sessions for the main "Active" tab
+// Returns only active sessions for the main "Active" tab (excluding Bot home sessions, which live in the BOTS section)
 export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
     const data = useSessionListViewData();
+    const bots = useBotStore((s) => s.bots);
+
+    const botHomeSessionIds = React.useMemo(() => {
+        const ids = new Set<string>();
+        for (const bot of Object.values(bots)) {
+            if (bot.homeSessionId) {
+                ids.add(bot.homeSessionId);
+            }
+        }
+        return ids;
+    }, [bots]);
 
     return React.useMemo(() => {
         if (!data) {
@@ -41,7 +53,7 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
             }
 
             if (item.type === 'session') {
-                if (item.session.active) {
+                if (item.session.active && !botHomeSessionIds.has(item.session.id)) {
                     if (pendingProjectGroup) {
                         filtered.push(pendingProjectGroup);
                         pendingProjectGroup = null;
@@ -54,12 +66,17 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
             pendingProjectGroup = null;
 
             if (item.type === 'active-sessions') {
-                filtered.push(item);
+                const sessions = botHomeSessionIds.size > 0
+                    ? item.sessions.filter((session) => !botHomeSessionIds.has(session.id))
+                    : item.sessions;
+                if (sessions.length > 0) {
+                    filtered.push({ ...item, sessions });
+                }
             }
         }
 
         return filtered;
-    }, [data]);
+    }, [data, botHomeSessionIds]);
 }
 
 // Returns only inactive sessions for the "Inactive" tab, grouped by date
