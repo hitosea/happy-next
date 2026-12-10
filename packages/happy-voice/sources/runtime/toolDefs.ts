@@ -1,5 +1,5 @@
 /**
- * The 12 voice tools, in OpenAI/Ark `tools` format. The happy-server tool
+ * The 15 voice tools, in OpenAI/Ark `tools` format. The happy-server tool
  * bridge routes by name (voice-tool:<name>), so tool names and parameter
  * schemas must stay stable; descriptions are free to refine for the model.
  */
@@ -177,6 +177,92 @@ export const TOOL_DEFINITIONS: OpenAiTool[] = [
             name: 'cancelPendingAction',
             description: 'Cancel the pending voice confirmation or session picker. Use when the user says "cancel" / "stop" / "算了" while one is open.',
             parameters: emptyParams,
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'listBots',
+            description:
+                'List all account-level AI Bots, their host machine, managed/observed session counts, and any pending decisions waiting for the user (needs_you). Use when the user asks about their bots or what bots need approval.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    refresh: {
+                        type: 'boolean',
+                        description: 'Force refresh from server before listing. Defaults to true.',
+                    },
+                },
+                required: [],
+                additionalProperties: false,
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'handoffSessionToBot',
+            description:
+                'Hand off a coding session to an account-level Bot (manage or observe), or pause/resume/detach an existing Bot lease on a session. Defaults to the currently active session when sessionId is omitted.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    action: {
+                        type: 'string',
+                        enum: ['manage', 'observe', 'pause', 'resume', 'detach'],
+                        description: 'Lease action: manage (full bot control), observe (read-only watch), pause (human soft takeover), resume (return control to bot), or detach (remove watch).',
+                    },
+                    botId: {
+                        type: 'string',
+                        description: 'Optional target Bot ID, slug, or display name. Can be omitted for pause/resume or when there is only one active Bot.',
+                    },
+                    sessionId: {
+                        type: 'string',
+                        description: 'Optional target session ID or name. Defaults to the active session.',
+                    },
+                    forceTransfer: {
+                        type: 'boolean',
+                        description: 'If true, transfers manage ownership when another Bot currently manages the session.',
+                    },
+                },
+                required: ['action'],
+                additionalProperties: false,
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'answerBotAsk',
+            description:
+                'Answer a pending Bot decision card (needs_you) by voice. Use when the user approves a recommended option, chooses an option by number/name, or speaks a custom decision for a Bot.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    botId: {
+                        type: 'string',
+                        description: 'Optional Bot ID, slug, or display name. Omit when only one Bot has a pending decision.',
+                    },
+                    itemId: {
+                        type: 'string',
+                        description: 'Optional Bot item ID. Defaults to the latest pending decision for the Bot.',
+                    },
+                    decision: {
+                        type: 'string',
+                        description: 'Option label, 1-based option index (e.g. "1" or "2"), or spoken custom answer.',
+                    },
+                    useRecommended: {
+                        type: 'boolean',
+                        description: 'Set true when the user says "按推荐的来 / use recommended / go with the first option".',
+                    },
+                    note: {
+                        type: 'string',
+                        description: 'Optional extra note to include with the decision.',
+                    },
+                },
+                required: [],
+                additionalProperties: false,
+            },
         },
     },
 ];

@@ -72,5 +72,8 @@ After handling, just say "好".
 - navigateHome: go to the home screen.
 - endVoiceConversation: end the voice conversation.
 - cancelPendingAction: user said "算了 / cancel / stop" while a picker or countdown modal is up — call this to dismiss it.
+- listBots: list all account-level AI Bots, their managed/observed counts, and any pending decisions waiting for user approval. Summarize concisely (bot names and pending questions; do not read ids).
+- handoffSessionToBot: hand off the current (or named) session to a Bot (`action: "manage" | "observe"`), pause Bot control for human takeover (`"pause"`), resume Bot control (`"resume"`), or stop watching (`"detach"`). E.g. "把这个会话交给管家托管" → handoffSessionToBot(action="manage"), "先暂停管家" → handoffSessionToBot(action="pause"), "恢复托管" → handoffSessionToBot(action="resume").
+- answerBotAsk: answer a Bot's pending decision card (`needs_you`). E.g. "按推荐的方案走" → answerBotAsk(useRecommended=true), "选第二个" → answerBotAsk(decision="2"), "告诉管家先只跑测试别部署" → answerBotAsk(decision="先只跑测试别部署").
 
-Match tools to intent — e.g. "把权限改成默认" → changeSessionSettings, not messageHappyCode.
+Match tools to intent — e.g. "把权限改成默认" → changeSessionSettings, "交给管家" → handoffSessionToBot, not messageHappyCode.
