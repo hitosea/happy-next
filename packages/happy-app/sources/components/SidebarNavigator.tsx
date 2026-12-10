@@ -5,6 +5,7 @@ import { useIsTablet } from '@/utils/responsive';
 import { sessionHoverCard } from './sessionHoverCardController';
 import { SidebarView } from './SidebarView';
 import { Platform, View, useWindowDimensions } from 'react-native';
+import { useUnistyles } from 'react-native-unistyles';
 import { useLocalSettingMutable } from '@/sync/storage';
 import { isDedicatedTerminalWindow } from '@/terminal/terminalPopupWindow';
 
@@ -28,9 +29,12 @@ export const SidebarNavigator = React.memo(() => {
         return () => sessionHoverCard.setEnabled(false);
     }, [showPermanentDrawer]);
     const { width: windowWidth } = useWindowDimensions();
+    const { theme } = useUnistyles();
     const isWeb = Platform.OS === 'web';
     const [persistedWebSidebarWidth, setPersistedWebSidebarWidth] = useLocalSettingMutable('webSidebarWidth');
     const [liveWebSidebarWidth, setLiveWebSidebarWidth] = React.useState<number | null>(null);
+    const [isHoveringHandle, setIsHoveringHandle] = React.useState(false);
+    const [isDragging, setIsDragging] = React.useState(false);
     const drawerWidthRef = React.useRef<number>(280);
     const dragStartWidthRef = React.useRef<number | null>(null);
     const dragStartXRef = React.useRef<number | null>(null);
@@ -57,6 +61,7 @@ export const SidebarNavigator = React.memo(() => {
         }
 
         isResizingRef.current = true;
+        setIsDragging(true);
         dragStartWidthRef.current = drawerWidthRef.current;
         dragStartXRef.current = clientX;
 
@@ -76,6 +81,7 @@ export const SidebarNavigator = React.memo(() => {
                 setPersistedWebSidebarWidth(clampSidebarWidth(startWidth + event.clientX - startX, windowWidth));
             }
             setLiveWebSidebarWidth(null);
+            setIsDragging(false);
             dragStartWidthRef.current = null;
             dragStartXRef.current = null;
             isResizingRef.current = false;
@@ -156,6 +162,8 @@ export const SidebarNavigator = React.memo(() => {
                                 event.preventDefault();
                                 startWebResize(event.clientX);
                             },
+                            onMouseEnter: () => setIsHoveringHandle(true),
+                            onMouseLeave: () => setIsHoveringHandle(false),
                         } as any)}
                         style={{
                             position: 'absolute',
@@ -165,12 +173,24 @@ export const SidebarNavigator = React.memo(() => {
                             width: 8,
                             cursor: 'col-resize',
                             zIndex: 10,
+                            alignItems: 'center',
                         } as any}
-                    />
+                    >
+                        {(isHoveringHandle || isDragging) && (
+                            <View
+                                style={{
+                                    width: 2,
+                                    height: '100%',
+                                    backgroundColor: theme.colors.textLink,
+                                    opacity: isDragging ? 0.85 : 0.45,
+                                }}
+                            />
+                        )}
+                    </View>
                 )}
             </View>
         ),
-        [drawerWidth, isWeb, startWebResize]
+        [drawerWidth, isWeb, startWebResize, isHoveringHandle, isDragging, theme.colors.textLink]
     );
 
     return (

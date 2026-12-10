@@ -79,6 +79,8 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
     const [storedListWidth, setStoredListWidth] = useLocalSettingMutable('terminalPanelListWidth');
     const [dragHeight, setDragHeight] = useState<number | null>(null);
     const [dragListWidth, setDragListWidth] = useState<number | null>(null);
+    const [hoverHeightHandle, setHoverHeightHandle] = useState(false);
+    const [hoverListHandle, setHoverListHandle] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [bodyWidth, setBodyWidth] = useState(0);
 
@@ -254,7 +256,25 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
             ]}
         >
             {/* Straddles the panel's top edge, so the line can be caught from either side of it. */}
-            <View {...heightResponder.panHandlers} style={[styles.heightHandle, { cursor: 'row-resize' } as object]} />
+            <View
+                {...heightResponder.panHandlers}
+                {...({
+                    onMouseEnter: () => setHoverHeightHandle(true),
+                    onMouseLeave: () => setHoverHeightHandle(false),
+                } as object)}
+                style={[styles.heightHandle, { cursor: 'row-resize' } as object]}
+            >
+                {(hoverHeightHandle || dragHeight !== null) && (
+                    <View
+                        style={{
+                            height: 2,
+                            width: '100%',
+                            backgroundColor: theme.colors.textLink,
+                            opacity: dragHeight !== null ? 0.85 : 0.45,
+                        }}
+                    />
+                )}
+            </View>
             <View style={styles.header}>
                 <Text
                     numberOfLines={1}
@@ -321,7 +341,25 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
                 </View>
                 {showList ? (
                     <View style={[styles.list, { borderLeftColor: colors.divider, width: listWidth }]}>
-                        <View {...listResponder.panHandlers} style={[styles.listHandle, { cursor: 'col-resize' } as object]} />
+                        <View
+                            {...listResponder.panHandlers}
+                            {...({
+                                onMouseEnter: () => setHoverListHandle(true),
+                                onMouseLeave: () => setHoverListHandle(false),
+                            } as object)}
+                            style={[styles.listHandle, { cursor: 'col-resize' } as object]}
+                        >
+                            {(hoverListHandle || dragListWidth !== null) && (
+                                <View
+                                    style={{
+                                        width: 2,
+                                        height: '100%',
+                                        backgroundColor: theme.colors.textLink,
+                                        opacity: dragListWidth !== null ? 0.85 : 0.45,
+                                    }}
+                                />
+                            )}
+                        </View>
                         <TerminalPanelList
                             activeKey={activeKey}
                             colors={colors}
@@ -374,6 +412,7 @@ const styles = StyleSheet.create({
     },
     heightHandle: {
         height: HANDLE_SIZE,
+        justifyContent: 'center',
         left: 0,
         position: 'absolute',
         right: 0,
@@ -426,6 +465,7 @@ const styles = StyleSheet.create({
         position: 'relative',
     },
     listHandle: {
+        alignItems: 'center',
         bottom: 0,
         left: -HANDLE_SIZE / 2,
         position: 'absolute',
