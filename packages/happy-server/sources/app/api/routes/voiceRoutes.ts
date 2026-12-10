@@ -18,6 +18,9 @@ const bridgedVoiceToolNameSchema = z.enum([
     'navigateHome',
     'endVoiceConversation',
     'cancelPendingAction',
+    'listBots',
+    'handoffSessionToBot',
+    'answerBotAsk',
 ] as const);
 
 export function voiceRoutes(app: Fastify) {

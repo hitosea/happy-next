@@ -860,6 +860,13 @@ export function botRoutes(app: Fastify) {
 
         const existingItem = await db.botItem.findFirst({
             where: { id: itemId, botId, accountId: userId },
+            include: {
+                bot: {
+                    select: {
+                        homeSessionId: true,
+                    },
+                },
+            },
         });
         if (!existingItem) {
             return reply.code(404).send({ error: 'Bot item not found' });
@@ -935,7 +942,9 @@ export function botRoutes(app: Fastify) {
                 accountId: userId,
                 botId,
                 itemId,
+                askEventId: createdEvent.id,
                 sessionId: updatedItem.linkedSessionId,
+                homeSessionId: existingItem.bot?.homeSessionId ?? null,
                 title: body.pushPreview?.title ?? 'Bot Needs Your Decision',
                 body: body.pushPreview?.body ?? 'Open Happy to review and answer the bot question.',
                 kind: 'bot_ask',
@@ -1052,7 +1061,7 @@ export function botRoutes(app: Fastify) {
 
         const bot = await db.bot.findFirst({
             where: { id: botId, accountId: userId },
-            select: { id: true, slug: true, status: true },
+            select: { id: true, slug: true, status: true, homeSessionId: true },
         });
         if (!bot) {
             return reply.code(404).send({ error: 'Bot not found' });
@@ -1103,6 +1112,7 @@ export function botRoutes(app: Fastify) {
                 accountId: userId,
                 botId,
                 sessionId,
+                homeSessionId: bot.homeSessionId ?? null,
                 title: `Bot ${bot.slug} Paused`,
                 body: `Reached ${watch.maxAutoTurns} consecutive auto-turns on a managed session. Please review before resuming.`,
                 kind: 'bot_circuit_breaker',
