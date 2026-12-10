@@ -3,15 +3,19 @@ import {
     BotItemAnswerSchema,
     BotItemBodyEnvelopeSchema,
     containsSuspectedSecret,
+    ScheduledTaskEnvelopeSchema,
     type BotAgentFlavor,
     type BotConfigEnvelope,
     type BotItemAnswer,
     type BotItemBodyEnvelope,
     type BotLifecycleEventType,
+    type BotRunMode,
     type BotScopeMode,
     type BotStatus,
     type BotWatchMode,
+    type ScheduleSpec,
 } from 'happy-wire';
+import type { Session } from '@/sync/storageTypes';
 import { apiSocket } from '@/sync/apiSocket';
 import { getServerUrl } from '@/sync/serverConfig';
 import { storage } from '@/sync/storage';
@@ -576,6 +580,195 @@ export async function undoBotMemoryDoc(botId: string): Promise<{ ok: boolean; co
     }
     const saved = await saveBotMemoryDoc(botId, 'memory', opened.content);
     return saved.ok ? { ok: true, content: opened.content } : { ok: false };
+}
+
+/**
+ * Returns owned, non-shared sessions that do not yet have a `botDataKey` synced
+ * (typically historical sessions created before the user enabled Bots).
+ */
+export function listUnsyncedHistoricalSessions(): Session[] {
+    const sessions = Object.values(storage.getState().sessions);
+    return sessions
+        .filter((s) => !s.accessLevel && !s.ownerProfile && !s.botDataKey)
+        .sort((a, b) => (b.lastMessageAt ?? b.updatedAt) - (a.lastMessageAt ?? a.updatedAt));
+}
+
+export interface BotScheduledTaskSummary {
+    id: string;
+    machineId: string;
+    enabled: boolean;
+    botId: string | null;
+    botRunMode: BotRunMode | null;
+    scheduleKind: string;
+    scheduleSpec: ScheduleSpec;
+    timezone: string;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastRunStatus: string | null;
+}
+
+export async function listBotSchedules(botId: string): Promise<BotScheduledTaskSummary[]> {
+    const res = await botFetchJson<{ tasks: any[] }>(
+        `/v1/scheduled-tasks?botId=${encodeURIComponent(botId)}`,
+    );
+    return (res.tasks ?? []).map((task) => ({
+        id: task.id,
+        machineId: task.machineId,
+        enabled: Boolean(task.enabled),
+        botId: task.botId ?? null,
+        botRunMode: (task.botRunMode ?? null) as BotRunMode | null,
+        scheduleKind: task.scheduleKind,
+        scheduleSpec: task.scheduleSpec,
+        timezone: task.timezone ?? 'UTC',
+        nextRunAt: task.nextRunAt ?? null,
+        lastRunAt: task.lastRunAt ?? null,
+        lastRunStatus: task.lastRunStatus ?? null,
+    }));
+}
+
+function resolveLocalTimezone(): string {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+        return 'UTC';
+    }
+}
+
+function mapBotAgentToScheduledAgent(agent: BotAgentFlavor): {
+    agent: 'claude' | 'codex' | 'gemini' | 'qoder' | 'antigravity' | 'deepseek';
+    qoderBuild?: 'intl' | 'cn';
+} {
+    if (agent === 'qodercn') {
+        return { agent: 'qoder', qoderBuild: 'cn' };
+    }
+    if (agent === 'qoder') {
+        return { agent: 'qoder', qoderBuild: 'intl' };
+    }
+    return { agent };
+}
+
+/**
+ * Reconciles a Bot's two background jobs (`look_around` read-only patrol and `tidy_up` zero-tool
+ * nightly memory organizer) against real `ScheduledTask` records encrypted with `orchestratorKey`.
+ */
+export async function syncBotBackgroundSchedules(bot: BotRecord): Promise<BotScheduledTaskSummary[]> {
+    if (!bot.hostMachineId) {
+        return [];
+    }
+    const existing = await listBotSchedules(bot.id);
+    const timezone = resolveLocalTimezone();
+    const machine = storage.getState().machines[bot.hostMachineId];
+    const directory = machine?.metadata?.homeDir || '/';
+    const { agent, qoderBuild } = mapBotAgentToScheduledAgent(bot.defaultAgent);
+
+    const lookAroundCfg = bot.config.lookAround ?? { enabled: false, intervalHours: 4, weekdaysOnly: true };
+    const tidyUpCfg = bot.config.tidyUp ?? { enabled: true, cadence: 'daily' as const, hour: 3 };
+
+    const jobs: Array<{
+        runMode: 'look_around' | 'tidy_up';
+        enabled: boolean;
+        title: string;
+        prompt: string;
+        scheduleSpec: ScheduleSpec;
+    }> = [
+        {
+            runMode: 'look_around',
+            enabled: bot.status === 'active' && Boolean(lookAroundCfg.enabled),
+            title: `[Bot] ${bot.config.name} · Look around 只读巡检`,
+            prompt: [
+                `Run a read-only Look around patrol for @${bot.slug}.`,
+                '1. Call session_list to inspect active/recent non-private sessions across machines.',
+                '2. Read only sessions that finished with errors or appear stalled (session_read).',
+                '3. Check existing items via bot_item(list). Never modify files or send messages.',
+                '4. If nothing requires attention, reply NO_REPLY.',
+            ].join('\n'),
+            scheduleSpec: {
+                kind: 'interval',
+                everyMinutes: Math.max(60, Math.min(24 * 60, (lookAroundCfg.intervalHours ?? 4) * 60)),
+            },
+        },
+        {
+            runMode: 'tidy_up',
+            enabled: bot.status === 'active' && Boolean(tidyUpCfg.enabled),
+            title: `[Bot] ${bot.config.name} · Tidy-up 夜间记忆整理`,
+            prompt: [
+                `Run a zero-tool Tidy-up memory organization pass for @${bot.slug}.`,
+                'Review MEMORY.md for duplicates, obsolete notes, and formatting.',
+                'Never include secrets or tokens. Output either NO_REPLY or a concise JSON patch wrapped in <memory_patch>{"summary":"...","remove":[...],"add":[...]}</memory_patch>.',
+            ].join('\n'),
+            scheduleSpec:
+                tidyUpCfg.cadence === 'weekly'
+                    ? { kind: 'weekly', daysOfWeek: [0], hour: tidyUpCfg.hour ?? 3, minute: 0 }
+                    : { kind: 'daily', hour: tidyUpCfg.hour ?? 3, minute: 0 },
+        },
+    ];
+
+    for (const job of jobs) {
+        const current = existing.find((t) => t.botRunMode === job.runMode);
+        if (!current && !job.enabled) {
+            continue;
+        }
+
+        const taskId = current?.id ?? `bot-${bot.id}-${job.runMode}`;
+        const envelope = ScheduledTaskEnvelopeSchema.parse({
+            kind: 'scheduled-task',
+            v: 1,
+            sealId: `bot-sched-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            taskId,
+            machineId: bot.hostMachineId,
+            createdAt: Date.now(),
+            taskType: 'agent',
+            title: job.title,
+            prompt: job.prompt,
+            directory,
+            useWorktree: false,
+            agent,
+            ...(qoderBuild ? { qoderBuild } : {}),
+            modelMode: bot.config.defaultModelMode || 'default',
+            permissionMode: agent === 'codex' ? 'read-only' : 'plan',
+            timeoutSec: 900,
+            botContext: {
+                botId: bot.id,
+                botSlug: bot.slug,
+                runMode: job.runMode,
+            },
+        });
+        const sealedPayload = await sync.encryption.sealOrchestrator(envelope);
+
+        if (current) {
+            await botFetchJson(`/v1/scheduled-tasks/${encodeURIComponent(current.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    machineId: bot.hostMachineId,
+                    enabled: job.enabled,
+                    scheduleSpec: job.scheduleSpec,
+                    timezone,
+                    sealedPayload,
+                    payloadVersion: 2,
+                }),
+            });
+        } else {
+            await botFetchJson('/v1/scheduled-tasks', {
+                method: 'POST',
+                body: JSON.stringify({
+                    id: taskId,
+                    machineId: bot.hostMachineId,
+                    enabled: job.enabled,
+                    scheduleSpec: job.scheduleSpec,
+                    timezone,
+                    overlapPolicy: 'skip',
+                    offlinePolicy: 'skip',
+                    notifyPolicy: 'on_error',
+                    sessionMode: 'new',
+                    botId: bot.id,
+                    botRunMode: job.runMode,
+                    sealedPayload,
+                }),
+            });
+        }
+    }
+
+    return listBotSchedules(bot.id);
 }
 
 /**

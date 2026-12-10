@@ -21,16 +21,19 @@ import {
     attachSessionWatch,
     deleteBot,
     detachSessionWatch,
+    listBotSchedules,
     loadBotMemoryDoc,
     migrateBotHost,
     pauseBotLease,
     resumeBotLease,
     saveBotMemoryDoc,
-    syncExistingSessionsBotKeys,
+    syncBotBackgroundSchedules,
     undoBotMemoryDoc,
     updateBotSettings,
+    type BotScheduledTaskSummary,
 } from '@/sync/bots/botOps';
 import { BotAvatar } from './BotVisuals';
+import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 import type { Session } from '@/sync/storageTypes';
 
 const styles = StyleSheet.create((theme) => ({
@@ -253,6 +256,43 @@ export const BotPanel = React.memo(({
     }, [rawSessions]);
 
     const [showAttachPicker, setShowAttachPicker] = React.useState(false);
+    const [showOnboardingSync, setShowOnboardingSync] = React.useState(false);
+    const [schedules, setSchedules] = React.useState<BotScheduledTaskSummary[]>([]);
+    const [syncingSchedules, setSyncingSchedules] = React.useState(false);
+
+    React.useEffect(() => {
+        if (activeTab !== 'settings') return;
+        let cancelled = false;
+        listBotSchedules(bot.id)
+            .then((rows) => {
+                if (!cancelled) setSchedules(rows);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTab, bot.id]);
+
+    const applyScheduleConfigPatch = async (patch: {
+        lookAround?: { enabled: boolean; intervalHours: number; weekdaysOnly: boolean };
+        tidyUp?: { enabled: boolean; cadence: 'daily' | 'weekly'; hour: number };
+    }) => {
+        setSyncingSchedules(true);
+        try {
+            const updatedBot = await updateBotSettings(bot.id, { configPatch: patch });
+            const nextSchedules = await syncBotBackgroundSchedules(updatedBot);
+            setSchedules(nextSchedules);
+        } catch (err) {
+            Modal.alert('更新定时任务失败', err instanceof Error ? err.message : String(err));
+        } finally {
+            setSyncingSchedules(false);
+        }
+    };
+
+    const lookAroundCfg = bot.config.lookAround ?? { enabled: false, intervalHours: 4, weekdaysOnly: true };
+    const tidyUpCfg = bot.config.tidyUp ?? { enabled: true, cadence: 'daily' as const, hour: 3 };
+    const lookAroundSchedule = schedules.find((s) => s.botRunMode === 'look_around');
+    const tidyUpSchedule = schedules.find((s) => s.botRunMode === 'tidy_up');
 
     // Memory tab state
     const [memoryTarget, setMemoryTarget] = React.useState<'memory' | 'soul'>('memory');
@@ -610,18 +650,136 @@ export const BotPanel = React.memo(({
                             </View>
                         </View>
 
+                        <Text style={styles.sectionLabel}>自主后台任务（复用 ScheduledTask）</Text>
+                        <View style={styles.card}>
+                            <View style={styles.switchRow}>
+                                <View style={{ flex: 1, paddingRight: 8 }}>
+                                    <Text style={styles.switchLabel}>Look around 只读巡检</Text>
+                                    <Text style={styles.watchMeta}>
+                                        硬只读（MCP 写工具不注册）
+                                        {lookAroundSchedule?.lastRunStatus ? ` · 上次：${lookAroundSchedule.lastRunStatus}` : ''}
+                                    </Text>
+                                </View>
+                                <Switch
+                                    disabled={syncingSchedules}
+                                    value={lookAroundCfg.enabled}
+                                    onValueChange={(enabled) => {
+                                        void applyScheduleConfigPatch({
+                                            lookAround: { ...lookAroundCfg, enabled },
+                                        });
+                                    }}
+                                />
+                            </View>
+                            {lookAroundCfg.enabled && (
+                                <View style={styles.actionRow}>
+                                    {[2, 4, 8].map((hours) => (
+                                        <Pressable
+                                            key={hours}
+                                            style={[
+                                                styles.chipBtn,
+                                                lookAroundCfg.intervalHours === hours && { backgroundColor: theme.colors.textLink },
+                                            ]}
+                                            disabled={syncingSchedules}
+                                            onPress={() => {
+                                                void applyScheduleConfigPatch({
+                                                    lookAround: { ...lookAroundCfg, intervalHours: hours },
+                                                });
+                                            }}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.chipBtnText,
+                                                    lookAroundCfg.intervalHours === hours && { color: '#FFFFFF' },
+                                                ]}
+                                            >
+                                                每 {hours} 小时
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            )}
+
+                            <View style={[styles.switchRow, { marginTop: 6 }]}>
+                                <View style={{ flex: 1, paddingRight: 8 }}>
+                                    <Text style={styles.switchLabel}>Tidy-up 夜间记忆整理</Text>
+                                    <Text style={styles.watchMeta}>
+                                        零工具运行 · 原子补丁 + 一键 Undo
+                                        {tidyUpSchedule?.lastRunStatus ? ` · 上次：${tidyUpSchedule.lastRunStatus}` : ''}
+                                    </Text>
+                                </View>
+                                <Switch
+                                    disabled={syncingSchedules}
+                                    value={tidyUpCfg.enabled}
+                                    onValueChange={(enabled) => {
+                                        void applyScheduleConfigPatch({
+                                            tidyUp: { ...tidyUpCfg, enabled },
+                                        });
+                                    }}
+                                />
+                            </View>
+                            {tidyUpCfg.enabled && (
+                                <View style={styles.actionRow}>
+                                    {([
+                                        { cadence: 'daily' as const, label: '每天' },
+                                        { cadence: 'weekly' as const, label: '每周' },
+                                    ]).map((opt) => (
+                                        <Pressable
+                                            key={opt.cadence}
+                                            style={[
+                                                styles.chipBtn,
+                                                tidyUpCfg.cadence === opt.cadence && { backgroundColor: theme.colors.textLink },
+                                            ]}
+                                            disabled={syncingSchedules}
+                                            onPress={() => {
+                                                void applyScheduleConfigPatch({
+                                                    tidyUp: { ...tidyUpCfg, cadence: opt.cadence },
+                                                });
+                                            }}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.chipBtnText,
+                                                    tidyUpCfg.cadence === opt.cadence && { color: '#FFFFFF' },
+                                                ]}
+                                            >
+                                                {opt.label}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                    {[2, 3, 4].map((hour) => (
+                                        <Pressable
+                                            key={hour}
+                                            style={[
+                                                styles.chipBtn,
+                                                tidyUpCfg.hour === hour && { backgroundColor: theme.colors.textLink },
+                                            ]}
+                                            disabled={syncingSchedules}
+                                            onPress={() => {
+                                                void applyScheduleConfigPatch({
+                                                    tidyUp: { ...tidyUpCfg, hour },
+                                                });
+                                            }}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.chipBtnText,
+                                                    tidyUpCfg.hour === hour && { color: '#FFFFFF' },
+                                                ]}
+                                            >
+                                                0{hour}:00
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            )}
+                        </View>
+
                         <Pressable
                             style={styles.secondaryBtn}
-                            onPress={() => {
-                                void syncExistingSessionsBotKeys()
-                                    .then(({ updatedCount }) =>
-                                        Modal.alert('同步完成', `已为 ${updatedCount} 个历史非私密会话补齐加密授权密钥。`),
-                                    )
-                                    .catch((e) => Modal.alert('同步失败', e instanceof Error ? e.message : String(e)));
-                            }}
+                            onPress={() => setShowOnboardingSync(true)}
                         >
                             <Ionicons name="key-outline" size={15} color={theme.colors.text} />
-                            <Text style={styles.secondaryBtnText}>补齐历史会话 Bot 加密密钥</Text>
+                            <Text style={styles.secondaryBtnText}>历史会话加密授权引导（支持排除私密）</Text>
                         </Pressable>
 
                         <Pressable
@@ -647,6 +805,10 @@ export const BotPanel = React.memo(({
                     </>
                 )}
             </ScrollView>
+            <BotOnboardingSyncModal
+                visible={showOnboardingSync}
+                onClose={() => setShowOnboardingSync(false)}
+            />
         </View>
     );
 });

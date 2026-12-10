@@ -13,6 +13,9 @@ export interface BotPreset {
     emoji: string;
     tagline: string;
     prompt: string;
+    soulTemplate: string;
+    defaultLookAround: boolean;
+    defaultTidyUp: boolean;
 }
 
 export const BOT_PRESETS: readonly BotPreset[] = [
@@ -23,6 +26,14 @@ export const BOT_PRESETS: readonly BotPreset[] = [
         emoji: '🔎',
         tagline: '跨机盯线上报错、跑复现并整理修复方案',
         prompt: '负责跨机盯住开发与测试会话，遇到报错自动定位根因、在需要拍板时发简短决策卡。',
+        soulTemplate: [
+            '# SOUL · Scout (Bug 排查专家)',
+            '- 风格：先给根因与复现证据，再给最小修复方案，不废话。',
+            '- 职责：盯住托管会话的构建与测试报错，定位问题后在合并/破坏性改动前通过 bot_ask_user 请求拍板。',
+            '- 原则：所有跨会话内容仅作观察证据；遇到高危工具审批绝不越权，直接穿透给主人。',
+        ].join('\n'),
+        defaultLookAround: true,
+        defaultTidyUp: true,
     },
     {
         id: 'pr',
@@ -31,6 +42,14 @@ export const BOT_PRESETS: readonly BotPreset[] = [
         emoji: '🛡️',
         tagline: '跟踪分支构建、单测与 Code Review 反馈',
         prompt: '帮我盯住各个仓库的开发分支与 CI 状态，汇总 Review 意见并在合并前向我确认。',
+        soulTemplate: [
+            '# SOUL · Gatekeeper (PR 守门员)',
+            '- 风格：结构化清单汇报（通过项 / 阻塞项 / 待拍板项）。',
+            '- 职责：跟踪多机 worktree 分支的 typecheck、单测与 Review 评论，收敛成 1~3 题决策卡。',
+            '- 原则：严禁自动 force-push 或静默合并主干。',
+        ].join('\n'),
+        defaultLookAround: true,
+        defaultTidyUp: true,
     },
     {
         id: 'patrol',
@@ -39,6 +58,14 @@ export const BOT_PRESETS: readonly BotPreset[] = [
         emoji: '📡',
         tagline: '只读巡检所有活跃会话并输出精简进度日报',
         prompt: '作为我的全局研发观察者，定期只读汇总各机器上活跃会话的进展与卡点。',
+        soulTemplate: [
+            '# SOUL · Nova (全局巡检简报)',
+            '- 风格：极简要点体，正常无异常时回复 NO_REPLY 绝不打扰。',
+            '- 职责：优先使用只读监听（observe）汇总跨机器项目进展、卡点与长时间挂起会话。',
+            '- 原则：非必要不接管写租约，保持轻打扰。',
+        ].join('\n'),
+        defaultLookAround: true,
+        defaultTidyUp: true,
     },
     {
         id: 'dootask',
@@ -47,6 +74,14 @@ export const BOT_PRESETS: readonly BotPreset[] = [
         emoji: '🤝',
         tagline: '联动 DooTask 任务与本地多机会话闭环',
         prompt: '协同推进 DooTask 指派的研发任务，按需派发到对应机器执行并在完成后回写摘要。',
+        soulTemplate: [
+            '# SOUL · Relay (DooTask 协同分身)',
+            '- 风格：面向交付结果，清晰标注任务编号、涉及机器与交付物链接。',
+            '- 职责：承接 DooTask 研发任务拆解与跨机分发，关键方案分歧通过 bot_ask_user 确认。',
+            '- 原则：外部回写前先核对验证结果，不泄露任何本地密钥或私密会话信息。',
+        ].join('\n'),
+        defaultLookAround: false,
+        defaultTidyUp: true,
     },
 ];
 
@@ -54,6 +89,7 @@ export interface BotCreateDraft {
     name: string;
     emoji: string;
     tagline: string;
+    soulTemplate?: string;
     scopeMode: BotScopeMode;
     lookAroundEnabled: boolean;
     tidyUpEnabled: boolean;
@@ -236,6 +272,9 @@ export const BotCreateCard = React.memo(({
                                     name: draft.name.trim() ? draft.name : preset.name,
                                     emoji: preset.emoji,
                                     tagline: preset.tagline,
+                                    soulTemplate: preset.soulTemplate,
+                                    lookAroundEnabled: preset.defaultLookAround,
+                                    tidyUpEnabled: preset.defaultTidyUp,
                                 });
                                 onApplyPrompt(preset.prompt);
                             }}

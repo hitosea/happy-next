@@ -23,7 +23,7 @@ import { confirmUnbindReuseSessionOnEdit } from '@/components/scheduledTasks/Del
 import { getArchivableReuseSession } from '@/utils/scheduledTaskSessions';
 import { SessionTypeSelector, type SessionType } from '@/components/SessionTypeSelector';
 import { BotCreateCard, type BotCreateDraft } from '@/components/bots/BotCreateCard';
-import { createBot, updateBotSettings } from '@/sync/bots/botOps';
+import { createBot, saveBotMemoryDoc, syncBotBackgroundSchedules, updateBotSettings } from '@/sync/bots/botOps';
 import { useBotStore } from '@/sync/bots/botStore';
 import type { BotAgentFlavor } from 'happy-wire';
 import { createWorktree } from '@/utils/createWorktree';
@@ -1130,6 +1130,14 @@ function NewSessionWizard() {
                     lookAroundEnabled: botDraft.lookAroundEnabled,
                     tidyUpEnabled: botDraft.tidyUpEnabled,
                 });
+
+                // Seed starter SOUL.md from selected template & provision background Look around / Tidy-up schedules
+                if (botDraft.soulTemplate?.trim()) {
+                    void saveBotMemoryDoc(created.id, 'soul', botDraft.soulTemplate).catch(() => {});
+                }
+                if (botDraft.lookAroundEnabled || botDraft.tidyUpEnabled) {
+                    void syncBotBackgroundSchedules(created).catch(() => {});
+                }
 
                 // Spawn the Bot's persistent Home Session on the chosen host machine
                 const homeDir = selectedMachine?.metadata?.homeDir || selectedPath || '/';

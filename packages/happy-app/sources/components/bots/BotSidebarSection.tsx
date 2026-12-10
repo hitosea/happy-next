@@ -8,7 +8,9 @@ import { Typography } from '@/constants/Typography';
 import { useBotStore, type BotRecord } from '@/sync/bots/botStore';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
+import { useSessions } from '@/sync/storage';
 import { BotAvatar } from './BotVisuals';
+import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 
 const ROW_INSET = 8;
 const LIST_INSET = 16;
@@ -142,6 +144,24 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    onboardingBanner: {
+        marginHorizontal: ROW_INSET,
+        marginTop: 4,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 8,
+        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.14)' : 'rgba(37, 99, 235, 0.08)',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 6,
+    },
+    onboardingText: {
+        fontSize: 11.5,
+        color: theme.dark ? '#93C5FD' : '#1D4ED8',
+        flex: 1,
+        ...Typography.default('medium'),
+    },
 }));
 
 /**
@@ -179,6 +199,20 @@ export const BotSidebarSection = React.memo(({
         () => botList.reduce((acc, b) => acc + (b.itemCounts?.needs_you ?? 0), 0),
         [botList],
     );
+
+    const rawSessions = useSessions();
+    const unsyncedCount = React.useMemo(() => {
+        if (!rawSessions || botList.length === 0) return 0;
+        let count = 0;
+        for (const item of rawSessions) {
+            if (typeof item !== 'string' && !item.accessLevel && !item.ownerProfile && !item.botDataKey) {
+                count += 1;
+            }
+        }
+        return count;
+    }, [rawSessions, botList.length]);
+    const [dismissedOnboarding, setDismissedOnboarding] = React.useState(false);
+    const [showOnboardingModal, setShowOnboardingModal] = React.useState(false);
 
     if (botList.length === 0) {
         return null;
@@ -292,6 +326,32 @@ export const BotSidebarSection = React.memo(({
                     </View>
                 );
             })}
+
+            {!dismissedOnboarding && unsyncedCount > 0 && (
+                <Pressable
+                    style={styles.onboardingBanner}
+                    onPress={() => setShowOnboardingModal(true)}
+                >
+                    <Ionicons name="key-outline" size={13} color={theme.dark ? '#93C5FD' : '#1D4ED8'} />
+                    <Text style={styles.onboardingText} numberOfLines={1}>
+                        {unsyncedCount} 个历史会话未同步 Bot 密钥 · 去勾选
+                    </Text>
+                    <Pressable
+                        hitSlop={8}
+                        onPress={(e) => {
+                            e.stopPropagation?.();
+                            setDismissedOnboarding(true);
+                        }}
+                    >
+                        <Ionicons name="close" size={13} color={theme.dark ? '#93C5FD' : '#1D4ED8'} />
+                    </Pressable>
+                </Pressable>
+            )}
+
+            <BotOnboardingSyncModal
+                visible={showOnboardingModal}
+                onClose={() => setShowOnboardingModal(false)}
+            />
         </View>
     );
 });
