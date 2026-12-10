@@ -63,12 +63,12 @@ const styles = StyleSheet.create((theme) => ({
         marginBottom: 2,
     },
     row: {
-        height: 54,
+        height: Platform.OS === 'web' ? 54 : 60,
         paddingHorizontal: LIST_INSET - ROW_INSET,
         borderRadius: 8,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 12,
     },
     rowCompact: {
         height: 40,
@@ -285,7 +285,7 @@ export const BotSidebarSection = React.memo(({
                         >
                             <BotAvatar
                                 bot={bot}
-                                size={compact ? 24 : 34}
+                                size={compact ? 24 : (Platform.OS === 'web' ? 34 : 40)}
                                 hasNeedsYou={needsYou > 0}
                             />
                             <View style={styles.content}>

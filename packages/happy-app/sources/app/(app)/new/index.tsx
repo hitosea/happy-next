@@ -1748,6 +1748,7 @@ function NewSessionWizard() {
     ) : null;
 
     const showRepoPicker = sessionType === 'worktree' && !!selectedMachineId;
+    const showBotSettings = sessionType === 'bot' && !isScheduleMode;
     // Stable, so a re-render of this page doesn't re-render the input and its settings overlay.
     const agentInputContextHeader = React.useMemo(() => (
         <SessionTypeSelector
@@ -1757,18 +1758,34 @@ function NewSessionWizard() {
             onChange={setSessionType}
         />
     ), [sessionType, isScheduleMode]);
-    const agentInputContextFooter = React.useMemo(() => showRepoPicker ? (
-        // Inset like the machine and path rows above, so the chips start under their icons.
-        <View style={{ paddingTop: 4, paddingHorizontal: 10 }}>
-            <RepoPickerBar
-                embedded
-                machineId={selectedMachineId}
-                selectedRepos={selectedRepos}
-                onReposChange={setSelectedRepos}
-                onAddDirectory={handleAddDirectory}
-            />
-        </View>
-    ) : null, [showRepoPicker, selectedMachineId, selectedRepos, handleAddDirectory]);
+    const agentInputContextFooter = React.useMemo(() => {
+        if (showBotSettings) {
+            return (
+                <BotCreateCard
+                    embedded
+                    draft={botDraft}
+                    currentPrompt={sessionPrompt}
+                    onChange={setBotDraft}
+                    onApplyPrompt={setSessionPrompt}
+                />
+            );
+        }
+        if (showRepoPicker) {
+            return (
+                // Inset like the machine and path rows above, so the chips start under their icons.
+                <View style={{ paddingTop: 4, paddingHorizontal: 10 }}>
+                    <RepoPickerBar
+                        embedded
+                        machineId={selectedMachineId}
+                        selectedRepos={selectedRepos}
+                        onReposChange={setSelectedRepos}
+                        onAddDirectory={handleAddDirectory}
+                    />
+                </View>
+            );
+        }
+        return null;
+    }, [showBotSettings, botDraft, sessionPrompt, showRepoPicker, selectedMachineId, selectedRepos, handleAddDirectory]);
     const handleImagesChange = React.useCallback((newImages: typeof images) => {
         const remainingKeys = new Set(newImages.map((img) => img.id ?? img.uri));
         for (let index = images.length - 1; index >= 0; index--) {
@@ -1861,17 +1878,10 @@ function NewSessionWizard() {
             {fileDropOverlay}
             <View style={{ flex: 1, justifyContent: 'flex-end' }}>
                 <Animated.View style={animatedInputStyle}>
-                {/* Schedule rule bar, Bot creation card & unified external context card (DooTask / GitHub) */}
-                {(isScheduleMode || sessionType === 'bot' || externalContextCard) && (
+                {/* Schedule rule bar & unified external context card (DooTask / GitHub) */}
+                {(isScheduleMode || externalContextCard) && (
                     <View style={{ paddingHorizontal: screenWidth > 700 ? 16 : 8 }}>
                         <View style={{ maxWidth: layout.maxWidth, width: '100%', paddingHorizontal: 8, alignSelf: 'center' }}>
-                            {sessionType === 'bot' && !isScheduleMode && (
-                                <BotCreateCard
-                                    draft={botDraft}
-                                    onChange={setBotDraft}
-                                    onApplyPrompt={setSessionPrompt}
-                                />
-                            )}
                             {isScheduleMode && (
                                 <ScheduleRuleBar
                                     spec={scheduleSpec}
@@ -1914,7 +1924,7 @@ function NewSessionWizard() {
                         isSending={isCreating}
                         placeholder={
                             sessionType === 'bot' && !isScheduleMode
-                                ? '描述这个 Bot 的职责（选填），直接发送即可创建…'
+                                ? '描述这个 Bot 的职责（选填）'
                                 : isScheduleMode
                                     ? t('scheduledTasks.promptPlaceholder')
                                     : t('session.initialMessage')

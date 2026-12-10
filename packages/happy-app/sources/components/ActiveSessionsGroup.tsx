@@ -35,10 +35,10 @@ const ROW_INSET = 8;
 const ROW_RADIUS = 6;
 const LIST_INSET = 16;
 const PROJECT_AVATAR_SIZE = 24;
-const SESSION_ROW_HEIGHT = 60;
+const SESSION_ROW_HEIGHT = Platform.OS === 'web' ? 60 : 64;
 // Two-line rows stand further apart than the compact ones, so tinted rows don't run together.
 const SESSION_ROW_GAP = 4;
-const SESSION_AVATAR_SIZE = 34;
+const SESSION_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
 // The colour marker is a short pill, centred on the row: a tag, not a selection.
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
@@ -650,8 +650,8 @@ const CompactSessionRow = React.memo(({ session, selected, underProjectHeader, r
                         flavor={session.metadata?.flavor}
                         size={SESSION_AVATAR_SIZE}
                         connected={sessionStatus.isConnected}
-                        statusDotColor={sessionStatus.statusDotColor}
-                        showStatusDot={!plainOnline && sessionStatus.isConnected}
+                        sessionIcon={session.metadata?.sessionIcon}
+                        showStatusDot={false}
                     />
                 ) : (
                     <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />

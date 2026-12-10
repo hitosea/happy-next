@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
+import { resolveSessionIcon } from '@/components/Avatar';
 import type { BotRecord, BotWatchRecord } from '@/sync/bots/botStore';
 
 const FLAVOR_ICONS: Record<string, any> = {
@@ -109,28 +110,49 @@ export const BotAvatar = React.memo(({
     );
 });
 
+const FLAVOR_CIRCLE_BG: Record<string, { light: string; dark: string }> = {
+    claude: { light: '#F6E6DC', dark: 'rgba(217, 119, 87, 0.24)' },
+    codex: { light: '#E5F2EC', dark: 'rgba(16, 163, 127, 0.24)' },
+    gpt: { light: '#E5F2EC', dark: 'rgba(16, 163, 127, 0.24)' },
+    openai: { light: '#E5F2EC', dark: 'rgba(16, 163, 127, 0.24)' },
+    gemini: { light: '#E6F0FE', dark: 'rgba(66, 133, 244, 0.24)' },
+    antigravity: { light: '#EAEDF5', dark: 'rgba(148, 163, 184, 0.22)' },
+    deepseek: { light: '#E5EEFF', dark: 'rgba(77, 107, 254, 0.24)' },
+    qoder: { light: '#E3F5EE', dark: 'rgba(16, 185, 129, 0.24)' },
+    qodercn: { light: '#E3F5EE', dark: 'rgba(16, 185, 129, 0.24)' },
+};
+
 /**
- * Regular session row avatar in normal mode: 34px perfect circle with clean Agent icon
- * and status corner dot — replaces repeated directory identicons under project headers.
+ * Regular session row avatar in normal mode: borderless brand-tinted circle with clean Agent logo
+ * and optional bottom-right `sessionIcon` badge (DooTask / GitHub / image URL / emoji).
  */
 export const SessionAgentCircleIcon = React.memo(({
     flavor,
     size = 34,
     connected = true,
+    sessionIcon,
     statusDotColor,
     showStatusDot = false,
 }: {
     flavor?: string | null;
     size?: number;
     connected?: boolean;
+    sessionIcon?: string | null;
     statusDotColor?: string;
     showStatusDot?: boolean;
 }) => {
     const { theme } = useUnistyles();
     const effectiveFlavor = (flavor || 'claude').toLowerCase();
     const iconSource = FLAVOR_ICONS[effectiveFlavor] ?? FLAVOR_ICONS.claude;
+    const tone = FLAVOR_CIRCLE_BG[effectiveFlavor] ?? FLAVOR_CIRCLE_BG.claude;
+    const circleBg = theme.dark ? tone.dark : tone.light;
     const iconSize = Math.round(size * 0.56);
-    const shouldTint = effectiveFlavor === 'codex' || effectiveFlavor === 'antigravity';
+    const dotSize = size >= 38 ? 10 : 9;
+    const badgeSize = Math.round(size * 0.42);
+    // Only monochrome vendor marks (`codex`, `qoder`) should be tinted; keep `antigravity`, `claude`,
+    // `gemini`, and `deepseek` in their original full-color artwork (matching Avatar.tsx).
+    const shouldTint = effectiveFlavor === 'codex' || effectiveFlavor === 'qoder' || effectiveFlavor === 'qodercn';
+    const resolvedSessionIcon = sessionIcon ? resolveSessionIcon(sessionIcon) : null;
 
     return (
         <View style={{ width: size, height: size, position: 'relative' }}>
@@ -139,9 +161,7 @@ export const SessionAgentCircleIcon = React.memo(({
                     width: size,
                     height: size,
                     borderRadius: size / 2,
-                    backgroundColor: theme.dark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)',
-                    borderWidth: 1,
-                    borderColor: theme.dark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)',
+                    backgroundColor: circleBg,
                     alignItems: 'center',
                     justifyContent: 'center',
                     opacity: connected ? 1 : 0.48,
@@ -154,15 +174,46 @@ export const SessionAgentCircleIcon = React.memo(({
                     tintColor={shouldTint ? theme.colors.text : undefined}
                 />
             </View>
-            {showStatusDot && statusDotColor && (
+            {resolvedSessionIcon && (
+                <View
+                    style={{
+                        position: 'absolute',
+                        right: -2,
+                        bottom: -2,
+                        width: badgeSize,
+                        height: badgeSize,
+                        borderRadius: badgeSize / 2,
+                        backgroundColor: theme.colors.surface,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        shadowColor: theme.colors.shadow.color,
+                        shadowOffset: { width: 0, height: 1 },
+                        shadowOpacity: 0.16,
+                        shadowRadius: 2,
+                        elevation: 2,
+                    }}
+                >
+                    {resolvedSessionIcon.type === 'image' ? (
+                        <Image
+                            source={resolvedSessionIcon.source}
+                            style={{ width: badgeSize - 3, height: badgeSize - 3, borderRadius: badgeSize / 2 }}
+                            contentFit="cover"
+                        />
+                    ) : (
+                        <Text style={{ fontSize: Math.round(badgeSize * 0.56) }}>{resolvedSessionIcon.value}</Text>
+                    )}
+                </View>
+            )}
+            {!resolvedSessionIcon && showStatusDot && statusDotColor && (
                 <View
                     style={{
                         position: 'absolute',
                         right: -1,
                         bottom: -1,
-                        width: 9,
-                        height: 9,
-                        borderRadius: 4.5,
+                        width: dotSize,
+                        height: dotSize,
+                        borderRadius: dotSize / 2,
                         backgroundColor: statusDotColor,
                         borderWidth: 1.5,
                         borderColor: theme.colors.surface,

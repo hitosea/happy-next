@@ -34,10 +34,13 @@ const SESSION_ROW_HEIGHT = 42;
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
 
-// Compact alignment spec: 24px centered dot slot aligns strictly with the 24px project header icon,
-// followed by an 8px gap so the session title left-aligns strictly with the project name.
+// Tree-guide compact alignment: a 1px vertical guide line drops directly from the center of
+// the 24px project header icon (`x = 16 + 12 = 28`), the session status dot sits directly ON
+// that line (`x = 28`), and the session title starts at `x = 16 + 24 + 8 = 48` — strictly
+// left-aligned with the project directory name above.
 const PROJECT_HEADER_INSET = 16;
 const PROJECT_AVATAR_SIZE = 24;
+const TREE_GUIDE_X = PROJECT_HEADER_INSET + PROJECT_AVATAR_SIZE / 2;
 
 const stylesheet = StyleSheet.create((theme) => ({
     // Projects stand 16 apart; the first one starts where its group does.
@@ -164,6 +167,24 @@ const stylesheet = StyleSheet.create((theme) => ({
     sessionRowOuter: {
         position: 'relative',
     },
+    // Per-row tree rail segments centered on `TREE_GUIDE_X` (x = 28), pausing cleanly around the dot
+    // at y = 21 so no line cuts through the status dot and the last row terminates cleanly on its dot.
+    treeRailTop: {
+        position: 'absolute',
+        left: TREE_GUIDE_X - 0.5,
+        top: 0,
+        height: 15,
+        width: 1,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
+    },
+    treeRailBottom: {
+        position: 'absolute',
+        left: TREE_GUIDE_X - 0.5,
+        top: 27,
+        bottom: 0,
+        width: 1,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
+    },
     sessionRowFrame: {
         marginHorizontal: ROW_INSET,
         marginBottom: 2,
@@ -180,7 +201,8 @@ const stylesheet = StyleSheet.create((theme) => ({
         paddingRight: PROJECT_HEADER_INSET - ROW_INSET,
         paddingLeft: PROJECT_HEADER_INSET - ROW_INSET,
     },
-    // Exact 24px slot centered under the 24px project icon + 8px gap -> title aligns strictly with project name.
+    // Exact 24px slot centered on `TREE_GUIDE_X` (x = 28) + 8px gap -> title starts at x = 48,
+    // strictly left-aligned with the project directory title above.
     compactDotSlot: {
         width: PROJECT_AVATAR_SIZE,
         height: PROJECT_AVATAR_SIZE,
@@ -544,21 +566,23 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
                 )}
             />
 
-            {/* Sessions grouped by machine under the header */}
-            {!collapsed && <View>
-                {cardMachines.map(([machineId, machineGroup]) => (
-                    <View key={`${projectPath}-${machineId}`}>
-                        {machineGroup.sessions.map((session) => (
+            {/* Sessions grouped by machine under the header, with per-row tree rail ending at the last dot */}
+            {!collapsed && (() => {
+                const flatSessions = cardMachines.flatMap(([, machineGroup]) => machineGroup.sessions);
+                return (
+                    <View>
+                        {flatSessions.map((session, index) => (
                             <CompactSessionRow
                                 key={session.id}
                                 session={session}
                                 selected={selectedSessionId === session.id}
                                 registerSessionRowRef={registerSessionRowRef}
+                                isLastInProject={index === flatSessions.length - 1}
                             />
                         ))}
                     </View>
-                ))}
-            </View>}
+                );
+            })()}
         </View>
     );
 }, sameProjectSection);
@@ -597,11 +621,12 @@ function sameProjectSection(prev: ProjectSectionProps, next: ProjectSectionProps
 }
 
 // Compact session row component with status line
-const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef, unindented }: {
+const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef, unindented, isLastInProject }: {
     session: Session;
     selected?: boolean;
     // Not under a project header (the pinned group), so not indented under one.
     unindented?: boolean;
+    isLastInProject?: boolean;
     registerSessionRowRef?: (sessionId: string, ref: View | null) => void;
 }) => {
     const styles = stylesheet;
@@ -720,31 +745,26 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             </Text>
                         </View>
                     )}
-                    {/* The status mark a compact row draws, at the far end for unindented (pinned) rows;
-                        project-grouped rows draw their centered dot in the left 24px slot. */}
-                    {unindented && (() => {
-                        // Finished while you were away. The one signal here that is not a session
-                        // state, so it outranks them: a still blue dot.
-                        if (sessionStatus.hasUnreadCompletion) {
-                            return <View style={[styles.unreadDot, styles.statusMark]} />;
+                    {/* Right-hand status indicators:
+                        - Unindented (pinned) rows keep all marks here (unread dot, active dot, draft).
+                        - Project-grouped rows moved unread/busy dots onto the left tree rail, while
+                          preserving right-hand secondary marks like draft (`create-outline`). */}
+                    {(() => {
+                        if (unindented) {
+                            if (sessionStatus.hasUnreadCompletion) {
+                                return <View style={[styles.unreadDot, styles.statusMark]} />;
+                            }
+                            if (sessionStatus.state === 'permission_required' || sessionStatus.state === 'thinking'
+                                || sessionStatus.state === 'syncing' || sessionStatus.state === 'awaiting') {
+                                return (
+                                    <StatusDot
+                                        color={sessionStatus.statusDotColor}
+                                        isPulsing={sessionStatus.isPulsing}
+                                        style={styles.statusMark}
+                                    />
+                                );
+                            }
                         }
-                        // permission_required / syncing (orange) and thinking / awaiting (blue):
-                        // "you are needed" and "work is happening". Idle (waiting) and offline
-                        // (disconnected) draw nothing of their own — an offline row's title is
-                        // already greyed, and the old grey dot only restated it.
-                        if (sessionStatus.state === 'permission_required' || sessionStatus.state === 'thinking'
-                            || sessionStatus.state === 'syncing' || sessionStatus.state === 'awaiting') {
-                            return (
-                                <StatusDot
-                                    color={sessionStatus.statusDotColor}
-                                    isPulsing={sessionStatus.isPulsing}
-                                    style={styles.statusMark}
-                                />
-                            );
-                        }
-                        // An unsent message of yours. Not a state, and the quietest of the
-                        // three, so it takes the slot only from a row that has nothing else to
-                        // say: a working session keeps its colour, an unread completion its dot.
                         if (hasDraft) {
                             return (
                                 <Ionicons
@@ -796,6 +816,8 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     return (
         <View ref={setRowRef} style={styles.sessionRowOuter}>
             {itemContent}
+            {!unindented && <View pointerEvents="none" style={styles.treeRailTop} />}
+            {!unindented && !isLastInProject && <View pointerEvents="none" style={styles.treeRailBottom} />}
             {selectionBar}
         </View>
     );
