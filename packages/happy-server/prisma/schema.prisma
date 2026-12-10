@@ -47,6 +47,7 @@ model Account {
   SessionDeletion     SessionDeletion[]
   OrchestratorRun     OrchestratorRun[]
   ScheduledTask       ScheduledTask[]
+  Bot                 Bot[]
   AccountPushToken    AccountPushToken[]
   TerminalAuthRequest TerminalAuthRequest[]
   AccountAuthRequest  AccountAuthRequest[]
@@ -116,6 +117,8 @@ model Session {
   agentState        String?
   agentStateVersion Int                     @default(0)
   dataEncryptionKey Bytes?
+  /// Session encryption key sealed with the account's botDomainKey (e2e1:); null for private sessions
+  botDataKey        String?
   seq               Int                     @default(0)
   active            Boolean                 @default(true)
   lastActiveAt      DateTime                @default(now())
@@ -483,6 +486,8 @@ model Machine {
   dataEncryptionKey  Bytes?
   /// The account's orchestrator key, sealed by the app with this machine's data key
   orchestratorKey    String?
+  /// The account's botDomainKey, sealed by the app with this machine's data key (only handed to bot-enabled machines)
+  botDomainKey       String?
   seq                Int         @default(0)
   active             Boolean     @default(true)
   lastActiveAt       DateTime    @default(now())
@@ -778,6 +783,9 @@ model ScheduledTask {
   reuseSessionId     String?
   externalSource     String?
   externalResourceId String?
+  botId              String?
+  /// normal | look_around | tidy_up
+  botRunMode         String?
   sealedPayload      String
   payloadVersion     Int                @default(1)
   createdAt          DateTime           @default(now())
@@ -788,6 +796,7 @@ model ScheduledTask {
   @@index([accountId, updatedAt(sort: Desc)])
   @@index([accountId, machineId])
   @@index([accountId, externalSource, externalResourceId])
+  @@index([accountId, botId])
 }
 
 model ScheduledTaskRun {
@@ -812,4 +821,113 @@ model ScheduledTaskRun {
   @@index([taskId, createdAt(sort: Desc)])
   @@index([accountId, status, createdAt(sort: Desc)])
   @@index([machineId, status])
+}
+
+//
+// Account-Level Bots (Digital Twin + Unified First-Class Sessions)
+//
+
+model Bot {
+  id               String   @id @default(cuid())
+  accountId        String
+  account          Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  slug             String
+  /// Current host machine running the bot's brain (migratable at any time)
+  hostMachineId    String?
+  /// Default execution agent: claude | codex | gemini | antigravity | deepseek | qoder | qodercn
+  defaultAgent     String   @default("claude")
+  /// global (holds botDomainKey to manage all non-private sessions) | scoped (explicitly authorized sessions only)
+  scopeMode        String   @default("global")
+  /// active | paused | archived
+  status           String   @default("active")
+  sortOrder        Int      @default(0)
+  /// Persistent primary conversation session (native Session)
+  homeSessionId    String?
+  soulArtifactId   String?
+  memoryArtifactId String?
+  nextItemSeq      Int      @default(1)
+  /// e2e1: encrypted BotConfigEnvelope
+  sealedConfig     String
+  configVersion    Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  watches          BotSessionWatch[]
+  items            BotItem[]
+
+  @@unique([accountId, slug])
+  @@index([accountId, status, sortOrder])
+}
+
+/// Dynamic session lifecycle subscriptions & single-writer management leases
+model BotSessionWatch {
+  id            String   @id @default(cuid())
+  accountId     String
+  botId         String
+  bot           Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  sessionId     String
+  /// manage (single-writer lease) | observe (read-only digest subscription)
+  mode          String   @default("observe")
+  /// active | paused_by_human (soft takeover when owner messages the session)
+  manageState   String   @default("active")
+  /// Subscribed lifecycle events: ["turn_complete", "waiting_permission", "error", "disconnected"]
+  events        Json
+  /// Consecutive automated bot turns on this session (circuit-breaks at maxAutoTurns)
+  autoTurnCount Int      @default(0)
+  maxAutoTurns  Int      @default(6)
+  /// Last acknowledged event sequence for coalescing & deduplication
+  lastEventSeq  Int      @default(0)
+  pendingDigest Json?
+  /// Used only in scoped mode: sessionKey re-encrypted specifically for this Bot
+  scopedDataKey String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([botId, sessionId])
+  @@index([sessionId, mode, manageState])
+  @@index([botId, updatedAt(sort: Desc)])
+}
+
+/// Streamlined 4-state bot work item: needs_you | working | waiting | done
+model BotItem {
+  id              String         @id @default(cuid())
+  botId           String
+  bot             Bot            @relation(fields: [botId], references: [id], onDelete: Cascade)
+  accountId       String
+  seq             Int
+  /// needs_you | working | waiting | done
+  status          String         @default("working")
+  linkedSessionId String?
+  version         Int            @default(1)
+  /// e2e1: encrypted BotItemBodyEnvelope
+  sealedBody      String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  events          BotItemEvent[]
+
+  @@unique([botId, seq])
+  @@index([botId, status, updatedAt(sort: Desc)])
+}
+
+model BotItemEvent {
+  id              String    @id @default(cuid())
+  itemId          String
+  item            BotItem   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  accountId       String
+  /// comment | ask | answer | status
+  kind            String
+  /// bot | owner | system
+  authorKind      String
+  requestId       String?
+  /// Transactional outbox state: none | owed | sent
+  mailState       String    @default("none")
+  mailDeliveredAt DateTime?
+  /// e2e1: encrypted BotItemEventPayload
+  sealedPayload   String
+  createdAt       DateTime  @default(now())
+
+  @@unique([itemId, requestId])
+  @@index([itemId, createdAt])
+  @@index([mailState, createdAt])
 }

@@ -28,6 +28,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { type Fastify } from "../types";
 import { scheduleFirstMessageReplay } from "./firstMessageReplay";
+import { triggerHumanMessageSoftTakeover } from "@/app/bots/softTakeover";
 
 const getMessagesQuerySchema = z.object({
     after_seq: z.coerce.number().int().min(0).optional(),
@@ -448,6 +449,10 @@ export function v3SessionRoutes(app: Fastify) {
             responseMessages.push(dispatched.message);
         }
 
+        if (userId === ownerId) {
+            await triggerHumanMessageSoftTakeover({ accountId: ownerId, sessionId });
+        }
+
         responseMessages.sort((a, b) => a.seq - b.seq);
 
         return reply.send({
@@ -547,6 +552,10 @@ export function v3SessionRoutes(app: Fastify) {
                 mode: "scheduled",
                 pending: toPendingResponseMessage(scheduledMessage),
             });
+        }
+
+        if (userId === ownerId) {
+            await triggerHumanMessageSoftTakeover({ accountId: ownerId, sessionId });
         }
 
         // Only messages that are ready to go out gate new sends. Paused drafts and

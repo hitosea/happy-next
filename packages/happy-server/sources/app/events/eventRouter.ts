@@ -184,6 +184,24 @@ export type UpdateEvent = {
 } | {
     type: 'public-share-deleted';
     sessionId: string;
+} | {
+    type: 'bot-updated';
+    botId: string;
+    action: 'created' | 'updated' | 'deleted';
+    bot?: unknown;
+} | {
+    type: 'bot-watch-updated';
+    botId: string;
+    sessionId: string;
+    action: 'upserted' | 'deleted';
+    watch?: unknown;
+} | {
+    type: 'bot-item-updated';
+    botId: string;
+    itemId: string;
+    action: 'created' | 'updated' | 'event';
+    item?: unknown;
+    event?: unknown;
 };
 
 // === EPHEMERAL EVENT TYPES (Transient) ===
@@ -274,6 +292,14 @@ export type EphemeralEvent = {
     runId: string;
     status: string;
     sessionId?: string | null;
+} | {
+    type: 'bot-wakeup';
+    botId: string;
+    hostMachineId: string | null;
+    homeSessionId: string | null;
+    reason: 'lifecycle' | 'item_event' | 'soft_takeover' | 'manual';
+    digests: unknown[];
+    itemEvents?: Array<{ itemId: string; eventId: string; kind: string }>;
 };
 
 // === EVENT PAYLOAD TYPES ===
@@ -1033,5 +1059,96 @@ export function buildPublicShareDeletedUpdate(
             sessionId
         },
         createdAt: Date.now()
+    };
+}
+
+export function buildBotUpdatedUpdate(
+    data: {
+        botId: string;
+        action: 'created' | 'updated' | 'deleted';
+        bot?: unknown;
+    },
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'bot-updated',
+            botId: data.botId,
+            action: data.action,
+            ...(data.bot !== undefined ? { bot: data.bot } : {}),
+        },
+        createdAt: Date.now(),
+    };
+}
+
+export function buildBotWatchUpdatedUpdate(
+    data: {
+        botId: string;
+        sessionId: string;
+        action: 'upserted' | 'deleted';
+        watch?: unknown;
+    },
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'bot-watch-updated',
+            botId: data.botId,
+            sessionId: data.sessionId,
+            action: data.action,
+            ...(data.watch !== undefined ? { watch: data.watch } : {}),
+        },
+        createdAt: Date.now(),
+    };
+}
+
+export function buildBotItemUpdatedUpdate(
+    data: {
+        botId: string;
+        itemId: string;
+        action: 'created' | 'updated' | 'event';
+        item?: unknown;
+        event?: unknown;
+    },
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'bot-item-updated',
+            botId: data.botId,
+            itemId: data.itemId,
+            action: data.action,
+            ...(data.item !== undefined ? { item: data.item } : {}),
+            ...(data.event !== undefined ? { event: data.event } : {}),
+        },
+        createdAt: Date.now(),
+    };
+}
+
+export function buildBotWakeupEphemeral(data: {
+    botId: string;
+    hostMachineId: string | null;
+    homeSessionId: string | null;
+    reason: 'lifecycle' | 'item_event' | 'soft_takeover' | 'manual';
+    digests: unknown[];
+    itemEvents?: Array<{ itemId: string; eventId: string; kind: string }>;
+}): EphemeralPayload {
+    return {
+        type: 'bot-wakeup',
+        botId: data.botId,
+        hostMachineId: data.hostMachineId,
+        homeSessionId: data.homeSessionId,
+        reason: data.reason,
+        digests: data.digests,
+        ...(data.itemEvents !== undefined ? { itemEvents: data.itemEvents } : {}),
     };
 }

@@ -6,6 +6,8 @@ import { db } from "@/storage/db";
 import { Socket } from "socket.io";
 import { allocateUserSeq } from "@/storage/seq";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
+import { flushPendingDigestsForMachine } from "@/app/bots/lifecycleRouter";
+import { drainOwedBotItemEvents } from "@/app/bots/itemOutbox";
 
 export function machineUpdateHandler(userId: string, socket: Socket) {
     socket.on('machine-alive', async (data: {
@@ -45,6 +47,9 @@ export function machineUpdateHandler(userId: string, socket: Socket) {
                 payload: machineActivity,
                 recipientFilter: { type: 'user-scoped-only' }
             });
+
+            void flushPendingDigestsForMachine(userId, data.machineId, t);
+            void drainOwedBotItemEvents({ accountId: userId, hostMachineId: data.machineId });
         } catch (error) {
             log({ module: 'websocket', level: 'error' }, `Error in machine-alive: ${error}`);
         }

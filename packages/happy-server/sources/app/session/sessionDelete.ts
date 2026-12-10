@@ -73,6 +73,13 @@ export async function sessionDelete(ctx: Context, sessionId: string): Promise<bo
             deletedCount: deletedAccessKeys.count
         }, `Deleted ${deletedAccessKeys.count} access keys`);
 
+        // 3b. Delete bot session watches for this session
+        if (tx.botSessionWatch?.deleteMany) {
+            await tx.botSessionWatch.deleteMany({
+                where: { sessionId }
+            });
+        }
+
         // 4. Record a tombstone so clients that were offline during the
         // websocket delete-session event can remove stale local cache entries
         // through incremental /v1/sessions?since=... sync.

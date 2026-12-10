@@ -30,6 +30,7 @@ import { githubRoutes } from "./routes/githubRoutes";
 import { rpcRoutes } from "./routes/rpcRoutes";
 import { otaRoutes } from "./routes/otaRoutes";
 import { scheduledTaskRoutes } from "./routes/scheduledTaskRoutes";
+import { botRoutes } from "./routes/botRoutes";
 
 export async function startApi() {
 
@@ -89,6 +90,7 @@ export async function startApi() {
     rpcRoutes(typed);
     otaRoutes(typed);
     scheduledTaskRoutes(typed);
+    botRoutes(typed);
 
     // Start HTTP
     const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3005;

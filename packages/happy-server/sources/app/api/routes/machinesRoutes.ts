@@ -41,6 +41,8 @@ export function machinesRoutes(app: Fastify) {
                     daemonState: machine.daemonState,
                     daemonStateVersion: machine.daemonStateVersion,
                     dataEncryptionKey: machine.dataEncryptionKey ? Buffer.from(machine.dataEncryptionKey).toString('base64') : null,
+                    orchestratorKey: machine.orchestratorKey,
+                    botDomainKey: machine.botDomainKey,
                     active: machine.active,
                     activeAt: machine.lastActiveAt.getTime(),  // Return as activeAt for API consistency
                     createdAt: machine.createdAt.getTime(),
@@ -98,6 +100,8 @@ export function machinesRoutes(app: Fastify) {
                     daemonState: newMachine.daemonState,
                     daemonStateVersion: newMachine.daemonStateVersion,
                     dataEncryptionKey: newMachine.dataEncryptionKey ? Buffer.from(newMachine.dataEncryptionKey).toString('base64') : null,
+                    orchestratorKey: newMachine.orchestratorKey,
+                    botDomainKey: newMachine.botDomainKey,
                     active: newMachine.active,
                     activeAt: newMachine.lastActiveAt.getTime(),  // Return as activeAt for API consistency
                     createdAt: newMachine.createdAt.getTime(),
@@ -127,6 +131,7 @@ export function machinesRoutes(app: Fastify) {
             daemonStateVersion: m.daemonStateVersion,
             dataEncryptionKey: m.dataEncryptionKey ? Buffer.from(m.dataEncryptionKey).toString('base64') : null,
             orchestratorKey: m.orchestratorKey,
+            botDomainKey: m.botDomainKey,
             seq: m.seq,
             active: m.active,
             activeAt: m.lastActiveAt.getTime(),
@@ -167,6 +172,7 @@ export function machinesRoutes(app: Fastify) {
                 daemonStateVersion: machine.daemonStateVersion,
                 dataEncryptionKey: machine.dataEncryptionKey ? Buffer.from(machine.dataEncryptionKey).toString('base64') : null,
                 orchestratorKey: machine.orchestratorKey,
+                botDomainKey: machine.botDomainKey,
                 seq: machine.seq,
                 active: machine.active,
                 activeAt: machine.lastActiveAt.getTime(),
@@ -193,6 +199,29 @@ export function machinesRoutes(app: Fastify) {
         const updated = await db.machine.updateMany({
             where: { accountId: request.userId, id: request.params.id },
             data: { orchestratorKey: request.body.orchestratorKey }
+        });
+        if (updated.count === 0) {
+            return reply.code(404).send({ error: 'Machine not found' });
+        }
+        return { ok: true };
+    });
+
+    // Hands a bot-enabled machine the account's botDomainKey sealed with this machine's data key,
+    // or revokes it by passing null.
+    app.post('/v1/machines/:id/bot-domain-key', {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                id: z.string()
+            }),
+            body: z.object({
+                botDomainKey: z.string().min(1).max(1024).nullable()
+            })
+        }
+    }, async (request, reply) => {
+        const updated = await db.machine.updateMany({
+            where: { accountId: request.userId, id: request.params.id },
+            data: { botDomainKey: request.body.botDomainKey }
         });
         if (updated.count === 0) {
             return reply.code(404).send({ error: 'Machine not found' });

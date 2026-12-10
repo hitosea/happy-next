@@ -13,7 +13,10 @@ import { delay } from "@/utils/delay";
 import { emitSessionCapabilitiesUpdate, updateSessionCapabilitiesAtomic } from "@/app/session/sessionCapabilities";
 import { sessionMessageKinds, type SessionMessageKind } from "@/app/session/sessionMessageDispatch";
 import { handlePendingSteerResult, releaseSteeringPendingMessages } from "@/app/session/pendingMessageSteer";
-import { PendingSteerResultSchema, messageLandmarks, type MessageLandmark } from "happy-wire";
+import { PendingSteerResultSchema, messageLandmarks, BotLifecycleEventTypeSchema, type MessageLandmark } from "happy-wire";
+import { onSessionLifecycleEvent } from "@/app/bots/lifecycleRouter";
+import { triggerHumanMessageSoftTakeover } from "@/app/bots/softTakeover";
+import { clearHumanTypingInSession, markHumanTypingInSession } from "@/app/bots/state";
 
 /**
  * Check if there's an active CLI (session-scoped) connection for a session.
@@ -218,6 +221,7 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
         sid: string;
         time: number;
         thinking?: boolean;
+        hasBlockingBackgroundWork?: boolean;
     }) => {
         try {
             // Track metrics
@@ -281,6 +285,15 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                         sessionId: sid,
                         delayMs: 0,
                     });
+                });
+
+                void onSessionLifecycleEvent({
+                    accountId: userId,
+                    sessionId: sid,
+                    event: 'turn_complete',
+                    seq: 0,
+                    hasBlockingBackgroundWork: Boolean(data.hasBlockingBackgroundWork),
+                    nowMs: t,
                 });
             }
         } catch (error) {
@@ -633,6 +646,11 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                 if (callback) {
                     callback({ result: 'success', messageId: msg.id, seq: msg.seq });
                 }
+
+                // Soft takeover when the owner sends a message from App (user-scoped socket)
+                if (connection.connectionType === 'user-scoped') {
+                    void triggerHumanMessageSoftTakeover({ accountId: userId, sessionId: sid });
+                }
             } catch (error) {
                 log({ module: 'websocket', level: 'error' }, `Error in message handler: ${error}`);
                 if (callback) {
@@ -683,8 +701,55 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                 payload: sessionActivity,
                 recipientFilter: { type: 'user-scoped-only' }
             });
+
+            void onSessionLifecycleEvent({
+                accountId: userId,
+                sessionId: sid,
+                event: 'disconnected',
+                seq: 0,
+                nowMs: t,
+            });
         } catch (error) {
             log({ module: 'websocket', level: 'error' }, `Error in session-end: ${error}`);
+        }
+    });
+
+    // Explicit session lifecycle transitions reported by CLI (waiting_permission, error, usage_limit, turn_complete)
+    socket.on('session-lifecycle', async (data: any) => {
+        try {
+            const sid = typeof data?.sid === 'string' ? data.sid : null;
+            const parsedEvent = BotLifecycleEventTypeSchema.safeParse(data?.event);
+            if (!sid || !parsedEvent.success) {
+                return;
+            }
+            const isValid = await activityCache.isSessionValid(sid, userId);
+            if (!isValid) {
+                return;
+            }
+            await onSessionLifecycleEvent({
+                accountId: userId,
+                sessionId: sid,
+                event: parsedEvent.data,
+                seq: typeof data?.seq === 'number' && Number.isInteger(data.seq) && data.seq >= 0 ? data.seq : 0,
+                hasBlockingBackgroundWork: Boolean(data?.hasBlockingBackgroundWork),
+                originBotId: typeof data?.originBotId === 'string' ? data.originBotId : null,
+                summaryHint: typeof data?.summaryHint === 'string' ? data.summaryHint : undefined,
+            });
+        } catch (error) {
+            log({ module: 'websocket', level: 'error' }, `Error in session-lifecycle: ${error}`);
+        }
+    });
+
+    // Lightweight typing signal from App so Bots defer managed replies while owner is typing (Orca #62404)
+    socket.on('session-typing', (data: any) => {
+        const sid = typeof data?.sid === 'string' ? data.sid : null;
+        if (!sid || connection.connectionType !== 'user-scoped') {
+            return;
+        }
+        if (data?.typing) {
+            markHumanTypingInSession(sid);
+        } else {
+            clearHumanTypingInSession(sid);
         }
     });
 

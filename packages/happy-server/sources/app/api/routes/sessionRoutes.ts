@@ -11,6 +11,15 @@ import { sessionDelete } from "@/app/session/sessionDelete";
 import { invokeUserRpc } from "@/app/api/socket/rpcRegistry";
 import { canViewSession } from "@/app/share/accessControl";
 import { emitSessionCapabilitiesUpdate, updateSessionCapabilitiesAtomic } from "@/app/session/sessionCapabilities";
+import { BotSealedStringSchema } from "happy-wire";
+
+type SessionBotWatchSummary = {
+    botId: string;
+    botSlug: string;
+    mode: string;
+    manageState: string;
+    observerCount: number;
+};
 
 type SessionListRow = {
     id: string;
@@ -22,6 +31,7 @@ type SessionListRow = {
     agentState: string | null;
     agentStateVersion: number;
     dataEncryptionKey: Uint8Array | null;
+    botDataKey?: string | null;
     active: boolean;
     lastActiveAt: Date;
     lastMessageAt: Date | null;
@@ -29,7 +39,58 @@ type SessionListRow = {
     publicShare: { id: string } | null;
 };
 
-function serializeSessionRow(v: SessionListRow) {
+async function loadSessionBotWatchSummaries(
+    accountId: string,
+    sessionIds: string[],
+): Promise<Map<string, SessionBotWatchSummary>> {
+    const map = new Map<string, SessionBotWatchSummary>();
+    if (sessionIds.length === 0 || !db.botSessionWatch?.findMany) {
+        return map;
+    }
+
+    const watches = await db.botSessionWatch.findMany({
+        where: {
+            accountId,
+            sessionId: { in: sessionIds },
+        },
+        select: {
+            sessionId: true,
+            botId: true,
+            mode: true,
+            manageState: true,
+            bot: { select: { slug: true } },
+        },
+    });
+
+    for (const w of watches) {
+        const existing = map.get(w.sessionId);
+        if (!existing) {
+            map.set(w.sessionId, {
+                botId: w.botId,
+                botSlug: w.bot?.slug ?? w.botId,
+                mode: w.mode,
+                manageState: w.manageState,
+                observerCount: w.mode === 'observe' ? 1 : 0,
+            });
+            continue;
+        }
+        if (w.mode === 'manage') {
+            map.set(w.sessionId, {
+                botId: w.botId,
+                botSlug: w.bot?.slug ?? w.botId,
+                mode: w.mode,
+                manageState: w.manageState,
+                observerCount: existing.observerCount,
+            });
+        } else {
+            existing.observerCount += 1;
+        }
+    }
+
+    return map;
+}
+
+function serializeSessionRow(v: SessionListRow, botWatch?: SessionBotWatchSummary | null) {
     return {
         id: v.id,
         seq: v.seq,
@@ -43,6 +104,8 @@ function serializeSessionRow(v: SessionListRow) {
         agentState: v.agentState,
         agentStateVersion: v.agentStateVersion,
         dataEncryptionKey: v.dataEncryptionKey ? Buffer.from(v.dataEncryptionKey).toString('base64') : null,
+        botDataKey: v.botDataKey ?? null,
+        botWatch: botWatch ?? null,
         lastMessage: null,
         isShared: (v._count.shares > 0) || (v.publicShare !== null)
     };
@@ -58,6 +121,7 @@ const sessionListSelect = {
     agentState: true,
     agentStateVersion: true,
     dataEncryptionKey: true,
+    botDataKey: true,
     active: true,
     lastActiveAt: true,
     lastMessageAt: true,
@@ -147,8 +211,10 @@ export function sessionRoutes(app: Fastify) {
             cursor = Math.min(cursor, deletedSessions[deletedSessions.length - 1].deletedAt.getTime());
         }
 
+        const watchSummaries = await loadSessionBotWatchSummaries(userId, sessions.map((s) => s.id));
+
         return reply.send({
-            sessions: sessions.map(serializeSessionRow),
+            sessions: sessions.map((row) => serializeSessionRow(row, watchSummaries.get(row.id) ?? null)),
             deletedSessionIds: deletedSessions.map((v) => v.sessionId),
             cursor
         });
@@ -244,8 +310,11 @@ export function sessionRoutes(app: Fastify) {
             cursor = Math.min(cursor, deletedRows[deletedRows.length - 1].deletedAt.getTime());
         }
 
+        const resultRows = Array.from(sessionRows.values());
+        const watchSummaries = await loadSessionBotWatchSummaries(userId, resultRows.map((s) => s.id));
+
         return reply.send({
-            sessions: Array.from(sessionRows.values()).map(serializeSessionRow),
+            sessions: resultRows.map((row) => serializeSessionRow(row, watchSummaries.get(row.id) ?? null)),
             deletedSessionIds: Array.from(deletedSessionIds),
             cursor
         });
@@ -281,6 +350,7 @@ export function sessionRoutes(app: Fastify) {
                 agentState: true,
                 agentStateVersion: true,
                 dataEncryptionKey: true,
+                botDataKey: true,
                 active: true,
                 lastActiveAt: true,
                 lastMessageAt: true,
@@ -301,6 +371,7 @@ export function sessionRoutes(app: Fastify) {
                 agentState: v.agentState,
                 agentStateVersion: v.agentStateVersion,
                 dataEncryptionKey: v.dataEncryptionKey ? Buffer.from(v.dataEncryptionKey).toString('base64') : null,
+                botDataKey: v.botDataKey ?? null,
                 // The watch reads sessions over HTTP and has no socket to hear the agent's turns
                 thinking: isSessionThinking(v.id),
             }))
@@ -365,6 +436,7 @@ export function sessionRoutes(app: Fastify) {
                 agentState: true,
                 agentStateVersion: true,
                 dataEncryptionKey: true,
+                botDataKey: true,
                 active: true,
                 lastActiveAt: true,
                 lastMessageAt: true,
@@ -396,6 +468,7 @@ export function sessionRoutes(app: Fastify) {
                 agentState: v.agentState,
                 agentStateVersion: v.agentStateVersion,
                 dataEncryptionKey: v.dataEncryptionKey ? Buffer.from(v.dataEncryptionKey).toString('base64') : null,
+                botDataKey: v.botDataKey ?? null,
             })),
             nextCursor,
             hasNext
@@ -448,13 +521,14 @@ export function sessionRoutes(app: Fastify) {
                 tag: z.string(),
                 metadata: z.string(),
                 agentState: z.string().nullish(),
-                dataEncryptionKey: z.string().nullish()
+                dataEncryptionKey: z.string().nullish(),
+                botDataKey: BotSealedStringSchema.nullish()
             })
         },
         preHandler: app.authenticate
     }, async (request, reply) => {
         const userId = request.userId;
-        const { tag, metadata, dataEncryptionKey } = request.body;
+        const { tag, metadata, dataEncryptionKey, botDataKey } = request.body;
 
         const session = await db.session.findFirst({
             where: {
@@ -473,6 +547,7 @@ export function sessionRoutes(app: Fastify) {
                     agentState: session.agentState,
                     agentStateVersion: session.agentStateVersion,
                     dataEncryptionKey: session.dataEncryptionKey ? Buffer.from(session.dataEncryptionKey).toString('base64') : null,
+                    botDataKey: session.botDataKey ?? null,
                     active: session.active,
                     activeAt: session.lastActiveAt.getTime(),
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
@@ -493,7 +568,8 @@ export function sessionRoutes(app: Fastify) {
                     accountId: userId,
                     tag: tag,
                     metadata: metadata,
-                    dataEncryptionKey: dataEncryptionKey ? new Uint8Array(Buffer.from(dataEncryptionKey, 'base64')) : undefined
+                    dataEncryptionKey: dataEncryptionKey ? new Uint8Array(Buffer.from(dataEncryptionKey, 'base64')) : undefined,
+                    ...(botDataKey !== undefined ? { botDataKey } : {}),
                 }
             });
             log({ module: 'session-create', sessionId: session.id, userId }, `Session created: ${session.id}`);
@@ -522,6 +598,7 @@ export function sessionRoutes(app: Fastify) {
                     agentState: session.agentState,
                     agentStateVersion: session.agentStateVersion,
                     dataEncryptionKey: session.dataEncryptionKey ? Buffer.from(session.dataEncryptionKey).toString('base64') : null,
+                    botDataKey: session.botDataKey ?? null,
                     active: session.active,
                     activeAt: session.lastActiveAt.getTime(),
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
