@@ -467,15 +467,23 @@ export const BotMemoryPatchCard = React.memo(function BotMemoryPatchCard({
                     </Text>
                 </View>
                 {homeBot ? (
-                    <Pressable
-                        disabled={undoing || undone}
-                        onPress={handleUndo}
-                        style={({ pressed }) => [styles.jumpBtn, pressed && { opacity: 0.7 }]}
-                    >
-                        <Text style={[styles.jumpBtnText, undone && { color: theme.colors.textSecondary }]}>
-                            {undone ? '已撤销' : undoing ? '撤销中…' : '撤销 Undo'}
-                        </Text>
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <Pressable
+                            onPress={() => useBotStore.getState().openBotPanel(homeBot.id, 'memory', 'history')}
+                            style={({ pressed }) => [styles.jumpBtn, pressed && { opacity: 0.7 }]}
+                        >
+                            <Text style={styles.jumpBtnText}>查看历史</Text>
+                        </Pressable>
+                        <Pressable
+                            disabled={undoing || undone}
+                            onPress={handleUndo}
+                            style={({ pressed }) => [styles.jumpBtn, pressed && { opacity: 0.7 }]}
+                        >
+                            <Text style={[styles.jumpBtnText, undone && { color: theme.colors.textSecondary }]}>
+                                {undone ? '已撤销' : undoing ? '撤销中…' : '撤销 Undo'}
+                            </Text>
+                        </Pressable>
+                    </View>
                 ) : null}
             </View>
 

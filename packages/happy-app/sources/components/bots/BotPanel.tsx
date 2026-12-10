@@ -1,10 +1,8 @@
 import React from 'react';
 import {
-    ActivityIndicator,
     Platform,
     Pressable,
     ScrollView,
-    TextInput,
     View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,17 +27,16 @@ import {
     deleteBot,
     detachSessionWatch,
     listBotSchedules,
-    loadBotMemoryDoc,
     migrateBotHost,
     pauseBotLease,
     resumeBotLease,
-    saveBotMemoryDoc,
     syncBotBackgroundSchedules,
-    undoBotMemoryDoc,
     updateBotSettings,
     type BotScheduledTaskSummary,
 } from '@/sync/bots/botOps';
 import { BotAvatar, BotHeaderStatusIcon, SessionAgentCircleIcon } from './BotVisuals';
+import { BotMemorySection } from './BotMemorySection';
+import { BotSoulSection } from './BotSoulSection';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 import type { Session } from '@/sync/storageTypes';
@@ -129,7 +126,8 @@ const styles = StyleSheet.create((theme) => ({
         flex: 1,
     },
     scrollContent: {
-        paddingBottom: 40,
+        flexGrow: 1,
+        paddingBottom: 56,
     },
     rowActionBtn: {
         width: 30,
@@ -138,40 +136,12 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    editorWrap: {
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-    },
-    editor: {
-        minHeight: 240,
-        color: theme.colors.text,
-        fontSize: 13.5,
-        lineHeight: 20,
-        textAlignVertical: 'top',
-        padding: 0,
-        margin: 0,
-        ...Typography.mono(),
-    },
-    memoryHeaderRow: {
-        height: 20,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    memoryHeaderTitle: {
-        ...Typography.default('regular'),
-        color: theme.colors.groupped.sectionTitle,
-        fontSize: Platform.select({ ios: 13, default: 14 }),
-        lineHeight: Platform.select({ ios: 18, default: 20 }),
-        letterSpacing: Platform.select({ ios: -0.08, default: 0.1 }),
-        textTransform: 'uppercase',
-        fontWeight: Platform.select({ ios: 'normal', default: '500' }),
-    },
 }));
 
 const TABS: Array<{ key: BotPanelTab; label: string }> = [
     { key: 'watches', label: '监管' },
     { key: 'memory', label: '记忆' },
+    { key: 'soul', label: '人设' },
     { key: 'settings', label: '设置' },
 ];
 
@@ -252,32 +222,6 @@ export const BotPanel = React.memo(({
     const lookAroundSchedule = schedules.find((s) => s.botRunMode === 'look_around');
     const tidyUpSchedule = schedules.find((s) => s.botRunMode === 'tidy_up');
 
-    // Memory tab state
-    const [memoryTarget, setMemoryTarget] = React.useState<'memory' | 'soul'>('memory');
-    const [memoryText, setMemoryText] = React.useState('');
-    const [memoryHasUndo, setMemoryHasUndo] = React.useState(false);
-    const [memoryLoading, setMemoryLoading] = React.useState(false);
-    const [memorySaving, setMemorySaving] = React.useState(false);
-
-    React.useEffect(() => {
-        if (activeTab !== 'memory') return;
-        let cancelled = false;
-        setMemoryLoading(true);
-        loadBotMemoryDoc(bot.id, memoryTarget)
-            .then((doc) => {
-                if (cancelled) return;
-                setMemoryText(doc.content);
-                setMemoryHasUndo(doc.hasUndo);
-            })
-            .catch(() => {})
-            .finally(() => {
-                if (!cancelled) setMemoryLoading(false);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [activeTab, bot.id, memoryTarget]);
-
     const watchedIds = React.useMemo(() => new Set(watches.map((w) => w.sessionId)), [watches]);
     const attachableSessions = React.useMemo(() => {
         const list: Session[] = [];
@@ -291,42 +235,6 @@ export const BotPanel = React.memo(({
     }, [sessionsById, bot.homeSessionId, watchedIds]);
 
     const hostLabel = bot.hostMachineId ? (machineNames.get(bot.hostMachineId) ?? bot.hostMachineId) : '未指定节点';
-
-    const handleSaveMemory = async () => {
-        if (memorySaving) return;
-        setMemorySaving(true);
-        try {
-            const res = await saveBotMemoryDoc(bot.id, memoryTarget, memoryText);
-            if (!res.ok) {
-                Modal.alert('已拦截写入', res.error);
-            } else {
-                if (memoryTarget === 'memory') setMemoryHasUndo(true);
-                Modal.alert('已保存', `${memoryTarget === 'memory' ? 'MEMORY.md' : 'SOUL.md'} 已加密同步至云端。`);
-            }
-        } catch (err) {
-            Modal.alert('保存失败', err instanceof Error ? err.message : String(err));
-        } finally {
-            setMemorySaving(false);
-        }
-    };
-
-    const handleUndoMemory = async () => {
-        if (memorySaving) return;
-        setMemorySaving(true);
-        try {
-            const res = await undoBotMemoryDoc(bot.id);
-            if (res.ok && typeof res.content === 'string') {
-                setMemoryText(res.content);
-                Modal.alert('已撤销', 'MEMORY.md 已恢复到上一版本快照。');
-            } else {
-                Modal.alert('无法撤销', '当前没有可恢复的历史快照。');
-            }
-        } catch (err) {
-            Modal.alert('撤销失败', err instanceof Error ? err.message : String(err));
-        } finally {
-            setMemorySaving(false);
-        }
-    };
 
     const openWatchMenu = (w: BotWatchRecord, name: string) => {
         const isManaged = w.mode === 'manage';
@@ -628,93 +536,10 @@ export const BotPanel = React.memo(({
                     </>
                 )}
 
-                {activeTab === 'memory' && (
-                    <>
-                        <ItemGroup
-                            title="文档选择"
-                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
-                        >
-                            <Item
-                                title="MEMORY.md"
-                                subtitle="长期研发偏好、项目约定与整理记忆"
-                                icon={<Ionicons name="book-outline" size={24} color="#007AFF" />}
-                                showChevron={false}
-                                rightElement={
-                                    memoryTarget === 'memory'
-                                        ? <Ionicons name="checkmark" size={20} color="#007AFF" />
-                                        : undefined
-                                }
-                                onPress={() => setMemoryTarget('memory')}
-                            />
-                            <Item
-                                title="SOUL.md"
-                                subtitle="Bot 角色人格、汇报风格与操作边界"
-                                icon={<Ionicons name="sparkles-outline" size={24} color="#5856D6" />}
-                                showChevron={false}
-                                rightElement={
-                                    memoryTarget === 'soul'
-                                        ? <Ionicons name="checkmark" size={20} color="#007AFF" />
-                                        : undefined
-                                }
-                                onPress={() => setMemoryTarget('soul')}
-                            />
-                        </ItemGroup>
+                {activeTab === 'memory' && <BotMemorySection bot={bot} />}
 
-                        <ItemGroup
-                            title={
-                                <View style={styles.memoryHeaderRow}>
-                                    <Text style={styles.memoryHeaderTitle}>
-                                        {memoryTarget === 'memory' ? 'MEMORY.md 内容' : 'SOUL.md 内容'}
-                                    </Text>
-                                    {memoryLoading && (
-                                        <ActivityIndicator
-                                            size="small"
-                                            color={theme.colors.textSecondary}
-                                            style={{ transform: [{ scale: 0.72 }] }}
-                                        />
-                                    )}
-                                </View>
-                            }
-                            footer="已加密同步至云端；保存前自动拦截疑似密钥或 Token。"
-                        >
-                            <View style={styles.editorWrap}>
-                                <TextInput
-                                    style={[styles.editor, memoryLoading && { opacity: 0.45 }]}
-                                    multiline
-                                    editable={!memoryLoading && !memorySaving}
-                                    value={memoryText}
-                                    onChangeText={setMemoryText}
-                                    placeholder={
-                                        memoryTarget === 'memory'
-                                            ? '记录长期研发偏好、项目约定…'
-                                            : '定义 Bot 的角色人格、汇报风格与边界…'
-                                    }
-                                    placeholderTextColor={theme.colors.textSecondary}
-                                />
-                            </View>
-                        </ItemGroup>
-
-                        <ItemGroup title="保存与版本">
-                            <Item
-                                title={memorySaving ? '保存中…' : '加密保存'}
-                                icon={<Ionicons name="checkmark-circle-outline" size={26} color="#007AFF" />}
-                                loading={memorySaving}
-                                disabled={memorySaving || memoryLoading}
-                                showChevron={false}
-                                onPress={handleSaveMemory}
-                            />
-                            {memoryTarget === 'memory' && memoryHasUndo && (
-                                <Item
-                                    title="恢复到上一版本（Undo）"
-                                    subtitle="回滚至上一次自动整理或手动保存前的快照"
-                                    icon={<Ionicons name="arrow-undo-outline" size={26} color="#FF9500" />}
-                                    disabled={memorySaving || memoryLoading}
-                                    showChevron={false}
-                                    onPress={handleUndoMemory}
-                                />
-                            )}
-                        </ItemGroup>
-                    </>
+                {activeTab === 'soul' && (
+                    <BotSoulSection bot={bot} onClosePanel={onClose} embedded={embedded} />
                 )}
 
                 {activeTab === 'settings' && (

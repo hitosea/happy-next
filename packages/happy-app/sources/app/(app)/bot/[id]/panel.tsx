@@ -6,11 +6,12 @@ import { useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { BotPanel } from '@/components/bots/BotPanel';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
-import { useBotStore, type BotPanelTab } from '@/sync/bots/botStore';
+import { useBotStore, type BotMemorySubTab, type BotPanelTab } from '@/sync/bots/botStore';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { isRunningOnMac } from '@/utils/platform';
 
-const VALID_TABS = new Set<BotPanelTab>(['watches', 'memory', 'settings']);
+const VALID_TABS = new Set<BotPanelTab>(['watches', 'memory', 'soul', 'settings']);
+const VALID_MEMORY_SUBS = new Set<BotMemorySubTab>(['facts', 'history']);
 
 /**
  * Native full-screen Bot Panel page for mobile / narrow viewports so iOS edge-swipe back
@@ -20,15 +21,19 @@ const VALID_TABS = new Set<BotPanelTab>(['watches', 'memory', 'settings']);
 export default function BotPanelPage() {
     const router = useRouter();
     const { theme } = useUnistyles();
-    const params = useLocalSearchParams<{ id?: string; tab?: string }>();
+    const params = useLocalSearchParams<{ id?: string; tab?: string; sub?: string }>();
     const botId = typeof params.id === 'string' ? params.id : '';
     const initialTab = typeof params.tab === 'string' && VALID_TABS.has(params.tab as BotPanelTab)
         ? (params.tab as BotPanelTab)
+        : null;
+    const initialSub = typeof params.sub === 'string' && VALID_MEMORY_SUBS.has(params.sub as BotMemorySubTab)
+        ? (params.sub as BotMemorySubTab)
         : null;
 
     const bot = useBotStore((s) => (botId ? s.bots[botId] ?? null : null));
     const loading = useBotStore((s) => s.loading);
     const setPanelTab = useBotStore((s) => s.setPanelTab);
+    const setMemorySubTab = useBotStore((s) => s.setMemorySubTab);
     const machineNames = useMachineNameMap();
     const headerHeight = useNavigationHeaderHeight();
     const shouldUseTransparentNativeHeader = Platform.OS === 'ios' && !isRunningOnMac();
@@ -37,7 +42,10 @@ export default function BotPanelPage() {
         if (initialTab) {
             setPanelTab(initialTab);
         }
-    }, [initialTab, setPanelTab]);
+        if (initialSub) {
+            setMemorySubTab(initialSub);
+        }
+    }, [initialTab, initialSub, setPanelTab, setMemorySubTab]);
 
     const hostLabel = bot?.hostMachineId
         ? (machineNames.get(bot.hostMachineId) ?? bot.hostMachineId)

@@ -30,6 +30,16 @@ import {
     type BotRecord,
     type BotWatchRecord,
 } from './botStore';
+import {
+    addFactToMemoryMarkdown,
+    applyHistoryUndoToMemoryMarkdown,
+    diffMemoryFactTexts,
+    editFactInMemoryMarkdown,
+    forgetFactFromMemoryMarkdown,
+    normalizeMemoryFactKey,
+    type BotMemoryHistoryEntry,
+    type BotMemoryTopicFile,
+} from './botMemoryModel';
 
 function persistBotsCacheSnapshot(): void {
     const accountKey = sync.serverID;
@@ -538,6 +548,13 @@ export async function submitBotAskAnswers(
 // ============================================================================
 
 type KvMemoryEnvelope = { v: 1; content: string; updatedAt: number };
+type KvReaddGuardEnvelope = { v: 1; forgotten: Array<{ normalized: string; forgottenAt: number }> };
+type KvHistoryEnvelope = { v: 1; entries: BotMemoryHistoryEntry[] };
+type KvTopicsEnvelope = { v: 1; files: BotMemoryTopicFile[]; updatedAt: number };
+
+const READD_GUARD_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_FORGOTTEN_ENTRIES = 200;
+const MAX_HISTORY_ENTRIES = 80;
 
 const kvTextEncoder = new TextEncoder();
 const kvTextDecoder = new TextDecoder();
@@ -571,6 +588,52 @@ async function kvGetDoc(key: string): Promise<{ value: string; version: number }
     return data && typeof data.value === 'string' ? { value: data.value, version: data.version } : null;
 }
 
+async function openKvEnvelope<T>(doc: { value: string; version: number } | null): Promise<T | null> {
+    if (!doc) return null;
+    return sync.encryption.openBotDomain<T>(decodeKvSealed(doc.value));
+}
+
+function createHistoryId(): string {
+    return `mh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export interface BotMemoryWorkspaceState {
+    content: string;
+    version: number;
+    hasUndo: boolean;
+    history: BotMemoryHistoryEntry[];
+    topics: BotMemoryTopicFile[];
+}
+
+export async function loadBotMemoryWorkspace(botId: string): Promise<BotMemoryWorkspaceState> {
+    const [memDoc, prevDoc, histDoc, topicsDoc] = await Promise.all([
+        kvGetDoc(`bot:${botId}:memory`),
+        kvGetDoc(`bot:${botId}:memory:prev`),
+        kvGetDoc(`bot:${botId}:memory:history`),
+        kvGetDoc(`bot:${botId}:memory:topics`),
+    ]);
+    const [memOpened, histOpened, topicsOpened] = await Promise.all([
+        openKvEnvelope<KvMemoryEnvelope>(memDoc),
+        openKvEnvelope<KvHistoryEnvelope>(histDoc),
+        openKvEnvelope<KvTopicsEnvelope>(topicsDoc),
+    ]);
+
+    const history = Array.isArray(histOpened?.entries)
+        ? histOpened.entries.filter((e): e is BotMemoryHistoryEntry => Boolean(e && typeof e.id === 'string'))
+        : [];
+    const topics = Array.isArray(topicsOpened?.files)
+        ? topicsOpened.files.filter((f): f is BotMemoryTopicFile => Boolean(f && typeof f.name === 'string'))
+        : [];
+
+    return {
+        content: memOpened?.content ?? '',
+        version: memDoc?.version ?? -1,
+        hasUndo: prevDoc !== null,
+        history,
+        topics,
+    };
+}
+
 export async function loadBotMemoryDoc(
     botId: string,
     target: 'memory' | 'soul',
@@ -580,7 +643,7 @@ export async function loadBotMemoryDoc(
         kvGetDoc(key),
         target === 'memory' ? kvGetDoc(`bot:${botId}:memory:prev`) : Promise.resolve(null),
     ]);
-    const opened = doc ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(doc.value)) : null;
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(doc);
     return {
         content: opened?.content ?? '',
         version: doc?.version ?? -1,
@@ -588,11 +651,28 @@ export async function loadBotMemoryDoc(
     };
 }
 
-export async function saveBotMemoryDoc(
+export async function loadBotSoulDoc(
     botId: string,
-    target: 'memory' | 'soul',
+): Promise<{ content: string; version: number; updatedAt: number | null }> {
+    const doc = await kvGetDoc(`bot:${botId}:soul`);
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(doc);
+    return {
+        content: opened?.content ?? '',
+        version: doc?.version ?? -1,
+        updatedAt: opened?.updatedAt ?? null,
+    };
+}
+
+export type SaveBotSoulResult =
+    | { ok: true; version: number; content: string }
+    | { ok: false; code: 'SUSPECTED_SECRET_BLOCKED'; error: string }
+    | { ok: false; code: 'VERSION_CONFLICT'; latestContent: string; latestVersion: number; error: string };
+
+export async function saveBotSoulDoc(
+    botId: string,
     content: string,
-): Promise<{ ok: true; version: number } | { ok: false; code: 'SUSPECTED_SECRET_BLOCKED'; error: string }> {
+    opts?: { expectedVersion?: number; force?: boolean },
+): Promise<SaveBotSoulResult> {
     if (containsSuspectedSecret(content)) {
         return {
             ok: false,
@@ -601,31 +681,109 @@ export async function saveBotMemoryDoc(
         };
     }
 
-    const docKey = `bot:${botId}:${target}`;
+    const docKey = `bot:${botId}:soul`;
     const existingDoc = await kvGetDoc(docKey);
-    const existingOpened = existingDoc
-        ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(existingDoc.value))
-        : null;
+    const existingVersion = existingDoc?.version ?? -1;
+    const existingOpened = await openKvEnvelope<KvMemoryEnvelope>(existingDoc);
+
+    if (
+        !opts?.force &&
+        opts?.expectedVersion !== undefined &&
+        existingVersion !== opts.expectedVersion &&
+        (existingOpened?.content ?? '') !== content
+    ) {
+        return {
+            ok: false,
+            code: 'VERSION_CONFLICT',
+            latestContent: existingOpened?.content ?? '',
+            latestVersion: existingVersion,
+            error: '检测到 SOUL.md 已被 Bot 或其他设备更新，请选择保留哪一版。',
+        };
+    }
 
     const now = Date.now();
+    const res = await botFetchJson<{ success: boolean; results?: Array<{ key: string; version: number }> }>('/v1/kv', {
+        method: 'POST',
+        body: JSON.stringify({
+            mutations: [
+                {
+                    key: docKey,
+                    value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, content, updatedAt: now } satisfies KvMemoryEnvelope)),
+                    version: existingVersion,
+                },
+            ],
+        }),
+    });
+    const nextVersion = res.results?.find((r) => r.key === docKey)?.version ?? (existingVersion >= 0 ? existingVersion + 1 : 1);
+    return { ok: true, version: nextVersion, content };
+}
+
+async function commitMemoryMutation(params: {
+    botId: string;
+    nextContent: string;
+    prevContent: string;
+    existingMemVersion: number;
+    historyEntry?: BotMemoryHistoryEntry | null;
+    markUndoneHistoryId?: string;
+    forgottenTextsForGuard?: string[];
+}): Promise<{ version: number; history: BotMemoryHistoryEntry[] }> {
+    const { botId, nextContent, prevContent, existingMemVersion, historyEntry, markUndoneHistoryId, forgottenTextsForGuard } = params;
+    const now = Date.now();
+    const docKey = `bot:${botId}:memory`;
+    const prevKey = `bot:${botId}:memory:prev`;
+    const histKey = `bot:${botId}:memory:history`;
+    const guardKey = `bot:${botId}:memory:readd-guard`;
+
+    const [existingPrev, existingHistDoc, existingGuardDoc] = await Promise.all([
+        kvGetDoc(prevKey),
+        kvGetDoc(histKey),
+        forgottenTextsForGuard && forgottenTextsForGuard.length > 0 ? kvGetDoc(guardKey) : Promise.resolve(null),
+    ]);
+
+    const existingHistOpened = await openKvEnvelope<KvHistoryEnvelope>(existingHistDoc);
+    let nextHistory: BotMemoryHistoryEntry[] = Array.isArray(existingHistOpened?.entries)
+        ? existingHistOpened.entries.map((e) =>
+            markUndoneHistoryId && e.id === markUndoneHistoryId ? { ...e, undoable: false } : e,
+        )
+        : [];
+    if (historyEntry) {
+        nextHistory = [historyEntry, ...nextHistory].slice(0, MAX_HISTORY_ENTRIES);
+    }
+
     const mutations: Array<{ key: string; value: string | null; version: number }> = [
         {
             key: docKey,
-            value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, content, updatedAt: now } satisfies KvMemoryEnvelope)),
-            version: existingDoc ? existingDoc.version : -1,
+            value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, content: nextContent, updatedAt: now } satisfies KvMemoryEnvelope)),
+            version: existingMemVersion,
+        },
+        {
+            key: prevKey,
+            value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, content: prevContent, updatedAt: now } satisfies KvMemoryEnvelope)),
+            version: existingPrev ? existingPrev.version : -1,
+        },
+        {
+            key: histKey,
+            value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, entries: nextHistory } satisfies KvHistoryEnvelope)),
+            version: existingHistDoc ? existingHistDoc.version : -1,
         },
     ];
 
-    if (target === 'memory' && existingOpened) {
-        const existingPrev = await kvGetDoc(`bot:${botId}:memory:prev`);
+    if (forgottenTextsForGuard && forgottenTextsForGuard.length > 0) {
+        const guardOpened = await openKvEnvelope<KvReaddGuardEnvelope>(existingGuardDoc);
+        const existingGuard = Array.isArray(guardOpened?.forgotten)
+            ? guardOpened.forgotten.filter((e) => now - e.forgottenAt < READD_GUARD_TTL_MS)
+            : [];
+        const additions = forgottenTextsForGuard
+            .map((t) => normalizeMemoryFactKey(t))
+            .filter(Boolean)
+            .map((normalized) => ({ normalized, forgottenAt: now }));
         mutations.push({
-            key: `bot:${botId}:memory:prev`,
+            key: guardKey,
             value: encodeKvSealed(await sync.encryption.sealBotDomain({
                 v: 1,
-                content: existingOpened.content,
-                updatedAt: now,
-            } satisfies KvMemoryEnvelope)),
-            version: existingPrev ? existingPrev.version : -1,
+                forgotten: [...existingGuard, ...additions].slice(-MAX_FORGOTTEN_ENTRIES),
+            } satisfies KvReaddGuardEnvelope)),
+            version: existingGuardDoc ? existingGuardDoc.version : -1,
         });
     }
 
@@ -633,8 +791,287 @@ export async function saveBotMemoryDoc(
         method: 'POST',
         body: JSON.stringify({ mutations }),
     });
-    const nextVersion = res.results?.find((r) => r.key === docKey)?.version ?? (existingDoc ? existingDoc.version + 1 : 1);
-    return { ok: true, version: nextVersion };
+    const nextVersion = res.results?.find((r) => r.key === docKey)?.version ?? (existingMemVersion >= 0 ? existingMemVersion + 1 : 1);
+    return { version: nextVersion, history: nextHistory };
+}
+
+export type BotMemoryOpResult =
+    | {
+        ok: true;
+        content: string;
+        version: number;
+        history: BotMemoryHistoryEntry[];
+        alreadyExists?: boolean;
+        undone?: boolean;
+        historyEntryId?: string;
+    }
+    | { ok: false; code: 'SUSPECTED_SECRET_BLOCKED' | 'NOT_FOUND'; error: string };
+
+export async function addBotMemoryFactOp(botId: string, factText: string): Promise<BotMemoryOpResult> {
+    if (containsSuspectedSecret(factText)) {
+        return {
+            ok: false,
+            code: 'SUSPECTED_SECRET_BLOCKED',
+            error: '检测到疑似密钥或 Token（sk-/ghp_/xox-/AKIA/Bearer），已拦截写入以防泄漏。',
+        };
+    }
+
+    const memDoc = await kvGetDoc(`bot:${botId}:memory`);
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(memDoc);
+    const current = opened?.content ?? '';
+    const added = addFactToMemoryMarkdown(current, factText);
+
+    if (added.alreadyExists || !added.formattedText) {
+        const ws = await loadBotMemoryWorkspace(botId);
+        return {
+            ok: true,
+            content: ws.content,
+            version: ws.version,
+            history: ws.history,
+            alreadyExists: added.alreadyExists,
+        };
+    }
+
+    const entry: BotMemoryHistoryEntry = {
+        id: createHistoryId(),
+        at: Date.now(),
+        kind: 'add',
+        author: 'owner',
+        summary: '新增了 1 条记忆',
+        added: [added.formattedText],
+        removed: [],
+        undoable: true,
+    };
+    const committed = await commitMemoryMutation({
+        botId,
+        nextContent: added.nextMarkdown,
+        prevContent: current,
+        existingMemVersion: memDoc?.version ?? -1,
+        historyEntry: entry,
+    });
+    return {
+        ok: true,
+        content: added.nextMarkdown,
+        version: committed.version,
+        history: committed.history,
+        historyEntryId: entry.id,
+    };
+}
+
+export async function editBotMemoryFactOp(
+    botId: string,
+    originalFactText: string,
+    nextFactText: string,
+): Promise<BotMemoryOpResult> {
+    if (containsSuspectedSecret(nextFactText)) {
+        return {
+            ok: false,
+            code: 'SUSPECTED_SECRET_BLOCKED',
+            error: '检测到疑似密钥或 Token（sk-/ghp_/xox-/AKIA/Bearer），已拦截写入以防泄漏。',
+        };
+    }
+
+    const memDoc = await kvGetDoc(`bot:${botId}:memory`);
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(memDoc);
+    const current = opened?.content ?? '';
+    const edited = editFactInMemoryMarkdown(current, originalFactText, nextFactText);
+
+    if (!edited.changed) {
+        const ws = await loadBotMemoryWorkspace(botId);
+        return { ok: true, content: ws.content, version: ws.version, history: ws.history };
+    }
+
+    const entry: BotMemoryHistoryEntry = {
+        id: createHistoryId(),
+        at: Date.now(),
+        kind: 'edit',
+        author: 'owner',
+        summary: '修改了 1 条记忆',
+        added: [edited.formattedText],
+        removed: [originalFactText],
+        undoable: true,
+    };
+    const committed = await commitMemoryMutation({
+        botId,
+        nextContent: edited.nextMarkdown,
+        prevContent: current,
+        existingMemVersion: memDoc?.version ?? -1,
+        historyEntry: entry,
+    });
+    return {
+        ok: true,
+        content: edited.nextMarkdown,
+        version: committed.version,
+        history: committed.history,
+        historyEntryId: entry.id,
+    };
+}
+
+export async function forgetBotMemoryFactOp(botId: string, factText: string): Promise<BotMemoryOpResult> {
+    const memDoc = await kvGetDoc(`bot:${botId}:memory`);
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(memDoc);
+    const current = opened?.content ?? '';
+    const forgot = forgetFactFromMemoryMarkdown(current, factText);
+
+    if (forgot.removedTexts.length === 0) {
+        return { ok: false, code: 'NOT_FOUND', error: '未找到该条记忆，可能已被移除。' };
+    }
+
+    const entry: BotMemoryHistoryEntry = {
+        id: createHistoryId(),
+        at: Date.now(),
+        kind: 'forget',
+        author: 'owner',
+        summary: `遗忘了 ${forgot.removedTexts.length} 条记忆`,
+        added: [],
+        removed: forgot.removedTexts,
+        undoable: true,
+    };
+    const committed = await commitMemoryMutation({
+        botId,
+        nextContent: forgot.nextMarkdown,
+        prevContent: current,
+        existingMemVersion: memDoc?.version ?? -1,
+        historyEntry: entry,
+        forgottenTextsForGuard: forgot.removedTexts,
+    });
+    return {
+        ok: true,
+        content: forgot.nextMarkdown,
+        version: committed.version,
+        history: committed.history,
+        historyEntryId: entry.id,
+    };
+}
+
+export async function saveBotMemoryRawOp(botId: string, nextContent: string): Promise<BotMemoryOpResult> {
+    if (containsSuspectedSecret(nextContent)) {
+        return {
+            ok: false,
+            code: 'SUSPECTED_SECRET_BLOCKED',
+            error: '检测到疑似密钥或 Token（sk-/ghp_/xox-/AKIA/Bearer），已拦截写入以防泄漏。',
+        };
+    }
+
+    const memDoc = await kvGetDoc(`bot:${botId}:memory`);
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(memDoc);
+    const current = opened?.content ?? '';
+    const diff = diffMemoryFactTexts(current, nextContent);
+
+    const summaryParts: string[] = [];
+    if (diff.added.length > 0) summaryParts.push(`新增 ${diff.added.length} 条`);
+    if (diff.removed.length > 0) summaryParts.push(`移除 ${diff.removed.length} 条`);
+    const entry: BotMemoryHistoryEntry | null =
+        diff.added.length > 0 || diff.removed.length > 0
+            ? {
+                id: createHistoryId(),
+                at: Date.now(),
+                kind: 'raw',
+                author: 'owner',
+                summary: `源码编辑（${summaryParts.join('，')}）`,
+                added: diff.added,
+                removed: diff.removed,
+                undoable: true,
+            }
+            : null;
+
+    const committed = await commitMemoryMutation({
+        botId,
+        nextContent,
+        prevContent: current,
+        existingMemVersion: memDoc?.version ?? -1,
+        historyEntry: entry,
+        forgottenTextsForGuard: diff.removed.length > 0 ? diff.removed : undefined,
+    });
+    return {
+        ok: true,
+        content: nextContent,
+        version: committed.version,
+        history: committed.history,
+        historyEntryId: entry?.id,
+    };
+}
+
+export async function undoBotMemoryHistoryOp(botId: string, historyId: string): Promise<BotMemoryOpResult> {
+    const [memDoc, histDoc] = await Promise.all([
+        kvGetDoc(`bot:${botId}:memory`),
+        kvGetDoc(`bot:${botId}:memory:history`),
+    ]);
+    const [memOpened, histOpened] = await Promise.all([
+        openKvEnvelope<KvMemoryEnvelope>(memDoc),
+        openKvEnvelope<KvHistoryEnvelope>(histDoc),
+    ]);
+    const current = memOpened?.content ?? '';
+    const entries = Array.isArray(histOpened?.entries) ? histOpened.entries : [];
+    const target = entries.find((e) => e.id === historyId);
+    if (!target || !target.undoable) {
+        return { ok: false, code: 'NOT_FOUND', error: '该条变更记录不存在或已撤销。' };
+    }
+
+    const applied = applyHistoryUndoToMemoryMarkdown(current, target);
+    if (!applied.undone) {
+        return {
+            ok: true,
+            content: current,
+            version: memDoc?.version ?? -1,
+            history: entries,
+            undone: false,
+        };
+    }
+
+    const undoEntry: BotMemoryHistoryEntry = {
+        id: createHistoryId(),
+        at: Date.now(),
+        kind: 'undo',
+        author: 'owner',
+        summary: `撤销了「${target.summary}」`,
+        added: applied.addedBack,
+        removed: applied.removedNow,
+        undoable: false,
+    };
+    const committed = await commitMemoryMutation({
+        botId,
+        nextContent: applied.nextMarkdown,
+        prevContent: current,
+        existingMemVersion: memDoc?.version ?? -1,
+        historyEntry: undoEntry,
+        markUndoneHistoryId: historyId,
+    });
+    return {
+        ok: true,
+        content: applied.nextMarkdown,
+        version: committed.version,
+        history: committed.history,
+        undone: true,
+        historyEntryId: undoEntry.id,
+    };
+}
+
+export async function saveBotMemoryDoc(
+    botId: string,
+    target: 'memory' | 'soul',
+    content: string,
+): Promise<{ ok: true; version: number } | { ok: false; code: 'SUSPECTED_SECRET_BLOCKED'; error: string }> {
+    if (target === 'soul') {
+        const res = await saveBotSoulDoc(botId, content, { force: true });
+        if (!res.ok) {
+            return {
+                ok: false,
+                code: 'SUSPECTED_SECRET_BLOCKED',
+                error: res.error,
+            };
+        }
+        return { ok: true, version: res.version };
+    }
+    const res = await saveBotMemoryRawOp(botId, content);
+    if (!res.ok) {
+        return {
+            ok: false,
+            code: 'SUSPECTED_SECRET_BLOCKED',
+            error: res.error,
+        };
+    }
+    return { ok: true, version: res.version };
 }
 
 export async function undoBotMemoryDoc(botId: string): Promise<{ ok: boolean; content?: string }> {
@@ -642,7 +1079,7 @@ export async function undoBotMemoryDoc(botId: string): Promise<{ ok: boolean; co
     if (!prevDoc) {
         return { ok: false };
     }
-    const opened = await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(prevDoc.value));
+    const opened = await openKvEnvelope<KvMemoryEnvelope>(prevDoc);
     if (!opened || typeof opened.content !== 'string') {
         return { ok: false };
     }

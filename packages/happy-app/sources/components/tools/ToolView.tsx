@@ -25,6 +25,7 @@ import { storage } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { getSessionName } from '@/utils/sessionUtils';
+import { findBotByHomeSessionId, useBotStore } from '@/sync/bots/botStore';
 import { formatBotMcpToolDisplay, resolveBotMcpToolCall, type BotToolTone } from './botToolPresentation';
 import { BotAskUserToolView } from './views/BotAskUserToolView';
 
@@ -316,6 +317,36 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                         <Ionicons name="open-outline" size={18} color={theme.dark ? '#60A5FA' : '#2563EB'} />
                     </TouchableOpacity>
                 )}
+                {botMcpTool?.toolName === 'bot_memory' && sessionId && (() => {
+                    const homeBot = findBotByHomeSessionId(useBotStore.getState().bots, sessionId);
+                    if (!homeBot) return null;
+                    const target = botMcpTool.args?.target === 'soul' ? 'soul' : 'memory';
+                    const action = typeof botMcpTool.args?.action === 'string' ? botMcpTool.args.action : 'read';
+                    return (
+                        <TouchableOpacity
+                            style={styles.detailButton}
+                            onPress={() =>
+                                useBotStore
+                                    .getState()
+                                    .openBotPanel(
+                                        homeBot.id,
+                                        target,
+                                        target === 'memory' && action !== 'read' ? 'history' : 'facts',
+                                    )
+                            }
+                            activeOpacity={0.7}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={target === 'soul' ? '打开人设' : '打开记忆与历史'}
+                        >
+                            <Ionicons
+                                name={target === 'soul' ? 'sparkles-outline' : 'book-outline'}
+                                size={18}
+                                color={theme.dark ? '#A78BFA' : '#7C3AED'}
+                            />
+                        </TouchableOpacity>
+                    );
+                })()}
                 {showMessageDetailButton && (
                     <TouchableOpacity
                         style={styles.detailButton}

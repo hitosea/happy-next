@@ -620,6 +620,14 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     // Use draft hook for auto-saving message drafts
     const { clearDraft } = useDraft(sessionId, message, setMessage, images, initImages);
 
+    // One-shot composer draft injection for already-mounted Bot sessions (e.g. "Change SOUL in chat")
+    const pendingComposerInject = useBotStore((s) => s.pendingComposerInject);
+    React.useEffect(() => {
+        if (!pendingComposerInject || pendingComposerInject.sessionId !== sessionId) return;
+        setMessage(pendingComposerInject.text);
+        useBotStore.getState().consumeComposerDraft(sessionId);
+    }, [pendingComposerInject, sessionId]);
+
     // Files upload to the session's machine as soon as they are picked; messages carry their paths
     const fileAttachments = useFileAttachments(sessionId);
 

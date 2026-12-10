@@ -796,10 +796,16 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={() => openBotPanel(homeBot.id, 'watches')}
                         />
                         <Item
-                            title="人格与记忆"
-                            subtitle="查看或编辑 SOUL.md 与 MEMORY.md"
-                            icon={<Ionicons name="document-text-outline" size={29} color="#5856D6" />}
-                            onPress={() => openBotPanel(homeBot.id, 'memory')}
+                            title="长期记忆"
+                            subtitle="管理 MEMORY.md 事实条目与变更历史"
+                            icon={<Ionicons name="book-outline" size={29} color="#5856D6" />}
+                            onPress={() => openBotPanel(homeBot.id, 'memory', 'facts')}
+                        />
+                        <Item
+                            title="人设指令"
+                            subtitle="查看或编辑 SOUL.md 角色定位与红线"
+                            icon={<Ionicons name="sparkles-outline" size={29} color="#AF52DE" />}
+                            onPress={() => openBotPanel(homeBot.id, 'soul')}
                         />
                         <Item
                             title="定时巡检与设置"

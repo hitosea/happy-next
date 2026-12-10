@@ -86,7 +86,8 @@ export interface BotRecord {
     updatedAt: number;
 }
 
-export type BotPanelTab = 'watches' | 'memory' | 'settings';
+export type BotPanelTab = 'watches' | 'memory' | 'soul' | 'settings';
+export type BotMemorySubTab = 'facts' | 'history';
 
 export interface PendingBotAsk {
     bot: BotRecord;
@@ -107,6 +108,9 @@ interface BotStoreState {
     desktopPanelOpen: boolean;
     activePanelBotId: string | null;
     activePanelTab: BotPanelTab;
+    activeMemorySubTab: BotMemorySubTab;
+    /** One-shot composer draft injection for already-mounted sessions (e.g. "Change SOUL in chat"). */
+    pendingComposerInject: { sessionId: string; text: string; nonce: number } | null;
     /** Soft-highlight linked sessions in the unified list when a Bot is selected. */
     highlightedBotId: string | null;
 
@@ -120,10 +124,13 @@ interface BotStoreState {
     upsertItem: (item: BotItemRecord) => void;
     appendItemEvent: (botId: string, itemId: string, item: BotItemRecord | null, event: BotItemEventRecord) => void;
 
-    openBotPanel: (botId: string, tab?: BotPanelTab) => void;
+    openBotPanel: (botId: string, tab?: BotPanelTab, memorySubTab?: BotMemorySubTab) => void;
     closeBotPanel: () => void;
     toggleBotPanel: (botId: string) => void;
     setPanelTab: (tab: BotPanelTab) => void;
+    setMemorySubTab: (sub: BotMemorySubTab) => void;
+    injectComposerDraft: (sessionId: string, text: string) => void;
+    consumeComposerDraft: (sessionId: string) => void;
     setHighlightedBotId: (botId: string | null) => void;
     reset: () => void;
 }
@@ -179,6 +186,8 @@ export const useBotStore = create<BotStoreState>((set) => ({
     desktopPanelOpen: false,
     activePanelBotId: null,
     activePanelTab: 'watches',
+    activeMemorySubTab: 'facts',
+    pendingComposerInject: null,
     highlightedBotId: null,
 
     setLoading: (loading) => set({ loading }),
@@ -328,11 +337,12 @@ export const useBotStore = create<BotStoreState>((set) => ({
             };
         }),
 
-    openBotPanel: (botId, tab) =>
+    openBotPanel: (botId, tab, memorySubTab) =>
         set((state) => ({
             desktopPanelOpen: true,
             activePanelBotId: botId,
             activePanelTab: tab ?? state.activePanelTab,
+            activeMemorySubTab: memorySubTab ?? state.activeMemorySubTab,
         })),
 
     closeBotPanel: () => set({ desktopPanelOpen: false }),
@@ -346,6 +356,18 @@ export const useBotStore = create<BotStoreState>((set) => ({
         }),
 
     setPanelTab: (tab) => set({ activePanelTab: tab }),
+
+    setMemorySubTab: (sub) => set({ activeMemorySubTab: sub }),
+
+    injectComposerDraft: (sessionId, text) =>
+        set({ pendingComposerInject: { sessionId, text, nonce: Date.now() } }),
+
+    consumeComposerDraft: (sessionId) =>
+        set((state) =>
+            state.pendingComposerInject?.sessionId === sessionId
+                ? { pendingComposerInject: null }
+                : state,
+        ),
 
     setHighlightedBotId: (botId) => set({ highlightedBotId: botId }),
 
