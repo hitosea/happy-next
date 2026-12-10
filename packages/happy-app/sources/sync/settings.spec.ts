@@ -45,16 +45,14 @@ describe('settings', () => {
         });
 
         it('should carry an explicit legacy "off" over to the desktop setting', () => {
-            // Desktop defaults to on, but an explicit legacy value wins — upgrading must not turn
-            // the setting back on for someone who had turned it off.
             const result = settingsParse({ compactSessionView: false });
             expect(result.compactSessionViewDesktop).toBe(false);
             expect(result.compactSessionViewMobile).toBe(false);
         });
 
-        it('should default desktop on and mobile off for settings without the legacy flag', () => {
+        it('should default both desktop and mobile to off for settings without the legacy flag', () => {
             const result = settingsParse({});
-            expect(result.compactSessionViewDesktop).toBe(true);
+            expect(result.compactSessionViewDesktop).toBe(false);
             expect(result.compactSessionViewMobile).toBe(false);
         });
 
@@ -447,7 +445,7 @@ describe('settings', () => {
                 avatarStyle: 'brutalist',
                 compactSessionView: false,
                 compactSessionViewMobile: false,
-                compactSessionViewDesktop: true,
+                compactSessionViewDesktop: false,
                 agentInputEnterToSend: true,
 
                 reviewPromptAnswered: false,
