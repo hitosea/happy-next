@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import axios from 'axios';
 import {
@@ -71,8 +71,40 @@ type ReaddGuardEnvelope = {
     forgotten: Array<{ normalized: string; forgottenAt: number }>;
 };
 
+type MemoryHistoryEntry = {
+    id: string;
+    at: number;
+    kind: 'add' | 'edit' | 'forget' | 'tidy' | 'undo' | 'raw';
+    author: 'owner' | 'bot' | 'tidy-up';
+    summary: string;
+    added: string[];
+    removed: string[];
+    undoable: boolean;
+};
+
+type MemoryHistoryEnvelope = {
+    v: 1;
+    entries: MemoryHistoryEntry[];
+};
+
+type MemoryTopicFile = {
+    name: string;
+    lines: number;
+    content: string;
+    isArchive?: boolean;
+};
+
+type MemoryTopicsEnvelope = {
+    v: 1;
+    files: MemoryTopicFile[];
+    updatedAt: number;
+};
+
 const READD_GUARD_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_FORGOTTEN_ENTRIES = 200;
+const MAX_HISTORY_ENTRIES = 80;
+const MAX_TOPIC_FILES = 20;
+const MAX_TOPIC_CHARS = 24_000;
 
 /**
  * `/v1/kv` stores raw bytes encoded as strict base64 strings (`Buffer.from(val, 'base64')`),
@@ -97,9 +129,45 @@ function decodeKvSealed(raw: string): string {
 function normalizeMemoryLine(line: string): string {
     return line
         .replace(/^[-*•\d.)\s]+/, '')
+        .replace(/^\d{4}-\d{2}-\d{2}(?:\s*[:\u2013\u2014-]\s*|\s+)/, '')
+        .replace(/\s+·\s+from:.*$/i, '')
         .trim()
         .toLowerCase()
         .replace(/\s+/g, ' ');
+}
+
+function extractReadableFacts(markdown: string): string[] {
+    const out: string[] = [];
+    let inFence = false;
+    for (const raw of markdown.split(/\r?\n/)) {
+        const trimmed = raw.trim();
+        if (/^(?:`{3,}|~{3,})/.test(trimmed)) {
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence || !trimmed || /^(?:#{1,6}(?:\s|$)|\||<!--|[\s*_=:-]+$)/.test(trimmed)) {
+            continue;
+        }
+        const cleaned = trimmed
+            .replace(/^[-*•]\s+/, '')
+            .replace(/^\d{4}-\d{2}-\d{2}(?:\s*[:\u2013\u2014-]\s*|\s+)/, '')
+            .replace(/\s+·\s+from:.*$/i, '')
+            .trim();
+        if (cleaned) {
+            out.push(cleaned);
+        }
+    }
+    return out;
+}
+
+function diffFactLines(before: string, after: string): { added: string[]; removed: string[] } {
+    const beforeFacts = extractReadableFacts(before);
+    const afterFacts = extractReadableFacts(after);
+    const beforeSet = new Set(beforeFacts.map(normalizeMemoryLine));
+    const afterSet = new Set(afterFacts.map(normalizeMemoryLine));
+    const added = afterFacts.filter((f) => !beforeSet.has(normalizeMemoryLine(f)));
+    const removed = beforeFacts.filter((f) => !afterSet.has(normalizeMemoryLine(f)));
+    return { added, removed };
 }
 
 function writeAtomic(filePath: string, content: string): void {
@@ -145,8 +213,40 @@ export class BotWorkspaceSync {
         this.workspaceDir = join(opts.baseDir ?? join(configuration.happyHomeDir, 'bots'), safeSlug);
     }
 
-    private kvKey(name: 'soul' | 'memory' | 'memory:prev' | 'memory:readd-guard'): string {
+    private kvKey(name: 'soul' | 'memory' | 'memory:prev' | 'memory:readd-guard' | 'memory:history' | 'memory:topics'): string {
         return `bot:${this.botId}:${name}`;
+    }
+
+    private readLocalTopics(): MemoryTopicFile[] {
+        const dir = join(this.workspaceDir, 'memory');
+        if (!existsSync(dir)) return [];
+        try {
+            const entries = readdirSync(dir, { withFileTypes: true })
+                .filter((e) => e.isFile() && e.name.endsWith('.md'))
+                .map((e) => e.name)
+                .sort((a, b) => {
+                    if (a === 'archive.md') return 1;
+                    if (b === 'archive.md') return -1;
+                    return a.localeCompare(b);
+                })
+                .slice(0, MAX_TOPIC_FILES);
+            const files: MemoryTopicFile[] = [];
+            for (const name of entries) {
+                const raw = readFileSync(join(dir, name), 'utf8');
+                if (containsSuspectedSecret(raw)) continue;
+                const content = raw.length > MAX_TOPIC_CHARS ? `${raw.slice(0, MAX_TOPIC_CHARS)}\n…(truncated)` : raw;
+                const lines = content.trimEnd() ? content.trimEnd().split(/\r?\n/).length : 0;
+                files.push({
+                    name,
+                    lines,
+                    content,
+                    isArchive: name === 'archive.md',
+                });
+            }
+            return files;
+        } catch {
+            return [];
+        }
     }
 
     private ensureLocalDirs(): void {
@@ -252,6 +352,11 @@ export class BotWorkspaceSync {
         content: string,
         prevMemoryContent?: string,
         readdGuardEntries?: Array<{ normalized: string; forgottenAt: number }>,
+        historyMeta?: {
+            kind: MemoryHistoryEntry['kind'];
+            author: MemoryHistoryEntry['author'];
+            summary?: string;
+        },
     ): Promise<{ version: number; syncedToCloud: boolean }> {
         if (!this.kv) {
             return { version: 0, syncedToCloud: false };
@@ -276,6 +381,56 @@ export class BotWorkspaceSync {
                 value: encodeKvSealed(sealForBotDomain({ v: 1, content: prevMemoryContent, updatedAt: now } satisfies MemoryEnvelope, key)),
                 version: existingPrev ? existingPrev.version : -1,
             });
+
+            const diff = diffFactLines(prevMemoryContent, content);
+            if (diff.added.length > 0 || diff.removed.length > 0) {
+                const histKey = this.kvKey('memory:history');
+                const existingHist = await this.kv.get(histKey);
+                const openedHist = existingHist
+                    ? openFromBotDomain<MemoryHistoryEnvelope>(decodeKvSealed(existingHist.value), key)
+                    : null;
+                const kind = historyMeta?.kind ?? 'add';
+                const author = historyMeta?.author ?? 'bot';
+                const summary = historyMeta?.summary ?? (
+                    kind === 'tidy'
+                        ? `夜间整理（新增 ${diff.added.length} 条，精简 ${diff.removed.length} 条）`
+                        : kind === 'forget'
+                            ? `遗忘了 ${diff.removed.length} 条记忆`
+                            : kind === 'undo'
+                                ? '恢复到上一版记忆快照'
+                                : `新增了 ${diff.added.length} 条记忆`
+                );
+                const nextEntry: MemoryHistoryEntry = {
+                    id: `mh_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+                    at: now,
+                    kind,
+                    author,
+                    summary,
+                    added: diff.added,
+                    removed: diff.removed,
+                    undoable: kind !== 'undo',
+                };
+                const nextEntries = [
+                    nextEntry,
+                    ...(Array.isArray(openedHist?.entries) ? openedHist.entries : []),
+                ].slice(0, MAX_HISTORY_ENTRIES);
+                mutations.push({
+                    key: histKey,
+                    value: encodeKvSealed(sealForBotDomain({ v: 1, entries: nextEntries } satisfies MemoryHistoryEnvelope, key)),
+                    version: existingHist ? existingHist.version : -1,
+                });
+            }
+
+            const topics = this.readLocalTopics();
+            if (topics.length > 0) {
+                const topicsKey = this.kvKey('memory:topics');
+                const existingTopics = await this.kv.get(topicsKey);
+                mutations.push({
+                    key: topicsKey,
+                    value: encodeKvSealed(sealForBotDomain({ v: 1, files: topics, updatedAt: now } satisfies MemoryTopicsEnvelope, key)),
+                    version: existingTopics ? existingTopics.version : -1,
+                });
+            }
         }
 
         if (readdGuardEntries !== undefined) {
@@ -344,6 +499,8 @@ export class BotWorkspaceSync {
             target,
             nextContent,
             target === 'memory' ? current : undefined,
+            undefined,
+            target === 'memory' ? { kind: 'add', author: 'bot' } : undefined,
         );
 
         return {
@@ -400,7 +557,10 @@ export class BotWorkspaceSync {
         writeAtomic(this.localPath('memory'), nextContent);
         this.writeLocalReaddGuard(mergedGuard);
 
-        const cloud = await this.pushDocumentToCloud('memory', nextContent, current, mergedGuard);
+        const cloud = await this.pushDocumentToCloud('memory', nextContent, current, mergedGuard, {
+            kind: 'forget',
+            author: 'bot',
+        });
 
         return {
             ok: true,
@@ -452,7 +612,10 @@ export class BotWorkspaceSync {
             this.writeLocalReaddGuard(mergedGuard);
         }
 
-        const cloud = await this.pushDocumentToCloud('memory', normalizedContent, current, mergedGuard);
+        const cloud = await this.pushDocumentToCloud('memory', normalizedContent, current, mergedGuard, {
+            kind: 'tidy',
+            author: 'tidy-up',
+        });
 
         return {
             ok: true,
@@ -495,7 +658,10 @@ export class BotWorkspaceSync {
         writeAtomic(this.localPath('memory:prev'), current);
         writeAtomic(this.localPath('memory'), prevContent);
 
-        const cloud = await this.pushDocumentToCloud('memory', prevContent, current);
+        const cloud = await this.pushDocumentToCloud('memory', prevContent, current, undefined, {
+            kind: 'undo',
+            author: 'owner',
+        });
         return {
             ok: true,
             target: 'memory',
