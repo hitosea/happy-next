@@ -16,11 +16,13 @@ import {
     type ScheduleSpec,
 } from 'happy-wire';
 import type { Session } from '@/sync/storageTypes';
+import { decodeBase64, encodeBase64 } from '@/encryption/base64';
 import { apiSocket } from '@/sync/apiSocket';
 import { getServerUrl } from '@/sync/serverConfig';
 import { storage } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { saveBotsCache } from '@/sync/persistence';
+import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
 import {
     useBotStore,
     type BotItemEventRecord,
@@ -348,9 +350,19 @@ export async function updateBotSettings(
 }
 
 export async function deleteBot(botId: string): Promise<void> {
+    const existing = useBotStore.getState().bots[botId];
+    const homeSessionId = existing?.homeSessionId ?? null;
     await botFetchJson(`/v1/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' });
     useBotStore.getState().removeBot(botId);
     persistBotsCacheSnapshot();
+    if (homeSessionId) {
+        const homeSession = storage.getState().sessions[homeSessionId];
+        if (homeSession && homeSession.active) {
+            await archiveSessionFromApp(homeSession).catch((err) => {
+                console.warn('[bots] failed to archive Bot home session on delete:', err);
+            });
+        }
+    }
 }
 
 export async function attachSessionWatch(
@@ -527,6 +539,28 @@ export async function submitBotAskAnswers(
 
 type KvMemoryEnvelope = { v: 1; content: string; updatedAt: number };
 
+const kvTextEncoder = new TextEncoder();
+const kvTextDecoder = new TextDecoder();
+
+/**
+ * `/v1/kv` decodes values with strict base64 (`Buffer.from(val, 'base64')`), which strips `:` from
+ * `e2e1:...` envelopes unless wrapped in base64 first.
+ */
+function encodeKvSealed(sealed: string): string {
+    return encodeBase64(kvTextEncoder.encode(sealed));
+}
+
+function decodeKvSealed(raw: string): string {
+    if (raw.startsWith('e2e1:')) {
+        return raw;
+    }
+    try {
+        return kvTextDecoder.decode(decodeBase64(raw));
+    } catch {
+        return raw;
+    }
+}
+
 async function kvGetDoc(key: string): Promise<{ value: string; version: number } | null> {
     const res = await fetch(`${getServerUrl()}/v1/kv/${encodeURIComponent(key)}`, {
         headers: getAuthHeaders(),
@@ -546,7 +580,7 @@ export async function loadBotMemoryDoc(
         kvGetDoc(key),
         target === 'memory' ? kvGetDoc(`bot:${botId}:memory:prev`) : Promise.resolve(null),
     ]);
-    const opened = doc ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(doc.value) : null;
+    const opened = doc ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(doc.value)) : null;
     return {
         content: opened?.content ?? '',
         version: doc?.version ?? -1,
@@ -570,14 +604,14 @@ export async function saveBotMemoryDoc(
     const docKey = `bot:${botId}:${target}`;
     const existingDoc = await kvGetDoc(docKey);
     const existingOpened = existingDoc
-        ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(existingDoc.value)
+        ? await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(existingDoc.value))
         : null;
 
     const now = Date.now();
     const mutations: Array<{ key: string; value: string | null; version: number }> = [
         {
             key: docKey,
-            value: await sync.encryption.sealBotDomain({ v: 1, content, updatedAt: now } satisfies KvMemoryEnvelope),
+            value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, content, updatedAt: now } satisfies KvMemoryEnvelope)),
             version: existingDoc ? existingDoc.version : -1,
         },
     ];
@@ -586,11 +620,11 @@ export async function saveBotMemoryDoc(
         const existingPrev = await kvGetDoc(`bot:${botId}:memory:prev`);
         mutations.push({
             key: `bot:${botId}:memory:prev`,
-            value: await sync.encryption.sealBotDomain({
+            value: encodeKvSealed(await sync.encryption.sealBotDomain({
                 v: 1,
                 content: existingOpened.content,
                 updatedAt: now,
-            } satisfies KvMemoryEnvelope),
+            } satisfies KvMemoryEnvelope)),
             version: existingPrev ? existingPrev.version : -1,
         });
     }
@@ -608,7 +642,7 @@ export async function undoBotMemoryDoc(botId: string): Promise<{ ok: boolean; co
     if (!prevDoc) {
         return { ok: false };
     }
-    const opened = await sync.encryption.openBotDomain<KvMemoryEnvelope>(prevDoc.value);
+    const opened = await sync.encryption.openBotDomain<KvMemoryEnvelope>(decodeKvSealed(prevDoc.value));
     if (!opened || typeof opened.content !== 'string') {
         return { ok: false };
     }

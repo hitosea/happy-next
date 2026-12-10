@@ -449,7 +449,12 @@ export function v3SessionRoutes(app: Fastify) {
             responseMessages.push(dispatched.message);
         }
 
-        if (userId === ownerId) {
+        // Only trigger human soft takeover when the batch contains a user prompt from the App
+        // (CLI agent output batches also POST here as ownerId without trackCliDelivery / prompt landmark).
+        const hasHumanPrompt = uniqueMessages.some(
+            (m) => m.trackCliDelivery === true || m.landmark === 'prompt',
+        );
+        if (userId === ownerId && hasHumanPrompt) {
             await triggerHumanMessageSoftTakeover({ accountId: ownerId, sessionId });
         }
 

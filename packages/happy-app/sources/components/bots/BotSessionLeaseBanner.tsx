@@ -164,6 +164,7 @@ export const BotSessionLeaseBanner = React.memo(({
     const watchesBySessionId = useBotStore((s) => s.watchesBySessionId);
     const bots = useBotStore((s) => s.bots);
     const openBotPanel = useBotStore((s) => s.openBotPanel);
+    const botListCount = useBotStore((s) => s.botOrder.length);
 
     const homeBot = findBotByHomeSessionId(bots, session.id);
     if (homeBot || session.accessLevel) {
@@ -197,7 +198,6 @@ export const BotSessionLeaseBanner = React.memo(({
         }
     };
 
-    const botListCount = useBotStore((s) => s.botOrder.length);
     const botName = botListCount <= 1 ? 'Bot' : (bot?.config?.name || bot?.slug || 'Bot');
     const isManaged = watch!.mode === 'manage';
     const isPausedByHuman = isManaged && watch!.manageState === 'paused_by_human';

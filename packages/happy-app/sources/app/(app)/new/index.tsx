@@ -1160,8 +1160,24 @@ function NewSessionWizard() {
                 if (spawnResult.type === 'success' && spawnResult.sessionId) {
                     await updateBotSettings(created.id, { homeSessionId: spawnResult.sessionId }).catch(() => {});
                     await sync.refreshSessions();
+
+                    // Apply selected permissionMode / modelMode / fastMode just like regular sessions
+                    storage.getState().updateSessionPermissionMode(spawnResult.sessionId, permissionMode);
+                    if (modelMode && modelMode !== MODEL_MODE_DEFAULT) {
+                        storage.getState().updateSessionModelMode(spawnResult.sessionId, modelMode);
+                    }
+                    sync.queueSessionModeConfigUpdate({
+                        sessionId: spawnResult.sessionId,
+                        agentType: agentChoice,
+                        permissionMode,
+                        modelMode: modelMode || MODEL_MODE_DEFAULT,
+                        fastMode,
+                        includeSessionEntry: true,
+                        includeLastUsed: true,
+                    });
+
                     if (userPrompt) {
-                        await sync.sendMessage(spawnResult.sessionId, userPrompt);
+                        await sync.sendOrQueueMessage(spawnResult.sessionId, userPrompt);
                     }
                     useBotStore.getState().setHighlightedBotId(created.id);
                     router.replace(`/session/${spawnResult.sessionId}`);

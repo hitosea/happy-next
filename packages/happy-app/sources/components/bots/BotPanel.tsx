@@ -175,6 +175,8 @@ const TABS: Array<{ key: BotPanelTab; label: string }> = [
     { key: 'settings', label: '设置' },
 ];
 
+const EMPTY_WATCHES: BotWatchRecord[] = [];
+
 export const BotPanel = React.memo(({
     bot,
     onClose,
@@ -191,7 +193,7 @@ export const BotPanel = React.memo(({
     const { theme } = useUnistyles();
     const activeTab = useBotStore((s) => s.activePanelTab);
     const setPanelTab = useBotStore((s) => s.setPanelTab);
-    const watches = useBotStore((s) => s.watchesByBotId[bot.id] ?? []);
+    const watches = useBotStore((s) => s.watchesByBotId[bot.id] ?? EMPTY_WATCHES);
     const allMachines = useAllMachines();
     const machineNames = useMachineNameMap();
     const rawSessions = useSessions();

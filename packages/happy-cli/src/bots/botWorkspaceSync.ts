@@ -74,6 +74,26 @@ type ReaddGuardEnvelope = {
 const READD_GUARD_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_FORGOTTEN_ENTRIES = 200;
 
+/**
+ * `/v1/kv` stores raw bytes encoded as strict base64 strings (`Buffer.from(val, 'base64')`),
+ * so `e2e1:...` envelopes (which contain `:`) must be base64-wrapped before writing to KV
+ * and unwrapped on read. Accepts unwrapped `e2e1:` strings too for backward/mock compatibility.
+ */
+function encodeKvSealed(sealed: string): string {
+    return Buffer.from(sealed, 'utf8').toString('base64');
+}
+
+function decodeKvSealed(raw: string): string {
+    if (raw.startsWith('e2e1:')) {
+        return raw;
+    }
+    try {
+        return Buffer.from(raw, 'base64').toString('utf8');
+    } catch {
+        return raw;
+    }
+}
+
 function normalizeMemoryLine(line: string): string {
     return line
         .replace(/^[-*•\d.)\s]+/, '')
@@ -199,21 +219,21 @@ export class BotWorkspaceSync {
         ]);
 
         if (soulKv) {
-            const opened = openFromBotDomain<MemoryEnvelope>(soulKv.value, key);
+            const opened = openFromBotDomain<MemoryEnvelope>(decodeKvSealed(soulKv.value), key);
             if (opened && typeof opened.content === 'string') {
                 soul = opened.content;
                 writeAtomic(this.localPath('soul'), soul);
             }
         }
         if (memoryKv) {
-            const opened = openFromBotDomain<MemoryEnvelope>(memoryKv.value, key);
+            const opened = openFromBotDomain<MemoryEnvelope>(decodeKvSealed(memoryKv.value), key);
             if (opened && typeof opened.content === 'string') {
                 memory = opened.content;
                 writeAtomic(this.localPath('memory'), memory);
             }
         }
         if (guardKv) {
-            const opened = openFromBotDomain<ReaddGuardEnvelope>(guardKv.value, key);
+            const opened = openFromBotDomain<ReaddGuardEnvelope>(decodeKvSealed(guardKv.value), key);
             if (opened && Array.isArray(opened.forgotten)) {
                 this.writeLocalReaddGuard(opened.forgotten);
             }
@@ -244,7 +264,7 @@ export class BotWorkspaceSync {
         const mutations: Array<{ key: string; value: string | null; version: number }> = [
             {
                 key: docKey,
-                value: sealForBotDomain({ v: 1, content, updatedAt: now } satisfies MemoryEnvelope, key),
+                value: encodeKvSealed(sealForBotDomain({ v: 1, content, updatedAt: now } satisfies MemoryEnvelope, key)),
                 version: existingDoc ? existingDoc.version : -1,
             },
         ];
@@ -253,7 +273,7 @@ export class BotWorkspaceSync {
             const existingPrev = await this.kv.get(this.kvKey('memory:prev'));
             mutations.push({
                 key: this.kvKey('memory:prev'),
-                value: sealForBotDomain({ v: 1, content: prevMemoryContent, updatedAt: now } satisfies MemoryEnvelope, key),
+                value: encodeKvSealed(sealForBotDomain({ v: 1, content: prevMemoryContent, updatedAt: now } satisfies MemoryEnvelope, key)),
                 version: existingPrev ? existingPrev.version : -1,
             });
         }
@@ -262,7 +282,7 @@ export class BotWorkspaceSync {
             const existingGuard = await this.kv.get(this.kvKey('memory:readd-guard'));
             mutations.push({
                 key: this.kvKey('memory:readd-guard'),
-                value: sealForBotDomain({ v: 1, forgotten: readdGuardEntries.slice(-MAX_FORGOTTEN_ENTRIES) } satisfies ReaddGuardEnvelope, key),
+                value: encodeKvSealed(sealForBotDomain({ v: 1, forgotten: readdGuardEntries.slice(-MAX_FORGOTTEN_ENTRIES) } satisfies ReaddGuardEnvelope, key)),
                 version: existingGuard ? existingGuard.version : -1,
             });
         }
@@ -456,7 +476,7 @@ export class BotWorkspaceSync {
             const prevKv = await this.kv.get(this.kvKey('memory:prev'));
             if (prevKv) {
                 const key = await this.loadBotDomainKey();
-                const opened = openFromBotDomain<MemoryEnvelope>(prevKv.value, key);
+                const opened = openFromBotDomain<MemoryEnvelope>(decodeKvSealed(prevKv.value), key);
                 if (opened && typeof opened.content === 'string') {
                     prevContent = opened.content;
                 }

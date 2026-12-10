@@ -383,7 +383,7 @@ function ProjectSectionHeader({
             <Pressable
                 style={styles.projectHeader}
                 onPress={onToggle}
-                accessibilityRole="button"
+                accessibilityRole={isWeb && onNewSession ? undefined : 'button'}
                 accessibilityState={{ expanded: !collapsed }}
                 accessibilityLabel={`${collapsed ? t('duplicate.expandText') : t('duplicate.collapseText')} ${[projectGroup.label.name, projectGroup.label.detail].filter(Boolean).join(', ')}`}
             >
