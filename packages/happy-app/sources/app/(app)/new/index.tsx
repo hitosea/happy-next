@@ -1131,21 +1131,27 @@ function NewSessionWizard() {
                     tidyUpEnabled: botDraft.tidyUpEnabled,
                 });
 
-                // Seed starter SOUL.md from selected template & provision background Look around / Tidy-up schedules
+                // Seed starter SOUL.md from selected template before spawning so Turn 1 can read it immediately
                 if (botDraft.soulTemplate?.trim()) {
-                    void saveBotMemoryDoc(created.id, 'soul', botDraft.soulTemplate).catch(() => {});
+                    await saveBotMemoryDoc(created.id, 'soul', botDraft.soulTemplate).catch(() => {});
                 }
                 if (botDraft.lookAroundEnabled || botDraft.tidyUpEnabled) {
                     void syncBotBackgroundSchedules(created).catch(() => {});
                 }
 
-                // Spawn the Bot's persistent Home Session on the chosen host machine
+                // Spawn the Bot's persistent Home Session on the chosen host machine with non-secret Bot identity env vars
                 const homeDir = selectedMachine?.metadata?.homeDir || selectedPath || '/';
                 const spawnResult = await machineSpawnNewSession({
                     machineId: selectedMachineId,
                     directory: homeDir,
                     agent: agentType,
                     qoderBuild,
+                    sessionTitle: created.config.name,
+                    environmentVariables: {
+                        HAPPY_BOT_ID: created.id,
+                        HAPPY_BOT_SLUG: created.slug,
+                        HAPPY_BOT_RUN_MODE: 'normal',
+                    },
                 });
 
                 if (spawnResult.type === 'success' && spawnResult.sessionId) {
