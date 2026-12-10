@@ -52,6 +52,7 @@ import { dropSessionEnv } from './sessionEnv';
 import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import { UsageSyncer } from '@/usage/syncer';
+import { formatBotWakeupPrompt } from '@/bots/botWakeup';
 import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
 
 const ORCHESTRATOR_WATCHDOG_GRACE_MS = 5_000;
@@ -1243,6 +1244,26 @@ export async function startDaemon(): Promise<void> {
     // Connect to server
     apiMachine.connect();
 
+    // Deliver coalesced Bot wakeup digests into the Bot's Home Session on this host machine
+    const unsubscribeBotWakeup = apiMachine.onBotWakeup((wakeup) => {
+      if (!wakeup.homeSessionId) {
+        logger.debug(`[DAEMON RUN] Ignoring bot-wakeup for bot ${wakeup.botId}: no homeSessionId bound`);
+        return;
+      }
+      const promptText = formatBotWakeupPrompt(wakeup);
+      const localId = `bot-wakeup-${wakeup.botId}-${Date.now()}`;
+      void api.deliverBotWakeupMessage({
+        homeSessionId: wakeup.homeSessionId,
+        botId: wakeup.botId,
+        text: promptText,
+        localId,
+      }).then((delivered) => {
+        logger.debug(`[DAEMON RUN] Bot wakeup for ${wakeup.botId} -> session ${wakeup.homeSessionId}: delivered=${delivered}`);
+      }).catch((error) => {
+        logger.debug(`[DAEMON RUN] Failed to deliver bot-wakeup for ${wakeup.botId}`, error);
+      });
+    });
+
     // Backfill local agent usage logs shortly after startup, then incrementally every 5 minutes
     const usageInitialSyncTimer = setTimeout(() => {
       void usageSyncer.sync().catch((error) => {
@@ -1355,6 +1376,7 @@ export async function startDaemon(): Promise<void> {
       cliUpdater.stop();
       agentCliUpdater.stop();
       scheduledTaskExecutor?.stopAll();
+      unsubscribeBotWakeup();
       clearTimeout(usageInitialSyncTimer);
       clearInterval(usageSyncInterval);
 

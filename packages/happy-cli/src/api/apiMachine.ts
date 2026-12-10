@@ -46,6 +46,7 @@ import { promisify } from 'node:util';
 import { readdirSync, rmdirSync } from 'node:fs';
 import { paginateSessionUserMessages, resolveSessionUserMessage, type SessionUserMessage } from '@/utils/sessionUserMessages';
 import type { UsageSyncRunResult } from '@/usage/syncer';
+import type { BotWakeupEvent } from '@/bots/botWakeup';
 
 const execAsync = promisify(exec);
 
@@ -110,6 +111,7 @@ function createSessionCacheStatsReporter(
 
 interface ServerToDaemonEvents {
     update: (data: Update) => void;
+    ephemeral: (data: BotWakeupEvent | { type: string; [key: string]: unknown }) => void;
     'rpc-request': (data: { method: string, params: string }, callback: (response: string) => void) => void;
     'rpc-registered': (data: { method: string }) => void;
     'rpc-unregistered': (data: { method: string }) => void;
@@ -250,6 +252,7 @@ export class ApiMachineClient {
     private terminalManager: TerminalManager;
     /** Taps on the terminal frame stream, besides the server: the loopback socket. */
     private terminalFrameListeners = new Set<(frame: TerminalFrame) => void>();
+    private botWakeupListeners = new Set<(event: BotWakeupEvent) => void>();
 
     private claudeCache = new SessionCache({
         loader: listClaudeSessionsFromIndex,
@@ -1338,6 +1341,20 @@ export class ApiMachineClient {
             }
         });
 
+        // Handle ephemeral events from server (e.g. account-level Bot wakeups for this host machine)
+        this.socket.on('ephemeral', (data) => {
+            if (data && data.type === 'bot-wakeup' && typeof (data as BotWakeupEvent).botId === 'string') {
+                const wakeup = data as BotWakeupEvent;
+                for (const listener of this.botWakeupListeners) {
+                    try {
+                        listener(wakeup);
+                    } catch (error) {
+                        logger.debug('[API MACHINE] Bot wakeup listener threw:', error);
+                    }
+                }
+            }
+        });
+
         this.socket.on('connect_error', (error) => {
             logger.debug(`[API MACHINE] Connection error: ${error.message}`);
         });
@@ -1374,6 +1391,13 @@ export class ApiMachineClient {
         this.terminalFrameListeners.add(listener);
         return () => {
             this.terminalFrameListeners.delete(listener);
+        };
+    }
+
+    onBotWakeup(listener: (event: BotWakeupEvent) => void): () => void {
+        this.botWakeupListeners.add(listener);
+        return () => {
+            this.botWakeupListeners.delete(listener);
         };
     }
 

@@ -11,6 +11,8 @@ import { Credentials } from '@/persistence';
 import { connectionState, isNetworkError } from '@/utils/serverConnectionErrors';
 import type { OrchestratorOutputFile, OrchestratorTransferResult, OrchestratorTransferSourceRequest } from '@/orchestrator/common';
 import { loadOrchestratorKey, sealOrchestrator, type OrchestratorSealedResult } from '@/orchestrator/seal';
+import { loadBotDomainKey, openSessionKeyForBots, sealSessionKeyForBots, tryLoadBotDomainKey } from '@/bots/botDomainKey';
+import { encryptWithDataKey } from './encryption';
 
 export class ApiClient {
 
@@ -32,7 +34,8 @@ export class ApiClient {
   async getOrCreateSession(opts: {
     tag: string,
     metadata: Metadata,
-    state: AgentState | null
+    state: AgentState | null,
+    privateSession?: boolean,
   }): Promise<Session | null> {
 
     // Resolve encryption key
@@ -57,6 +60,15 @@ export class ApiClient {
       encryptionVariant = 'legacy';
     }
 
+    // Dual-write sessionKey into `botDataKey` when this machine holds `botDomainKey` and session is not private.
+    let botDataKey: string | null | undefined = undefined;
+    if (!opts.privateSession && encryptionKey.length === 32) {
+      const domainKey = await tryLoadBotDomainKey(this.credential);
+      if (domainKey) {
+        botDataKey = sealSessionKeyForBots(encryptionKey, domainKey);
+      }
+    }
+
     // Create session
     try {
       const response = await axios.post<CreateSessionResponse>(
@@ -66,6 +78,7 @@ export class ApiClient {
           metadata: encodeBase64(encrypt(encryptionKey, encryptionVariant, opts.metadata)),
           agentState: opts.state ? encodeBase64(encrypt(encryptionKey, encryptionVariant, opts.state)) : null,
           dataEncryptionKey: dataEncryptionKey ? encodeBase64(dataEncryptionKey) : null,
+          ...(botDataKey !== undefined ? { botDataKey } : {}),
         },
         {
           headers: {
@@ -276,7 +289,12 @@ export class ApiClient {
   }
 
   sessionSyncClient(session: Session): ApiSessionClient {
-    return new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
+    return new ApiSessionClient(
+      this.credential.token,
+      session,
+      () => loadOrchestratorKey(this.credential),
+      () => loadBotDomainKey(this.credential),
+    );
   }
 
   machineSyncClient(machine: Machine): ApiMachineClient {
@@ -290,6 +308,101 @@ export class ApiClient {
   /** The account's orchestrator key, which seals and opens orchestrator tasks */
   orchestratorKey(): Promise<Uint8Array> {
     return loadOrchestratorKey(this.credential);
+  }
+
+  /** The account's botDomainKey, kept strictly in memory */
+  botDomainKey(): Promise<Uint8Array> {
+    return loadBotDomainKey(this.credential);
+  }
+
+  tryBotDomainKey(): Promise<Uint8Array | null> {
+    return tryLoadBotDomainKey(this.credential);
+  }
+
+  async listBots(includeArchived: boolean = false): Promise<any[]> {
+    const response = await axios.get(`${configuration.serverUrl}/v1/bots`, {
+      headers: { Authorization: `Bearer ${this.credential.token}` },
+      params: { includeArchived },
+      timeout: 15_000,
+    });
+    return Array.isArray(response.data?.bots) ? response.data.bots : [];
+  }
+
+  async listBotWatches(botId: string): Promise<any[]> {
+    const response = await axios.get(
+      `${configuration.serverUrl}/v1/bots/${encodeURIComponent(botId)}/watches`,
+      {
+        headers: { Authorization: `Bearer ${this.credential.token}` },
+        timeout: 15_000,
+      },
+    );
+    return Array.isArray(response.data?.watches) ? response.data.watches : [];
+  }
+
+  async listBotItems(botId: string, status?: string): Promise<any[]> {
+    const response = await axios.get(
+      `${configuration.serverUrl}/v1/bots/${encodeURIComponent(botId)}/items`,
+      {
+        headers: { Authorization: `Bearer ${this.credential.token}` },
+        params: status ? { status } : undefined,
+        timeout: 15_000,
+      },
+    );
+    return Array.isArray(response.data?.items) ? response.data.items : [];
+  }
+
+  /**
+   * Sends a Bot-originated wakeup prompt directly into a Bot's Home Session
+   * by unwrapping that session's `botDataKey` with `botDomainKey` in memory.
+   */
+  async deliverBotWakeupMessage(opts: {
+    homeSessionId: string;
+    botId: string;
+    text: string;
+    localId: string;
+  }): Promise<boolean> {
+    const domainKey = await this.tryBotDomainKey();
+    if (!domainKey) {
+      return false;
+    }
+    const sessionsRes = await axios.get(`${configuration.serverUrl}/v1/sessions`, {
+      headers: { Authorization: `Bearer ${this.credential.token}` },
+      params: { limit: 200 },
+      timeout: 15_000,
+    });
+    const sessions: Array<{ id: string; botDataKey?: string | null }> = Array.isArray(sessionsRes.data?.sessions)
+      ? sessionsRes.data.sessions
+      : [];
+    const target = sessions.find((s) => s.id === opts.homeSessionId);
+    if (!target?.botDataKey) {
+      return false;
+    }
+    const sessionKey = openSessionKeyForBots(target.botDataKey, domainKey);
+    if (!sessionKey) {
+      return false;
+    }
+    const payload = {
+      role: 'user',
+      content: { type: 'text', text: opts.text },
+      meta: { sentFrom: 'bot-wakeup', botId: opts.botId },
+    };
+    const encrypted = encodeBase64(encryptWithDataKey(payload, sessionKey));
+    await axios.post(
+      `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(opts.homeSessionId)}/send`,
+      {
+        content: encrypted,
+        localId: opts.localId,
+        trackCliDelivery: false,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${this.credential.token}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 20_000,
+      },
+    );
+    return true;
   }
 
   /**

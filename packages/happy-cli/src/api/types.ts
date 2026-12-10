@@ -17,6 +17,9 @@ import type {
   ApiUpdateMachineState as WireApiUpdateMachineState,
   ApiUpdateNewMessage as WireApiUpdateNewMessage,
   ApiUpdateSessionState as WireApiUpdateSessionState,
+  BotLifecycleDigest,
+  BotLifecycleEventType,
+  BotRunMode,
   SessionMessage as WireSessionMessage,
   SessionMessageContent as WireSessionMessageContent,
   SessionEnvelope,
@@ -91,6 +94,15 @@ export interface ServerToClientEvents {
     | { type: 'machine-activity', id: string, active: boolean, activeAt: number }
     | { type: 'usage', id: string, key: string, tokens: Record<string, number>, cost: Record<string, number>, timestamp: number }
     | { type: 'machine-status', machineId: string, online: boolean, timestamp: number }
+    | {
+      type: 'bot-wakeup',
+      botId: string,
+      hostMachineId: string | null,
+      homeSessionId: string | null,
+      reason: 'lifecycle' | 'item_event' | 'soft_takeover' | 'manual',
+      digests: BotLifecycleDigest[],
+      itemEvents?: Array<{ itemId: string; eventId: string; kind: string }>,
+    }
   ) => void
   auth: (data: { success: boolean, user: string }) => void
   error: (data: { message: string }) => void
@@ -116,6 +128,15 @@ export interface ClientToServerEvents {
     time: number;
     thinking: boolean;
     mode?: 'local' | 'remote';
+    hasBlockingBackgroundWork?: boolean;
+  }) => void
+  'session-lifecycle': (data: {
+    sid: string;
+    event: BotLifecycleEventType;
+    seq?: number;
+    hasBlockingBackgroundWork?: boolean;
+    originBotId?: string | null;
+    summaryHint?: string;
   }) => void
   'session-end': (data: { sid: string, time: number }) => void,
   'pending-steer-result': (data: PendingSteerResult) => void,
@@ -308,7 +329,8 @@ export const CreateSessionResponseSchema = z.object({
     metadata: z.string(),
     metadataVersion: z.number(),
     agentState: z.string().nullable(),
-    agentStateVersion: z.number()
+    agentStateVersion: z.number(),
+    botDataKey: z.string().nullable().optional(),
   })
 })
 
@@ -467,6 +489,12 @@ export type Metadata = {
   worktreeBranchName?: string,
   worktreePrUrl?: string,
   reviewOfSessionId?: string,
+  /** Present when this session serves as an Account-Level Bot's home session or scheduled bot run */
+  bot?: {
+    botId: string,
+    botSlug: string,
+    runMode?: BotRunMode,
+  },
   workspaceRepos?: Array<{
     repoId?: string;
     path: string;

@@ -41,6 +41,18 @@ import { fillMachineModelModes } from '@/orchestrator/machineModelModes';
 import { readPreviewHtmlFile } from '@/utils/previewHtmlFile';
 import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
 import { absolutePath } from '@/modules/common/sharedFileStore';
+import type { BotControlService } from '@/bots/botControlService';
+import {
+    BOT_ASK_USER_TOOL_SCHEMA,
+    BOT_ITEM_TOOL_SCHEMA,
+    BOT_MEMORY_TOOL_SCHEMA,
+    getBotToolsForRunMode,
+    SESSION_CONTROL_TOOL_SCHEMA,
+    SESSION_CREATE_TOOL_SCHEMA,
+    SESSION_LIST_TOOL_SCHEMA,
+    SESSION_READ_TOOL_SCHEMA,
+    SESSION_WATCH_TOOL_SCHEMA,
+} from '@/bots/mcpToolSchemas';
 
 function toToolSuccess(data: unknown) {
     return {
@@ -109,6 +121,103 @@ export interface HappyServerOptions {
      * this HTTP MCP server (e.g. when a native agent bridge provides them without MCP timeouts).
      */
     shouldOmitInteractiveTools?: () => boolean;
+    /** Optional explicit BotControlService override (otherwise resolved from `client.getBotControlService()`). */
+    botControlService?: BotControlService | null;
+}
+
+export function registerBotMcpTools(mcp: McpServer, botService: BotControlService): string[] {
+    const allowed = new Set(getBotToolsForRunMode(botService.runMode));
+    const registered: string[] = [];
+
+    if (allowed.has('session_list')) {
+        mcp.registerTool('session_list', SESSION_LIST_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess({ ok: true, ...(await botService.listSessions(args)) });
+            } catch (error) {
+                return toToolError('Failed to list sessions', describeRequestError(error));
+            }
+        });
+        registered.push('session_list');
+    }
+
+    if (allowed.has('session_read')) {
+        mcp.registerTool('session_read', SESSION_READ_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess({ ok: true, ...(await botService.readSession(args)) });
+            } catch (error) {
+                return toToolError('Failed to read session', describeRequestError(error));
+            }
+        });
+        registered.push('session_read');
+    }
+
+    if (allowed.has('session_create')) {
+        mcp.registerTool('session_create', SESSION_CREATE_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess({ ok: true, ...(await botService.createSession(args)) });
+            } catch (error) {
+                return toToolError('Failed to create session', describeRequestError(error));
+            }
+        });
+        registered.push('session_create');
+    }
+
+    if (allowed.has('session_control')) {
+        mcp.registerTool('session_control', SESSION_CONTROL_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess(await botService.controlSession(args));
+            } catch (error) {
+                return toToolError('Failed to control managed session', describeRequestError(error));
+            }
+        });
+        registered.push('session_control');
+    }
+
+    if (allowed.has('session_watch')) {
+        mcp.registerTool('session_watch', SESSION_WATCH_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess(await botService.watchSession(args));
+            } catch (error) {
+                return toToolError('Failed to update session watch', describeRequestError(error));
+            }
+        });
+        registered.push('session_watch');
+    }
+
+    if (allowed.has('bot_item')) {
+        mcp.registerTool('bot_item', BOT_ITEM_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess({ ok: true, ...(await botService.manageItem(args)) });
+            } catch (error) {
+                return toToolError('Failed to manage bot item', describeRequestError(error));
+            }
+        });
+        registered.push('bot_item');
+    }
+
+    if (allowed.has('bot_ask_user')) {
+        mcp.registerTool('bot_ask_user', BOT_ASK_USER_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess(await botService.askUser(args));
+            } catch (error) {
+                return toToolError('Failed to send decision card', describeRequestError(error));
+            }
+        });
+        registered.push('bot_ask_user');
+    }
+
+    if (allowed.has('bot_memory')) {
+        mcp.registerTool('bot_memory', BOT_MEMORY_TOOL_SCHEMA, async (args) => {
+            try {
+                return toToolSuccess(await botService.manageMemory(args));
+            } catch (error) {
+                return toToolError('Failed to access bot memory', describeRequestError(error));
+            }
+        });
+        registered.push('bot_memory');
+    }
+
+    return registered;
 }
 
 // Factory function to create MCP server with tools
@@ -118,12 +227,28 @@ function createMcpServer(
         enableHappyTools: boolean;
         enableOrchestratorTools: boolean;
         interactiveTools?: HappyServerInteractiveTools;
+        botControlService?: BotControlService | null;
     },
 ): McpServer {
     const mcp = new McpServer({
         name: "Happy MCP",
         version: "1.0.0",
     });
+
+    // Hard zero-tool mode for `tidy_up` Bot runs (Orca invariant)
+    if (options.botControlService?.runMode === 'tidy_up') {
+        return mcp;
+    }
+
+    // Hard read-only mode for `look_around` Bot patrols: register only read-only Bot tools
+    if (options.botControlService?.runMode === 'look_around') {
+        registerBotMcpTools(mcp, options.botControlService);
+        return mcp;
+    }
+
+    if (options.botControlService) {
+        registerBotMcpTools(mcp, options.botControlService);
+    }
 
     if (options.enableHappyTools) {
     // Handler that sends title updates via the client
@@ -588,12 +713,21 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
         ...(serverOptions?.interactiveTools?.askUserQuestion ? ['ask_user_question'] : []),
         ...(serverOptions?.interactiveTools?.exitPlanMode ? ['exit_plan_mode'] : []),
     ];
-    const toolNames = [
-        ...(enableHappyTools
-            ? ['change_title', 'preview_html', 'send_file', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message', ...SCHEDULED_TASK_TOOL_NAMES]
-            : []),
-        ...interactiveToolNames,
-    ];
+    const botControlService = serverOptions?.botControlService !== undefined
+        ? serverOptions.botControlService
+        : (client.getBotControlService?.() ?? null);
+    const botToolNames = botControlService ? [...getBotToolsForRunMode(botControlService.runMode)] : [];
+    const toolNames = botControlService?.runMode === 'tidy_up'
+        ? []
+        : botControlService?.runMode === 'look_around'
+            ? botToolNames
+            : [
+                ...(enableHappyTools
+                    ? ['change_title', 'preview_html', 'send_file', 'orchestrator_get_context', 'orchestrator_submit', 'orchestrator_exec', 'orchestrator_transfer', 'orchestrator_pend', 'orchestrator_list', 'orchestrator_cancel', 'orchestrator_send_message', ...SCHEDULED_TASK_TOOL_NAMES]
+                    : []),
+                ...botToolNames,
+                ...interactiveToolNames,
+            ];
 
     // Capture console.error from Hono to our logger
     const originalConsoleError = console.error;
@@ -652,6 +786,7 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
                         enableHappyTools,
                         enableOrchestratorTools,
                         interactiveTools: omitInteractiveTools ? undefined : serverOptions?.interactiveTools,
+                        botControlService,
                     });
                     await mcp.connect(transport);
 

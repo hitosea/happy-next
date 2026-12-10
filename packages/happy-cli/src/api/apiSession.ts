@@ -28,6 +28,8 @@ import { appendAttachmentsToPrompt } from '../modules/common/fileUpload';
 import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
+import { BotRunModeSchema, type BotLifecycleEventType, type BotRunMode } from 'happy-wire';
+import { BotControlService, createHttpBotControlTransport } from '@/bots/botControlService';
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
@@ -272,6 +274,9 @@ export class ApiSessionClient extends EventEmitter {
     private suppressThinkingUpload = false;
     /** The account's orchestrator key, which seals the tasks this session sends and opens what comes back */
     private readonly loadOrchestratorKey: () => Promise<Uint8Array>;
+    /** The account's botDomainKey loader (kept in memory, never exported to env) */
+    private readonly loadBotDomainKey?: () => Promise<Uint8Array>;
+    private botControlServiceInstance: import('@/bots/botControlService').BotControlService | null = null;
     /** Set when this session was spawned by the daemon for a scheduled task run (or received a reuse follow-up) */
     private scheduledTaskBootstrap: ScheduledTaskBootstrap | null = null;
     private scheduledTaskPromptDispatched = false;
@@ -282,10 +287,16 @@ export class ApiSessionClient extends EventEmitter {
     private lastUserContextWindow: number | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
 
-    constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
+    constructor(
+        token: string,
+        session: Session,
+        loadOrchestratorKey: () => Promise<Uint8Array>,
+        loadBotDomainKey?: () => Promise<Uint8Array>,
+    ) {
         super()
         this.token = token;
         this.loadOrchestratorKey = loadOrchestratorKey;
+        this.loadBotDomainKey = loadBotDomainKey;
         this.sessionId = session.id;
         this.metadata = session.metadata;
         recordSessionBinding(session.id, session.metadata);
@@ -2384,6 +2395,92 @@ export class ApiSessionClient extends EventEmitter {
             setTimeout(() => {
                 resolve();
             }, 10000);
+        });
+    }
+
+    /**
+     * Resolves Bot runtime context when this session is a Bot's Home Session or scheduled bot run.
+     * Note: only non-secret identifiers (botId, botSlug, runMode) are read; `botDomainKey` is never in env.
+     */
+    getBotContext(): { botId: string; botSlug: string; runMode: BotRunMode } | null {
+        const fromMeta = this.metadata?.bot;
+        const botId = fromMeta?.botId || process.env.HAPPY_BOT_ID?.trim();
+        if (!botId) {
+            return null;
+        }
+        const botSlug = fromMeta?.botSlug || process.env.HAPPY_BOT_SLUG?.trim() || botId;
+        const rawRunMode = fromMeta?.runMode || process.env.HAPPY_BOT_RUN_MODE?.trim() || 'normal';
+        const parsedRunMode = BotRunModeSchema.safeParse(rawRunMode);
+        return {
+            botId,
+            botSlug,
+            runMode: parsedRunMode.success ? parsedRunMode.data : 'normal',
+        };
+    }
+
+    /**
+     * Returns a cached `BotControlService` when this session belongs to an Account-Level Bot
+     * and has a `botDomainKey` loader attached.
+     */
+    getBotControlService(): BotControlService | null {
+        const ctx = this.getBotContext();
+        if (!ctx || !this.loadBotDomainKey) {
+            return null;
+        }
+        if (this.botControlServiceInstance && this.botControlServiceInstance.botId === ctx.botId) {
+            return this.botControlServiceInstance;
+        }
+        const loadKey = this.loadBotDomainKey;
+        this.botControlServiceInstance = new BotControlService({
+            botId: ctx.botId,
+            botSlug: ctx.botSlug,
+            runMode: ctx.runMode,
+            loadBotDomainKey: loadKey,
+            token: this.token,
+            transport: createHttpBotControlTransport({
+                token: this.token,
+                rpcCall: (method, params) =>
+                    new Promise((resolve, reject) => {
+                        this.socket.emit(
+                            'rpc-call',
+                            { method, params: params as Record<string, unknown> },
+                            (response) => {
+                                if (response?.ok) {
+                                    resolve(response.result);
+                                } else {
+                                    reject(new Error(response?.error ?? `RPC ${method} failed`));
+                                }
+                            },
+                        );
+                    }),
+            }),
+        });
+        return this.botControlServiceInstance;
+    }
+
+    /**
+     * Emits an explicit session lifecycle transition (`waiting_permission`, `error`, `usage_limit`, `turn_complete`)
+     * to `happy-server` so subscribed Account-Level Bots can be woken up accurately.
+     */
+    reportSessionLifecycle(
+        event: BotLifecycleEventType,
+        opts?: {
+            seq?: number;
+            hasBlockingBackgroundWork?: boolean;
+            originBotId?: string | null;
+            summaryHint?: string;
+        },
+    ): void {
+        if (!this.socket?.connected) {
+            return;
+        }
+        this.socket.emit('session-lifecycle', {
+            sid: this.sessionId,
+            event,
+            ...(opts?.seq !== undefined ? { seq: opts.seq } : {}),
+            ...(opts?.hasBlockingBackgroundWork !== undefined ? { hasBlockingBackgroundWork: opts.hasBlockingBackgroundWork } : {}),
+            ...(opts?.originBotId !== undefined ? { originBotId: opts.originBotId } : {}),
+            ...(opts?.summaryHint ? { summaryHint: opts.summaryHint } : {}),
         });
     }
 

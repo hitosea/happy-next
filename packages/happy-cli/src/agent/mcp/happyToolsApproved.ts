@@ -22,6 +22,15 @@ export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING: readonly string[] = [
     'orchestrator_list',
     'orchestrator_pend',
     'scheduled_task_list',
+    // Happy Account-Level Bot tools (server enforces lease, typing guard, circuit breaker & read-only mode)
+    'session_list',
+    'session_read',
+    'session_create',
+    'session_control',
+    'session_watch',
+    'bot_item',
+    'bot_ask_user',
+    'bot_memory',
 ];
 
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED: readonly string[] =
