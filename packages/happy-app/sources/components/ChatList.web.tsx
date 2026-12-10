@@ -13,6 +13,7 @@ import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
 import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
 import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessageInChatList, shouldHideMessageInMinimap, type LandmarkRow } from './chatListVisibility';
+import { buildBotActivityCollapse, type BotActivityFoldGroup } from './bots/botMessagePresentation';
 import { foldedLineKeepsRow, type TurnFoldControl } from './turnFold';
 import { turnHeaderProps, useTurnAnalysis } from './messageTurnTiming';
 import { useTurnInFlight } from '@/hooks/useTurnInFlight';
@@ -457,6 +458,8 @@ const ChatRow = React.memo((props: {
     segmentRunning: boolean,
     onToggleSegment: ((startId: string) => void) | undefined,
     segmentBodyRef: ((el: HTMLElement | null) => void) | undefined,
+    botActivityFold: BotActivityFoldGroup | undefined,
+    botSystemQuiet: boolean,
     refCallback: (el: HTMLDivElement | null) => void,
 }) => {
     const { message, onForkMessage, forkTarget } = props;
@@ -512,6 +515,8 @@ const ChatRow = React.memo((props: {
                     segmentRunning={props.segmentRunning}
                     onToggleSegment={props.onToggleSegment}
                     segmentBodyRef={props.segmentBodyRef}
+                    botActivityFold={props.botActivityFold}
+                    botSystemQuiet={props.botSystemQuiet}
                 />
             </div>
         </div>
@@ -626,9 +631,19 @@ const ChatListInternal = React.memo((props: {
         for (const message of props.messages) map.set(message.id, message);
         return map;
     }, [props.messages]);
-    const listedMessages = React.useMemo(
+    const baseListedMessages = React.useMemo(
         () => props.messages.filter((message) => !shouldHideMessageInChatList(message, showThinkingMessages)),
         [props.messages, showThinkingMessages]
+    );
+    const botActivity = React.useMemo(
+        () => buildBotActivityCollapse(props.messages, baseListedMessages),
+        [props.messages, baseListedMessages]
+    );
+    const listedMessages = React.useMemo(
+        () => botActivity.hiddenIds.size === 0
+            ? baseListedMessages
+            : baseListedMessages.filter((message) => !botActivity.hiddenIds.has(message.id)),
+        [baseListedMessages, botActivity.hiddenIds]
     );
 
     // Which rows carry the action bar, which rows carry their turn's header, and
@@ -2756,6 +2771,8 @@ const ChatListInternal = React.memo((props: {
                 segmentRunning={segment?.running === true}
                 onToggleSegment={handleToggleSegment}
                 segmentBodyRef={foldAnimating && foldLine === 'segment' ? foldAnimClipRef : undefined}
+                botActivityFold={botActivity.foldByAnchorId.get(item.id)}
+                botSystemQuiet={botActivity.singleById.get(item.id)?.quiet === true}
                 refCallback={getRowRefCallback(item.id)}
             />
         );

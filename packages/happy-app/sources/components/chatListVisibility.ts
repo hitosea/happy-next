@@ -1,6 +1,8 @@
 import { isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MinimapMessage } from '@/sync/typesMessage';
 import { isTitleChangeEvent } from '@/sync/reducer/messageToEvent';
 import { getSendFileSharedFiles, isSendFileToolName } from 'happy-wire';
+import { isBotSystemPromptMessage, isQuietNoReplyText } from '@/components/bots/botMessagePresentation';
+import { isBotAskUserToolCall } from '@/components/tools/botToolPresentation';
 
 const LOCAL_COMMAND_STDOUT_PATTERN = /^<local-command-stdout>[\s\S]*<\/local-command-stdout>$/;
 
@@ -27,7 +29,8 @@ export function shouldHideMessageInChatList(message: Message, showThinkingMessag
     // Codex sends an assistant message holding nothing but a space around most of its tool calls. A
     // row with no words is not something the agent said: left in, it renders as a blank gap and splits
     // the steps on either side of it into separate runs, one fold line each.
-    if (message.kind === 'agent-text' && message.text.trim() === '') {
+    // Quiet Bot `NO_REPLY` turns are similarly silent protocol acknowledgements, never user-facing bubbles.
+    if (message.kind === 'agent-text' && (message.text.trim() === '' || isQuietNoReplyText(message.text))) {
         return true;
     }
     // The summary row right above it already says the context was compacted. The event still
@@ -115,7 +118,7 @@ export function isSentFilesRow(message: Message): boolean {
  * is kept by the last half alone and never marks the rail.
  */
 export function foldMustKeepMessage(message: Message): boolean {
-    return isMinimapLandmarkRow(message) || isSentFilesRow(message) || isPendingPermissionRow(message) || isAgentEventRow(message);
+    return isMinimapLandmarkRow(message) || isBotAskUserToolCall(message) || isSentFilesRow(message) || isPendingPermissionRow(message) || isAgentEventRow(message);
 }
 
 /**
@@ -137,6 +140,9 @@ export function shouldHideMessageInMinimap(message: MinimapMessage): boolean {
         return false;
     }
     if (message.meta?.isCompactSummary === true) {
+        return true;
+    }
+    if (isBotSystemPromptMessage(message)) {
         return true;
     }
     // Thinking rows are never user rows, so the setting cannot matter here.

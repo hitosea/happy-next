@@ -3,6 +3,7 @@ import { ToolCall } from '@/sync/typesMessage';
 import { ToolHeadline } from '@/components/rowSnapshot';
 import { knownTools } from './knownTools';
 import { formatMCPTitle } from './views/MCPToolView';
+import { formatBotMcpToolDisplay, resolveBotMcpToolCall } from './botToolPresentation';
 
 type TitleSpec = string | ((opts: { metadata: Metadata | null; tool: ToolCall }) => string);
 
@@ -27,6 +28,16 @@ function registryTitle(tool: ToolCall, metadata: Metadata | null): string | null
  * what the call is working on after it — see ToolHeadline.
  */
 export function toolTitle(tool: ToolCall, metadata: Metadata | null): ToolHeadline | null {
+    // Happy Account-Level Bot MCP tools (both direct MCP and Antigravity lazy call_mcp_tool wrappers).
+    const botTool = resolveBotMcpToolCall(tool);
+    if (botTool) {
+        const display = formatBotMcpToolDisplay(botTool, {
+            resolveSessionLabel: (id) => `会话 ${id.slice(0, 8)}`,
+            resolveMachineLabel: (id) => id.slice(0, 8),
+        });
+        return { text: display.title, generic: false };
+    }
+
     // MCP tools are named by their own formatter, exactly as their rows are, and it names the call.
     if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
         const text = formatMCPTitle(tool).trim();

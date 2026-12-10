@@ -21,6 +21,12 @@ import { shouldShowOrchestratorSubmitActivityIndicator } from './toolStatusIconR
 import { extractOrchestratorSubmitRunId } from './orchestratorRunId';
 import { useOpenHtmlPreview } from './previewHtml';
 import { resolveToolViewInteraction } from './toolViewInteraction';
+import { storage } from '@/sync/storage';
+import { useMachineNameMap } from '@/hooks/useMachineNameMap';
+import { useNavigateToSession } from '@/hooks/useNavigateToSession';
+import { getSessionName } from '@/utils/sessionUtils';
+import { formatBotMcpToolDisplay, resolveBotMcpToolCall, type BotToolTone } from './botToolPresentation';
+import { BotAskUserToolView } from './views/BotAskUserToolView';
 
 interface ToolViewProps {
     metadata: Metadata | null;
@@ -137,12 +143,45 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
     const mcpSubtitle = useMCPSubtitle(tool);
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(childSessionId ?? '');
     const orchestratorSubmitRunId = React.useMemo(() => extractOrchestratorSubmitRunId(tool), [tool]);
+    const machineNames = useMachineNameMap();
+    const navigateToSession = useNavigateToSession();
+    const botMcpTool = React.useMemo(() => resolveBotMcpToolCall(tool), [tool]);
+    const botMcpDisplay = React.useMemo(() => {
+        if (!botMcpTool) return null;
+        return formatBotMcpToolDisplay(botMcpTool, {
+            resolveSessionLabel: (sid) => {
+                const s = storage.getState().sessions[sid];
+                if (!s) return `会话 ${sid.slice(0, 8)}`;
+                const name = getSessionName(s);
+                const mid = s.metadata?.machineId;
+                const mLabel = mid ? machineNames.get(mid) : undefined;
+                return mLabel ? `${name}（${mLabel}）` : name;
+            },
+            resolveMachineLabel: (mid) => machineNames.get(mid) ?? mid.slice(0, 8),
+        });
+    }, [botMcpTool, machineNames]);
+
+    const botToneColor = React.useCallback((tone: BotToolTone): string => {
+        switch (tone) {
+            case 'blue': return theme.dark ? '#60A5FA' : '#2563EB';
+            case 'green': return theme.dark ? '#34D399' : '#059669';
+            case 'purple': return theme.dark ? '#A78BFA' : '#7C3AED';
+            case 'amber': return theme.dark ? '#FBBF24' : '#D97706';
+            case 'gray':
+            default: return theme.colors.textSecondary;
+        }
+    }, [theme.dark, theme.colors.textSecondary]);
 
     // Handle optional title and function type
     let toolTitle = tool.name;
 
-    // Special handling for MCP tools
-    if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
+    // Special handling for Happy Account-Level Bot MCP tools (unified into Happy's native ToolView card)
+    if (botMcpTool && botMcpDisplay) {
+        toolTitle = botMcpDisplay.title;
+        description = botMcpDisplay.subtitle;
+        icon = <Ionicons name={botMcpDisplay.iconName} size={18} color={botToneColor(botMcpDisplay.tone)} />;
+        minimal = botMcpTool.toolName !== 'bot_ask_user';
+    } else if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
         toolTitle = formatMCPTitle(tool);
         description = mcpSubtitle;
         icon = formatMCPIcon(tool, 18, theme.colors.text, theme.colors.textSecondary);
@@ -265,6 +304,18 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                         {headerContent}
                     </View>
                 )}
+                {botMcpDisplay?.targetSessionId && (
+                    <TouchableOpacity
+                        style={styles.detailButton}
+                        onPress={() => navigateToSession(botMcpDisplay.targetSessionId!)}
+                        activeOpacity={0.7}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="查看目标会话"
+                    >
+                        <Ionicons name="open-outline" size={18} color={theme.dark ? '#60A5FA' : '#2563EB'} />
+                    </TouchableOpacity>
+                )}
                 {showMessageDetailButton && (
                     <TouchableOpacity
                         style={styles.detailButton}
@@ -284,6 +335,15 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                 // Check if minimal first - minimal tools don't show content
                 if (minimal) {
                     return null;
+                }
+
+                // Inline decision-history record for `bot_ask_user` (mirrors AskUserQuestionView)
+                if (botMcpTool?.toolName === 'bot_ask_user') {
+                    return (
+                        <View style={styles.content}>
+                            <BotAskUserToolView resolved={botMcpTool} />
+                        </View>
+                    );
                 }
 
                 // Try to use a specific tool view component first

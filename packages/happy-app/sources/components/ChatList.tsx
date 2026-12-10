@@ -12,6 +12,7 @@ import { useChatStickToEnd } from '@/hooks/useChatStickToEnd';
 import { useTurnFolding } from '@/hooks/useTurnFolding';
 import { useWatchedTurns } from '@/hooks/useWatchedTurns';
 import { buildChatRowFolds } from './chatRowFold';
+import { buildBotActivityCollapse } from './bots/botMessagePresentation';
 import { toolTitle } from './tools/toolTitle';
 import Animated, { type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -210,6 +211,8 @@ const ChatRow = React.memo((props: { env: ChatRowEnv; model: ChatRowModel }) => 
             segmentDelegated={fold?.segmentDelegated}
             segmentRunning={fold?.segmentRunning}
             onToggleSegment={env.onToggleSegment}
+            botActivityFold={model.botActivityFold}
+            botSystemQuiet={model.botSystemQuiet}
         />
     );
 }, (previous, next) => previous.env === next.env && chatRowModelsAreEqual(previous.model, next.model));
@@ -257,9 +260,19 @@ const ChatListInternal = React.memo((props: {
     const [viewportHeight, setViewportHeight] = useState(0);
     const stickToEnd = useChatStickToEnd(CHAT_END_THRESHOLD_PX);
     const showThinkingMessages = useSetting('showThinkingMessages');
-    const visibleMessages = React.useMemo(
+    const baseVisibleMessages = React.useMemo(
         () => props.messages.filter((message) => !shouldHideMessageInChatList(message, showThinkingMessages)),
         [props.messages, showThinkingMessages]
+    );
+    const botActivity = React.useMemo(
+        () => buildBotActivityCollapse(props.messages, baseVisibleMessages),
+        [props.messages, baseVisibleMessages]
+    );
+    const visibleMessages = React.useMemo(
+        () => botActivity.hiddenIds.size === 0
+            ? baseVisibleMessages
+            : baseVisibleMessages.filter((message) => !botActivity.hiddenIds.has(message.id)),
+        [baseVisibleMessages, botActivity.hiddenIds]
     );
 
     // Compute which user-text messages should show sender name labels.
@@ -358,9 +371,11 @@ const ChatListInternal = React.memo((props: {
             forkingMessageId: props.forkingMessageId,
             folds: rowFolds,
             hiddenIds: folding.hiddenIds,
+            botActivityFolds: botActivity.foldByAnchorId,
+            botSystemEntries: botActivity.singleById,
             previousRows: committedRowsRef.current,
         }),
-        [visibleMessages, turns, senderVisibility, props.forkingMessageId, rowFolds, folding.hiddenIds],
+        [visibleMessages, turns, senderVisibility, props.forkingMessageId, rowFolds, folding.hiddenIds, botActivity],
     );
 
     React.useLayoutEffect(() => { committedRowsRef.current = rows; }, [rows]);

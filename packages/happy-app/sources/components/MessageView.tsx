@@ -38,6 +38,19 @@ import { useMessageTts } from '@/hooks/useMessageTts';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { userTextPresentation, type CollapsedTextReason } from './messageCollapse';
 import { textGroupEndingAt } from './messageTextGroup';
+import {
+  parseBotDelegatedSender,
+  parseBotMemoryPatch,
+  parseBotSystemPromptText,
+  stripTrailingNoReply,
+  type BotActivityFoldGroup,
+} from './bots/botMessagePresentation';
+import {
+  BotActivityFoldRow,
+  BotDelegatedBubbleFrame,
+  BotMemoryPatchCard,
+  BotSystemEventRow,
+} from './bots/BotSystemMessageViews';
 
 export const MessageView = (props: {
   message: Message;
@@ -131,6 +144,10 @@ export const MessageView = (props: {
   onToggleSegment?: (startId: string) => void;
   /** The same as `foldBodyRef`, for a run's line: it clips the row's content under that line. */
   segmentBodyRef?: (el: HTMLElement | null) => void;
+  /** Collapsed consecutive quiet Bot background updates anchored on this row (Scheme A). */
+  botActivityFold?: BotActivityFoldGroup;
+  /** True when this single Bot system event was quietly acknowledged (`NO_REPLY`). */
+  botSystemQuiet?: boolean;
 }) => {
   const { message, foldFolded, foldSnapshot, foldSnapshotTool, foldSnapshotThinking, foldTodoProgress, foldDelegated, onToggleFold, segmentFolded, onToggleSegment } = props;
   const foldSteps = props.foldSteps ?? 0;
@@ -183,6 +200,8 @@ export const MessageView = (props: {
     showActionBar={props.showActionBar}
     forkLoading={props.forkLoading}
     isTurnStart={props.isTurnStart}
+    botActivityFold={props.botActivityFold}
+    botSystemQuiet={props.botSystemQuiet}
   />;
 
   // The same wrapper for a run's line, around the content alone: the line is what the reader tapped
@@ -399,6 +418,8 @@ function RenderBlock(props: {
   showActionBar?: boolean;
   forkLoading?: boolean;
   isTurnStart?: boolean;
+  botActivityFold?: BotActivityFoldGroup;
+  botSystemQuiet?: boolean;
 }): React.ReactElement {
   switch (props.message.kind) {
     case 'user-text':
@@ -417,6 +438,8 @@ function RenderBlock(props: {
           onFork={props.onFork}
           showActionBar={props.showActionBar}
           forkLoading={props.forkLoading}
+          botActivityFold={props.botActivityFold}
+          botSystemQuiet={props.botSystemQuiet}
         />
       );
 
@@ -470,6 +493,8 @@ function UserTextBlock(props: {
   onFork?: () => void;
   showActionBar?: boolean;
   forkLoading?: boolean;
+  botActivityFold?: BotActivityFoldGroup;
+  botSystemQuiet?: boolean;
 }) {
   const router = useRouter();
   const gallery = useSessionImageGallery();
@@ -548,6 +573,14 @@ function UserTextBlock(props: {
   const renderedText = props.message.displayText || props.message.text;
   const attachments = props.message.meta?.attachments ?? [];
   const presentation = userTextPresentation(renderedText, props.message.meta);
+  const parsedBotSystem = React.useMemo(
+    () => (images.length === 0 && attachments.length === 0 ? parseBotSystemPromptText(renderedText) : null),
+    [images.length, attachments.length, renderedText],
+  );
+  const delegatedBot = React.useMemo(
+    () => parseBotDelegatedSender(props.message),
+    [props.message.sentByName, props.message.sentBy],
+  );
   // The reason travels as the entry point, so the screen it opens knows what to call itself.
   const handleOpenFullText = React.useCallback((reason: CollapsedTextReason) => {
     try {
@@ -557,6 +590,57 @@ function UserTextBlock(props: {
       console.error('Error opening long message:', error);
     }
   }, [renderedText, router]);
+
+  // Scheme A: collapsed consecutive quiet Bot background updates
+  if (props.botActivityFold) {
+    return <BotActivityFoldRow fold={props.botActivityFold} />;
+  }
+
+  // Scheme A: single system-generated Bot prompt (wakeup / look_around / tidy_up)
+  if (parsedBotSystem) {
+    return (
+      <BotSystemEventRow
+        parsed={parsedBotSystem}
+        quiet={props.botSystemQuiet === true}
+        createdAt={props.message.createdAt}
+      />
+    );
+  }
+
+  // Scheme A: Bot-delegated command sent into a managed regular session (`sentByName: "bot:<slug>"`)
+  if (delegatedBot) {
+    return (
+      <View style={styles.agentMessageContainer} {...hoverHandlers}>
+        <BotDelegatedBubbleFrame botSlug={delegatedBot.botSlug}>
+          <MarkdownView
+            markdown={renderedText}
+            sessionId={props.sessionId}
+            messageId={props.message.id}
+            sessionWorkingDirectory={props.sessionWorkingDirectory}
+            sessionHomeDirectory={props.sessionHomeDirectory}
+            onOptionPress={props.readOnly ? undefined : handleOptionPress}
+            onOptionLongPress={props.readOnly ? undefined : handleOptionLongPress}
+            optionsLoadingState={props.readOnly ? undefined : optionsLoadingState}
+            hideOptions={props.readOnly}
+          />
+          {props.message.deliveryError ? (
+            <Text style={styles.deliveryErrorText}>{props.message.deliveryError}</Text>
+          ) : null}
+        </BotDelegatedBubbleFrame>
+        {props.showActionBar !== false && (
+          <MessageActionBar
+            side="left"
+            hovered={hovered}
+            isNewestMessage={props.isNewestMessage}
+            createdAt={props.message.createdAt}
+            onCopy={messageText ? handleCopy : undefined}
+            onFork={props.onFork}
+            forkLoading={props.forkLoading}
+          />
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.userMessageContainer} {...hoverHandlers}>
@@ -697,7 +781,14 @@ function AgentTextBlock(props: {
     [props.message.meta?.sharedImages?.length, props.message.text]
   );
   const { hovered, handlers: hoverHandlers } = useMessageHover();
-  const messageText = props.message.text;
+  const messageText = React.useMemo(
+    () => (props.message.isThinking ? props.message.text : stripTrailingNoReply(props.message.text)),
+    [props.message.isThinking, props.message.text],
+  );
+  const memoryPatch = React.useMemo(
+    () => (props.message.isThinking ? null : parseBotMemoryPatch(messageText)),
+    [props.message.isThinking, messageText],
+  );
   // Copy, read aloud and long-press take this row with the run of texts right above it, looked up
   // when the reader acts (see textGroupEndingAt).
   const resolveText = React.useCallback(() => {
@@ -730,7 +821,7 @@ function AgentTextBlock(props: {
         // The turn header carries a rule under it, so the row that opens a turn
         // has to fill the column — a short first line would otherwise leave the
         // rule stopping in the middle of it.
-        (hasOptions || hasMermaid || hasImage || props.isTurnStart) && styles.agentMessageContainerStretch,
+        (hasOptions || hasMermaid || hasImage || Boolean(memoryPatch) || props.isTurnStart) && styles.agentMessageContainerStretch,
       ]}
       {...hoverHandlers}
     >
@@ -742,8 +833,42 @@ function AgentTextBlock(props: {
           endsAt={limitEndsAt!}
           resolveText={resolveText}
         />
+      ) : memoryPatch ? (
+        <View style={{ width: '100%' }}>
+          {memoryPatch.beforeText ? (
+            <MarkdownView
+              markdown={memoryPatch.beforeText}
+              sessionId={props.sessionId}
+              messageId={props.message.id}
+              sessionWorkingDirectory={props.sessionWorkingDirectory}
+              sessionHomeDirectory={props.sessionHomeDirectory}
+              onOptionPress={props.readOnly ? undefined : handleOptionPress}
+              onOptionLongPress={props.readOnly ? undefined : handleOptionLongPress}
+              optionsLoadingState={props.readOnly ? undefined : optionsLoadingState}
+              hideOptions={props.readOnly}
+              getSelectionMarkdown={resolveText}
+              sharedImages={props.message.meta?.sharedImages}
+            />
+          ) : null}
+          <BotMemoryPatchCard patch={memoryPatch} sessionId={props.sessionId} />
+          {memoryPatch.afterText ? (
+            <MarkdownView
+              markdown={memoryPatch.afterText}
+              sessionId={props.sessionId}
+              messageId={props.message.id}
+              sessionWorkingDirectory={props.sessionWorkingDirectory}
+              sessionHomeDirectory={props.sessionHomeDirectory}
+              onOptionPress={props.readOnly ? undefined : handleOptionPress}
+              onOptionLongPress={props.readOnly ? undefined : handleOptionLongPress}
+              optionsLoadingState={props.readOnly ? undefined : optionsLoadingState}
+              hideOptions={props.readOnly}
+              getSelectionMarkdown={resolveText}
+              sharedImages={props.message.meta?.sharedImages}
+            />
+          ) : null}
+        </View>
       ) : <MarkdownView
-        markdown={props.message.text}
+        markdown={messageText}
         sessionId={props.sessionId}
         messageId={props.message.id}
         sessionWorkingDirectory={props.sessionWorkingDirectory}

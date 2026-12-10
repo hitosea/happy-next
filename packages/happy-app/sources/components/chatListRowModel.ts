@@ -1,6 +1,11 @@
 import type { Message, UserTextMessage } from '@/sync/typesMessage';
 import type { TurnHeaderStatus } from './messageTurnTiming';
 import { chatRowFoldsAreEqual, type ChatRowFold } from './chatRowFold';
+import {
+    botActivityFoldsAreEqual,
+    type BotActivityEntry,
+    type BotActivityFoldGroup,
+} from '@/components/bots/botMessagePresentation';
 
 /**
  * Everything one row of the conversation needs to render, as plain data.
@@ -45,6 +50,10 @@ export type ChatRowModel = {
     turnCompletedAt: number | null | undefined;
     /** The fold lines this row carries, undefined on a row that carries none (see `chatRowFold.ts`). */
     fold: ChatRowFold | undefined;
+    /** Collapsed consecutive quiet Bot system updates anchored on this row (Scheme A). */
+    botActivityFold: BotActivityFoldGroup | undefined;
+    /** True when this single Bot system event was quietly acknowledged with `NO_REPLY`. */
+    botSystemQuiet: boolean;
 };
 
 /**
@@ -67,10 +76,24 @@ export function buildChatRowModels(params: {
     folds?: ReadonlyMap<string, ChatRowFold>;
     /** Rows a folded line stands for: left out of the list altogether. */
     hiddenIds?: ReadonlySet<string>;
+    /** Consecutive quiet Bot background update folds keyed by anchor message id. */
+    botActivityFolds?: ReadonlyMap<string, BotActivityFoldGroup>;
+    /** Single-row Bot system event metadata (for `quiet` badge) keyed by message id. */
+    botSystemEntries?: ReadonlyMap<string, BotActivityEntry>;
     /** Last committed rows; never mutated. Unchanged rows retain their identity. */
     previousRows?: ChatRowModel[];
 }): ChatRowModel[] {
-    const { visibleMessages, completedIds, headerById, senderVisibility, forkingMessageId, folds, hiddenIds } = params;
+    const {
+        visibleMessages,
+        completedIds,
+        headerById,
+        senderVisibility,
+        forkingMessageId,
+        folds,
+        hiddenIds,
+        botActivityFolds,
+        botSystemEntries,
+    } = params;
     const previousRows = params.previousRows ?? [];
     let rows: ChatRowModel[] | undefined;
     let previousByKey: Map<string, ChatRowModel> | undefined;
@@ -91,6 +114,8 @@ export function buildChatRowModels(params: {
         const turnStartedAt = header?.startedAt;
         const turnCompletedAt = header === undefined ? undefined : header.state === 'running' ? null : header.completedAt;
         const fold = folds?.get(message.id);
+        const botActivityFold = botActivityFolds?.get(message.id);
+        const botSystemQuiet = botSystemEntries?.get(message.id)?.quiet === true;
         let previous: ChatRowModel | undefined = previousRows[out];
         if (previous?.key !== message.id) {
             // Only structural edits need a key lookup; normal streaming uses the aligned array.
@@ -107,7 +132,9 @@ export function buildChatRowModels(params: {
             && previous.isTurnStart === isTurnStart
             && previous.turnStartedAt === turnStartedAt
             && previous.turnCompletedAt === turnCompletedAt
-            && chatRowFoldsAreEqual(previous.fold, fold);
+            && chatRowFoldsAreEqual(previous.fold, fold)
+            && botActivityFoldsAreEqual(previous.botActivityFold, botActivityFold)
+            && previous.botSystemQuiet === botSystemQuiet;
         const row = unchanged && previous ? previous : {
             key: message.id,
             message,
@@ -120,6 +147,8 @@ export function buildChatRowModels(params: {
             turnStartedAt,
             turnCompletedAt,
             fold,
+            botActivityFold,
+            botSystemQuiet,
         };
         // Copy on the first changed row, not every heartbeat that recalculates the turn analysis.
         if (!rows && row !== previousRows[out]) rows = previousRows.slice(0, out);
@@ -152,7 +181,9 @@ export function chatRowModelsAreEqual(a: ChatRowModel, b: ChatRowModel): boolean
         && a.isTurnStart === b.isTurnStart
         && a.turnStartedAt === b.turnStartedAt
         && a.turnCompletedAt === b.turnCompletedAt
-        && chatRowFoldsAreEqual(a.fold, b.fold);
+        && chatRowFoldsAreEqual(a.fold, b.fold)
+        && botActivityFoldsAreEqual(a.botActivityFold, b.botActivityFold)
+        && a.botSystemQuiet === b.botSystemQuiet;
 }
 
 /**
