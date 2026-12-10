@@ -35,7 +35,6 @@ export const SettingsSchema = z.object({
     alwaysShowContextSize: z.boolean().describe('Always show context size in agent input'),
     agentInputEnterToSend: z.boolean().describe('Whether pressing Enter submits/sends in the agent input (web)'),
     avatarStyle: z.string().describe('Avatar display style'),
-    showFlavorIcons: z.boolean().describe('Whether to show AI provider icons in avatars'),
     showThinkingMessages: z.boolean().describe('Whether to show AI thinking/reasoning messages'),
     foldTurnProcess: z.boolean().describe('Whether a turn starts with its tool calls folded into one line'),
     // Deprecated: kept for backward compatibility with older clients. Now split per platform.
@@ -106,7 +105,6 @@ export const settingsDefaults: Settings = {
     alwaysShowContextSize: true,
     agentInputEnterToSend: true,
     avatarStyle: 'brutalist',
-    showFlavorIcons: false,
     showThinkingMessages: false,
     foldTurnProcess: true,
     compactSessionView: false,
@@ -158,6 +156,7 @@ export function settingsParse(settings: unknown): Settings {
         knownFields.forEach(key => delete unknownFields[key]);
         delete unknownFields.voiceAssistantGatewayUrl;
         delete unknownFields.voiceAssistantPublicKey;
+        delete unknownFields.showFlavorIcons;
         return { ...settingsDefaults, ...unknownFields };
     }
 
@@ -184,6 +183,7 @@ export function settingsParse(settings: unknown): Settings {
     Object.keys(parsed.data).forEach(key => delete unknownFields[key]);
     delete unknownFields.voiceAssistantGatewayUrl;
     delete unknownFields.voiceAssistantPublicKey;
+    delete unknownFields.showFlavorIcons;
 
     return { ...settingsDefaults, ...parsed.data, ...unknownFields };
 }

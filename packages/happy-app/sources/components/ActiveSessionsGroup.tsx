@@ -602,7 +602,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
             {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
             <SessionRowFlash sessionId={session.id} style={rowShape} />
             <View style={styles.avatarContainer}>
-                <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
             </View>
             <View style={styles.sessionContent}>
                 {/* Title line */}

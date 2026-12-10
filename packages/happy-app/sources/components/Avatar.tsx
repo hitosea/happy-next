@@ -76,7 +76,6 @@ const styles = StyleSheet.create((theme) => ({
 export const Avatar = React.memo((props: AvatarProps) => {
     const { flavor, size = 48, imageUrl, thumbhash, sessionIcon, hideBadges, hideFlavorBadge, ...avatarProps } = props;
     const avatarStyle = useSetting('avatarStyle');
-    const showFlavorIcons = useSetting('showFlavorIcons');
     const { theme } = useUnistyles();
 
     // Determine flavor icon
@@ -143,7 +142,7 @@ export const Avatar = React.memo((props: AvatarProps) => {
         );
 
         const hasSessionIcon = !hideBadges && !!sessionIcon;
-        const hasFlavorIcon = !hideBadges && !hideFlavorBadge && showFlavorIcons && !!flavor;
+        const hasFlavorIcon = !hideBadges && !hideFlavorBadge && !!flavor;
 
         if (hasSessionIcon || hasFlavorIcon) {
             const sessionIconRight = hasFlavorIcon ? Math.round(circleSize * 0.55) : -2;
@@ -185,7 +184,7 @@ export const Avatar = React.memo((props: AvatarProps) => {
     }
 
     const hasSessionIcon = !hideBadges && !!sessionIcon;
-    const hasFlavorIcon = !hideBadges && !hideFlavorBadge && !!showFlavorIcons; // Generated avatars always show flavor icon when setting is on
+    const hasFlavorIcon = !hideBadges && !hideFlavorBadge && !!flavor;
 
     if (hasSessionIcon || hasFlavorIcon) {
         // Compute offset: when both badges shown, sessionIcon shifts left

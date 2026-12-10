@@ -377,7 +377,7 @@ function SharedSessionItem({ session, showDivider }: {
                         id={avatarId}
                         size={48}
                         monochrome={!sessionStatus.isConnected}
-                        flavor={session.metadata?.flavor}
+                        flavor={session.metadata?.flavor || 'claude'}
                         sessionIcon={session.metadata?.sessionIcon}
                     />
                 </View>

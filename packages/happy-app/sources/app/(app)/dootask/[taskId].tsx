@@ -840,7 +840,7 @@ export default function DooTaskDetail() {
                             <Avatar
                                 id={getSessionAvatarId(session)}
                                 size={36}
-                                flavor={session.metadata?.flavor}
+                                flavor={session.metadata?.flavor || 'claude'}
                             />
                             <View style={styles.sessionCardContent}>
                                 <Text style={[styles.sessionTitle, { color: theme.colors.text }]} numberOfLines={1}>

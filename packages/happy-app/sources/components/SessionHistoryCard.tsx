@@ -48,7 +48,7 @@ export const SessionHistoryCard = React.memo(({ session, isFirst, isLast, isSing
             ]}
             onPress={() => onPress(session)}
         >
-            <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+            <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
             <View style={styles.sessionContent}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     {sessionStatus.hasUnreadCompletion && (
