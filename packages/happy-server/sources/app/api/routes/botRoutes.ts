@@ -340,6 +340,23 @@ export function botRoutes(app: Fastify) {
         });
 
         const serialized = serializeBot(updated);
+
+        // Keep Bot-owned background schedules (Look around / Tidy-up) aligned on host migration or pause/archive
+        if (db.scheduledTask?.updateMany) {
+            if (body.hostMachineId && body.hostMachineId !== existing.hostMachineId) {
+                await db.scheduledTask.updateMany({
+                    where: { accountId: userId, botId: updated.id },
+                    data: { machineId: body.hostMachineId },
+                });
+            }
+            if (body.status === 'paused' || body.status === 'archived') {
+                await db.scheduledTask.updateMany({
+                    where: { accountId: userId, botId: updated.id },
+                    data: { enabled: false },
+                });
+            }
+        }
+
         await emitBotUpdated({
             accountId: userId,
             botId: updated.id,
@@ -374,6 +391,11 @@ export function botRoutes(app: Fastify) {
             return reply.code(404).send({ error: 'Bot not found' });
         }
 
+        if (db.scheduledTask?.deleteMany) {
+            await db.scheduledTask.deleteMany({
+                where: { accountId: userId, botId: existing.id },
+            });
+        }
         await db.bot.delete({ where: { id: existing.id } });
         await emitBotUpdated({
             accountId: userId,

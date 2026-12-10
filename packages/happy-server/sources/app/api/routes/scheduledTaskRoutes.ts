@@ -15,6 +15,7 @@ import {
     ScheduledTaskOverlapPolicySchema,
     ScheduledTaskSessionModeSchema,
     SEALED_ENVELOPE_PATTERN,
+    BotRunModeSchema,
 } from "happy-wire";
 import {
     dispatchScheduledTaskRun,
@@ -73,11 +74,12 @@ export function scheduledTaskRoutes(app: Fastify) {
                 machineId: z.string().min(1).optional(),
                 externalSource: z.enum(['dootask', 'github']).optional(),
                 externalResourceId: z.string().min(1).optional(),
+                botId: z.string().min(1).optional(),
             }),
         },
     }, async (request, reply) => {
         const accountId = request.userId;
-        const { machineId, externalSource, externalResourceId } = request.query;
+        const { machineId, externalSource, externalResourceId, botId } = request.query;
 
         const tasks = await db.scheduledTask.findMany({
             where: {
@@ -85,6 +87,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 ...(machineId ? { machineId } : {}),
                 ...(externalSource ? { externalSource } : {}),
                 ...(externalResourceId ? { externalResourceId } : {}),
+                ...(botId ? { botId } : {}),
             },
             orderBy: { updatedAt: 'desc' },
         });
@@ -113,6 +116,8 @@ export function scheduledTaskRoutes(app: Fastify) {
                 reuseSessionId: z.string().min(1).max(128).nullable().optional(),
                 externalSource: z.enum(['dootask', 'github']).nullable().optional(),
                 externalResourceId: z.string().min(1).max(128).nullable().optional(),
+                botId: z.string().min(1).max(128).nullable().optional(),
+                botRunMode: BotRunModeSchema.nullable().optional(),
                 sealedPayload: sealedPayloadSchema,
                 payloadVersion: z.number().int().min(1).default(1),
             }),
@@ -145,6 +150,16 @@ export function scheduledTaskRoutes(app: Fastify) {
             }
         }
 
+        if (body.botId && db.bot?.findFirst) {
+            const targetBot = await db.bot.findFirst({
+                where: { id: body.botId, accountId },
+                select: { id: true },
+            });
+            if (!targetBot) {
+                return reply.code(404).send({ error: 'Bot not found' });
+            }
+        }
+
         const now = new Date();
         const nextRunAt = body.enabled ? computeNextRunAt(body.scheduleSpec, body.timezone, now) : null;
         if (body.enabled && body.scheduleSpec.kind === 'once' && !nextRunAt) {
@@ -170,6 +185,8 @@ export function scheduledTaskRoutes(app: Fastify) {
                 reuseSessionId: effectiveReuseSessionId,
                 externalSource: body.externalSource ?? null,
                 externalResourceId: body.externalResourceId ?? null,
+                ...(body.botId !== undefined ? { botId: body.botId } : {}),
+                ...(body.botRunMode !== undefined ? { botRunMode: body.botRunMode } : {}),
                 sealedPayload: body.sealedPayload,
                 payloadVersion: body.payloadVersion,
             },

@@ -12,6 +12,7 @@ import {
     type ScheduledTaskDispatchPayload,
     type ScheduledTaskCancelPayload,
     type ScheduledTaskNotifyPolicy,
+    type BotRunMode,
 } from "happy-wire";
 import { sendScheduledTaskErrorPush } from "./notify";
 import {
@@ -480,6 +481,8 @@ async function processQueuedRuns(now: Date): Promise<DispatchRunAction[]> {
                 reuseSessionId: task.sessionMode === 'reuse' ? task.reuseSessionId : null,
                 timeoutSec: task.timeoutSec,
                 notifyPolicy: task.notifyPolicy as ScheduledTaskNotifyPolicy,
+                ...(task.botId ? { botId: task.botId } : {}),
+                ...(task.botRunMode ? { botRunMode: task.botRunMode as BotRunMode } : {}),
             },
         });
     }

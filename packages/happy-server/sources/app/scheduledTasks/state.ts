@@ -28,6 +28,8 @@ export type ScheduledTaskRowLike = {
     reuseSessionId: string | null;
     externalSource: string | null;
     externalResourceId: string | null;
+    botId?: string | null;
+    botRunMode?: string | null;
     sealedPayload: string;
     payloadVersion: number;
     createdAt: Date;
@@ -74,6 +76,8 @@ export function serializeScheduledTask(task: ScheduledTaskRowLike) {
         reuseSessionId: task.reuseSessionId,
         externalSource: task.externalSource,
         externalResourceId: task.externalResourceId,
+        botId: task.botId ?? null,
+        botRunMode: task.botRunMode ?? null,
         sealedPayload: task.sealedPayload,
         payloadVersion: task.payloadVersion,
         createdAt: task.createdAt.toISOString(),
