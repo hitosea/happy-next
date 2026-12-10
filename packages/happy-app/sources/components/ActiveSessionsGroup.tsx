@@ -26,16 +26,19 @@ import { getProjectHeaderFlashId, registerProjectHeader } from './sessionProject
 import { ProjectLabelText } from './ProjectLabelText';
 import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
+import { getPrimaryWatchForSession, useBotStore } from '@/sync/bots/botStore';
+import { SessionAgentCircleIcon, SessionBotBadge } from './bots/BotVisuals';
 
 // The list sits flat on the background: no cards, just headers and rows. A row is inset from the
 // list's edges and rounded, so its hover and selection read as a pill.
 const ROW_INSET = 8;
 const ROW_RADIUS = 6;
 const LIST_INSET = 16;
-const SESSION_ROW_HEIGHT = 72;
+const PROJECT_AVATAR_SIZE = 24;
+const SESSION_ROW_HEIGHT = 60;
 // Two-line rows stand further apart than the compact ones, so tinted rows don't run together.
 const SESSION_ROW_GAP = 4;
-const SESSION_AVATAR_SIZE = 44;
+const SESSION_AVATAR_SIZE = 34;
 // The colour marker is a short pill, centred on the row: a tag, not a selection.
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
@@ -85,7 +88,14 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginRight: 8,
     },
     sectionHeaderSharedIcon: {
-        marginRight: 6,
+        width: PROJECT_AVATAR_SIZE,
+        height: PROJECT_AVATAR_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 8,
+    },
+    sectionHeaderAvatar: {
+        marginRight: 8,
     },
     // The project's name in the text colour; its path follows in the section-title grey.
     projectHeaderName: {
@@ -179,6 +189,9 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     sessionRowSelected: {
         backgroundColor: theme.colors.surfaceSelected,
+    },
+    sessionRowBotLinked: {
+        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.14)' : 'rgba(37, 99, 235, 0.075)',
     },
     // The selected row's bar, at the list's own edge rather than the row's: in the row's colour, or
     // grey when it has none. The row's bottom margin is under the wrapper too.
@@ -305,6 +318,7 @@ function ProjectSectionHeader({
     onToggle,
     onNewSession,
     shared,
+    avatar,
     rightContent,
 }: {
     projectGroup: SessionProjectGroup;
@@ -312,6 +326,7 @@ function ProjectSectionHeader({
     onToggle: () => void;
     onNewSession?: () => void;
     shared?: boolean;
+    avatar?: React.ReactNode;
     rightContent: React.ReactNode;
 }) {
     const styles = stylesheet;
@@ -370,11 +385,13 @@ function ProjectSectionHeader({
                 accessibilityLabel={`${collapsed ? t('duplicate.expandText') : t('duplicate.collapseText')} ${[projectGroup.label.name, projectGroup.label.detail].filter(Boolean).join(', ')}`}
             >
             <View style={styles.sectionHeaderLeft}>
-                {shared && (
+                {avatar ? (
+                    <View style={styles.sectionHeaderAvatar}>{avatar}</View>
+                ) : shared ? (
                     <View style={styles.sectionHeaderSharedIcon}>
                         <Ionicons name="people-outline" size={16} color={styles.sectionHeaderPath.color} />
                     </View>
-                )}
+                ) : null}
                 <ProjectLabelText
                     label={projectGroup.label}
                     fullPath={projectGroup.path}
@@ -494,6 +511,9 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                     router.push(`/new?${params.toString()}`);
                 } : undefined;
 
+                const firstSessionForAvatar = projectGroup.sessions[0];
+                const projectAvatarId = firstSessionForAvatar ? getSessionAvatarId(firstSessionForAvatar) : undefined;
+
                 return (
                     <View key={collapseKey} style={styles.projectSection}>
                         <ProjectSectionHeader
@@ -502,6 +522,13 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                             onToggle={() => toggleGroup(collapseKey)}
                             onNewSession={handleNewSession}
                             shared={shared}
+                            avatar={shared ? (
+                                <View style={styles.sectionHeaderSharedIcon}>
+                                    <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />
+                                </View>
+                            ) : projectAvatarId && firstSessionForAvatar ? (
+                                <Avatar id={projectAvatarId} size={PROJECT_AVATAR_SIZE} hideFlavorBadge sessionIcon={firstSessionForAvatar.metadata?.sessionIcon} />
+                            ) : null}
                             rightContent={singleMachineId && singleMachineSession?.metadata?.path ? (
                                 <ProjectGitStatus
                                     machineId={singleMachineId}
@@ -524,6 +551,7 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                                             key={session.id}
                                             session={session}
                                             selected={selectedSessionId === session.id}
+                                            underProjectHeader
                                             registerSessionRowRef={registerSessionRowRef}
                                         />
                                     ))}
@@ -549,9 +577,10 @@ const SessionLastActivity = React.memo(({ at }: { at: number }) => {
     );
 });
 
-const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef }: {
+const CompactSessionRow = React.memo(({ session, selected, underProjectHeader, registerSessionRowRef }: {
     session: Session;
     selected?: boolean;
+    underProjectHeader?: boolean;
     registerSessionRowRef?: (sessionId: string, ref: View | null) => void;
 }) => {
     const styles = stylesheet;
@@ -567,6 +596,19 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const sessionName = getSessionName(session);
     const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const navigateToSession = useNavigateToSession();
+    const watchesBySessionId = useBotStore((s) => s.watchesBySessionId);
+    const bots = useBotStore((s) => s.bots);
+    const hasAnyBot = useBotStore((s) => s.botOrder.length > 0);
+    const highlightedBotId = useBotStore((s) => s.highlightedBotId);
+    const primaryWatch = getPrimaryWatchForSession(watchesBySessionId, session.id) ?? session.botWatch ?? null;
+    const primaryWatchBotName = primaryWatch
+        ? (bots[primaryWatch.botId]?.config?.name ?? ('botSlug' in primaryWatch ? primaryWatch.botSlug : bots[primaryWatch.botId]?.slug) ?? null)
+        : null;
+    const isLinkedToHighlightedBot = Boolean(
+        highlightedBotId &&
+        (watchesBySessionId[session.id]?.some((w) => w.botId === highlightedBotId) || session.botWatch?.botId === highlightedBotId),
+    );
+    const isPrivateSession = hasAnyBot && !session.accessLevel && session.botDataKey === null;
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
@@ -589,6 +631,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                 markerColor
                     ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest', theme.dark) }
                     : [
+                        isLinkedToHighlightedBot && styles.sessionRowBotLinked,
                         Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
                         selected && styles.sessionRowSelected,
                     ],
@@ -602,7 +645,17 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
             {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
             <SessionRowFlash sessionId={session.id} style={rowShape} />
             <View style={styles.avatarContainer}>
-                <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                {underProjectHeader ? (
+                    <SessionAgentCircleIcon
+                        flavor={session.metadata?.flavor}
+                        size={SESSION_AVATAR_SIZE}
+                        connected={sessionStatus.isConnected}
+                        statusDotColor={sessionStatus.statusDotColor}
+                        showStatusDot={!plainOnline && sessionStatus.isConnected}
+                    />
+                ) : (
+                    <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                )}
             </View>
             <View style={styles.sessionContent}>
                 {/* Title line */}
@@ -644,6 +697,11 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
 
                     {/* Status indicators on the right side */}
                     <View style={styles.statusIndicatorsRight}>
+                        <SessionBotBadge
+                            watch={primaryWatch}
+                            botName={primaryWatchBotName}
+                            isPrivate={isPrivateSession}
+                        />
                         {/* Draft status indicator */}
                         {hasDraft && (
                             <View style={styles.taskStatusContainer}>

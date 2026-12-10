@@ -2,6 +2,10 @@ import { AgentContentView } from '@/components/AgentContentView';
 import { layout } from '@/components/layout';
 import { AgentInput } from '@/components/AgentInput';
 import { AskUserQuestionDock } from '@/components/AskUserQuestionPanel';
+import { BotAskCardDock } from '@/components/bots/BotAskCardDock';
+import { BotSessionHeaderAction, BotSessionLeaseBanner } from '@/components/bots/BotSessionLeaseBanner';
+import { findBotByHomeSessionId, findPendingAskForBot, useBotStore } from '@/sync/bots/botStore';
+import { fetchBotItems, reportSessionTyping } from '@/sync/bots/botOps';
 import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
 import { Avatar } from '@/components/Avatar';
 import { MultiTextInputHandle } from '@/components/MultiTextInput';
@@ -270,19 +274,22 @@ export const SessionView = React.memo((props: { id: string }) => {
                 onPress={handleBackPress}
             />
         ) : undefined,
-        headerRight: hasSession ? () => (
-            <ChatHeaderRight
-                avatarId={headerProps.avatarId}
-                isConnected={headerProps.isConnected}
-                onAvatarPress={headerProps.onAvatarPress}
-                cliUpgrade={headerCliUpgrade}
-                hasRuns={hasRuns}
-                runningTaskCount={runningTaskCount}
-                onOpenRuns={handleOpenSessionRuns}
-                onNewSession={headerNewSession}
-                menu={headerMenu}
-                onOpenMenu={openHeaderMenu}
-            />
+        headerRight: hasSession && session ? () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <BotSessionHeaderAction session={session} />
+                <ChatHeaderRight
+                    avatarId={headerProps.avatarId}
+                    isConnected={headerProps.isConnected}
+                    onAvatarPress={headerProps.onAvatarPress}
+                    cliUpgrade={headerCliUpgrade}
+                    hasRuns={hasRuns}
+                    runningTaskCount={runningTaskCount}
+                    onOpenRuns={handleOpenSessionRuns}
+                    onNewSession={headerNewSession}
+                    menu={headerMenu}
+                    onOpenMenu={openHeaderMenu}
+                />
+            </View>
         ) : undefined,
     }), [
         shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, headerProps, leftAlignTitleWidth,
@@ -1627,9 +1634,34 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     }, [images, removeImage]);
 
     const rememberedModelMode = useRememberedModelMode(sessionId, sessionAgentChoice);
+    // Bot Home Session: load pending decision cards (`needs_you`) and present in BotAskCardDock
+    const botsMap = useBotStore((s) => s.bots);
+    const itemsByBotId = useBotStore((s) => s.itemsByBotId);
+    const homeBot = React.useMemo(() => findBotByHomeSessionId(botsMap, sessionId), [botsMap, sessionId]);
+    React.useEffect(() => {
+        if (!homeBot) return;
+        void fetchBotItems(homeBot.id).catch(() => {});
+    }, [homeBot?.id]);
+    const pendingBotAsk = React.useMemo(
+        () => findPendingAskForBot(homeBot, homeBot ? itemsByBotId[homeBot.id] : undefined),
+        [homeBot, itemsByBotId],
+    );
+
+    // Lightweight typing guard signal for Bot-managed sessions (Orca #62404)
+    const isManagedByBot = useBotStore((s) =>
+        (s.watchesBySessionId[sessionId] ?? []).some((w) => w.mode === 'manage' && w.manageState === 'active'),
+    );
+    const handleMessageChange = React.useCallback((nextText: string) => {
+        setMessage(nextText);
+        if (isManagedByBot) {
+            reportSessionTyping(sessionId, nextText.trim().length > 0);
+        }
+    }, [isManagedByBot, sessionId, setMessage]);
+
     // A pending AskUserQuestion is answered in a panel docked over the composer, not in the list.
     const pendingQuestion = usePendingAskUserQuestion(messages);
     const input = canEdit ? (
+        <BotAskCardDock pendingAsk={pendingQuestion ? null : pendingBotAsk}>
         <AskUserQuestionDock sessionId={sessionId} tool={pendingQuestion}>
         <AgentInput
             ref={inputRef}
@@ -1638,7 +1670,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             glassPanel={useFloatingComposer}
             placeholder={t('session.inputPlaceholder')}
             value={message}
-            onChangeText={setMessage}
+            onChangeText={handleMessageChange}
             sessionId={sessionId}
             inputHistory={inputHistory}
             permissionMode={permissionMode}
@@ -1678,6 +1710,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             onRetryFile={fileAttachments.retryFile}
         />
         </AskUserQuestionDock>
+        </BotAskCardDock>
     ) : session.metadata?.lifecycleState === 'archived' ? (
         <ArchivedSessionBanner session={session} glass={useFloatingComposer} />
     ) : null;
@@ -1705,6 +1738,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 {...edgeTouchHandlers}
                 style={{ flexBasis: 0, flexGrow: 1, position: 'relative', paddingBottom: useNativeChatLayout ? 0 : safeArea.bottom + ((isRunningOnMac() || Platform.OS === 'web') ? 8 : 0) }}
             >
+                <BotSessionLeaseBanner session={session} />
                 <AgentContentView
                     safeAreaLayout={useNativeChatLayout}
                     floatingInput={useFloatingComposer}

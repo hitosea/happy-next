@@ -17,6 +17,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { isDedicatedTerminalWindow } from '@/terminal/terminalPopupWindow';
 import { TerminalPanelDock } from '@/terminal/TerminalPanelDock';
+import { BotRightPanelDock } from '@/components/bots/BotRightPanelDock';
 
 export const unstable_settings = {
     initialRouteName: 'index',
@@ -824,10 +825,14 @@ export default function RootLayout() {
         </Stack>
     );
 
-    // On the web and the desktop the pages share their column with the terminal panel. Decided
-    // by platform alone, so resizing a window never rebuilds the stack around the pages.
+    // On the web and the desktop the pages share their column with the terminal panel and outer
+    // full-height Bot panel. Decided by platform alone, so resizing never rebuilds the stack.
     if (Platform.OS !== 'web') {
-        return stack;
+        return <BotRightPanelDock>{stack}</BotRightPanelDock>;
     }
-    return <TerminalPanelDock>{stack}</TerminalPanelDock>;
+    return (
+        <BotRightPanelDock>
+            <TerminalPanelDock>{stack}</TerminalPanelDock>
+        </BotRightPanelDock>
+    );
 }

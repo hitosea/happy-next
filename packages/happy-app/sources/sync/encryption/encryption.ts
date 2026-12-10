@@ -8,6 +8,7 @@ import { encodeBase64, decodeBase64 } from "@/encryption/base64";
 import sodium from '@/encryption/libsodium.lib';
 import { decryptBox, encryptBox } from "@/encryption/libsodium";
 import { randomUUID } from 'expo-crypto';
+import { BOT_DOMAIN_KEY_INFO, BOT_DOMAIN_KEY_PURPOSE, BOT_SEAL_PREFIX } from 'happy-wire';
 
 export class Encryption {
 
@@ -26,8 +27,11 @@ export class Encryption {
         // with the account's secret derive the same, the others get it from the app (see sync.ts)
         const orchestratorKey = await deriveKey(masterSecret, 'Happy Orchestrator', ['key']);
 
+        // Derive the account-level botDomainKey used to seal Bot configs, items, memory, and Session.botDataKey
+        const botDomainKey = await deriveKey(masterSecret, BOT_DOMAIN_KEY_INFO, [BOT_DOMAIN_KEY_PURPOSE]);
+
         // Create encryption
-        return new Encryption(anonID, masterSecret, contentKeyPair, orchestratorKey);
+        return new Encryption(anonID, masterSecret, contentKeyPair, orchestratorKey, botDomainKey);
     }
 
     private readonly legacyEncryption: SecretBoxEncryption;
@@ -37,13 +41,21 @@ export class Encryption {
     readonly contentDataKey: Uint8Array;
     readonly orchestratorKey: Uint8Array;
     private readonly orchestratorEncryption: AES256Encryption;
+    readonly botDomainKey: Uint8Array;
+    private readonly botDomainEncryption: AES256Encryption;
 
     // Session and machine encryption management
     private sessionEncryptions = new Map<string, SessionEncryption>();
     private machineEncryptions = new Map<string, MachineEncryption>();
     private cache: EncryptionCache;
 
-    private constructor(anonID: string, masterSecret: Uint8Array, contentKeyPair: sodium.KeyPair, orchestratorKey: Uint8Array) {
+    private constructor(
+        anonID: string,
+        masterSecret: Uint8Array,
+        contentKeyPair: sodium.KeyPair,
+        orchestratorKey: Uint8Array,
+        botDomainKey: Uint8Array,
+    ) {
         this.anonID = anonID;
         this.contentKeyPair = contentKeyPair;
         this.masterSecret = masterSecret;
@@ -52,6 +64,8 @@ export class Encryption {
         this.contentDataKey = contentKeyPair.publicKey;
         this.orchestratorKey = orchestratorKey;
         this.orchestratorEncryption = new AES256Encryption(orchestratorKey);
+        this.botDomainKey = botDomainKey;
+        this.botDomainEncryption = new AES256Encryption(botDomainKey);
     }
 
     /**
@@ -78,6 +92,57 @@ export class Encryption {
             }
         });
         return this.orchestratorEncryption.decrypt(sealed);
+    }
+
+    /**
+     * Seals a Bot payload (config, item body, ask/answer, memory doc) with `botDomainKey` (`e2e1:`).
+     */
+    async sealBotDomain(value: unknown): Promise<string> {
+        const [encrypted] = await this.botDomainEncryption.encrypt([value]);
+        return `${BOT_SEAL_PREFIX}${encodeBase64(encrypted)}`;
+    }
+
+    /**
+     * Opens an `e2e1:` envelope sealed with `botDomainKey`.
+     */
+    async openBotDomain<T = any>(value: unknown): Promise<T | null> {
+        if (typeof value !== 'string' || !value.startsWith(BOT_SEAL_PREFIX)) {
+            return null;
+        }
+        try {
+            const [decrypted] = await this.botDomainEncryption.decrypt([
+                decodeBase64(value.slice(BOT_SEAL_PREFIX.length)),
+            ]);
+            return (decrypted as T) ?? null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Wraps a 32-byte per-session `sessionKey` into `Session.botDataKey` (`e2e1:`).
+     */
+    async sealSessionKeyForBots(sessionKey: Uint8Array): Promise<string> {
+        if (sessionKey.length !== 32) {
+            throw new Error(`Expected 32-byte sessionKey, got ${sessionKey.length}`);
+        }
+        return this.sealBotDomain({ v: 1, key: encodeBase64(sessionKey) });
+    }
+
+    /**
+     * Unwraps a 32-byte per-session `sessionKey` from `Session.botDataKey`.
+     */
+    async openSessionKeyForBots(botDataKey: unknown): Promise<Uint8Array | null> {
+        const opened = await this.openBotDomain<{ key?: string }>(botDataKey);
+        if (!opened || typeof opened.key !== 'string') {
+            return null;
+        }
+        try {
+            const bytes = decodeBase64(opened.key);
+            return bytes.length === 32 ? bytes : null;
+        } catch {
+            return null;
+        }
     }
 
     //

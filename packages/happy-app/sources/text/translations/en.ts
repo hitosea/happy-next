@@ -851,6 +851,7 @@ export const en: TranslationStructure = {
             title: 'Session Type',
             simple: 'Current folder',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: 'Coming soon',
         },
         worktree: {

@@ -837,6 +837,7 @@ export const zhHant: TranslationStructure = {
             title: '工作階段類型',
             simple: '目前目錄',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: '即將推出',
         },
         worktree: {

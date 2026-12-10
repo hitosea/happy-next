@@ -836,6 +836,7 @@ export const pt: TranslationStructure = {
             title: 'Tipo de sessão',
             simple: 'Pasta atual',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: 'Em breve',
         },
         worktree: {

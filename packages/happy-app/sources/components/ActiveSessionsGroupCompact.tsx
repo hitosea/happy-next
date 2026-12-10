@@ -22,21 +22,22 @@ import { getProjectHeaderFlashId, registerProjectHeader } from './sessionProject
 import { ProjectLabelText } from './ProjectLabelText';
 import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
+import { getPrimaryWatchForSession, useBotStore } from '@/sync/bots/botStore';
+import { SessionBotBadge } from './bots/BotVisuals';
 
 // The list sits flat on the background: no cards, just headers and rows. A row is inset from the
 // list's edges and rounded, so its hover and selection read as a pill.
 const ROW_INSET = 8;
 const ROW_RADIUS = 6;
-const SESSION_ROW_HEIGHT = 48;
+const SESSION_ROW_HEIGHT = 42;
 // The colour marker is a short pill, centred on the row: a tag, not a selection.
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
 
-// A project's sessions start where its header's name does: past the header's inset and the avatar
-// with its gap.
+// Compact alignment spec: 24px centered dot slot aligns strictly with the 24px project header icon,
+// followed by an 8px gap so the session title left-aligns strictly with the project name.
 const PROJECT_HEADER_INSET = 16;
 const PROJECT_AVATAR_SIZE = 24;
-const SESSION_TITLE_START = PROJECT_HEADER_INSET + PROJECT_AVATAR_SIZE + 8;
 
 const stylesheet = StyleSheet.create((theme) => ({
     // Projects stand 16 apart; the first one starts where its group does.
@@ -177,7 +178,20 @@ const stylesheet = StyleSheet.create((theme) => ({
         borderRadius: ROW_RADIUS,
         overflow: 'hidden',
         paddingRight: PROJECT_HEADER_INSET - ROW_INSET,
-        paddingLeft: SESSION_TITLE_START - ROW_INSET,
+        paddingLeft: PROJECT_HEADER_INSET - ROW_INSET,
+    },
+    // Exact 24px slot centered under the 24px project icon + 8px gap -> title aligns strictly with project name.
+    compactDotSlot: {
+        width: PROJECT_AVATAR_SIZE,
+        height: PROJECT_AVATAR_SIZE,
+        marginRight: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    compactIdleDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
     },
     // Not under a project header (the pinned group): the title starts where a header's would.
     sessionRowUnindented: {
@@ -188,6 +202,9 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     sessionRowSelected: {
         backgroundColor: theme.colors.surfaceSelected,
+    },
+    sessionRowBotLinked: {
+        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.14)' : 'rgba(37, 99, 235, 0.075)',
     },
     // The selected row's bar, at the list's own edge rather than the row's: in the row's colour, or
     // grey when it has none. The row's bottom margin is under the wrapper too, hence the 2.
@@ -600,6 +617,19 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const sessionName = getSessionName(session);
     const navigateToSession = useNavigateToSession();
+    const watchesBySessionId = useBotStore((s) => s.watchesBySessionId);
+    const bots = useBotStore((s) => s.bots);
+    const hasAnyBot = useBotStore((s) => s.botOrder.length > 0);
+    const highlightedBotId = useBotStore((s) => s.highlightedBotId);
+    const primaryWatch = getPrimaryWatchForSession(watchesBySessionId, session.id) ?? session.botWatch ?? null;
+    const primaryWatchBotName = primaryWatch
+        ? (bots[primaryWatch.botId]?.config?.name ?? ('botSlug' in primaryWatch ? primaryWatch.botSlug : bots[primaryWatch.botId]?.slug) ?? null)
+        : null;
+    const isLinkedToHighlightedBot = Boolean(
+        highlightedBotId &&
+        (watchesBySessionId[session.id]?.some((w) => w.botId === highlightedBotId) || session.botWatch?.botId === highlightedBotId),
+    );
+    const isPrivateSession = hasAnyBot && !session.accessLevel && session.botDataKey === null;
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
@@ -618,6 +648,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                 markerColor
                     ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest', theme.dark) }
                     : [
+                        isLinkedToHighlightedBot && styles.sessionRowBotLinked,
                         Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
                         selected && styles.sessionRowSelected,
                     ],
@@ -630,6 +661,31 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
             {({ pressed }) => (<>
             {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
             <SessionRowFlash sessionId={session.id} style={rowShape} />
+            {!unindented && (
+                <View style={styles.compactDotSlot}>
+                    {sessionStatus.hasUnreadCompletion ? (
+                        <View style={styles.unreadDot} />
+                    ) : sessionStatus.state === 'permission_required' || sessionStatus.state === 'thinking'
+                        || sessionStatus.state === 'syncing' || sessionStatus.state === 'awaiting' ? (
+                        <StatusDot
+                            color={sessionStatus.statusDotColor}
+                            isPulsing={sessionStatus.isPulsing}
+                        />
+                    ) : (
+                        <View
+                            style={[
+                                styles.compactIdleDot,
+                                {
+                                    backgroundColor: sessionStatus.isConnected
+                                        ? theme.colors.status.connected
+                                        : theme.colors.textSecondary,
+                                    opacity: sessionStatus.isConnected ? 0.85 : 0.35,
+                                },
+                            ]}
+                        />
+                    )}
+                </View>
+            )}
             <View style={styles.sessionContent}>
                 {/* Title line with status */}
                 <View style={styles.sessionTitleRow}>
@@ -647,6 +703,14 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                     >
                         {sessionName}
                     </Text>
+                    <View style={{ marginLeft: 6 }}>
+                        <SessionBotBadge
+                            compact
+                            watch={primaryWatch}
+                            botName={primaryWatchBotName}
+                            isPrivate={isPrivateSession}
+                        />
+                    </View>
                     {/* Delegated tasks running under this session, before the status mark. */}
                     {runningTaskCount > 0 && (
                         <View style={styles.taskMark}>
@@ -656,9 +720,9 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             </Text>
                         </View>
                     )}
-                    {/* The status mark a compact row draws, at the far end so it can never move the
-                        title. Restricted to the things worth interrupting for — see below. */}
-                    {(() => {
+                    {/* The status mark a compact row draws, at the far end for unindented (pinned) rows;
+                        project-grouped rows draw their centered dot in the left 24px slot. */}
+                    {unindented && (() => {
                         // Finished while you were away. The one signal here that is not a session
                         // state, so it outranks them: a still blue dot.
                         if (sessionStatus.hasUnreadCompletion) {

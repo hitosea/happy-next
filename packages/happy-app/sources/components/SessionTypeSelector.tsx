@@ -6,9 +6,13 @@ import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import { hapticsLight } from './haptics';
 
-interface SessionTypeSelectorProps {
-    value: 'simple' | 'worktree';
-    onChange: (value: 'simple' | 'worktree') => void;
+export type SessionType = 'simple' | 'worktree' | 'bot';
+
+interface SessionTypeSelectorProps<T extends SessionType = SessionType> {
+    value: T;
+    onChange: (value: T) => void;
+    /** Include the Account-Level Bot option (enabled in `/new`). */
+    includeBot?: boolean;
     /** Sits inside the composer's machine/path card: drawn like the settings overlay's tabs, which share that fill. */
     embedded?: boolean;
 }
@@ -66,15 +70,22 @@ const stylesheet = StyleSheet.create((theme, rt) => ({
     },
 }));
 
-const SESSION_TYPES = ['simple', 'worktree'] as const;
+const BASE_SESSION_TYPES = ['simple', 'worktree'] as const;
+const ALL_SESSION_TYPES = ['simple', 'worktree', 'bot'] as const;
 
-export const SessionTypeSelector: React.FC<SessionTypeSelectorProps> = ({ value, onChange, embedded = false }) => {
+export function SessionTypeSelector<T extends SessionType = SessionType>({
+    value,
+    onChange,
+    includeBot = false,
+    embedded = false,
+}: SessionTypeSelectorProps<T>) {
     const styles = stylesheet;
+    const sessionTypes = includeBot ? ALL_SESSION_TYPES : BASE_SESSION_TYPES;
 
     // The selection's background slides between options; it is placed without animating on first layout.
     const [barWidth, setBarWidth] = React.useState(0);
-    const optionWidth = barWidth > 0 ? (barWidth - BAR_PADDING * 2) / SESSION_TYPES.length : 0;
-    const activeIndex = SESSION_TYPES.indexOf(value);
+    const optionWidth = barWidth > 0 ? (barWidth - BAR_PADDING * 2) / sessionTypes.length : 0;
+    const activeIndex = Math.max(0, (sessionTypes as readonly string[]).indexOf(value));
     const indicatorX = useSharedValue(0);
     const indicatorPlacedRef = React.useRef(false);
     React.useEffect(() => {
@@ -92,7 +103,7 @@ export const SessionTypeSelector: React.FC<SessionTypeSelectorProps> = ({ value,
             {optionWidth > 0 && (
                 <Animated.View style={[styles.indicator, embedded && styles.indicatorEmbedded, { width: optionWidth }, indicatorStyle]} />
             )}
-            {SESSION_TYPES.map((type) => {
+            {sessionTypes.map((type) => {
                 const isActive = value === type;
                 return (
                     <Pressable
@@ -100,7 +111,7 @@ export const SessionTypeSelector: React.FC<SessionTypeSelectorProps> = ({ value,
                         onPress={() => {
                             if (isActive) return;
                             hapticsLight();
-                            onChange(type);
+                            onChange(type as T);
                         }}
                         style={styles.option}
                     >
@@ -112,4 +123,4 @@ export const SessionTypeSelector: React.FC<SessionTypeSelectorProps> = ({ value,
             })}
         </View>
     );
-};
+}

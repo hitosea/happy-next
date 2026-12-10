@@ -838,6 +838,7 @@ export const ja: TranslationStructure = {
             title: 'セッションタイプ',
             simple: '現在のフォルダ',
             worktree: 'ワークツリー',
+            bot: 'Bot',
             comingSoon: '近日公開',
         },
         worktree: {

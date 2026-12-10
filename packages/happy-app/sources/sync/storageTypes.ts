@@ -137,6 +137,11 @@ export const MetadataSchema = z.object({
         permissionMode: z.string().optional(),
         modelMode: z.string().optional(),
     }).optional(),
+    bot: z.object({
+        botId: z.string(),
+        botSlug: z.string(),
+        runMode: z.enum(['normal', 'look_around', 'tidy_up']).optional(),
+    }).optional(),
 });
 
 export type Metadata = z.infer<typeof MetadataSchema>;
@@ -263,6 +268,16 @@ export interface Session {
         avatar: string | null;
     };
     accessLevel?: 'view' | 'edit' | 'admin';
+    /** Sealed session key for Account-Level Bots (`e2e1:`); null means cryptographically private. */
+    botDataKey?: string | null;
+    /** Server-provided primary Bot watch summary for list badges. */
+    botWatch?: {
+        botId: string;
+        botSlug: string;
+        mode: string;
+        manageState: string;
+        observerCount: number;
+    } | null;
 }
 
 export interface DecryptedMessage {

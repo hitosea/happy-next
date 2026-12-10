@@ -838,6 +838,7 @@ export const zhHans: TranslationStructure = {
             title: '会话类型',
             simple: '当前目录',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: '即将推出',
         },
         worktree: {

@@ -2535,6 +2535,8 @@ class Sync {
         updatedAt: number;
         lastMessage?: ApiMessage | null;
         isShared?: boolean;
+        botDataKey?: string | null;
+        botWatch?: Session['botWatch'];
     }>): Promise<Session[]> => {
         const sessionKeys = new Map<string, Uint8Array | null>();
         for (const session of sessions) {
@@ -2743,6 +2745,25 @@ class Sync {
         }
     }
 
+    async #handBotDomainKey(machines: Array<{ id: string; botDomainKey?: string | null }>) {
+        const key = encodeBase64(this.encryption.botDomainKey);
+        for (const machine of machines) {
+            const machineEncryption = this.encryption.getMachineEncryption(machine.id);
+            const held = machine.botDomainKey && machineEncryption ? await machineEncryption.decryptRaw(machine.botDomainKey) : null;
+            if (!machineEncryption || held?.key === key) {
+                continue;
+            }
+            await fetch(`${getServerUrl()}/v1/machines/${encodeURIComponent(machine.id)}/bot-domain-key`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${this.credentials.token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ botDomainKey: await machineEncryption.encryptRaw({ key }) }),
+            });
+        }
+    }
+
     private fetchMachines = async () => {
         if (!this.credentials) return;
 
@@ -2770,6 +2791,7 @@ class Sync {
             daemonStateVersion?: number;
             dataEncryptionKey?: string | null; // Add support for per-machine encryption keys
             orchestratorKey?: string | null;
+            botDomainKey?: string | null;
             seq: number;
             active: boolean;
             activeAt: number;  // Changed from lastActiveAt
@@ -2800,6 +2822,8 @@ class Sync {
         // data key) and do not hold it yet, sealed with the machine's data key (fire-and-forget:
         // the next fetch retries)
         this.#handOrchestratorKey(machines.filter((machine) => machineKeysMap.get(machine.id))).catch(() => {});
+        this.#handBotDomainKey(machines.filter((machine) => machineKeysMap.get(machine.id))).catch(() => {});
+        import('./bots/botOps').then(({ fetchBotsAndHydrate }) => fetchBotsAndHydrate()).catch(() => {});
 
         // Process all machines first, then update state once
         const decryptedMachines: Machine[] = [];
@@ -5181,6 +5205,43 @@ class Sync {
             log.log('Received public-share-deleted');
             // Re-fetch sessions to determine accurate isShared state
             this.sessionsSync.invalidate();
+
+        } else if (updateData.body.t === 'bot-updated') {
+            const { botId, action, bot } = updateData.body;
+            import('./bots/botStore').then(async ({ useBotStore }) => {
+                if (action === 'deleted') {
+                    useBotStore.getState().removeBot(botId);
+                } else if (bot) {
+                    const { decryptBotRow } = await import('./bots/botOps');
+                    useBotStore.getState().upsertBot(await decryptBotRow(bot));
+                }
+            }).catch(() => {});
+
+        } else if (updateData.body.t === 'bot-watch-updated') {
+            const { botId, sessionId, action, watch } = updateData.body;
+            import('./bots/botStore').then(async ({ useBotStore }) => {
+                if (action === 'deleted') {
+                    useBotStore.getState().removeWatch(botId, sessionId);
+                } else if (watch) {
+                    const { normalizeWatchRow } = await import('./bots/botOps');
+                    useBotStore.getState().upsertWatch(normalizeWatchRow(watch));
+                }
+            }).catch(() => {});
+
+        } else if (updateData.body.t === 'bot-item-updated') {
+            const { botId, itemId, action, item, event } = updateData.body;
+            import('./bots/botOps').then(async ({ decryptBotItemRow, decryptBotItemEventRow }) => {
+                const { useBotStore } = await import('./bots/botStore');
+                if (action === 'event' && event) {
+                    const [decItem, decEvent] = await Promise.all([
+                        item ? decryptBotItemRow(item) : Promise.resolve(null),
+                        decryptBotItemEventRow(event),
+                    ]);
+                    useBotStore.getState().appendItemEvent(botId, itemId, decItem, decEvent);
+                } else if (item) {
+                    useBotStore.getState().upsertItem(await decryptBotItemRow(item));
+                }
+            }).catch(() => {});
 
         } else if (updateData.body.t === 'new-feed-post') {
             log.log('📰 Received new-feed-post update');

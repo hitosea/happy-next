@@ -247,6 +247,31 @@ export const ApiPublicShareDeletedSchema = z.object({
     sessionId: z.string(),
 });
 
+// Account-level Bot real-time update schemas
+export const ApiBotUpdatedSchema = z.object({
+    t: z.literal('bot-updated'),
+    botId: z.string(),
+    action: z.enum(['created', 'updated', 'deleted']),
+    bot: z.any().optional(),
+});
+
+export const ApiBotWatchUpdatedSchema = z.object({
+    t: z.literal('bot-watch-updated'),
+    botId: z.string(),
+    sessionId: z.string(),
+    action: z.enum(['upserted', 'deleted']),
+    watch: z.any().optional(),
+});
+
+export const ApiBotItemUpdatedSchema = z.object({
+    t: z.literal('bot-item-updated'),
+    botId: z.string(),
+    itemId: z.string(),
+    action: z.enum(['created', 'updated', 'event']),
+    item: z.any().optional(),
+    event: z.any().optional(),
+});
+
 export const ApiUpdateSchema = z.discriminatedUnion('t', [
     ApiUpdateNewMessageSchema,
     ApiUpdateNewSessionSchema,
@@ -264,6 +289,9 @@ export const ApiUpdateSchema = z.discriminatedUnion('t', [
     ApiPublicShareCreatedSchema,
     ApiPublicShareUpdatedSchema,
     ApiPublicShareDeletedSchema,
+    ApiBotUpdatedSchema,
+    ApiBotWatchUpdatedSchema,
+    ApiBotItemUpdatedSchema,
 ]);
 
 export type ApiUpdateNewMessage = z.infer<typeof ApiUpdateNewMessageSchema>;

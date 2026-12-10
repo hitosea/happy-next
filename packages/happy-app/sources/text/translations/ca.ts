@@ -836,6 +836,7 @@ export const ca: TranslationStructure = {
             title: 'Tipus de sessió',
             simple: 'Carpeta actual',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: 'Properament',
         },
         worktree: {

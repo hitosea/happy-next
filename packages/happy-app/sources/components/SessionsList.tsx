@@ -41,6 +41,7 @@ import { PressHighlight } from './PressHighlight';
 import { getProjectHeader, getProjectHeaderFlashId, setSessionProjectLocator } from './sessionProjectLocate';
 import { SessionMarkerBar } from './SessionColorMarker';
 import { SessionsSearchField } from './SessionsSearchField';
+import { BotSidebarSection } from './bots/BotSidebarSection';
 
 const stylesheet = StyleSheet.create((theme) => ({
     container: {
@@ -1237,7 +1238,19 @@ export function SessionsList() {
                             { paddingTop: listTopPadding, paddingBottom: safeArea.bottom + 128, maxWidth: layout.maxWidth },
                             isEmpty && emptyContentStyle,
                         ]}
-                        ListHeaderComponent={showsSearchRow ? <SessionsSearchField /> : undefined}
+                        ListHeaderComponent={
+                            (showsSearchRow || !isSharingSelection(activeTab)) ? (
+                                <View>
+                                    {showsSearchRow && <SessionsSearchField />}
+                                    {!isSharingSelection(activeTab) && (
+                                        <BotSidebarSection
+                                            compact={compactSessionView}
+                                            selectedSessionId={selectedSessionId}
+                                        />
+                                    )}
+                                </View>
+                            ) : undefined
+                        }
                         ListEmptyComponent={EmptyComponent}
                         // Not on iOS: a row the system's context menu lifts and flies back is taken
                         // out as clipped, and stays blank for a second or two after the menu closes.

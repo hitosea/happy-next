@@ -21,7 +21,11 @@ import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
 import { showToast } from '@/components/Toast';
 import { confirmUnbindReuseSessionOnEdit } from '@/components/scheduledTasks/DeleteScheduledTaskConfirmModal';
 import { getArchivableReuseSession } from '@/utils/scheduledTaskSessions';
-import { SessionTypeSelector } from '@/components/SessionTypeSelector';
+import { SessionTypeSelector, type SessionType } from '@/components/SessionTypeSelector';
+import { BotCreateCard, type BotCreateDraft } from '@/components/bots/BotCreateCard';
+import { createBot, updateBotSettings } from '@/sync/bots/botOps';
+import { useBotStore } from '@/sync/bots/botStore';
+import type { BotAgentFlavor } from 'happy-wire';
 import { createWorktree } from '@/utils/createWorktree';
 import { createWorkspace, type WorkspaceRepoInput } from '@/utils/createWorkspace';
 import { RepoPickerBar, type SelectedRepo } from '@/components/RepoPickerBar';
@@ -161,6 +165,7 @@ function NewSessionWizard() {
         machineId: machineIdParam,
         path: pathParam,
         mode: modeParam,
+        type: typeParam,
         editScheduledTaskId,
         reuseSessionId: reuseSessionIdParam,
     } = useLocalSearchParams<{
@@ -169,6 +174,7 @@ function NewSessionWizard() {
         machineId?: string;
         path?: string;
         mode?: string;
+        type?: string;
         editScheduledTaskId?: string;
         reuseSessionId?: string;
     }>();
@@ -318,7 +324,17 @@ function NewSessionWizard() {
         sync.applySettings({ lastUsedAgent: agentChoice });
     }, [agentChoice, isScheduleMode, editScheduledTaskId]);
 
-    const [sessionType, setSessionType] = React.useState<'simple' | 'worktree'>(persistedDraft?.sessionType || 'simple');
+    const [sessionType, setSessionType] = React.useState<SessionType>(
+        typeParam === 'bot' ? 'bot' : (persistedDraft?.sessionType || 'simple')
+    );
+    const [botDraft, setBotDraft] = React.useState<BotCreateDraft>({
+        name: '',
+        emoji: '🤖',
+        tagline: '',
+        scopeMode: 'global',
+        lookAroundEnabled: false,
+        tidyUpEnabled: true,
+    });
     const [selectedRepos, setSelectedRepos] = React.useState<SelectedRepo[]>([]);
     const [addDirBranchMenu, setAddDirBranchMenu] = React.useState<{ visible: boolean; items: ActionMenuItem[] }>({ visible: false, items: [] });
     const addDirBranchResolveRef = React.useRef<((value: string | undefined) => void) | null>(null);
@@ -837,11 +853,14 @@ function NewSessionWizard() {
 
     // Validation
     const canCreate = React.useMemo(() => {
+        if (sessionType === 'bot') {
+            return selectedMachineId !== null;
+        }
         return (
             selectedMachineId !== null &&
             selectedPath.trim() !== ''
         );
-    }, [selectedMachineId, selectedPath]);
+    }, [selectedMachineId, selectedPath, sessionType]);
 
     // Restore saved permission mode when agent type changes
     React.useEffect(() => {
@@ -1086,6 +1105,65 @@ function NewSessionWizard() {
             Modal.alert(t('common.error'), t('newSession.noMachineSelected'));
             return;
         }
+
+        // Account-Level Bot creation (no required directory picker; spawns a native Home Session on the selected host machine)
+        if (sessionType === 'bot' && !isScheduleMode) {
+            setIsCreating(true);
+            try {
+                const botName = botDraft.name.trim() || (userPrompt ? userPrompt.split('\n')[0].slice(0, 24) : 'Happy Bot');
+                const botAgent: BotAgentFlavor =
+                    agentType === 'qoder' && qoderBuild === 'cn'
+                        ? 'qodercn'
+                        : (agentType as BotAgentFlavor);
+                const created = await createBot({
+                    name: botName,
+                    avatarEmoji: botDraft.emoji,
+                    tagline: botDraft.tagline || userPrompt.slice(0, 120),
+                    hostMachineId: selectedMachineId,
+                    defaultAgent: botAgent,
+                    scopeMode: botDraft.scopeMode,
+                    defaultModelMode: modelMode || undefined,
+                    permissionPolicy:
+                        permissionMode === 'bypassPermissions' || permissionMode === 'acceptEdits'
+                            ? permissionMode
+                            : 'default',
+                    lookAroundEnabled: botDraft.lookAroundEnabled,
+                    tidyUpEnabled: botDraft.tidyUpEnabled,
+                });
+
+                // Spawn the Bot's persistent Home Session on the chosen host machine
+                const homeDir = selectedMachine?.metadata?.homeDir || selectedPath || '/';
+                const spawnResult = await machineSpawnNewSession({
+                    machineId: selectedMachineId,
+                    directory: homeDir,
+                    agent: agentType,
+                    qoderBuild,
+                });
+
+                if (spawnResult.type === 'success' && spawnResult.sessionId) {
+                    await updateBotSettings(created.id, { homeSessionId: spawnResult.sessionId }).catch(() => {});
+                    await sync.refreshSessions();
+                    if (userPrompt) {
+                        await sync.sendMessage(spawnResult.sessionId, userPrompt);
+                    }
+                    useBotStore.getState().setHighlightedBotId(created.id);
+                    router.replace(`/session/${spawnResult.sessionId}`);
+                } else {
+                    useBotStore.getState().openBotPanel(created.id, 'watches');
+                    if (router.canGoBack()) {
+                        router.back();
+                    } else {
+                        router.replace('/');
+                    }
+                }
+            } catch (error) {
+                Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+            } finally {
+                setIsCreating(false);
+            }
+            return;
+        }
+
         if (!selectedPath) {
             Modal.alert(t('common.error'), t('newSession.noPathSelected'));
             return;
@@ -1466,7 +1544,7 @@ function NewSessionWizard() {
                 selectedPath: shouldKeepTabDefaultOutOfDraft ? (persistedDraft?.selectedPath ?? null) : selectedPath,
                 agentType,
                 permissionMode,
-                sessionType,
+                sessionType: sessionType === 'bot' ? 'simple' : sessionType,
                 images: persistableImages.length > 0 ? persistableImages : undefined,
                 updatedAt: Date.now(),
             });
@@ -1660,10 +1738,11 @@ function NewSessionWizard() {
     const agentInputContextHeader = React.useMemo(() => (
         <SessionTypeSelector
             embedded
+            includeBot={!isScheduleMode}
             value={sessionType}
             onChange={setSessionType}
         />
-    ), [sessionType]);
+    ), [sessionType, isScheduleMode]);
     const agentInputContextFooter = React.useMemo(() => showRepoPicker ? (
         // Inset like the machine and path rows above, so the chips start under their icons.
         <View style={{ paddingTop: 4, paddingHorizontal: 10 }}>
@@ -1768,10 +1847,17 @@ function NewSessionWizard() {
             {fileDropOverlay}
             <View style={{ flex: 1, justifyContent: 'flex-end' }}>
                 <Animated.View style={animatedInputStyle}>
-                {/* Schedule rule bar & unified external context card (DooTask / GitHub) */}
-                {(isScheduleMode || externalContextCard) && (
+                {/* Schedule rule bar, Bot creation card & unified external context card (DooTask / GitHub) */}
+                {(isScheduleMode || sessionType === 'bot' || externalContextCard) && (
                     <View style={{ paddingHorizontal: screenWidth > 700 ? 16 : 8 }}>
                         <View style={{ maxWidth: layout.maxWidth, width: '100%', paddingHorizontal: 8, alignSelf: 'center' }}>
+                            {sessionType === 'bot' && !isScheduleMode && (
+                                <BotCreateCard
+                                    draft={botDraft}
+                                    onChange={setBotDraft}
+                                    onApplyPrompt={setSessionPrompt}
+                                />
+                            )}
                             {isScheduleMode && (
                                 <ScheduleRuleBar
                                     spec={scheduleSpec}
@@ -1812,7 +1898,13 @@ function NewSessionWizard() {
                         isSendDisabled={!canCreate || (isScheduleMode && !sessionPrompt.trim() && !hasImplicitContextPrompt)}
                         allowEmptySend={!isScheduleMode || hasImplicitContextPrompt}
                         isSending={isCreating}
-                        placeholder={isScheduleMode ? t('scheduledTasks.promptPlaceholder') : t('session.initialMessage')}
+                        placeholder={
+                            sessionType === 'bot' && !isScheduleMode
+                                ? '描述这个 Bot 的职责（选填），直接发送即可创建…'
+                                : isScheduleMode
+                                    ? t('scheduledTasks.promptPlaceholder')
+                                    : t('session.initialMessage')
+                        }
                         autocompletePrefixes={autocomplete.prefixes}
                         autocompleteSuggestions={autocomplete.suggestions}
                         agentType={agentType}
@@ -1832,8 +1924,8 @@ function NewSessionWizard() {
                         machineName={selectedMachine?.metadata?.displayName || selectedMachine?.metadata?.host}
                         onMachineClick={handleMachineClick}
                         // The path belongs to the machine row, so it waits for the machines to load rather than showing alone.
-                        currentPath={!selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : formatPathRelativeToHome(selectedPath, selectedMachine.metadata?.homeDir)}
-                        onPathClick={sessionType === 'worktree' && selectedRepos.length > 0 ? undefined : handlePathClick}
+                        currentPath={sessionType === 'bot' ? undefined : !selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : formatPathRelativeToHome(selectedPath, selectedMachine.metadata?.homeDir)}
+                        onPathClick={sessionType === 'bot' || (sessionType === 'worktree' && selectedRepos.length > 0) ? undefined : handlePathClick}
                         images={images}
                         onImagesChange={handleImagesChange}
                         onImageButtonPress={handleImageButtonPress}

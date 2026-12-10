@@ -796,6 +796,7 @@ export const ru: TranslationStructure = {
             title: 'Тип сессии',
             simple: 'Текущая папка',
             worktree: 'Worktree',
+            bot: 'Bot',
             comingSoon: 'Скоро будет доступно',
         },
         worktree: {
