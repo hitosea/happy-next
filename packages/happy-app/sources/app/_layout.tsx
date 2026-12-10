@@ -36,7 +36,7 @@ import { monkeyPatchConsoleForRemoteLoggingForFasterAiAutoDebuggingOnlyInLocalBu
 import { useUnistyles } from 'react-native-unistyles';
 import { AsyncLock } from '@/utils/lock';
 import { storage } from '@/sync/storage';
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useDootaskGlobalWebSocket } from '@/hooks/useDootaskGlobalWebSocket';
 import { isTauriDesktop } from '@/utils/tauri';
 import { DesktopBridge } from '@/desktop/DesktopBridge';
@@ -46,7 +46,9 @@ import { DesktopTerminalWindowRedirect } from '@/desktop/DesktopTerminalWindowRe
 import { ThemePreferenceSync } from '@/components/ThemePreferenceSync';
 import { SessionHoverCardHost } from '@/components/SessionHoverCard';
 import { ActionMenuOverlayProvider } from '@/components/ActionMenuOverlayProvider';
-import { getNotificationSessionId } from '@/utils/notificationData';
+import { getNotificationSessionId, parseNotificationRoute } from '@/utils/notificationData';
+import { useBotStore } from '@/sync/bots/botStore';
+import { fetchBotItems, fetchBotsAndHydrate } from '@/sync/bots/botOps';
 import { featureFlags } from 'react-native-screens';
 // Installs the press log hook for iOS touch diagnostics when the switch was left on.
 import '@/utils/touchDiagnostics';
@@ -59,6 +61,53 @@ featureFlags.experiment.iosPreventReattachmentOfDismissedScreens = true;
 
 let currentAppState: string = AppState.currentState;
 let currentSessionId: string | null = null;
+const handledNotificationResponseKeys = new Set<string>();
+
+async function routeFromNotificationResponse(response: Notifications.NotificationResponse | null): Promise<void> {
+    if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+        return;
+    }
+    const dedupeKey = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+    if (handledNotificationResponseKeys.has(dedupeKey)) {
+        return;
+    }
+    handledNotificationResponseKeys.add(dedupeKey);
+    if (handledNotificationResponseKeys.size > 100) {
+        handledNotificationResponseKeys.clear();
+        handledNotificationResponseKeys.add(dedupeKey);
+    }
+
+    const route = parseNotificationRoute(response.notification.request.content.data);
+
+    if (route.botId) {
+        try {
+            if (!useBotStore.getState().bots[route.botId]) {
+                await fetchBotsAndHydrate();
+            }
+            // Hydrate bot items so BotAskCardDock renders immediately upon navigation
+            void fetchBotItems(route.botId).catch(() => {});
+        } catch {
+            // Proceed with payload-provided session IDs even if refresh fails
+        }
+
+        const bot = useBotStore.getState().bots[route.botId];
+        const targetSessionId = route.type === 'bot_ask'
+            ? (route.homeSessionId ?? bot?.homeSessionId ?? route.sessionId)
+            : (route.sessionId ?? route.homeSessionId ?? bot?.homeSessionId ?? null);
+
+        useBotStore.getState().setHighlightedBotId(route.botId);
+        if (targetSessionId) {
+            router.push(`/session/${encodeURIComponent(targetSessionId)}`);
+        } else {
+            useBotStore.getState().openBotPanel(route.botId, 'watches');
+        }
+        return;
+    }
+
+    if (route.sessionId) {
+        router.push(`/session/${encodeURIComponent(route.sessionId)}`);
+    }
+}
 
 function shouldHideForegroundNotification(notification: Notifications.Notification): boolean {
     if (currentAppState !== 'active') {
@@ -306,6 +355,21 @@ export default function RootLayout() {
             }
         })();
     }, []);
+
+    React.useEffect(() => {
+        if (!initState?.credentials || Platform.OS === 'web') {
+            return;
+        }
+        const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+            void routeFromNotificationResponse(response);
+        });
+        void Notifications.getLastNotificationResponseAsync()
+            .then((lastResponse) => routeFromNotificationResponse(lastResponse))
+            .catch(() => {});
+        return () => {
+            subscription.remove();
+        };
+    }, [initState?.credentials]);
 
     React.useEffect(() => {
         if (initState) {

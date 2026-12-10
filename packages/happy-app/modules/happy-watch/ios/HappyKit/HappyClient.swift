@@ -212,6 +212,211 @@ public actor HappyClient {
     ])
   }
 
+  // MARK: Bots (E2EE via botDomainKey)
+
+  /// Lists pending `needs_you` decision cards across all active account-level Bots.
+  public func pendingBotAsks() async throws -> [HappyBotPendingAsk] {
+    let response = try await request("GET", "/v1/bots")
+    guard let rawBots = response["bots"] as? [[String: Any]] else { return [] }
+
+    var asks: [HappyBotPendingAsk] = []
+    for rawBot in rawBots {
+      guard let botId = rawBot["id"] as? String,
+            (rawBot["status"] as? String) == "active" else { continue }
+      let counts = rawBot["itemCounts"] as? [String: Any]
+      let needsYou = counts?["needs_you"] as? Int ?? 0
+      guard needsYou > 0 else { continue }
+
+      let config = keys.openBotDomain(rawBot["sealedConfig"] as? String)
+      let botName = (config?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        ?? (rawBot["slug"] as? String)
+        ?? "Bot"
+      let botEmoji = (config?["avatarEmoji"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      let homeSessionId = rawBot["homeSessionId"] as? String
+
+      if let items = try? await botPendingAsks(
+        botId: botId,
+        botName: botName,
+        botEmoji: botEmoji,
+        homeSessionId: homeSessionId
+      ) {
+        asks.append(contentsOf: items)
+      }
+    }
+    return asks.sorted { $0.createdAt > $1.createdAt }
+  }
+
+  private func botPendingAsks(
+    botId: String,
+    botName: String,
+    botEmoji: String?,
+    homeSessionId: String?
+  ) async throws -> [HappyBotPendingAsk] {
+    let encodedBotId = botId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? botId
+    let response = try await request("GET", "/v1/bots/\(encodedBotId)/items?includeEvents=true")
+    guard let rawItems = response["items"] as? [[String: Any]] else { return [] }
+
+    var results: [HappyBotPendingAsk] = []
+    for rawItem in rawItems {
+      guard let itemId = rawItem["id"] as? String,
+            (rawItem["status"] as? String) == "needs_you",
+            let rawEvents = rawItem["events"] as? [[String: Any]] else { continue }
+
+      let body = keys.openBotDomain(rawItem["sealedBody"] as? String)
+      let itemTitle = (body?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("Bot Decision", "管家待拍板")
+      let itemDescription = (body?["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+
+      var latestAskId: String?
+      var latestAskSummary: String?
+      var latestAskQuestions: [HappyBotAskQuestion] = []
+      var latestAskCreatedAt = Date()
+      var answeredAfter = false
+
+      for rawEvent in rawEvents {
+        let kind = rawEvent["kind"] as? String ?? ""
+        if kind == "ask",
+           let eventId = rawEvent["id"] as? String,
+           let payload = keys.openBotDomain(rawEvent["sealedPayload"] as? String),
+           let askObj = payload["ask"] as? [String: Any],
+           let rawQuestions = askObj["questions"] as? [[String: Any]] {
+          let parsedQuestions = rawQuestions.compactMap { q -> HappyBotAskQuestion? in
+            guard let qid = q["id"] as? String,
+                  let questionText = (q["question"] as? String) ?? (q["prompt"] as? String) else { return nil }
+            let rawOptions = q["options"] as? [[String: Any]] ?? []
+            let options = rawOptions.enumerated().compactMap { idx, opt -> HappyBotAskOption? in
+              guard let label = opt["label"] as? String, !label.isEmpty else { return nil }
+              let optionId = (opt["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "opt-\(idx)"
+              return HappyBotAskOption(
+                id: optionId,
+                label: label,
+                detail: (opt["detail"] as? String) ?? (opt["description"] as? String),
+                recommended: opt["recommended"] as? Bool ?? false
+              )
+            }
+            return HappyBotAskQuestion(
+              id: qid,
+              question: questionText,
+              options: options,
+              multiSelect: q["multiSelect"] as? Bool ?? false,
+              allowCustom: q["allowCustom"] as? Bool ?? true
+            )
+          }
+          if !parsedQuestions.isEmpty {
+            latestAskId = eventId
+            latestAskSummary = (askObj["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            latestAskQuestions = parsedQuestions
+            if let ms = rawEvent["createdAt"] as? Double {
+              latestAskCreatedAt = Date(timeIntervalSince1970: ms / 1000)
+            }
+            answeredAfter = false
+          }
+        } else if kind == "answer", latestAskId != nil {
+          answeredAfter = true
+        }
+      }
+
+      if let askEventId = latestAskId, !answeredAfter, !latestAskQuestions.isEmpty {
+        results.append(HappyBotPendingAsk(
+          botId: botId,
+          botName: botName,
+          botEmoji: botEmoji,
+          homeSessionId: homeSessionId,
+          itemId: itemId,
+          itemTitle: itemTitle,
+          itemDescription: itemDescription,
+          askSummary: latestAskSummary,
+          askEventId: askEventId,
+          questions: latestAskQuestions,
+          createdAt: latestAskCreatedAt
+        ))
+      }
+    }
+    return results
+  }
+
+  /// Submits an E2EE `answer` event matching `BotItemAnswerSchema` for a pending Bot decision card (`needs_you`).
+  public func answerBotAsk(
+    _ ask: HappyBotPendingAsk,
+    optionIndex: Int? = nil,
+    useRecommended: Bool = false,
+    customText: String? = nil
+  ) async throws {
+    let trimmedCustom = customText?.trimmingCharacters(in: .whitespacesAndNewlines)
+    var answerEntries: [[String: Any]] = []
+
+    for question in ask.questions {
+      if let optionIndex, optionIndex >= 0, optionIndex < question.options.count {
+        answerEntries.append([
+          "questionId": question.id,
+          "selectedOptionIds": [question.options[optionIndex].id],
+        ])
+      } else if useRecommended, let rec = question.recommendedOption {
+        answerEntries.append([
+          "questionId": question.id,
+          "selectedOptionIds": [rec.id],
+        ])
+      } else if let trimmedCustom, !trimmedCustom.isEmpty {
+        answerEntries.append([
+          "questionId": question.id,
+          "selectedOptionIds": [] as [String],
+          "customText": trimmedCustom,
+        ])
+      } else if let rec = question.recommendedOption {
+        answerEntries.append([
+          "questionId": question.id,
+          "selectedOptionIds": [rec.id],
+        ])
+      } else {
+        throw HappyError.badResponse
+      }
+    }
+
+    var answerPayload: [String: Any] = [
+      "askEventId": ask.askEventId,
+      "answers": answerEntries,
+    ]
+    if let trimmedCustom, !trimmedCustom.isEmpty, optionIndex != nil || useRecommended {
+      answerPayload["note"] = trimmedCustom
+    }
+
+    let sealedPayload = try keys.sealBotDomain([
+      "text": "",
+      "answer": answerPayload,
+    ])
+    let requestId = "watch-\(ask.askEventId)-\(Int(Date().timeIntervalSince1970 * 1000))"
+    let encodedBotId = ask.botId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ask.botId
+    let encodedItemId = ask.itemId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ask.itemId
+
+    _ = try await request("POST", "/v1/bots/\(encodedBotId)/items/\(encodedItemId)/events", body: [
+      "kind": "answer",
+      "authorKind": "owner",
+      "requestId": requestId,
+      "sealedPayload": sealedPayload,
+    ])
+  }
+
+  /// Answers a Bot decision known only by IDs from a push notification (lock-screen / Watch quick action).
+  public func answerBotAsk(
+    botId: String,
+    itemId: String,
+    askEventId: String?,
+    useRecommended: Bool,
+    customText: String?
+  ) async throws {
+    let asks = try await botPendingAsks(botId: botId, botName: "Bot", botEmoji: nil, homeSessionId: nil)
+    guard let target = asks.first(where: { $0.itemId == itemId && (askEventId == nil || $0.askEventId == askEventId) })
+            ?? asks.first(where: { $0.itemId == itemId }) else {
+      // Already answered elsewhere
+      return
+    }
+    try await answerBotAsk(
+      target,
+      optionIndex: nil,
+      useRecommended: useRecommended,
+      customText: customText
+    )
+  }
+
   private func rpc(sessionId: String, method: String, params: [String: Any]) async throws -> Any? {
     let cipher = try await cipher(for: sessionId)
     let response = try await request("POST", "/v1/rpc", body: [

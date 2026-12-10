@@ -5,12 +5,28 @@ import Foundation
 public struct HappyAccountKeys {
   let masterSecret: [UInt8]
   let contentPrivateKey: [UInt8]
+  let botDomainKey: [UInt8]
 
   public init?(secret: String) {
     guard let seed = Data(base64URLEncoded: secret), seed.count == 32 else { return nil }
     masterSecret = Array(seed)
     let contentDataKey = KeyTree.derive(master: masterSecret, usage: "Happy EnCoder", path: ["content"])
     contentPrivateKey = NaCl.boxPrivateKey(seed: contentDataKey)
+    botDomainKey = KeyTree.derive(master: masterSecret, usage: "Happy Bot", path: ["domain"])
+  }
+
+  /// Opens an `e2e1:` envelope sealed with the account-level `botDomainKey` (AES-256-GCM).
+  func openBotDomain(_ sealed: String?) -> [String: Any]? {
+    guard let sealed, sealed.hasPrefix("e2e1:") else { return nil }
+    let base64 = String(sealed.dropFirst("e2e1:".count))
+    let cipher = SessionCipher.aes(SymmetricKey(data: botDomainKey))
+    return cipher.decrypt(base64: base64) as? [String: Any]
+  }
+
+  /// Seals a JSON payload with `botDomainKey` into an `e2e1:` envelope compatible with happy-app & happy-cli.
+  func sealBotDomain(_ value: Any) throws -> String {
+    let cipher = SessionCipher.aes(SymmetricKey(data: botDomainKey))
+    return "e2e1:" + (try cipher.encrypt(value))
   }
 
   /// What a session's records are sealed with: its own AES key when it has one (sealed to the

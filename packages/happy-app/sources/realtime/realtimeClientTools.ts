@@ -6,17 +6,37 @@ import { trackPermissionResponse } from '@/track';
 import { getCurrentRealtimeSessionId, setCurrentRealtimeSessionId, stopRealtimeSession } from './RealtimeSession';
 import { getSessionName, getSessionSubtitle, isSessionOnline, formatPathRelativeToHome } from '@/utils/sessionUtils';
 import {
+    answerBotAskParametersSchema,
     changeSessionSettingsParametersSchema,
     deleteSessionParametersSchema,
     getLatestAssistantReplyParametersSchema,
+    handoffSessionToBotParametersSchema,
+    listBotsParametersSchema,
     listSessionsParametersSchema,
     messageHappyCodeParametersSchema,
     processPermissionRequestParametersSchema,
+    resolveBotAskDecisionAnswers,
     switchSessionParametersSchema,
     getVoicePermissionModesForAgent,
     isVoicePermissionModeForAgent,
     resolveVoicePermissionAgent,
 } from './voiceToolContracts';
+import {
+    attachSessionWatch,
+    detachSessionWatch,
+    fetchBotItems,
+    fetchBotsAndHydrate,
+    pauseBotLease,
+    resumeBotLease,
+    submitBotAskAnswers,
+} from '@/sync/bots/botOps';
+import {
+    findPendingAskForBot,
+    getPrimaryWatchForSession,
+    useBotStore,
+    type BotRecord,
+    type PendingBotAsk,
+} from '@/sync/bots/botStore';
 import { getActionConfirmation } from '@/sync/voiceConfig';
 import { showSendConfirmation, showCreateConfirmation, showDeleteConfirmation } from './ActionConfirmationModal';
 import { showSessionPicker } from './SessionPickerModal';
@@ -103,6 +123,59 @@ function getLatestAssistantReplyFromCurrentSession(maxChars: number): string | n
     }
 
     return null;
+}
+
+type BotRefResult =
+    | { kind: 'found'; bot: BotRecord }
+    | { kind: 'not-found' }
+    | { kind: 'ambiguous'; matches: BotRecord[] };
+
+function resolveBotRef(ref?: string): BotRefResult {
+    const state = useBotStore.getState();
+    const activeBots = state.botOrder
+        .map((id) => state.bots[id])
+        .filter((b): b is BotRecord => Boolean(b) && b.status !== 'archived');
+
+    if (!ref?.trim()) {
+        if (activeBots.length === 1) return { kind: 'found', bot: activeBots[0] };
+        if (activeBots.length === 0) return { kind: 'not-found' };
+        return { kind: 'ambiguous', matches: activeBots };
+    }
+
+    const direct = state.bots[ref];
+    if (direct && direct.status !== 'archived') {
+        return { kind: 'found', bot: direct };
+    }
+
+    const needle = ref.trim().toLowerCase();
+    const exactMatches = activeBots.filter(
+        (b) => b.slug.toLowerCase() === needle || b.config.name.trim().toLowerCase() === needle,
+    );
+    if (exactMatches.length === 1) return { kind: 'found', bot: exactMatches[0] };
+    if (exactMatches.length > 1) return { kind: 'ambiguous', matches: exactMatches };
+
+    const partialMatches = activeBots.filter(
+        (b) => b.slug.toLowerCase().includes(needle) || b.config.name.trim().toLowerCase().includes(needle),
+    );
+    if (partialMatches.length === 1) return { kind: 'found', bot: partialMatches[0] };
+    if (partialMatches.length > 1) return { kind: 'ambiguous', matches: partialMatches };
+
+    return { kind: 'not-found' };
+}
+
+async function ensureBotsLoaded(forceRefresh = false): Promise<BotRecord[]> {
+    const state = useBotStore.getState();
+    if (!state.loaded || forceRefresh) {
+        try {
+            await fetchBotsAndHydrate();
+        } catch (error) {
+            console.warn('⚠️ Failed to refresh bots for voice tool:', error);
+        }
+    }
+    const next = useBotStore.getState();
+    return next.botOrder
+        .map((id) => next.bots[id])
+        .filter((b): b is BotRecord => Boolean(b) && b.status !== 'archived');
 }
 
 /**
@@ -520,5 +593,226 @@ export const realtimeClientTools = {
     cancelPendingAction: async (_parameters: unknown) => {
         const dismissed = ModalRegistry.dismissCurrent();
         return dismissed ? 'cancelled' : 'nothing to cancel';
+    },
+
+    /**
+     * List all account-level AI Bots, their managed/observed sessions, and pending `needs_you` decisions.
+     */
+    listBots: async (parameters: unknown) => {
+        const parsed = listBotsParametersSchema.safeParse(parameters ?? {});
+        if (!parsed.success) {
+            console.error('❌ Invalid listBots parameters:', parsed.error);
+            return 'error (invalid parameters)';
+        }
+
+        const bots = await ensureBotsLoaded(parsed.data.refresh ?? true);
+        if (bots.length === 0) {
+            return 'You have no AI Bots yet. Create one from the New Session screen.';
+        }
+
+        // Hydrate items for bots that currently have pending `needs_you` decisions
+        await Promise.all(
+            bots
+                .filter((bot) => bot.itemCounts.needs_you > 0)
+                .map((bot) => fetchBotItems(bot.id).catch(() => [])),
+        );
+
+        const state = useBotStore.getState();
+        const machines = storage.getState().machines;
+        const lines: string[] = [];
+
+        bots.forEach((bot, index) => {
+            const watches = state.watchesByBotId[bot.id] ?? [];
+            const managedCount = watches.filter((w) => w.mode === 'manage').length;
+            const observedCount = watches.filter((w) => w.mode === 'observe').length;
+            const machine = bot.hostMachineId ? machines[bot.hostMachineId] : null;
+            const machineName = machine?.metadata?.displayName ?? machine?.metadata?.host ?? bot.hostMachineId ?? 'unassigned';
+            const pendingAsk = findPendingAskForBot(bot, state.itemsByBotId[bot.id]);
+
+            let line = `${index + 1}. ${bot.config.name} (${bot.status}, host: ${machineName}, managing ${managedCount}, observing ${observedCount}, id: ${bot.id})`;
+            if (pendingAsk) {
+                const firstQ = pendingAsk.ask.questions[0];
+                const hasExplicitRec = (firstQ?.options ?? []).some((opt) => opt.recommended);
+                const optionList = (firstQ?.options ?? [])
+                    .map((opt, idx) => {
+                        const isRec = hasExplicitRec ? Boolean(opt.recommended) : idx === 0;
+                        return `${idx + 1}: ${opt.label}${isRec ? ' [recommended]' : ''}`;
+                    })
+                    .join(', ');
+                line += `\n   Pending decision (${pendingAsk.item.body?.title || 'Ask'}): ${firstQ?.question ?? ''}${optionList ? ` Options: ${optionList}` : ''}`;
+            }
+            lines.push(line);
+        });
+
+        return `You have ${bots.length} AI Bots:\n${lines.join('\n')}`;
+    },
+
+    /**
+     * Hand off a coding session to a Bot (manage/observe) or pause/resume/detach an existing Bot lease.
+     */
+    handoffSessionToBot: async (parameters: unknown) => {
+        const parsed = handoffSessionToBotParametersSchema.safeParse(parameters ?? {});
+        if (!parsed.success) {
+            console.error('❌ Invalid handoffSessionToBot parameters:', parsed.error);
+            return 'error (invalid parameters)';
+        }
+
+        const { action, botId, sessionId, forceTransfer } = parsed.data;
+        await ensureBotsLoaded(false);
+
+        let targetSession: Session | null = null;
+        if (sessionId) {
+            const ref = resolveSessionRef(sessionId);
+            if (ref.kind === 'not-found') {
+                return `error (session "${sessionId}" not found)`;
+            }
+            if (ref.kind === 'ambiguous') {
+                return `error (multiple sessions match "${sessionId}")`;
+            }
+            targetSession = ref.session;
+        } else {
+            const currentId = getCurrentRealtimeSessionId();
+            targetSession = currentId ? getSession(currentId) ?? null : null;
+        }
+
+        if (!targetSession) {
+            return 'error (no active session to hand off)';
+        }
+
+        const sessionName = getSessionName(targetSession);
+        const state = useBotStore.getState();
+
+        if (action === 'pause' || action === 'resume') {
+            const primary = getPrimaryWatchForSession(state.watchesBySessionId, targetSession.id);
+            if (!primary || primary.mode !== 'manage') {
+                return `error (session "${sessionName}" is not currently managed by a Bot)`;
+            }
+            const botName = state.bots[primary.botId]?.config.name ?? primary.botId;
+            try {
+                if (action === 'pause') {
+                    await pauseBotLease(targetSession.id);
+                    return `Paused Bot "${botName}" on session "${sessionName}". You now have control.`;
+                }
+                await resumeBotLease(targetSession.id);
+                return `Resumed Bot "${botName}" management on session "${sessionName}".`;
+            } catch (error) {
+                console.error(`❌ Failed to ${action} bot lease:`, error);
+                return `error (failed to ${action} bot lease: ${error instanceof Error ? error.message : String(error)})`;
+            }
+        }
+
+        const botRef = resolveBotRef(botId);
+        if (botRef.kind === 'not-found') {
+            return botId
+                ? `error (bot "${botId}" not found — call listBots to see available bots)`
+                : 'error (no AI Bots available — create one first)';
+        }
+        if (botRef.kind === 'ambiguous') {
+            const names = botRef.matches.map((b) => b.config.name).join(', ');
+            return `error (multiple bots available: ${names}. Ask the user which bot to use.)`;
+        }
+        const bot = botRef.bot;
+
+        try {
+            if (action === 'detach') {
+                await detachSessionWatch(bot.id, targetSession.id);
+                return `Detached Bot "${bot.config.name}" from session "${sessionName}".`;
+            }
+            await attachSessionWatch(bot.id, targetSession.id, action, {
+                forceTransfer: Boolean(forceTransfer),
+            });
+            return action === 'manage'
+                ? `Handed off session "${sessionName}" to Bot "${bot.config.name}" in manage mode.`
+                : `Bot "${bot.config.name}" is now observing session "${sessionName}".`;
+        } catch (error: any) {
+            if (error?.code === 'SESSION_ALREADY_MANAGED') {
+                return `error (session "${sessionName}" is already managed by another Bot — ask the user if they want to force transfer)`;
+            }
+            if (error?.code === 'SESSION_PRIVATE') {
+                return `error (session "${sessionName}" is marked private and cannot be accessed by Bots)`;
+            }
+            console.error('❌ Failed to update bot watch:', error);
+            return `error (${error instanceof Error ? error.message : 'failed to hand off session to bot'})`;
+        }
+    },
+
+    /**
+     * Answer a pending Bot decision card (`needs_you`) by voice.
+     */
+    answerBotAsk: async (parameters: unknown) => {
+        const parsed = answerBotAskParametersSchema.safeParse(parameters ?? {});
+        if (!parsed.success) {
+            console.error('❌ Invalid answerBotAsk parameters:', parsed.error);
+            return 'error (invalid parameters)';
+        }
+
+        const { botId, itemId, decision, useRecommended, note } = parsed.data;
+        const bots = await ensureBotsLoaded(false);
+        if (bots.length === 0) {
+            return 'error (no AI Bots found)';
+        }
+
+        let candidateBots: BotRecord[] = bots;
+        if (botId) {
+            const ref = resolveBotRef(botId);
+            if (ref.kind === 'not-found') {
+                return `error (bot "${botId}" not found)`;
+            }
+            if (ref.kind === 'ambiguous') {
+                return `error (multiple bots match "${botId}": ${ref.matches.map((b) => b.config.name).join(', ')})`;
+            }
+            candidateBots = [ref.bot];
+        }
+
+        // Ensure pending items are loaded for candidate bots
+        await Promise.all(
+            candidateBots
+                .filter((b) => b.itemCounts.needs_you > 0 || (useBotStore.getState().itemsByBotId[b.id]?.length ?? 0) === 0)
+                .map((b) => fetchBotItems(b.id).catch(() => [])),
+        );
+
+        const state = useBotStore.getState();
+        const pendingAsks: PendingBotAsk[] = [];
+        for (const bot of candidateBots) {
+            const items = state.itemsByBotId[bot.id] ?? [];
+            const filteredItems = itemId ? items.filter((item) => item.id === itemId) : items;
+            const pending = findPendingAskForBot(bot, filteredItems);
+            if (pending) {
+                pendingAsks.push(pending);
+            }
+        }
+
+        if (pendingAsks.length === 0) {
+            return 'There are no pending Bot decisions waiting for you right now.';
+        }
+
+        if (pendingAsks.length > 1) {
+            const summary = pendingAsks
+                .map((p) => `${p.bot.config.name} (${p.item.body?.title || p.ask.questions[0]?.question || 'Ask'})`)
+                .join('; ');
+            return `error (multiple Bots have pending decisions: ${summary}. Ask the user which Bot they are answering.)`;
+        }
+
+        const target = pendingAsks[0];
+        const resolved = resolveBotAskDecisionAnswers(target.ask.questions, {
+            decision,
+            useRecommended,
+            note,
+        });
+        if ('error' in resolved) {
+            return `error (${resolved.error})`;
+        }
+
+        try {
+            await submitBotAskAnswers(target.bot.id, target.item.id, {
+                askEventId: target.askEventId,
+                answers: resolved.answers,
+                ...(resolved.note ? { note: resolved.note } : {}),
+            });
+            return `Sent decision "${resolved.summary}" to Bot "${target.bot.config.name}".`;
+        } catch (error) {
+            console.error('❌ Failed to submit bot ask answer:', error);
+            return `error (failed to submit decision: ${error instanceof Error ? error.message : String(error)})`;
+        }
     },
 };

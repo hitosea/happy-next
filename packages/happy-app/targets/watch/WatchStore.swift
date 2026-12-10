@@ -9,6 +9,7 @@ final class WatchStore: ObservableObject {
 
   @Published private(set) var credentials: HappyCredentials?
   @Published private(set) var sessions: [HappySession] = []
+  @Published private(set) var pendingBotAsks: [HappyBotPendingAsk] = []
   @Published private(set) var hasLoaded = false
   @Published private(set) var loadFailed = false
   private(set) var client: HappyClient?
@@ -35,6 +36,7 @@ final class WatchStore: ObservableObject {
     client = credentials.flatMap { HappyClient(credentials: $0) }
     if client == nil {
       sessions = []
+      pendingBotAsks = []
       hasLoaded = false
       saveSnapshot()
     }
@@ -42,26 +44,40 @@ final class WatchStore: ObservableObject {
 
   func refresh() async {
     guard let client else { return }
+    async let botAsksTask = fetchPendingBotAsks(client)
     do {
       sessions = try await client.activeSessions(withPins: true)
       loadFailed = false
     } catch {
       loadFailed = true
     }
+    if let botAsks = await botAsksTask {
+      pendingBotAsks = botAsks
+    }
     hasLoaded = true
     saveSnapshot()
+  }
+
+  private func fetchPendingBotAsks(_ client: HappyClient) async -> [HappyBotPendingAsk]? {
+    try? await client.pendingBotAsks()
   }
 
   func session(id: String) -> HappySession? {
     sessions.first { $0.id == id }
   }
 
+  func pendingBotAsk(id: String) -> HappyBotPendingAsk? {
+    pendingBotAsks.first { $0.id == id }
+  }
+
   /// Hands the complication the counts, reloading it only when they change (its reloads are budgeted)
   private func saveSnapshot() {
-    let snapshot = HappyAppGroup.Snapshot(sessions: sessions)
+    let snapshot = HappyAppGroup.Snapshot(sessions: sessions, pendingBotAsks: pendingBotAsks.count)
     let previous = HappyAppGroup.loadSnapshot()
     HappyAppGroup.save(snapshot)
-    if previous?.needsApproval != snapshot.needsApproval || previous?.running != snapshot.running {
+    if previous?.needsApproval != snapshot.needsApproval
+        || previous?.pendingBotAsks != snapshot.pendingBotAsks
+        || previous?.running != snapshot.running {
       WidgetCenter.shared.reloadAllTimelines()
     }
   }

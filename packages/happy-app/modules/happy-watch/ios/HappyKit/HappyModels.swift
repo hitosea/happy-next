@@ -275,3 +275,64 @@ public enum HappyPermissionAnswer {
   case allowForSession
   case deny
 }
+
+/// An option on a Bot `needs_you` decision card (`BotItemAskOptionSchema`)
+public struct HappyBotAskOption: Identifiable, Hashable {
+  public let id: String
+  public let label: String
+  public let detail: String?
+  public let recommended: Bool
+
+  public init(id: String, label: String, detail: String? = nil, recommended: Bool = false) {
+    self.id = id
+    self.label = label
+    self.detail = detail
+    self.recommended = recommended
+  }
+}
+
+/// One question inside a Bot `ask` event (`BotItemAskQuestionSchema`)
+public struct HappyBotAskQuestion: Identifiable, Hashable {
+  public let id: String
+  public let question: String
+  public let options: [HappyBotAskOption]
+  public let multiSelect: Bool
+  public let allowCustom: Bool
+
+  public init(
+    id: String,
+    question: String,
+    options: [HappyBotAskOption],
+    multiSelect: Bool = false,
+    allowCustom: Bool = true
+  ) {
+    self.id = id
+    self.question = question
+    self.options = options
+    self.multiSelect = multiSelect
+    self.allowCustom = allowCustom
+  }
+
+  public var recommendedOption: HappyBotAskOption? {
+    options.first(where: { $0.recommended }) ?? options.first
+  }
+}
+
+/// A pending Bot decision (`status == "needs_you"`) decrypted on-device with `botDomainKey`
+public struct HappyBotPendingAsk: Identifiable, Hashable {
+  public var id: String { "\(botId):\(itemId):\(askEventId)" }
+  public let botId: String
+  public let botName: String
+  public let botEmoji: String?
+  public let homeSessionId: String?
+  public let itemId: String
+  public let itemTitle: String
+  public let itemDescription: String?
+  public let askSummary: String?
+  public let askEventId: String
+  public let questions: [HappyBotAskQuestion]
+  public let createdAt: Date
+
+  public var firstQuestion: HappyBotAskQuestion? { questions.first }
+  public var recommendedLabel: String? { firstQuestion?.recommendedOption?.label }
+}

@@ -13,20 +13,39 @@ public enum HappyAppGroup {
   /// What the complication shows when it cannot reach the server: the counts the watch app saw last
   public struct Snapshot: Codable {
     public var needsApproval: Int
+    public var pendingBotAsks: Int
     public var running: Int
     public var updatedAt: Date
 
-    public init(needsApproval: Int, running: Int, updatedAt: Date = Date()) {
+    public var totalNeedsAttention: Int {
+      needsApproval + pendingBotAsks
+    }
+
+    public init(needsApproval: Int, pendingBotAsks: Int = 0, running: Int, updatedAt: Date = Date()) {
       self.needsApproval = needsApproval
+      self.pendingBotAsks = pendingBotAsks
       self.running = running
       self.updatedAt = updatedAt
     }
 
-    public init(sessions: [HappySession]) {
+    public init(sessions: [HappySession], pendingBotAsks: Int = 0) {
       self.init(
         needsApproval: sessions.filter { $0.status == .needsApproval }.count,
+        pendingBotAsks: pendingBotAsks,
         running: sessions.filter { $0.status == .thinking }.count
       )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case needsApproval, pendingBotAsks, running, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      needsApproval = try container.decodeIfPresent(Int.self, forKey: .needsApproval) ?? 0
+      pendingBotAsks = try container.decodeIfPresent(Int.self, forKey: .pendingBotAsks) ?? 0
+      running = try container.decodeIfPresent(Int.self, forKey: .running) ?? 0
+      updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
   }
 

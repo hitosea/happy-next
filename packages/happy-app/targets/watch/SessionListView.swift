@@ -18,7 +18,23 @@ struct SessionListView: View {
 
   var body: some View {
     List {
-      if store.sessions.isEmpty {
+      if !store.pendingBotAsks.isEmpty {
+        Section {
+          ForEach(store.pendingBotAsks) { ask in
+            NavigationLink(value: ask) {
+              BotAskRow(ask: ask)
+            }
+            .listRowBackground(
+              RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.22))
+            )
+          }
+        } header: {
+          Text(L("Bot Decisions", "管家待拍板"))
+            .foregroundStyle(.orange)
+        }
+      }
+
+      if store.sessions.isEmpty && store.pendingBotAsks.isEmpty {
         Text(emptyText)
           .foregroundStyle(.secondary)
           .listRowBackground(Color.clear)
@@ -37,6 +53,9 @@ struct SessionListView: View {
     .navigationDestination(for: String.self) { id in
       SessionDetailView(sessionId: id)
     }
+    .navigationDestination(for: HappyBotPendingAsk.self) { ask in
+      BotAskDetailView(ask: ask)
+    }
     .task {
       await poll(every: 5) { await store.refresh() }
     }
@@ -46,6 +65,39 @@ struct SessionListView: View {
     if !store.hasLoaded { return L("Loading…", "加载中…") }
     if store.loadFailed { return L("Can't reach the server.", "无法连接服务器。") }
     return L("No active sessions.", "没有活跃的会话。")
+  }
+}
+
+private struct BotAskRow: View {
+  let ask: HappyBotPendingAsk
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 4) {
+        if let emoji = ask.botEmoji, !emoji.isEmpty {
+          Text(emoji)
+            .font(.footnote)
+        } else {
+          Image(systemName: "sparkles")
+            .font(.footnote)
+            .foregroundStyle(.orange)
+        }
+        Text(ask.botName)
+          .font(.footnote)
+          .foregroundStyle(.orange)
+          .lineLimit(1)
+      }
+      Text(ask.firstQuestion?.question ?? ask.itemTitle)
+        .font(.headline)
+        .lineLimit(2)
+      if let rec = ask.recommendedLabel {
+        Text(L("Rec: \(rec)", "推荐：\(rec)"))
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+    }
+    .padding(.vertical, 2)
   }
 }
 

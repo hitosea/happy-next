@@ -35,12 +35,18 @@ struct SessionCountsProvider: TimelineProvider {
           let client = HappyClient(credentials: credentials) else {
       return SessionCountsEntry(date: Date(), snapshot: nil)
     }
+    async let botAsksTask = fetchPendingBotAsks(client)
     if let sessions = try? await client.activeSessions() {
-      let snapshot = HappyAppGroup.Snapshot(sessions: sessions)
+      let botAskCount = (await botAsksTask)?.count ?? 0
+      let snapshot = HappyAppGroup.Snapshot(sessions: sessions, pendingBotAsks: botAskCount)
       HappyAppGroup.save(snapshot)
       return SessionCountsEntry(date: Date(), snapshot: snapshot)
     }
     return SessionCountsEntry(date: Date(), snapshot: HappyAppGroup.loadSnapshot())
+  }
+
+  private func fetchPendingBotAsks(_ client: HappyClient) async -> [HappyBotPendingAsk]? {
+    try? await client.pendingBotAsks()
   }
 }
 
@@ -48,7 +54,8 @@ struct SessionCountsView: View {
   @Environment(\.widgetFamily) private var family
   let entry: SessionCountsEntry
 
-  private var needsApproval: Int { entry.snapshot?.needsApproval ?? 0 }
+  private var needsApproval: Int { entry.snapshot?.totalNeedsAttention ?? 0 }
+  private var pendingBotAsks: Int { entry.snapshot?.pendingBotAsks ?? 0 }
   private var running: Int { entry.snapshot?.running ?? 0 }
 
   var body: some View {
@@ -80,7 +87,12 @@ struct SessionCountsView: View {
           Text(L("Sign in on your iPhone", "请在 iPhone 上登录"))
             .font(.footnote)
         } else {
-          Label(L("\(needsApproval) need approval", "\(needsApproval) 个等待审批"), systemImage: "hand.raised.fill")
+          Label(
+            pendingBotAsks > 0
+              ? L("\(needsApproval) need you (\(pendingBotAsks) bot)", "\(needsApproval) 项待处理（\(pendingBotAsks) 管家）")
+              : L("\(needsApproval) need approval", "\(needsApproval) 个等待审批"),
+            systemImage: "hand.raised.fill"
+          )
             .foregroundStyle(needsApproval > 0 ? Color.orange : Color.secondary)
           Label(L("\(running) working", "\(running) 个执行中"), systemImage: "bolt.fill")
         }

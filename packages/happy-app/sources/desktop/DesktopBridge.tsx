@@ -5,6 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useRouter } from 'expo-router';
 
 import { storage, useLocalSetting } from '@/sync/storage';
+import { findPendingAskForBot, useBotStore } from '@/sync/bots/botStore';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
@@ -49,6 +50,7 @@ export function DesktopBridge() {
     const desktopAttentionCountRef = React.useRef(-1);
     const seenMessageIdsRef = React.useRef(new Set<string>());
     const seenPermissionRequestIdsRef = React.useRef(new Set<string>());
+    const seenBotAskEventIdsRef = React.useRef(new Set<string>());
     const latestAgentPreviewBySessionRef = React.useRef(new Map<string, string>());
     const notificationTimersRef = React.useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const notificationPayloadRef = React.useRef(new Map<string, { title: string; body: string }>());
@@ -138,6 +140,7 @@ export function DesktopBridge() {
             clearDesktopNotificationRoutes();
             seenMessageIdsRef.current.clear();
             seenPermissionRequestIdsRef.current.clear();
+            seenBotAskEventIdsRef.current.clear();
             latestAgentPreviewBySessionRef.current.clear();
             notificationPayloadRef.current.clear();
             notificationSessionsRef.current.clear();
@@ -156,11 +159,16 @@ export function DesktopBridge() {
 
         const syncDesktopAttentionCount = () => {
             const state = storage.getState();
+            const botState = useBotStore.getState();
+            const pendingBotAsksCount = Object.values(botState.bots).reduce(
+                (acc, bot) => acc + (bot.status === 'active' ? (bot.itemCounts?.needs_you ?? 0) : 0),
+                0,
+            );
             const count = countDesktopAttentionSessions(
                 state.sessions,
                 state.sharedSessions,
                 sessionLastViewedAt,
-            );
+            ) + pendingBotAsksCount;
             if (desktopAttentionCountRef.current === count) {
                 return;
             }
@@ -169,7 +177,12 @@ export function DesktopBridge() {
         };
 
         syncDesktopAttentionCount();
-        return storage.subscribe(syncDesktopAttentionCount);
+        const unsubStorage = storage.subscribe(syncDesktopAttentionCount);
+        const unsubBots = useBotStore.subscribe(syncDesktopAttentionCount);
+        return () => {
+            unsubStorage();
+            unsubBots();
+        };
     }, []);
 
     React.useEffect(() => {
@@ -500,10 +513,57 @@ export function DesktopBridge() {
             }).catch((error) => console.warn('Failed to send desktop permission notification:', error));
         });
 
+        const unsubscribeBotAsks = useBotStore.subscribe((botState) => {
+            for (const bot of Object.values(botState.bots)) {
+                if (bot.status !== 'active' || (bot.itemCounts?.needs_you ?? 0) === 0) {
+                    continue;
+                }
+                const pending = findPendingAskForBot(bot, botState.itemsByBotId[bot.id]);
+                if (!pending || seenBotAskEventIdsRef.current.has(pending.askEventId)) {
+                    continue;
+                }
+                seenBotAskEventIdsRef.current.add(pending.askEventId);
+                if (seenBotAskEventIdsRef.current.size > 1000) {
+                    seenBotAskEventIdsRef.current.clear();
+                    seenBotAskEventIdsRef.current.add(pending.askEventId);
+                }
+
+                const targetSessionId = bot.homeSessionId ?? pending.item.linkedSessionId;
+                if (!targetSessionId) {
+                    continue;
+                }
+
+                const isCurrentAndFocused = windowFocusedRef.current && sync.isReadingSession(targetSessionId);
+                const shouldNotify = notificationsEnabled
+                    && !isCurrentAndFocused
+                    && !(windowFocusedRef.current && hideNotificationsWhenActive)
+                    && !(windowFocusedRef.current && hideSessionNotificationsWhenActive && sync.isReadingSession(targetSessionId));
+                if (!shouldNotify) {
+                    continue;
+                }
+
+                const firstPrompt = pending.ask.questions[0]?.question
+                    ?? pending.ask.summary
+                    ?? pending.item.body?.description
+                    ?? pending.item.body?.title
+                    ?? 'Bot needs your decision';
+                const id = notificationId(targetSessionId);
+                notificationSessionsRef.current.set(id, targetSessionId);
+                rememberDesktopNotificationRoute(id, targetSessionId);
+                void invoke('show_desktop_notification', {
+                    notificationId: id,
+                    title: `${bot.config.name} · ${pending.item.body?.title || 'Needs Decision'}`,
+                    body: truncateMessagePreviewText(firstPrompt, 240),
+                    sessionId: targetSessionId,
+                }).catch((error) => console.warn('Failed to send desktop bot ask notification:', error));
+            }
+        });
+
         return () => {
             cancelled = true;
             unsubscribeMessages();
             unsubscribePermissionRequests();
+            unsubscribeBotAsks();
             unlistenFocus?.();
             unlistenNotificationClick?.();
             if (IS_WINDOWS_DESKTOP || IS_MACOS_DESKTOP) {

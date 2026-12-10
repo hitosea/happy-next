@@ -15,6 +15,7 @@ final class NotificationActions: NotificationDelegate {
 
   static let permissionCategory = "happy.permission"
   static let readyCategory = "happy.ready"
+  static let botAskCategory = "happy.bot_ask"
 
   private enum Action: String {
     case allow = "happy.allow"
@@ -22,6 +23,8 @@ final class NotificationActions: NotificationDelegate {
     case deny = "happy.deny"
     case abort = "happy.abort"
     case reply = "happy.reply"
+    case botAskRecommend = "happy.botAsk.recommend"
+    case botAskReply = "happy.botAsk.reply"
   }
 
   static func registerCategories() {
@@ -48,11 +51,30 @@ final class NotificationActions: NotificationDelegate {
       ],
       intentIdentifiers: []
     )
+    let botAsk = UNNotificationCategory(
+      identifier: botAskCategory,
+      actions: [
+        UNNotificationAction(
+          identifier: Action.botAskRecommend.rawValue,
+          title: L("Use Recommended", "采用推荐方案"),
+          options: [.authenticationRequired]
+        ),
+        UNTextInputNotificationAction(
+          identifier: Action.botAskReply.rawValue,
+          title: L("Reply Decision", "回复拍板"),
+          options: [.authenticationRequired],
+          textInputButtonTitle: L("Submit", "拍板"),
+          textInputPlaceholder: L("Your decision", "输入或口述拍板意见")
+        ),
+      ],
+      intentIdentifiers: []
+    )
     let center = UNUserNotificationCenter.current()
     // Keep the categories other code registered (expo-notifications' own, if any)
     center.getNotificationCategories { existing in
-      let others = existing.filter { $0.identifier != permissionCategory && $0.identifier != readyCategory }
-      center.setNotificationCategories(others.union([permission, ready]))
+      let managed: Set<String> = [permissionCategory, readyCategory, botAskCategory]
+      let others = existing.filter { !managed.contains($0.identifier) }
+      center.setNotificationCategories(others.union([permission, ready, botAsk]))
     }
   }
 
@@ -68,9 +90,22 @@ final class NotificationActions: NotificationDelegate {
       return false
     }
     let data = Self.payload(of: response.notification.request.content.userInfo)
+    let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    if action == .botAskRecommend || action == .botAskReply {
+      guard let botId = data["botId"] as? String,
+            let itemId = data["itemId"] as? String else { return true }
+      let askEventId = data["askEventId"] as? String
+      let task = BackgroundTask(name: "happy.botAskAction")
+      Task {
+        await Self.performBotAsk(action, botId: botId, itemId: itemId, askEventId: askEventId, text: text)
+        await MainActor.run { task.end() }
+      }
+      return true
+    }
+
     guard let sessionId = data["sessionId"] as? String else { return true }
     let requestId = data["requestId"] as? String
-    let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines)
 
     // expo-notifications completes the response right away, so the work asks for time of its own
     let task = BackgroundTask(name: "happy.notificationAction")
@@ -107,9 +142,46 @@ final class NotificationActions: NotificationDelegate {
       case .reply:
         guard let text, !text.isEmpty else { return }
         try await client.send(text: text, sessionId: sessionId)
+      case .botAskRecommend, .botAskReply:
+        return
       }
     } catch {
       await notifyFailure(L("Couldn't reach the session. Open Happy Next to try again.", "无法连接到会话，请打开 Happy Next 重试。"))
+    }
+  }
+
+  private static func performBotAsk(
+    _ action: Action,
+    botId: String,
+    itemId: String,
+    askEventId: String?,
+    text: String?
+  ) async {
+    guard let credentials = HappyCredentialsStore.load(), let client = HappyClient(credentials: credentials) else {
+      await notifyFailure(L("Open Happy Next to sign in again.", "请打开 Happy Next 重新登录。"))
+      return
+    }
+    do {
+      if action == .botAskReply {
+        guard let text, !text.isEmpty else { return }
+        try await client.answerBotAsk(
+          botId: botId,
+          itemId: itemId,
+          askEventId: askEventId,
+          useRecommended: false,
+          customText: text
+        )
+      } else {
+        try await client.answerBotAsk(
+          botId: botId,
+          itemId: itemId,
+          askEventId: askEventId,
+          useRecommended: true,
+          customText: nil
+        )
+      }
+    } catch {
+      await notifyFailure(L("Couldn't submit your decision. Open Happy Next to answer.", "拍板提交失败，请打开 Happy Next 回复。"))
     }
   }
 
