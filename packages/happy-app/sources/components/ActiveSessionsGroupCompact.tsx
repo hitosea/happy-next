@@ -230,9 +230,6 @@ const stylesheet = StyleSheet.create((theme) => ({
     sessionRowSelected: {
         backgroundColor: theme.colors.surfaceSelected,
     },
-    sessionRowBotLinked: {
-        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.14)' : 'rgba(37, 99, 235, 0.075)',
-    },
     // The selected row's bar, at the list's own edge rather than the row's: in the row's colour, or
     // grey when it has none. The row's bottom margin is under the wrapper too, hence the 2.
     selectionBar: {
@@ -650,15 +647,10 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const watchesBySessionId = useBotStore((s) => s.watchesBySessionId);
     const bots = useBotStore((s) => s.bots);
     const hasAnyBot = useBotStore((s) => s.botOrder.length > 0);
-    const highlightedBotId = useBotStore((s) => s.highlightedBotId);
     const primaryWatch = getPrimaryWatchForSession(watchesBySessionId, session.id) ?? session.botWatch ?? null;
     const primaryWatchBotName = primaryWatch
         ? (bots[primaryWatch.botId]?.config?.name ?? ('botSlug' in primaryWatch ? primaryWatch.botSlug : bots[primaryWatch.botId]?.slug) ?? null)
         : null;
-    const isLinkedToHighlightedBot = Boolean(
-        highlightedBotId &&
-        (watchesBySessionId[session.id]?.some((w) => w.botId === highlightedBotId) || session.botWatch?.botId === highlightedBotId),
-    );
     const isPrivateSession = hasAnyBot && !session.accessLevel && session.botDataKey === null;
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
@@ -678,7 +670,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                 markerColor
                     ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest', theme.dark) }
                     : [
-                        isLinkedToHighlightedBot && styles.sessionRowBotLinked,
                         Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
                         selected && styles.sessionRowSelected,
                     ],
