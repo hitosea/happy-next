@@ -397,6 +397,18 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     }
                 }
 
+                // Bot background run mode enforcement (Look around = hard read-only; Tidy-up = zero tools)
+                const botCtx = envelope.botContext;
+                const effectiveBotRunMode = botCtx?.runMode ?? payload.botRunMode ?? undefined;
+                const isRestrictedBotRun = effectiveBotRunMode === 'look_around' || effectiveBotRunMode === 'tidy_up';
+                if (isRestrictedBotRun) {
+                    // Never inject write-capable external MCP servers during read-only/zero-tool Bot jobs
+                    mcpServers = undefined;
+                }
+                const effectivePermissionMode = isRestrictedBotRun
+                    ? (envelope.agent === 'codex' ? 'read-only' : 'plan')
+                    : envelope.permissionMode;
+
                 const effectivePrompt = buildScheduledEffectivePrompt(envelope);
                 bootstrapPath = writeScheduledTaskBootstrap({
                     taskId: envelope.taskId,
@@ -404,7 +416,7 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     dispatchToken: payload.dispatchToken,
                     prompt: effectivePrompt,
                     title: envelope.title || undefined,
-                    permissionMode: envelope.permissionMode,
+                    permissionMode: effectivePermissionMode,
                     modelMode: envelope.modelMode,
                     notifyPolicy: payload.notifyPolicy,
                     externalContext: envelope.externalContext,
@@ -422,6 +434,15 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     mcpServers,
                     environmentVariables: {
                         [HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV]: bootstrapPath,
+                        // Non-secret Bot run context only (`botDomainKey` is NEVER placed in env)
+                        ...(botCtx ? {
+                            HAPPY_BOT_ID: botCtx.botId,
+                            HAPPY_BOT_SLUG: botCtx.botSlug,
+                            HAPPY_BOT_RUN_MODE: botCtx.runMode,
+                        } : payload.botId ? {
+                            HAPPY_BOT_ID: payload.botId,
+                            ...(effectiveBotRunMode ? { HAPPY_BOT_RUN_MODE: effectiveBotRunMode } : {}),
+                        } : {}),
                     },
                 });
 

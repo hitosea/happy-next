@@ -392,6 +392,58 @@ export class BotWorkspaceSync {
     }
 
     /**
+     * Atomically replaces `MEMORY.md` (used by zero-tool nightly `Tidy-up` patch applier),
+     * enforcing secret interception, saving a 1-click Undo snapshot, and registering
+     * any removed lines in the readd guard.
+     */
+    async replaceMemoryAtomic(params: {
+        nextContent: string;
+        removedLines?: string[];
+    }): Promise<BotMemoryMutationResult> {
+        if (containsSuspectedSecret(params.nextContent)) {
+            return {
+                ok: false,
+                code: 'SUSPECTED_SECRET_BLOCKED',
+                error: 'Blocked tidy-up write: memory content appears to contain a secret or token.',
+            };
+        }
+
+        const current = (await this.read('memory')).content;
+        const normalizedContent = params.nextContent.trim().length > 0
+            ? `${params.nextContent.trimEnd()}\n`
+            : '';
+
+        const now = Date.now();
+        const existingGuard = this.readLocalReaddGuard(now);
+        const removedNormalized = (params.removedLines ?? [])
+            .map(normalizeMemoryLine)
+            .filter(Boolean);
+        const mergedGuard = removedNormalized.length > 0
+            ? [
+                ...existingGuard,
+                ...removedNormalized.map((normalized) => ({ normalized, forgottenAt: now })),
+            ]
+            : undefined;
+
+        this.ensureLocalDirs();
+        writeAtomic(this.localPath('memory:prev'), current);
+        writeAtomic(this.localPath('memory'), normalizedContent);
+        if (mergedGuard) {
+            this.writeLocalReaddGuard(mergedGuard);
+        }
+
+        const cloud = await this.pushDocumentToCloud('memory', normalizedContent, current, mergedGuard);
+
+        return {
+            ok: true,
+            target: 'memory',
+            content: normalizedContent,
+            version: cloud.version,
+            syncedToCloud: cloud.syncedToCloud,
+        };
+    }
+
+    /**
      * One-click Undo: restores the previous snapshot of `MEMORY.md`.
      */
     async undoMemory(): Promise<BotMemoryMutationResult> {
