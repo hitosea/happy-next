@@ -24,6 +24,18 @@ export type SessionProjectLabel = {
 
 export type SessionProjectLabeler = (session: Session) => SessionProjectLabel;
 
+/**
+ * When a session's directory is the user's home directory (`display === '~'`), pass the
+ * normalized real path (e.g. `/home/coder` -> `coder`) to `projectLabels` so session lists show
+ * the home directory / user name instead of a bare `~`, while still disambiguating name clashes.
+ */
+export function resolveProjectLabelPath(path: string, display: string): string {
+    if (display !== '~') return display;
+    const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
+    const lastSegment = normalized.split('/').filter(Boolean).at(-1);
+    return lastSegment ? normalized : display;
+}
+
 /** Labels for the projects of these sessions, the list they're shown in. */
 export function useSessionProjectLabels(sessions: readonly Session[], { byMachine = false }: { byMachine?: boolean } = {}): SessionProjectLabeler {
     const showFullPath = useSetting('showFullProjectPath');
@@ -42,10 +54,15 @@ export function useSessionProjectLabels(sessions: readonly Session[], { byMachin
         : '');
 
     return React.useMemo(() => {
-        const projects = new Map<string, { display: string; machineIds: Set<string> }>();
+        const projects = new Map<string, { display: string; labelPath: string; machineIds: Set<string> }>();
         for (const line of projectsKey ? projectsKey.split('\n') : []) {
             const [path, homeDir, machineId] = line.split('\0');
-            const project = projects.get(path) ?? { display: formatPathRelativeToHome(path, homeDir || undefined), machineIds: new Set() };
+            const display = formatPathRelativeToHome(path, homeDir || undefined);
+            const project = projects.get(path) ?? {
+                display,
+                labelPath: resolveProjectLabelPath(path, display),
+                machineIds: new Set(),
+            };
             if (machineId) project.machineIds.add(machineId);
             projects.set(path, project);
         }
@@ -56,13 +73,13 @@ export function useSessionProjectLabels(sessions: readonly Session[], { byMachin
             const displaysByMachine = new Map<string, string[]>();
             for (const project of projects.values()) {
                 for (const machineId of project.machineIds.size ? project.machineIds : ['']) {
-                    displaysByMachine.set(machineId, [...(displaysByMachine.get(machineId) ?? []), project.display]);
+                    displaysByMachine.set(machineId, [...(displaysByMachine.get(machineId) ?? []), project.labelPath]);
                 }
             }
             const byDisplayOnMachine = new Map(Array.from(displaysByMachine, ([machineId, displays]) => [machineId, projectLabels(displays)]));
             for (const [path, project] of projects) {
                 for (const machineId of project.machineIds.size ? project.machineIds : ['']) {
-                    const label = byDisplayOnMachine.get(machineId)!.get(project.display)!;
+                    const label = byDisplayOnMachine.get(machineId)!.get(project.labelPath)!;
                     const detail = showFullPath
                         ? [machineId && (machineNames.get(machineId) ?? machineId)]
                         : [
@@ -82,14 +99,14 @@ export function useSessionProjectLabels(sessions: readonly Session[], { byMachin
             const machineNames = new Map(machineNamesKey.split('\n').map(line => line.split('\0') as [string, string]));
             const pathsByDisplay = new Map<string, number>();
             for (const project of projects.values()) {
-                pathsByDisplay.set(project.display, (pathsByDisplay.get(project.display) ?? 0) + 1);
+                pathsByDisplay.set(project.labelPath, (pathsByDisplay.get(project.labelPath) ?? 0) + 1);
             }
-            const byDisplay = projectLabels(Array.from(projects.values(), project => project.display));
+            const byDisplay = projectLabels(Array.from(projects.values(), project => project.labelPath));
             // Projects with the same name each on a machine of its own are told apart by their machine,
             // which says more than where on it they are.
             const clashes = new Map<string, string[][]>();
             for (const project of projects.values()) {
-                const label = byDisplay.get(project.display)!;
+                const label = byDisplay.get(project.labelPath)!;
                 if (!label.parent) continue;
                 const key = `${label.name}\0${label.worktree ?? ''}`;
                 clashes.set(key, [...(clashes.get(key) ?? []), Array.from(project.machineIds)]);
@@ -99,14 +116,14 @@ export function useSessionProjectLabels(sessions: readonly Session[], { byMachin
                 return ids.every(Boolean) && new Set(ids).size === ids.length ? [key] : [];
             }));
             for (const [path, project] of projects) {
-                const label = byDisplay.get(project.display)!;
+                const label = byDisplay.get(project.labelPath)!;
                 const machineName = Array.from(project.machineIds, id => machineNames.get(id) ?? id).join(', ');
                 const ownMachine = byMachine.has(`${label.name}\0${label.worktree ?? ''}`);
                 const detail = [
                     label.worktree && `${t('sessionInfo.worktree.title')} ${label.worktree}`,
                     ownMachine ? machineName : label.parent,
                     // Paths that read the same, in home directories of other machines: their machine.
-                    !ownMachine && pathsByDisplay.get(project.display)! > 1 && machineName,
+                    !ownMachine && pathsByDisplay.get(project.labelPath)! > 1 && machineName,
                 ].filter(Boolean).join(' · ');
                 labels.set(path, { name: label.name, detail: detail || undefined });
             }
