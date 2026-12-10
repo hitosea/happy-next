@@ -724,7 +724,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         {homeBot ? (
                             <BotAvatar bot={homeBot} size={80} hasNeedsYou={botNeedsYouCount > 0} />
                         ) : (
-                            <Avatar id={getSessionAvatarId(session)} size={80} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                            <Avatar id={getSessionAvatarId(session)} size={80} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
                         )}
                         <Pressable onPress={handleRenameSession} style={{ marginTop: 12, paddingHorizontal: 16 }}>
                             <Text style={{

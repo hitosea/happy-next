@@ -64,6 +64,19 @@ describe('settings', () => {
             expect(result.compactSessionViewDesktop).toBe(false);
         });
 
+        it('should strip retired showFlavorIcons field', () => {
+            const parsed = settingsParse({ showFlavorIcons: true, wrapLinesInDiffs: true });
+            expect(parsed).toEqual({
+                ...settingsDefaults,
+                wrapLinesInDiffs: true,
+            });
+            expect('showFlavorIcons' in parsed).toBe(false);
+
+            const parsedInvalid = settingsParse({ showFlavorIcons: false, wrapLinesInDiffs: 'invalid' });
+            expect(parsedInvalid).toEqual(settingsDefaults);
+            expect('showFlavorIcons' in parsedInvalid).toBe(false);
+        });
+
         it('should preserve unknown fields (loose schema)', () => {
             const settingsWithExtra = {
                 wrapLinesInDiffs: true,
@@ -134,7 +147,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -176,7 +188,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient', // This should be preserved from currentSettings
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -218,7 +229,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -262,7 +272,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -311,7 +320,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -369,7 +377,6 @@ describe('settings', () => {
                 alwaysShowContextSize: true,
                 agentInputEnterToSend: true,
                 avatarStyle: 'gradient',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: false,
@@ -438,7 +445,6 @@ describe('settings', () => {
                 experiments: false,
                 alwaysShowContextSize: true,
                 avatarStyle: 'brutalist',
-                showFlavorIcons: false,
                 compactSessionView: false,
                 compactSessionViewMobile: false,
                 compactSessionViewDesktop: true,

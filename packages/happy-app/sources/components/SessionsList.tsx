@@ -1348,7 +1348,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
             <SessionMarkerBar sessionId={session.id} />
             {!compactSessionView && (
                 <View style={styles.avatarContainer}>
-                    <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor} sessionIcon={session.metadata?.sessionIcon} />
+                    <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
                     {(hasDraft || isScheduledTask || hasScheduled || forking) && (
                         <View style={styles.avatarBadges}>
                             {hasDraft && (

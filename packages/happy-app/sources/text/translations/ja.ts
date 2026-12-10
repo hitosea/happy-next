@@ -638,8 +638,6 @@ export const ja: TranslationStructure = {
             gradient: 'グラデーション',
             brutalist: 'ブルータリスト',
         },
-        showFlavorIcons: 'AIプロバイダーアイコンを表示',
-        showFlavorIconsDescription: 'セッションアバターにAIプロバイダーアイコンを表示',
         compactSessionView: 'コンパクトセッション表示',
         compactSessionViewDescription: 'アクティブなセッションをコンパクトなレイアウトで表示',
         showFullProjectPath: 'フルパスを表示',

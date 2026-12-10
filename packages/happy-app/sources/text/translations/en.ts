@@ -651,8 +651,6 @@ export const en: TranslationStructure = {
             gradient: 'Gradient',
             brutalist: 'Brutalist',
         },
-        showFlavorIcons: 'Show AI Provider Icons',
-        showFlavorIconsDescription: 'Display AI provider icons on session avatars',
         compactSessionView: 'Compact Session View',
         compactSessionViewDescription: 'Show active sessions in a more compact layout',
         showFullProjectPath: 'Full Project Paths',
