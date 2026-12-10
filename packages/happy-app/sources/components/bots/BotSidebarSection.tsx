@@ -1,10 +1,13 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
+import { storage } from '@/sync/storage';
+import { hasUnreadCompletion } from '@/utils/sessionUtils';
 import { useBotStore, type BotRecord } from '@/sync/bots/botStore';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
@@ -137,18 +140,19 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         gap: 6,
     },
-    countPill: {
-        paddingHorizontal: 6,
+    unreadBadge: {
+        minWidth: 18,
         height: 18,
+        paddingHorizontal: 5,
         borderRadius: 9,
-        backgroundColor: theme.dark ? 'rgba(59, 130, 246, 0.2)' : 'rgba(37, 99, 235, 0.1)',
+        backgroundColor: '#007AFF',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    countText: {
+    unreadBadgeText: {
         fontSize: 10.5,
-        color: theme.dark ? '#93C5FD' : '#1D4ED8',
-        ...Typography.default('medium'),
+        color: '#FFFFFF',
+        ...Typography.default('semiBold'),
     },
     needsYouDot: {
         minWidth: 18,
@@ -183,6 +187,9 @@ export const BotSidebarSection = React.memo(({
     const machineNames = useMachineNameMap();
     const { theme } = useUnistyles();
     const isTablet = useIsTablet();
+    // Re-evaluate local `sessionLastViewedAt` immediately when returning to the session list.
+    const isFocused = useIsFocused();
+    const sessions = storage((s) => s.sessions);
 
     const botOrder = useBotStore((s) => s.botOrder);
     const bots = useBotStore((s) => s.bots);
@@ -252,6 +259,22 @@ export const BotSidebarSection = React.memo(({
                 const managedCount = watches.filter((w) => w.mode === 'manage').length;
                 const observedCount = watches.filter((w) => w.mode === 'observe').length;
                 const needsYou = bot.itemCounts?.needs_you ?? 0;
+
+                // Secondary blue unread badge: count unique sessions (this Bot's own home session +
+                // all sessions it watches/manages) that have an unread task completion.
+                void isFocused;
+                const trackedSessionIds = new Set<string>();
+                if (bot.homeSessionId) trackedSessionIds.add(bot.homeSessionId);
+                for (const w of watches) {
+                    trackedSessionIds.add(w.sessionId);
+                }
+                let unreadCompletedCount = 0;
+                for (const sid of trackedSessionIds) {
+                    const sess = sessions[sid];
+                    if (sess && hasUnreadCompletion(sess)) {
+                        unreadCompletedCount += 1;
+                    }
+                }
                 // Match regular session rows: only paint persistent selected fill on desktop/tablet split-view,
                 // never leave a Bot row stuck highlighted on single-column phones.
                 const isSelected = isTablet && (
@@ -298,15 +321,15 @@ export const BotSidebarSection = React.memo(({
                                                 </Text>
                                             )}
                                         </View>
-                                        {(needsYou > 0 || (managedCount + observedCount) > 0) && (
+                                        {(needsYou > 0 || unreadCompletedCount > 0) && (
                                             <View style={styles.right}>
                                                 {needsYou > 0 ? (
                                                     <View style={styles.needsYouDot}>
                                                         <Text style={styles.needsYouDotText}>{needsYou}</Text>
                                                     </View>
                                                 ) : (
-                                                    <View style={styles.countPill}>
-                                                        <Text style={styles.countText}>{managedCount + observedCount}</Text>
+                                                    <View style={styles.unreadBadge}>
+                                                        <Text style={styles.unreadBadgeText}>{unreadCompletedCount}</Text>
                                                     </View>
                                                 )}
                                             </View>
