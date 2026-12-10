@@ -42,20 +42,27 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 16,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: theme.colors.divider,
-        gap: 6,
+        paddingTop: 12,
+        paddingBottom: 4,
+        gap: 8,
+    },
+    subTabBarEmbedded: {
+        paddingTop: 2,
     },
     subTabBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        paddingVertical: 10,
-        paddingHorizontal: 10,
-        position: 'relative',
+        height: 30,
+        paddingHorizontal: 11,
+        borderRadius: 8,
+        backgroundColor: 'transparent',
+    },
+    subTabBtnActive: {
+        backgroundColor: theme.colors.surface,
     },
     subTabText: {
-        fontSize: 13.5,
+        fontSize: 13,
         color: theme.colors.textSecondary,
         ...Typography.default('medium'),
     },
@@ -67,7 +74,7 @@ const styles = StyleSheet.create((theme) => ({
         paddingHorizontal: 6,
         paddingVertical: 1,
         borderRadius: 999,
-        backgroundColor: theme.dark ? 'rgba(255,255,255,0.10)' : 'rgba(118,118,128,0.11)',
+        backgroundColor: theme.colors.floatingOverlay.segmentedBackground,
     },
     subTabCountActive: {
         backgroundColor: theme.dark ? 'rgba(10,132,255,0.20)' : 'rgba(0,122,255,0.11)',
@@ -81,35 +88,24 @@ const styles = StyleSheet.create((theme) => ({
     subTabCountTextActive: {
         color: theme.colors.textLink,
     },
-    subTabIndicator: {
-        position: 'absolute',
-        left: 10,
-        right: 10,
-        bottom: 0,
-        height: 2,
-        borderRadius: 2,
-        backgroundColor: theme.colors.textLink,
-    },
     quickAddWrap: {
         paddingHorizontal: 16,
-        paddingTop: 14,
+        paddingTop: 12,
     },
     quickAddBox: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        height: 44,
-        borderRadius: 12,
-        paddingLeft: 12,
+        gap: 6,
+        height: 38,
+        borderRadius: 10,
+        paddingLeft: 10,
         paddingRight: 8,
         backgroundColor: theme.colors.surface,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: theme.colors.divider,
     },
     quickAddInput: {
         flex: 1,
         minWidth: 0,
-        height: 42,
+        height: 38,
         paddingVertical: 0,
         margin: 0,
         color: theme.colors.text,
@@ -524,8 +520,12 @@ function historyBadgeConfig(kind: BotMemoryHistoryEntry['kind'], dark: boolean):
 
 export const BotMemorySection = React.memo(function BotMemorySection({
     bot,
+    active = true,
+    embedded = false,
 }: {
     bot: BotRecord;
+    active?: boolean;
+    embedded?: boolean;
 }) {
     const { theme } = useUnistyles();
     const subTab = useBotStore((s) => s.activeMemorySubTab);
@@ -536,6 +536,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
     const [topics, setTopics] = React.useState<BotMemoryTopicFile[]>([]);
     const [hasLegacyUndo, setHasLegacyUndo] = React.useState(false);
     const [loading, setLoading] = React.useState(false);
+    const [hasLoaded, setHasLoaded] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
 
     const [quickAdd, setQuickAdd] = React.useState('');
@@ -546,6 +547,11 @@ export const BotMemorySection = React.memo(function BotMemorySection({
     const [openHistoryId, setOpenHistoryId] = React.useState<string | null>(null);
     const [activeTopic, setActiveTopic] = React.useState<BotMemoryTopicFile | null>(null);
     const [notice, setNotice] = React.useState<{ text: string; undoHistoryId?: string } | null>(null);
+
+    const rawModeRef = React.useRef(rawMode);
+    rawModeRef.current = rawMode;
+    const prevActiveRef = React.useRef(active);
+    const loadSeqRef = React.useRef(0);
 
     const noticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const showNotice = React.useCallback((text: string, undoHistoryId?: string) => {
@@ -560,29 +566,56 @@ export const BotMemorySection = React.memo(function BotMemorySection({
         };
     }, []);
 
-    React.useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        loadBotMemoryWorkspace(bot.id)
+    const fetchWorkspace = React.useCallback((opts: { silent: boolean }) => {
+        const seq = ++loadSeqRef.current;
+        if (!opts.silent) {
+            setLoading(true);
+        }
+        void loadBotMemoryWorkspace(bot.id)
             .then((ws) => {
-                if (cancelled) return;
+                if (loadSeqRef.current !== seq) return;
                 setContent(ws.content);
-                setRawDraft(ws.content);
+                if (!opts.silent || !rawModeRef.current) {
+                    setRawDraft(ws.content);
+                }
                 setHistory(ws.history);
                 setTopics(ws.topics);
                 setHasLegacyUndo(ws.hasUndo);
                 if (ws.history.length > 0) {
                     setOpenHistoryId((prev) => prev ?? ws.history[0].id);
                 }
+                setHasLoaded(true);
             })
-            .catch(() => {})
+            .catch(() => {
+                if (loadSeqRef.current !== seq) return;
+                setHasLoaded(true);
+            })
             .finally(() => {
-                if (!cancelled) setLoading(false);
+                if (loadSeqRef.current === seq && !opts.silent) {
+                    setLoading(false);
+                }
             });
-        return () => {
-            cancelled = true;
-        };
     }, [bot.id]);
+
+    React.useEffect(() => {
+        setContent('');
+        setRawDraft('');
+        setHistory([]);
+        setTopics([]);
+        setHasLegacyUndo(false);
+        setEditingFact(null);
+        setRawMode(false);
+        setHasLoaded(false);
+        fetchWorkspace({ silent: false });
+    }, [bot.id, fetchWorkspace]);
+
+    React.useEffect(() => {
+        const wasActive = prevActiveRef.current;
+        prevActiveRef.current = active;
+        if (!wasActive && active && hasLoaded) {
+            fetchWorkspace({ silent: true });
+        }
+    }, [active, hasLoaded, fetchWorkspace]);
 
     const facts = React.useMemo(() => parseBotMemoryFacts(content), [content]);
     const lineCount = React.useMemo(() => countBotMemoryLines(content), [content]);
@@ -755,13 +788,13 @@ export const BotMemorySection = React.memo(function BotMemorySection({
 
     return (
         <View style={{ flex: 1 }}>
-            <View style={styles.subTabBar}>
+            <View style={[styles.subTabBar, embedded && styles.subTabBarEmbedded]}>
                 {subTabs.map((t) => {
                     const active = subTab === t.key;
                     return (
                         <Pressable
                             key={t.key}
-                            style={styles.subTabBtn}
+                            style={[styles.subTabBtn, active && styles.subTabBtnActive]}
                             onPress={() => setSubTab(t.key)}
                             accessibilityRole="tab"
                             accessibilityState={{ selected: active }}
@@ -774,7 +807,6 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                                     {t.count}
                                 </Text>
                             </View>
-                            {active ? <View style={styles.subTabIndicator} /> : null}
                         </Pressable>
                     );
                 })}
@@ -789,7 +821,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                                 style={styles.quickAddInput}
                                 value={quickAdd}
                                 onChangeText={setQuickAdd}
-                                placeholder="记住新事情…（回车添加）"
+                                placeholder="记住新事情…"
                                 placeholderTextColor={theme.colors.textSecondary}
                                 editable={!busy}
                                 returnKeyType="done"
@@ -808,7 +840,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                     </View>
 
                     <ItemGroup
-                        headerStyle={{ paddingTop: 18 }}
+                        headerStyle={{ paddingTop: 20 }}
                         title={
                             <View style={styles.headerTitleRow}>
                                 <View style={styles.headerTitleLeft}>
@@ -885,9 +917,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                         ) : facts.length === 0 ? (
                             <View style={styles.emptyBox}>
                                 <Text style={styles.emptyText}>
-                                    {loading
-                                        ? '正在读取加密记忆…'
-                                        : '还没有记住任何长期事实，在上方输入一条偏好或约定吧。'}
+                                    {!hasLoaded ? '正在加载...' : '暂无长期记忆'}
                                 </Text>
                             </View>
                         ) : (
@@ -1016,7 +1046,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                         <ItemGroup headerStyle={{ paddingTop: 18 }}>
                             <View style={styles.emptyBox}>
                                 <Text style={styles.emptyText}>
-                                    {loading ? '正在加载变更历史…' : '暂无记忆变更记录。新增、修改、遗忘或夜间整理后都会记录在这里。'}
+                                    {!hasLoaded ? '正在加载...' : '暂无变更记录'}
                                 </Text>
                             </View>
                             {hasLegacyUndo ? (

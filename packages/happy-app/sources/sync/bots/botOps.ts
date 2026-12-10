@@ -8,6 +8,7 @@ import {
     type BotConfigEnvelope,
     type BotItemAnswer,
     type BotItemBodyEnvelope,
+    type BotItemStatus,
     type BotLifecycleEventType,
     type BotRunMode,
     type BotScopeMode,
@@ -40,6 +41,11 @@ import {
     type BotMemoryHistoryEntry,
     type BotMemoryTopicFile,
 } from './botMemoryModel';
+import {
+    parseBotSuggestionsFromText,
+    type BotSuggestionRecord,
+} from './botWorkModel';
+import { getSessionName } from '@/utils/sessionUtils';
 
 function persistBotsCacheSnapshot(): void {
     const accountKey = sync.serverID;
@@ -541,6 +547,228 @@ export async function submitBotAskAnswers(
         decryptBotItemEventRow(res.event),
     ]);
     useBotStore.getState().appendItemEvent(botId, itemId, item, event);
+}
+
+export async function createBotItem(
+    botId: string,
+    input: {
+        title: string;
+        description?: string;
+        status?: BotItemStatus;
+        waitReason?: string;
+        linkedSessionId?: string | null;
+    },
+): Promise<BotItemRecord> {
+    const body = BotItemBodyEnvelopeSchema.parse({
+        title: input.title.trim().slice(0, 200),
+        description: input.description ?? '',
+        ...(input.waitReason ? { waitReason: input.waitReason } : {}),
+        links: [],
+    });
+    const sealedBody = await sync.encryption.sealBotDomain(body);
+    const res = await botFetchJson<{ item: any }>(`/v1/bots/${encodeURIComponent(botId)}/items`, {
+        method: 'POST',
+        body: JSON.stringify({
+            status: input.status ?? 'working',
+            linkedSessionId: input.linkedSessionId ?? null,
+            sealedBody,
+        }),
+    });
+    const item = await decryptBotItemRow(res.item);
+    useBotStore.getState().upsertItem(item);
+    return item;
+}
+
+export async function updateBotItem(
+    botId: string,
+    itemId: string,
+    patch: {
+        status?: BotItemStatus;
+        title?: string;
+        description?: string;
+        waitReason?: string | null;
+        linkedSessionId?: string | null;
+    },
+): Promise<BotItemRecord> {
+    const existing = (useBotStore.getState().itemsByBotId[botId] ?? []).find((i) => i.id === itemId);
+    let sealedBody: string | undefined;
+
+    if (
+        patch.title !== undefined ||
+        patch.description !== undefined ||
+        patch.waitReason !== undefined
+    ) {
+        const baseBody = existing?.body ?? { title: '未命名事项', description: '', links: [] };
+        const nextWaitReason = patch.waitReason === null ? undefined : (patch.waitReason ?? baseBody.waitReason);
+        const nextBody = BotItemBodyEnvelopeSchema.parse({
+            ...baseBody,
+            ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 200) } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            waitReason: nextWaitReason,
+        });
+        sealedBody = await sync.encryption.sealBotDomain(nextBody);
+    }
+
+    const res = await botFetchJson<{ item: any }>(
+        `/v1/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}`,
+        {
+            method: 'PATCH',
+            body: JSON.stringify({
+                ...(patch.status !== undefined ? { status: patch.status } : {}),
+                ...(patch.linkedSessionId !== undefined ? { linkedSessionId: patch.linkedSessionId } : {}),
+                ...(sealedBody !== undefined ? { sealedBody } : {}),
+            }),
+        },
+    );
+    const item = await decryptBotItemRow(res.item);
+    useBotStore.getState().upsertItem(item);
+    return item;
+}
+
+// ============================================================================
+// Look around Suggestions (encrypted KV + home session `<bot_suggestions>` parse)
+// ============================================================================
+
+type KvSuggestionsEnvelope = { v: 1; items: BotSuggestionRecord[] };
+type KvDismissedSuggestionsEnvelope = { v: 1; ids: string[] };
+
+export async function loadBotSuggestions(bot: BotRecord): Promise<BotSuggestionRecord[]> {
+    const [kvDoc, dismissedDoc] = await Promise.all([
+        kvGetDoc(`bot:${bot.id}:suggestions`),
+        kvGetDoc(`bot:${bot.id}:suggestions:dismissed`),
+    ]);
+    const [kvOpened, dismissedOpened] = await Promise.all([
+        openKvEnvelope<KvSuggestionsEnvelope>(kvDoc),
+        openKvEnvelope<KvDismissedSuggestionsEnvelope>(dismissedDoc),
+    ]);
+    const dismissed = new Set<string>(Array.isArray(dismissedOpened?.ids) ? dismissedOpened.ids : []);
+    const byId = new Map<string, BotSuggestionRecord>();
+
+    if (Array.isArray(kvOpened?.items)) {
+        for (const item of kvOpened.items) {
+            if (item && typeof item.id === 'string' && !dismissed.has(item.id)) {
+                byId.set(item.id, item);
+            }
+        }
+    }
+
+    // Also parse recent `<bot_suggestions>` blocks from the Bot's loaded home session messages
+    if (bot.homeSessionId) {
+        const msgState = storage.getState().sessionMessages[bot.homeSessionId];
+        const msgs = msgState?.messages ?? [];
+        for (const msg of msgs.slice(-25)) {
+            if (msg.kind === 'agent-text' && typeof msg.text === 'string' && msg.text.includes('<bot_suggestions>')) {
+                for (const sg of parseBotSuggestionsFromText(msg.text, msg.createdAt, msg.id)) {
+                    if (!dismissed.has(sg.id) && !byId.has(sg.id)) {
+                        byId.set(sg.id, sg);
+                    }
+                }
+            }
+        }
+    }
+
+    return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt).slice(0, 12);
+}
+
+export async function dismissBotSuggestion(botId: string, suggestionId: string): Promise<void> {
+    const key = `bot:${botId}:suggestions:dismissed`;
+    const existing = await kvGetDoc(key);
+    const opened = await openKvEnvelope<KvDismissedSuggestionsEnvelope>(existing);
+    const ids = Array.from(new Set([...(Array.isArray(opened?.ids) ? opened.ids : []), suggestionId])).slice(-200);
+    await botFetchJson('/v1/kv', {
+        method: 'POST',
+        body: JSON.stringify({
+            mutations: [
+                {
+                    key,
+                    value: encodeKvSealed(await sync.encryption.sealBotDomain({ v: 1, ids } satisfies KvDismissedSuggestionsEnvelope)),
+                    version: existing ? existing.version : -1,
+                },
+            ],
+        }),
+    });
+}
+
+export async function acceptBotSuggestion(
+    bot: BotRecord,
+    suggestion: BotSuggestionRecord,
+): Promise<BotItemRecord> {
+    const created = await createBotItem(bot.id, {
+        title: suggestion.title,
+        description: suggestion.detail ?? '由 Look around 巡检建议转为正式任务',
+        status: 'working',
+        linkedSessionId: suggestion.sessionId ?? null,
+    });
+    await dismissBotSuggestion(bot.id, suggestion.id).catch(() => {});
+    if (bot.homeSessionId) {
+        const promptLines = [
+            `我同意执行这条巡检建议（已建事项 #${created.seq}）：${suggestion.title}`,
+            ...(suggestion.detail ? [`补充背景：${suggestion.detail}`] : []),
+            ...(suggestion.sessionId ? [`关联会话 ID：${suggestion.sessionId}`] : []),
+            '请开始推进并在需要我拍板时使用 bot_ask_user。',
+        ];
+        await sync.sendOrQueueMessage(bot.homeSessionId, promptLines.join('\n')).catch(() => {});
+    }
+    return created;
+}
+
+/**
+ * Summons a Bot from any non-private ordinary session via `@botSlug` / `@botName`:
+ * 1. Attaches the session watch (`manage` if unowned, else `observe`) when not yet watched.
+ * 2. Creates a tracked `working` BotItem linked to this session.
+ * 3. Sends the contextual request directly to the Bot's home session so it wakes up and acts.
+ */
+export async function summonBotInSession(params: {
+    bot: BotRecord;
+    sessionId: string;
+    instruction: string;
+}): Promise<{ item: BotItemRecord; watchMode: BotWatchMode }> {
+    const { bot, sessionId, instruction } = params;
+    const session = storage.getState().sessions[sessionId];
+    if (!session) {
+        throw new Error('当前会话未加载');
+    }
+    if (session.accessLevel || session.ownerProfile) {
+        throw new Error('共享会话不支持召唤 Bot');
+    }
+    if (session.botDataKey === null) {
+        throw new Error('当前会话已设为私密，请先解除私密后再召唤 Bot');
+    }
+
+    const store = useBotStore.getState();
+    const existingWatches = store.watchesBySessionId[sessionId] ?? [];
+    const ownWatch = existingWatches.find((w) => w.botId === bot.id);
+    const otherManager = existingWatches.find((w) => w.mode === 'manage' && w.botId !== bot.id);
+    let watchMode: BotWatchMode = ownWatch?.mode ?? (otherManager ? 'observe' : 'manage');
+
+    if (!ownWatch) {
+        const attached = await attachSessionWatch(bot.id, sessionId, watchMode);
+        watchMode = attached.mode;
+    }
+
+    const sessionTitle = getSessionName(session);
+    const cleanInstruction = instruction.trim() || `请关注并协助处理会话「${sessionTitle}」`;
+    const item = await createBotItem(bot.id, {
+        title: cleanInstruction.slice(0, 120),
+        description: `来自普通会话「${sessionTitle}」的 @${bot.config.name} 召唤`,
+        status: 'working',
+        linkedSessionId: sessionId,
+    });
+
+    if (bot.homeSessionId) {
+        const machine = session.metadata?.machineId
+            ? storage.getState().machines[session.metadata.machineId]
+            : null;
+        const machineName = machine?.metadata?.displayName || machine?.metadata?.host || session.metadata?.machineId || '未知机器';
+        const prompt = [
+            `[来自会话 @召唤] 用户在会话「${sessionTitle}」（${machineName}，sessionId: ${sessionId}，当前绑定：${watchMode === 'manage' ? '托管' : '只读监听'}）中召唤了你：`,
+            cleanInstruction,
+            `已自动登记为工作项 #${item.seq}（itemId: ${item.id}）。请先用 session_read 读取该会话最新上下文，再按指示跟进；完成后请通过 bot_item 更新状态。`,
+        ].join('\n');
+        await sync.sendOrQueueMessage(bot.homeSessionId, prompt);
+    }
+
+    return { item, watchMode };
 }
 
 // ============================================================================
@@ -1116,25 +1344,58 @@ export interface BotScheduledTaskSummary {
     nextRunAt: string | null;
     lastRunAt: string | null;
     lastRunStatus: string | null;
+    title: string | null;
+    prompt: string | null;
 }
 
 export async function listBotSchedules(botId: string): Promise<BotScheduledTaskSummary[]> {
     const res = await botFetchJson<{ tasks: any[] }>(
         `/v1/scheduled-tasks?botId=${encodeURIComponent(botId)}`,
     );
-    return (res.tasks ?? []).map((task) => ({
-        id: task.id,
-        machineId: task.machineId,
-        enabled: Boolean(task.enabled),
-        botId: task.botId ?? null,
-        botRunMode: (task.botRunMode ?? null) as BotRunMode | null,
-        scheduleKind: task.scheduleKind,
-        scheduleSpec: task.scheduleSpec,
-        timezone: task.timezone ?? 'UTC',
-        nextRunAt: task.nextRunAt ?? null,
-        lastRunAt: task.lastRunAt ?? null,
-        lastRunStatus: task.lastRunStatus ?? null,
-    }));
+    const tasks = res.tasks ?? [];
+    const sealedPayloads = tasks.map((t) => (typeof t.sealedPayload === 'string' ? t.sealedPayload : null));
+    const openedPayloads = sealedPayloads.some(Boolean)
+        ? await sync.encryption.openOrchestrator(sealedPayloads).catch(() => sealedPayloads.map(() => null))
+        : sealedPayloads.map(() => null);
+
+    return tasks.map((task, idx) => {
+        const opened = openedPayloads[idx] as { title?: string; prompt?: string } | null;
+        return {
+            id: task.id,
+            machineId: task.machineId,
+            enabled: Boolean(task.enabled),
+            botId: task.botId ?? null,
+            botRunMode: (task.botRunMode ?? null) as BotRunMode | null,
+            scheduleKind: task.scheduleKind,
+            scheduleSpec: task.scheduleSpec,
+            timezone: task.timezone ?? 'UTC',
+            nextRunAt: task.nextRunAt ?? null,
+            lastRunAt: task.lastRunAt ?? null,
+            lastRunStatus: task.lastRunStatus ?? null,
+            title: typeof opened?.title === 'string' ? opened.title : null,
+            prompt: typeof opened?.prompt === 'string' ? opened.prompt : null,
+        };
+    });
+}
+
+export async function toggleBotScheduleEnabled(taskId: string, enabled: boolean): Promise<void> {
+    await botFetchJson(`/v1/scheduled-tasks/${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+    });
+}
+
+export async function triggerBotScheduleNow(taskId: string): Promise<void> {
+    await botFetchJson(`/v1/scheduled-tasks/${encodeURIComponent(taskId)}/trigger`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+    });
+}
+
+export async function deleteBotSchedule(taskId: string): Promise<void> {
+    await botFetchJson(`/v1/scheduled-tasks/${encodeURIComponent(taskId)}`, {
+        method: 'DELETE',
+    });
 }
 
 function resolveLocalTimezone(): string {
@@ -1191,7 +1452,8 @@ export async function syncBotBackgroundSchedules(bot: BotRecord): Promise<BotSch
                 '1. Call session_list to inspect active/recent non-private sessions across machines.',
                 '2. Read only sessions that finished with errors or appear stalled (session_read).',
                 '3. Check existing items via bot_item(list). Never modify files or send messages.',
-                '4. If nothing requires attention, reply NO_REPLY.',
+                '4. If you spot optional non-urgent follow-ups, emit <bot_suggestions>[{"title":"...","detail":"...","sessionId":"..."}]</bot_suggestions>.',
+                '5. If nothing requires attention, reply NO_REPLY.',
             ].join('\n'),
             scheduleSpec: {
                 kind: 'interval',

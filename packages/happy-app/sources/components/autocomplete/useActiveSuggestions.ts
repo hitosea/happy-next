@@ -7,13 +7,16 @@ interface SuggestionOptions {
     wrapAround?: boolean;      // If true, wrap around when reaching top/bottom
 }
 
+export interface ActiveSuggestionItem {
+    key: string;
+    text: string;
+    component: React.ElementType;
+    sectionHeader?: string;
+}
+
 export function useActiveSuggestions(
     query: string | null, 
-    handler: (query: string) => Promise<{
-        key: string,
-        text: string,
-        component: React.ElementType
-    }[]>,
+    handler: (query: string) => Promise<ActiveSuggestionItem[]>,
     options: SuggestionOptions = {}
 ) {
     const { 
@@ -24,7 +27,7 @@ export function useActiveSuggestions(
 
     // State for suggestions
     const [state, setState] = React.useState<{
-        suggestions: { key: string, text: string, component: React.ElementType }[];
+        suggestions: ActiveSuggestionItem[];
         selected: number,
     }>({
         suggestions: [],

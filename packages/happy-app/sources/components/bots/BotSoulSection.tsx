@@ -200,10 +200,16 @@ const styles = StyleSheet.create((theme) => ({
     inlineBold: {
         ...Typography.default('semiBold'),
     },
+    emptyBox: {
+        paddingHorizontal: 18,
+        paddingVertical: 24,
+        alignItems: 'center',
+    },
     emptyPreview: {
         fontSize: 13.5,
         lineHeight: 20,
         color: theme.colors.textSecondary,
+        textAlign: 'center',
         ...Typography.default(),
     },
     editorWrap: {
@@ -305,10 +311,12 @@ export const BotSoulSection = React.memo(function BotSoulSection({
     bot,
     onClosePanel,
     embedded = false,
+    active = true,
 }: {
     bot: BotRecord;
     onClosePanel: () => void;
     embedded?: boolean;
+    active?: boolean;
 }) {
     const { theme } = useUnistyles();
     const navigateToSession = useNavigateToSession();
@@ -318,34 +326,64 @@ export const BotSoulSection = React.memo(function BotSoulSection({
     const [draft, setDraft] = React.useState('');
     const [mode, setMode] = React.useState<'read' | 'edit'>('read');
     const [loading, setLoading] = React.useState(false);
+    const [hasLoaded, setHasLoaded] = React.useState(false);
     const [saving, setSaving] = React.useState(false);
     const [conflict, setConflict] = React.useState<{ latestContent: string; latestVersion: number } | null>(null);
 
     const lastTapRef = React.useRef<number>(0);
     const inFlightSaveRef = React.useRef<{ text: string; promise: Promise<boolean> } | null>(null);
+    const dirtyRef = React.useRef(false);
+    const prevActiveRef = React.useRef(active);
+    const loadSeqRef = React.useRef(0);
 
-    React.useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        setConflict(null);
-        loadBotSoulDoc(bot.id)
+    const dirty = draft !== baseContent;
+    dirtyRef.current = dirty;
+
+    const fetchSoul = React.useCallback((opts: { silent: boolean }) => {
+        const seq = ++loadSeqRef.current;
+        if (!opts.silent) {
+            setLoading(true);
+            setConflict(null);
+        }
+        void loadBotSoulDoc(bot.id)
             .then((doc) => {
-                if (cancelled) return;
+                if (loadSeqRef.current !== seq) return;
+                if (opts.silent && dirtyRef.current) {
+                    return;
+                }
                 setBaseContent(doc.content);
                 setBaseVersion(doc.version);
                 setDraft(doc.content);
-                setMode(doc.content.trim() ? 'read' : 'edit');
+                setHasLoaded(true);
             })
-            .catch(() => {})
+            .catch(() => {
+                if (loadSeqRef.current !== seq) return;
+                setHasLoaded(true);
+            })
             .finally(() => {
-                if (!cancelled) setLoading(false);
+                if (loadSeqRef.current === seq && !opts.silent) {
+                    setLoading(false);
+                }
             });
-        return () => {
-            cancelled = true;
-        };
     }, [bot.id]);
 
-    const dirty = draft !== baseContent;
+    React.useEffect(() => {
+        setBaseContent('');
+        setBaseVersion(-1);
+        setDraft('');
+        setMode('read');
+        setConflict(null);
+        setHasLoaded(false);
+        fetchSoul({ silent: false });
+    }, [bot.id, fetchSoul]);
+
+    React.useEffect(() => {
+        const wasActive = prevActiveRef.current;
+        prevActiveRef.current = active;
+        if (!wasActive && active && hasLoaded) {
+            fetchSoul({ silent: true });
+        }
+    }, [active, hasLoaded, fetchSoul]);
 
     const persistDraft = React.useCallback(async (opts?: { force?: boolean; nextText?: string }): Promise<boolean> => {
         const textToSave = opts?.nextText ?? draft;
@@ -473,7 +511,7 @@ export const BotSoulSection = React.memo(function BotSoulSection({
             ) : null}
 
             <ItemGroup
-                headerStyle={{ paddingTop: 18 }}
+                headerStyle={{ paddingTop: embedded ? 6 : 16 }}
                 footer={`${lineCount} 行 · ${charCount} 字 · ${mode === 'read' ? '双击正文可快速编辑' : '失焦或切回阅读将自动加密保存'}`}
             >
                 <View style={styles.cardHead}>
@@ -513,15 +551,15 @@ export const BotSoulSection = React.memo(function BotSoulSection({
                 </View>
 
                 {mode === 'read' ? (
-                    <Pressable style={styles.previewWrap} onPress={handlePreviewPress}>
-                        {!baseContent.trim() ? (
+                    !baseContent.trim() ? (
+                        <Pressable style={styles.emptyBox} onPress={handlePreviewPress}>
                             <Text style={styles.emptyPreview}>
-                                {loading
-                                    ? '正在读取 SOUL.md…'
-                                    : '暂未填写人设说明。点右上角「编辑」或点击下方「在聊天中让 Bot 修改人设」。'}
+                                {!hasLoaded ? '正在加载...' : '暂无人设说明'}
                             </Text>
-                        ) : (
-                            blocks.map((block, idx) => {
+                        </Pressable>
+                    ) : (
+                        <Pressable style={styles.previewWrap} onPress={handlePreviewPress}>
+                            {blocks.map((block, idx) => {
                                 switch (block.kind) {
                                     case 'hr':
                                         return <View key={idx} style={styles.hr} />;
@@ -590,9 +628,9 @@ export const BotSoulSection = React.memo(function BotSoulSection({
                                             </Text>
                                         );
                                 }
-                            })
-                        )}
-                    </Pressable>
+                            })}
+                        </Pressable>
+                    )
                 ) : (
                     <View style={styles.editorWrap}>
                         <TextInput

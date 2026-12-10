@@ -62,6 +62,7 @@ export const BotRightPanelDock = memo(({ children }: { children: ReactNode }) =>
     const open = useBotStore((s) => s.desktopPanelOpen);
     const activeBotId = useBotStore((s) => s.activePanelBotId);
     const activePanelTab = useBotStore((s) => s.activePanelTab);
+    const activeWorkSubTab = useBotStore((s) => s.activeWorkSubTab);
     const activeMemorySubTab = useBotStore((s) => s.activeMemorySubTab);
     const bots = useBotStore((s) => s.bots);
     const bot = activeBotId ? bots[activeBotId] ?? null : null;
@@ -149,9 +150,14 @@ export const BotRightPanelDock = memo(({ children }: { children: ReactNode }) =>
     React.useEffect(() => {
         if (!visible || isWide || !activeBotId) return;
         closeBotPanel();
-        const subQuery = activePanelTab === 'memory' && activeMemorySubTab === 'history' ? '&sub=history' : '';
+        const sub = activePanelTab === 'memory'
+            ? activeMemorySubTab
+            : activePanelTab === 'watches'
+                ? activeWorkSubTab
+                : '';
+        const subQuery = sub ? `&sub=${encodeURIComponent(sub)}` : '';
         router.push(`/bot/${encodeURIComponent(activeBotId)}/panel?tab=${encodeURIComponent(activePanelTab)}${subQuery}`);
-    }, [visible, isWide, activeBotId, activePanelTab, activeMemorySubTab, closeBotPanel, router]);
+    }, [visible, isWide, activeBotId, activePanelTab, activeWorkSubTab, activeMemorySubTab, closeBotPanel, router]);
 
     // Wide desktop: when the user navigates to another session while the panel is open,
     // follow to the new Bot if it's a Bot home session, or close if it's a regular session / other page.

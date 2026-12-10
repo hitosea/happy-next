@@ -131,7 +131,7 @@ function EmptyMessagesContent({ session }: { session: Session }) {
                                 {homeBot.config?.name || homeBot.slug}
                             </Text>
                             <Text style={styles.pathText}>
-                                {`${hostDisplayName ? `${hostDisplayName} · ` : ''}${homeBot.scopeMode === 'global' ? '全局管理' : '指定范围'}`}
+                                {hostDisplayName ? `${hostDisplayName} · @${homeBot.slug}` : `@${homeBot.slug}`}
                             </Text>
                         </>
                     ) : (

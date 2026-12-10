@@ -779,7 +779,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                 marginTop: 4,
                                 ...Typography.default(),
                             }}>
-                                {`${homeBot.scopeMode === 'global' ? '全局管理' : '指定范围'} · 托管 ${botManagedCount} · 监听 ${botObservedCount}`}
+                                {`托管 ${botManagedCount} · 监听 ${botObservedCount}`}
                             </Text>
                         )}
                     </View>

@@ -286,7 +286,7 @@ export const BotSidebarSection = React.memo(({
                 const subParts: string[] = [];
                 if (managedCount > 0) subParts.push(`托管 ${managedCount}`);
                 if (observedCount > 0) subParts.push(`监听 ${observedCount}`);
-                if (subParts.length === 0) subParts.push(bot.scopeMode === 'global' ? '全局待命' : '指定范围');
+                if (subParts.length === 0) subParts.push('待命');
                 if (hostLabel) subParts.push(hostLabel);
 
                 return (

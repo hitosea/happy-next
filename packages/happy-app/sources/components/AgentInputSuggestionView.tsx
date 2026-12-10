@@ -4,6 +4,8 @@ import { StyleSheet } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
+import { BotAvatar } from '@/components/bots/BotVisuals';
+import type { BotRecord } from '@/sync/bots/botStore';
 
 type SuggestionScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 
@@ -147,6 +149,33 @@ export const FileMentionSuggestion = React.memo(({ fileName, filePath, fileType 
     );
 });
 
+interface BotMentionProps {
+    bot: BotRecord;
+    hostName?: string | null;
+}
+
+export const BotMentionSuggestion = React.memo(({ bot, hostName }: BotMentionProps) => {
+    const sub = hostName ? `@${bot.slug} · ${hostName}` : `@${bot.slug}`;
+    return (
+        <View style={styles.suggestionContainer}>
+            <View style={styles.botAvatarWrap}>
+                <BotAvatar bot={bot} size={28} />
+            </View>
+            <Text style={[styles.commandText, { marginRight: 10 }]} numberOfLines={1}>
+                {bot.config.name}
+            </Text>
+            <Text style={styles.descriptionText} numberOfLines={1}>
+                {sub}
+            </Text>
+            <View style={[styles.scopeBadge, styles.badgeRepo]}>
+                <Text style={[styles.scopeBadgeText, styles.badgeRepoText]} numberOfLines={1}>
+                    Bot
+                </Text>
+            </View>
+        </View>
+    );
+});
+
 const styles = StyleSheet.create((theme, runtime) => ({
     suggestionContainer: {
         flexDirection: 'row',
@@ -178,6 +207,13 @@ const styles = StyleSheet.create((theme, runtime) => ({
         backgroundColor: runtime.themeName === 'dark'
             ? theme.colors.surfaceHighest
             : theme.colors.surfaceHigh,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 12,
+    },
+    botAvatarWrap: {
+        width: 32,
+        height: 32,
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 12,

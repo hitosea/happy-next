@@ -101,7 +101,7 @@ interface AgentInputProps {
         };
     };
     autocompletePrefixes: string[];
-    autocompleteSuggestions: (query: string) => Promise<{ key: string, text: string, component: React.ElementType }[]>;
+    autocompleteSuggestions: (query: string) => Promise<{ key: string, text: string, component: React.ElementType, sectionHeader?: string }[]>;
     usageData?: {
         inputTokens: number;
         outputTokens: number;
@@ -2099,6 +2099,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                 const Component = s.component;
                                 return <Component key={s.key} />;
                             })}
+                            sectionHeaders={suggestions.map(s => s.sectionHeader)}
                             selectedIndex={selected}
                             onSelect={handleSuggestionSelect}
                             itemHeight={48}

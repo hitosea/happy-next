@@ -1,4 +1,4 @@
-import { CommandSuggestion, FileMentionSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
+import { BotMentionSuggestion, CommandSuggestion, FileMentionSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
 import * as React from 'react';
 import { searchFiles, FileItem } from '@/sync/suggestionFile';
 import { searchCommands, getAllCommands, getCapabilityCommands, CommandItem } from '@/sync/suggestionCommands';
@@ -15,6 +15,7 @@ import { rankSuggestions, scopeOrder } from '@/sync/suggestionRanking';
 import type { SessionCapabilities } from '@/sync/storageTypes';
 import { sync } from '@/sync/sync';
 import { getSession, storage } from '@/sync/storage';
+import { findBotByHomeSessionId, useBotStore } from '@/sync/bots/botStore';
 
 
 const capabilitiesFetches = new Map<string, Promise<void>>();
@@ -45,6 +46,7 @@ type Suggestion = {
     key: string;
     text: string;
     component: React.ComponentType;
+    sectionHeader?: string;
 };
 
 function toCommandSuggestions(commands: CommandItem[]): Suggestion[] {
@@ -159,11 +161,42 @@ export async function getSkillSuggestions(
     }
 }
 
-export async function getFileMentionSuggestions(sessionId: string, query: string): Promise<{
-    key: string;
-    text: string;
-    component: React.ComponentType;
-}[]> {
+export function getBotMentionSuggestions(sessionId: string, query: string): Suggestion[] {
+    const session = getSession(sessionId);
+    if (!session || session.accessLevel || session.ownerProfile || session.botDataKey === null) {
+        return [];
+    }
+    const botState = useBotStore.getState();
+    // Don't offer summoning bots inside a Bot's own home session
+    if (findBotByHomeSessionId(botState.bots, sessionId)) {
+        return [];
+    }
+
+    const searchTerm = query.slice(1).trim().toLowerCase();
+    const machines = storage.getState().machines;
+    const matched = botState.botOrder
+        .map((id) => botState.bots[id])
+        .filter((bot): bot is NonNullable<typeof bot> => Boolean(bot && bot.status === 'active'))
+        .filter((bot) => {
+            if (!searchTerm) return true;
+            return (
+                bot.slug.toLowerCase().includes(searchTerm) ||
+                bot.config.name.toLowerCase().includes(searchTerm)
+            );
+        });
+
+    return matched.map((bot) => {
+        const machine = bot.hostMachineId ? machines[bot.hostMachineId] : null;
+        const hostName = machine?.metadata?.displayName || machine?.metadata?.host || null;
+        return {
+            key: `bot-${bot.id}`,
+            text: `@${bot.slug}`,
+            component: () => React.createElement(BotMentionSuggestion, { bot, hostName }),
+        };
+    });
+}
+
+export async function getFileMentionSuggestions(sessionId: string, query: string): Promise<Suggestion[]> {
     const searchTerm = query.slice(1);
 
     try {
@@ -184,11 +217,7 @@ export async function getFileMentionSuggestions(sessionId: string, query: string
     }
 }
 
-export async function getSuggestions(sessionId: string, query: string): Promise<{
-    key: string;
-    text: string;
-    component: React.ComponentType;
-}[]> {
+export async function getSuggestions(sessionId: string, query: string): Promise<Suggestion[]> {
     if (!query || query.length === 0) {
         return [];
     }
@@ -216,7 +245,13 @@ export async function getSuggestions(sessionId: string, query: string): Promise<
     }
 
     if (query.startsWith('@')) {
-        return getFileMentionSuggestions(sessionId, query);
+        const botSuggestions = getBotMentionSuggestions(sessionId, query);
+        const fileSuggestions = await getFileMentionSuggestions(sessionId, query);
+        if (botSuggestions.length > 0 && fileSuggestions.length > 0) {
+            botSuggestions[0] = { ...botSuggestions[0], sectionHeader: 'Bots' };
+            fileSuggestions[0] = { ...fileSuggestions[0], sectionHeader: '文件' };
+        }
+        return [...botSuggestions, ...fileSuggestions];
     }
 
     return [];

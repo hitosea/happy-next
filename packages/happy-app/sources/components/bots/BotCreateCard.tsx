@@ -313,15 +313,11 @@ export const BotCreateCard = React.memo(({
     }, []);
 
     const summaryText = React.useMemo(() => {
-        const parts: string[] = [];
-        if (activePreset) parts.push(activePreset.label);
-        parts.push(draft.scopeMode === 'global' ? '管理全部会话' : '仅指定会话');
-        const extras: string[] = [];
-        if (draft.lookAroundEnabled) extras.push('巡检');
-        if (draft.tidyUpEnabled) extras.push('夜间整理');
-        if (extras.length > 0) parts.push(extras.join('/'));
+        const parts: string[] = [activePreset ? activePreset.label : '默认'];
+        if (draft.lookAroundEnabled) parts.push('定时巡检');
+        if (draft.tidyUpEnabled) parts.push('夜间整理');
         return parts.join(' · ');
-    }, [activePreset, draft.scopeMode, draft.lookAroundEnabled, draft.tidyUpEnabled]);
+    }, [activePreset, draft.lookAroundEnabled, draft.tidyUpEnabled]);
 
     const handleSelectBlank = React.useCallback(() => {
         setActivePresetId(null);
@@ -468,51 +464,7 @@ export const BotCreateCard = React.memo(({
 
                     <View style={styles.divider} />
 
-                    {/* Section 2: Scope Mode */}
-                    <View style={styles.sectionBlock}>
-                        <View style={styles.sectionHeadRow}>
-                            <Text style={styles.sectionLabel}>管理范围</Text>
-                            <Text style={styles.sectionHint}>自动排除私密与共享会话</Text>
-                        </View>
-                        <View style={styles.scopeRow}>
-                            <Pressable
-                                style={[
-                                    styles.scopeOption,
-                                    draft.scopeMode === 'global' && styles.scopeOptionActive,
-                                ]}
-                                onPress={() => onChange({ ...draft, scopeMode: 'global' })}
-                            >
-                                <Ionicons
-                                    name="globe-outline"
-                                    size={14}
-                                    color={draft.scopeMode === 'global' ? theme.colors.textLink : theme.colors.textSecondary}
-                                />
-                                <Text style={[styles.scopeLabel, draft.scopeMode === 'global' && styles.scopeLabelActive]}>
-                                    管理全部会话
-                                </Text>
-                            </Pressable>
-                            <Pressable
-                                style={[
-                                    styles.scopeOption,
-                                    draft.scopeMode === 'scoped' && styles.scopeOptionActive,
-                                ]}
-                                onPress={() => onChange({ ...draft, scopeMode: 'scoped' })}
-                            >
-                                <Ionicons
-                                    name="radio-button-on-outline"
-                                    size={14}
-                                    color={draft.scopeMode === 'scoped' ? theme.colors.textLink : theme.colors.textSecondary}
-                                />
-                                <Text style={[styles.scopeLabel, draft.scopeMode === 'scoped' && styles.scopeLabelActive]}>
-                                    仅指定会话
-                                </Text>
-                            </Pressable>
-                        </View>
-                    </View>
-
-                    <View style={styles.divider} />
-
-                    {/* Section 3: Background Schedules */}
+                    {/* Section 2: Background Schedules */}
                     <View style={styles.switchRow}>
                         <View style={styles.switchTextCol}>
                             <Text style={styles.switchLabel}>Look around 只读巡检</Text>

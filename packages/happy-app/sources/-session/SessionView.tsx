@@ -6,7 +6,8 @@ import { BotAskCardDock } from '@/components/bots/BotAskCardDock';
 import { BotSessionHeaderAction, BotSessionLeaseBanner, useHasBotLeaseBanner } from '@/components/bots/BotSessionLeaseBanner';
 import { BotAvatar, SessionAgentCircleIcon } from '@/components/bots/BotVisuals';
 import { findBotByHomeSessionId, findPendingAskForBot, useBotStore, type BotRecord } from '@/sync/bots/botStore';
-import { fetchBotItems, reportSessionTyping } from '@/sync/bots/botOps';
+import { fetchBotItems, reportSessionTyping, summonBotInSession } from '@/sync/bots/botOps';
+import { parseBotMentionFromMessage } from '@/sync/bots/botWorkModel';
 import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
 import { Avatar } from '@/components/Avatar';
 import { MultiTextInputHandle } from '@/components/MultiTextInput';
@@ -229,7 +230,7 @@ export const SessionView = React.memo((props: { id: string }) => {
     const headerSubtitle = !isDataReady
         ? undefined
         : headerHomeBot
-            ? `${hostDisplayName ? `${hostDisplayName} · ` : ''}${headerHomeBot.scopeMode === 'global' ? '全局管理' : '指定范围'}`
+            ? (hostDisplayName ? `${hostDisplayName} · @${headerHomeBot.slug}` : `@${headerHomeBot.slug}`)
             : session?.metadata?.path
                 ? formatPathRelativeToHome(session.metadata.path, session.metadata?.homeDir)
                 : undefined;
@@ -1633,6 +1634,49 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 clearDraft();
                 handleOpenDuplicateSheet();
                 return;
+            }
+
+            // Handle leading `@botSlug` / `@botName` summon inside an ordinary session
+            if (messageToSend.startsWith('@')) {
+                const botState = useBotStore.getState();
+                const isOwnBotSession = Boolean(findBotByHomeSessionId(botState.bots, sessionId));
+                if (!isOwnBotSession) {
+                    const activeBots = botState.botOrder
+                        .map((id) => botState.bots[id])
+                        .filter((b): b is BotRecord => Boolean(b && b.status === 'active'));
+                    const mention = parseBotMentionFromMessage(messageToSend, activeBots);
+                    if (mention) {
+                        setIsSending(true);
+                        try {
+                            rememberSentInput(messageToSend);
+                            const res = await summonBotInSession({
+                                bot: mention.bot,
+                                sessionId,
+                                instruction: mention.instruction,
+                            });
+                            setMessage('');
+                            clearDraft();
+                            Modal.alert(
+                                `已召唤 ${mention.bot.config.name}`,
+                                `已自动开启${res.watchMode === 'manage' ? '托管' : '只读监听'}并登记为工作项 #${res.item.seq}，${mention.bot.config.name} 正在处理中。`,
+                                [
+                                    { text: '留在当前会话', style: 'cancel' },
+                                    ...(mention.bot.homeSessionId
+                                        ? [{
+                                            text: '去 Bot 会话',
+                                            onPress: () => router.push(`/session/${mention.bot.homeSessionId}`),
+                                        }]
+                                        : []),
+                                ],
+                            );
+                        } catch (err) {
+                            Modal.alert('无法召唤 Bot', err instanceof Error ? err.message : String(err));
+                        } finally {
+                            setIsSending(false);
+                        }
+                        return;
+                    }
+                }
             }
 
             if (filesBlockSend()) return;

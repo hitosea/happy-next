@@ -16,7 +16,7 @@ import { MachineIcon } from '@/components/MachineAvatar';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { Modal } from '@/modal';
-import { useAllMachines, useSessions } from '@/sync/storage';
+import { useAllMachines } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { getSessionName } from '@/utils/sessionUtils';
@@ -34,7 +34,8 @@ import {
     updateBotSettings,
     type BotScheduledTaskSummary,
 } from '@/sync/bots/botOps';
-import { BotAvatar, BotHeaderStatusIcon, SessionAgentCircleIcon } from './BotVisuals';
+import { BotAvatar, BotHeaderStatusIcon } from './BotVisuals';
+import { BotWorkSection } from './BotWorkSection';
 import { BotMemorySection } from './BotMemorySection';
 import { BotSoulSection } from './BotSoulSection';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
@@ -56,7 +57,7 @@ const styles = StyleSheet.create((theme) => ({
         backgroundColor: theme.colors.groupped.background,
         borderBottomWidth: 0,
         paddingTop: 8,
-        paddingBottom: 4,
+        paddingBottom: 12,
     },
     headerRow: {
         flexDirection: 'row',
@@ -95,18 +96,33 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         marginHorizontal: 16,
         padding: 3,
+        gap: 2,
         borderRadius: 10,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(118, 118, 128, 0.10)',
+        backgroundColor: theme.colors.floatingOverlay.segmentedBackground,
+    },
+    segmentedTrackDesktop: {
+        marginTop: 4,
     },
     segmentedTab: {
         flex: 1,
         height: 30,
         borderRadius: 7.5,
+        flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
+        gap: 4,
+    },
+    segmentedTabDesktop: {
+        height: 28,
+    },
+    segmentedRedDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#FF3B30',
     },
     segmentedTabActive: {
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF',
+        backgroundColor: theme.colors.floatingOverlay.segmentedSelected,
         shadowColor: '#000000',
         shadowOffset: { width: 0, height: 1 },
         shadowOpacity: theme.dark ? 0.22 : 0.08,
@@ -125,6 +141,9 @@ const styles = StyleSheet.create((theme) => ({
     scroll: {
         flex: 1,
     },
+    hiddenPane: {
+        display: 'none',
+    },
     scrollContent: {
         flexGrow: 1,
         paddingBottom: 56,
@@ -139,13 +158,11 @@ const styles = StyleSheet.create((theme) => ({
 }));
 
 const TABS: Array<{ key: BotPanelTab; label: string }> = [
-    { key: 'watches', label: '监管' },
+    { key: 'watches', label: '工作' },
     { key: 'memory', label: '记忆' },
     { key: 'soul', label: '人设' },
     { key: 'settings', label: '设置' },
 ];
-
-const EMPTY_WATCHES: BotWatchRecord[] = [];
 
 export const BotPanel = React.memo(({
     bot,
@@ -163,27 +180,35 @@ export const BotPanel = React.memo(({
     const { theme } = useUnistyles();
     const activeTab = useBotStore((s) => s.activePanelTab);
     const setPanelTab = useBotStore((s) => s.setPanelTab);
-    const watches = useBotStore((s) => s.watchesByBotId[bot.id] ?? EMPTY_WATCHES);
     const allMachines = useAllMachines();
     const machineNames = useMachineNameMap();
-    const rawSessions = useSessions();
     const navigateToSession = useNavigateToSession();
 
-    const sessionsById = React.useMemo(() => {
-        const map = new Map<string, Session>();
-        if (!rawSessions) return map;
-        for (const item of rawSessions) {
-            if (typeof item !== 'string') {
-                map.set(item.id, item);
-            }
-        }
-        return map;
-    }, [rawSessions]);
-
-    const [showAttachPicker, setShowAttachPicker] = React.useState(false);
     const [showOnboardingSync, setShowOnboardingSync] = React.useState(false);
     const [schedules, setSchedules] = React.useState<BotScheduledTaskSummary[]>([]);
     const [syncingSchedules, setSyncingSchedules] = React.useState(false);
+    // Keep visited tabs mounted while the panel stays open so switching tabs never resets state or flickers.
+    const [mountedTabs, setMountedTabs] = React.useState<Record<BotPanelTab, boolean>>(() => ({
+        watches: activeTab === 'watches',
+        memory: activeTab === 'memory',
+        soul: activeTab === 'soul',
+        settings: activeTab === 'settings',
+    }));
+
+    React.useEffect(() => {
+        const currentTab = useBotStore.getState().activePanelTab;
+        setMountedTabs({
+            watches: currentTab === 'watches',
+            memory: currentTab === 'memory',
+            soul: currentTab === 'soul',
+            settings: currentTab === 'settings',
+        });
+        setSchedules([]);
+    }, [bot.id]);
+
+    React.useEffect(() => {
+        setMountedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
+    }, [activeTab]);
 
     // Action menus for clean native iOS-style sheets instead of cramped inline chip buttons
     const [actionMenu, setActionMenu] = React.useState<{ title?: string; items: ActionMenuItem[] } | null>(null);
@@ -221,18 +246,6 @@ export const BotPanel = React.memo(({
     const tidyUpCfg = bot.config.tidyUp ?? { enabled: true, cadence: 'daily' as const, hour: 3 };
     const lookAroundSchedule = schedules.find((s) => s.botRunMode === 'look_around');
     const tidyUpSchedule = schedules.find((s) => s.botRunMode === 'tidy_up');
-
-    const watchedIds = React.useMemo(() => new Set(watches.map((w) => w.sessionId)), [watches]);
-    const attachableSessions = React.useMemo(() => {
-        const list: Session[] = [];
-        for (const s of sessionsById.values()) {
-            if (!s.active || s.accessLevel || s.id === bot.homeSessionId) continue;
-            if (s.botDataKey === null) continue;
-            if (watchedIds.has(s.id)) continue;
-            list.push(s);
-        }
-        return list.slice(0, 20);
-    }, [sessionsById, bot.homeSessionId, watchedIds]);
 
     const hostLabel = bot.hostMachineId ? (machineNames.get(bot.hostMachineId) ?? bot.hostMachineId) : '未指定节点';
 
@@ -289,7 +302,7 @@ export const BotPanel = React.memo(({
         setActionMenu({ title: name, items });
     };
 
-    const openAttachMenu = (session: Session) => {
+    const openAttachMenu = (session: Session, onAttached?: () => void) => {
         const name = getSessionName(session);
         setActionMenu({
             title: name,
@@ -303,7 +316,7 @@ export const BotPanel = React.memo(({
                     },
                     onPress: () => {
                         void attachSessionWatch(bot.id, session.id, 'manage', { forceTransfer: true })
-                            .then(() => setShowAttachPicker(false))
+                            .then(() => onAttached?.())
                             .catch((e) => Modal.alert('托管失败', e instanceof Error ? e.message : String(e)));
                     },
                 },
@@ -316,7 +329,7 @@ export const BotPanel = React.memo(({
                     },
                     onPress: () => {
                         void attachSessionWatch(bot.id, session.id, 'observe')
-                            .then(() => setShowAttachPicker(false))
+                            .then(() => onAttached?.())
                             .catch((e) => Modal.alert('监听失败', e instanceof Error ? e.message : String(e)));
                     },
                 },
@@ -397,174 +410,86 @@ export const BotPanel = React.memo(({
                     </View>
                 )}
 
-                <View style={styles.segmentedTrack}>
+                <View style={[styles.segmentedTrack, !embedded && styles.segmentedTrackDesktop]}>
                     {TABS.map((tab) => {
                         const active = activeTab === tab.key;
+                        const showNeedsDot = tab.key === 'watches' && bot.itemCounts.needs_you > 0;
                         return (
                             <Pressable
                                 key={tab.key}
-                                style={[styles.segmentedTab, active && styles.segmentedTabActive]}
+                                style={[
+                                    styles.segmentedTab,
+                                    !embedded && styles.segmentedTabDesktop,
+                                    active && styles.segmentedTabActive,
+                                ]}
                                 onPress={() => setPanelTab(tab.key)}
                             >
                                 <Text style={[styles.segmentedText, active && styles.segmentedTextActive]}>
                                     {tab.label}
                                 </Text>
+                                {showNeedsDot ? <View style={styles.segmentedRedDot} /> : null}
                             </Pressable>
                         );
                     })}
                 </View>
             </View>
 
-            <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-            >
-                {activeTab === 'watches' && (
-                    <>
-                        <ItemGroup
-                            title={`当前监管会话（${watches.length}）`}
-                            headerAction={{
-                                label: showAttachPicker ? '收起' : '添加会话',
-                                highlighted: showAttachPicker,
-                                onPress: () => setShowAttachPicker((v) => !v),
-                            }}
-                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
-                        >
-                            {watches.length === 0 ? (
-                                <Item
-                                    title="暂未监管任何会话"
-                                    subtitle="点击右上角「添加会话」即可跨机托管或只读监听"
-                                    icon={<BotHeaderStatusIcon variant="idle" size={24} color={theme.colors.textSecondary} />}
-                                    showChevron={false}
-                                />
-                            ) : (
-                                watches.map((w) => {
-                                    const sess = sessionsById.get(w.sessionId);
-                                    const name = sess ? getSessionName(sess) : w.sessionId;
-                                    const machine = sess?.metadata?.machineId
-                                        ? (machineNames.get(sess.metadata.machineId) ?? sess.metadata.machineId)
-                                        : null;
-                                    const isManaged = w.mode === 'manage';
-                                    const isPaused = isManaged && w.manageState === 'paused_by_human';
-                                    const stateLabel = isPaused
-                                        ? '已软接管暂停'
-                                        : isManaged
-                                            ? `托管中 · ${w.autoTurnCount}/${w.maxAutoTurns} 轮`
-                                            : '只读监听';
-                                    const subtitle = machine ? `${stateLabel} · ${machine}` : stateLabel;
+            {mountedTabs.watches && (
+                <ScrollView
+                    style={[styles.scroll, activeTab !== 'watches' && styles.hiddenPane]}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <BotWorkSection
+                        bot={bot}
+                        embedded={embedded}
+                        active={activeTab === 'watches'}
+                        onClosePanel={onClose}
+                        onOpenWatchMenu={openWatchMenu}
+                        onOpenAttachMenu={openAttachMenu}
+                    />
+                </ScrollView>
+            )}
 
-                                    return (
-                                        <Item
-                                            key={w.id}
-                                            title={name}
-                                            subtitle={subtitle}
-                                            icon={
-                                                <SessionAgentCircleIcon
-                                                    sessionId={w.sessionId}
-                                                    flavor={sess?.metadata?.flavor}
-                                                    size={30}
-                                                    connected={sess?.presence === 'online'}
-                                                />
-                                            }
-                                            onPress={() => {
-                                                onClose();
-                                                navigateToSession(w.sessionId);
-                                            }}
-                                            showChevron={false}
-                                            rightElement={
-                                                <Pressable
-                                                    style={styles.rowActionBtn}
-                                                    hitSlop={8}
-                                                    onPress={(e) => {
-                                                        e.stopPropagation?.();
-                                                        openWatchMenu(w, name);
-                                                    }}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel="更多操作"
-                                                >
-                                                    <Ionicons
-                                                        name="ellipsis-horizontal"
-                                                        size={18}
-                                                        color={theme.colors.textSecondary}
-                                                    />
-                                                </Pressable>
-                                            }
-                                        />
-                                    );
-                                })
-                            )}
-                        </ItemGroup>
+            {mountedTabs.memory && (
+                <ScrollView
+                    style={[styles.scroll, activeTab !== 'memory' && styles.hiddenPane]}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <BotMemorySection bot={bot} active={activeTab === 'memory'} embedded={embedded} />
+                </ScrollView>
+            )}
 
-                        {showAttachPicker && (
-                            <ItemGroup
-                                title="可接入的活跃会话"
-                                footer="仅列出已同步 Bot 密钥的活跃会话；点击选择托管或只读监听。"
-                            >
-                                {attachableSessions.length === 0 ? (
-                                    <Item
-                                        title="暂无其他可接入会话"
-                                        subtitle="可在「设置 → 同步活跃历史会话密钥」中授权已有会话"
-                                        icon={<Ionicons name="folder-open-outline" size={24} color={theme.colors.textSecondary} />}
-                                        showChevron={false}
-                                    />
-                                ) : (
-                                    attachableSessions.map((s) => {
-                                        const machineLabel = s.metadata?.machineId
-                                            ? (machineNames.get(s.metadata.machineId) ?? s.metadata.machineId)
-                                            : '未知机器';
-                                        return (
-                                            <Item
-                                                key={s.id}
-                                                title={getSessionName(s)}
-                                                subtitle={machineLabel}
-                                                icon={
-                                                    <SessionAgentCircleIcon
-                                                        sessionId={s.id}
-                                                        flavor={s.metadata?.flavor}
-                                                        size={30}
-                                                        connected={s.presence === 'online'}
-                                                    />
-                                                }
-                                                onPress={() => openAttachMenu(s)}
-                                            />
-                                        );
-                                    })
-                                )}
-                            </ItemGroup>
-                        )}
-                    </>
-                )}
+            {mountedTabs.soul && (
+                <ScrollView
+                    style={[styles.scroll, activeTab !== 'soul' && styles.hiddenPane]}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <BotSoulSection
+                        bot={bot}
+                        active={activeTab === 'soul'}
+                        onClosePanel={onClose}
+                        embedded={embedded}
+                    />
+                </ScrollView>
+            )}
 
-                {activeTab === 'memory' && <BotMemorySection bot={bot} />}
-
-                {activeTab === 'soul' && (
-                    <BotSoulSection bot={bot} onClosePanel={onClose} embedded={embedded} />
-                )}
-
-                {activeTab === 'settings' && (
+            {mountedTabs.settings && (
+                <ScrollView
+                    style={[styles.scroll, activeTab !== 'settings' && styles.hiddenPane]}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
                     <>
                         <ItemGroup
                             title="运行控制"
-                            headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
+                            headerStyle={{ paddingTop: embedded ? 6 : Platform.select({ ios: 20, default: 16 }) }}
                         >
                             <SessionAvatarPicker
                                 sessionId={bot.homeSessionId ?? bot.id}
                                 homeBot={bot}
-                            />
-                            <Item
-                                title="管理全部会话"
-                                subtitle="自动发现非私密会话；关闭则仅管理手动指定会话"
-                                icon={<Ionicons name="globe-outline" size={26} color="#007AFF" />}
-                                showChevron={false}
-                                rightElement={
-                                    <Switch
-                                        value={bot.scopeMode === 'global'}
-                                        onValueChange={(v) => {
-                                            void updateBotSettings(bot.id, { scopeMode: v ? 'global' : 'scoped' });
-                                        }}
-                                    />
-                                }
                             />
                             <Item
                                 title="启用 Bot 运行"
@@ -726,8 +651,8 @@ export const BotPanel = React.memo(({
                             />
                         </ItemGroup>
                     </>
-                )}
-            </ScrollView>
+                </ScrollView>
+            )}
 
             <ActionMenuModal
                 visible={actionMenu !== null}
