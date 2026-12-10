@@ -926,6 +926,54 @@ export function clearSessionsCache(accountKey: string): void {
     deleteCacheValue(key);
 }
 
+const BOTS_CACHE_VERSION = 1;
+
+export interface BotsCachePayload {
+    bots: any[];
+    watchesByBotId: Record<string, any[]>;
+}
+
+function botsCacheKey(accountKey: string): string {
+    return `bots-cache-v${BOTS_CACHE_VERSION}:${accountKey}`;
+}
+
+export async function loadBotsCache(accountKey: string): Promise<BotsCachePayload | null> {
+    if (!accountKey) return null;
+    const raw = await readCacheValueAsync(botsCacheKey(accountKey));
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        if (
+            parsed
+            && parsed.version === BOTS_CACHE_VERSION
+            && Array.isArray(parsed.bots)
+            && parsed.watchesByBotId
+            && typeof parsed.watchesByBotId === 'object'
+        ) {
+            return {
+                bots: parsed.bots,
+                watchesByBotId: parsed.watchesByBotId,
+            };
+        }
+    } catch {
+        // Ignore corrupted cache
+    }
+    return null;
+}
+
+export function saveBotsCache(accountKey: string, payload: BotsCachePayload): void {
+    if (!accountKey) return;
+    try {
+        writeCacheValue(botsCacheKey(accountKey), JSON.stringify({
+            version: BOTS_CACHE_VERSION,
+            bots: payload.bots,
+            watchesByBotId: payload.watchesByBotId,
+        }));
+    } catch {
+        // Ignore cache write errors
+    }
+}
+
 export async function clearPersistence(): Promise<void> {
     persistenceGeneration += 1;
     savedSessionsCacheContent.clear();

@@ -20,6 +20,7 @@ import { apiSocket } from '@/sync/apiSocket';
 import { getServerUrl } from '@/sync/serverConfig';
 import { storage } from '@/sync/storage';
 import { sync } from '@/sync/sync';
+import { saveBotsCache } from '@/sync/persistence';
 import {
     useBotStore,
     type BotItemEventRecord,
@@ -27,6 +28,19 @@ import {
     type BotRecord,
     type BotWatchRecord,
 } from './botStore';
+
+function persistBotsCacheSnapshot(): void {
+    const accountKey = sync.serverID;
+    if (!accountKey) return;
+    const state = useBotStore.getState();
+    const bots = state.botOrder
+        .map((id) => state.bots[id])
+        .filter((b): b is BotRecord => Boolean(b));
+    saveBotsCache(accountKey, {
+        bots,
+        watchesByBotId: state.watchesByBotId,
+    });
+}
 
 function getAuthHeaders(): Record<string, string> {
     const token = sync.getCredentials()?.token;
@@ -174,6 +188,7 @@ export async function fetchBotsAndHydrate(): Promise<BotRecord[]> {
         }
 
         useBotStore.getState().applyBotsSnapshot(bots, watchesByBotId);
+        persistBotsCacheSnapshot();
 
         // Hydrate items for bots that currently have pending `needs_you` items so Ask Cards appear immediately
         for (const bot of bots) {
@@ -275,6 +290,7 @@ export async function createBot(input: {
 
     const bot = await decryptBotRow(res.bot);
     useBotStore.getState().upsertBot(bot);
+    persistBotsCacheSnapshot();
     return bot;
 }
 
@@ -285,6 +301,7 @@ export async function migrateBotHost(botId: string, hostMachineId: string | null
     });
     const bot = await decryptBotRow(res.bot);
     useBotStore.getState().upsertBot(bot);
+    persistBotsCacheSnapshot();
     return bot;
 }
 
@@ -326,12 +343,14 @@ export async function updateBotSettings(
 
     const bot = await decryptBotRow(res.bot);
     useBotStore.getState().upsertBot(bot);
+    persistBotsCacheSnapshot();
     return bot;
 }
 
 export async function deleteBot(botId: string): Promise<void> {
     await botFetchJson(`/v1/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' });
     useBotStore.getState().removeBot(botId);
+    persistBotsCacheSnapshot();
 }
 
 export async function attachSessionWatch(
@@ -356,6 +375,7 @@ export async function attachSessionWatch(
     );
     const watch = normalizeWatchRow(res.watch);
     useBotStore.getState().upsertWatch(watch);
+    persistBotsCacheSnapshot();
     return watch;
 }
 
@@ -365,6 +385,7 @@ export async function detachSessionWatch(botId: string, sessionId: string): Prom
         { method: 'DELETE' },
     );
     useBotStore.getState().removeWatch(botId, sessionId);
+    persistBotsCacheSnapshot();
 }
 
 export async function pauseBotLease(sessionId: string): Promise<BotWatchRecord> {
@@ -374,6 +395,7 @@ export async function pauseBotLease(sessionId: string): Promise<BotWatchRecord> 
     );
     const watch = normalizeWatchRow(res.watch);
     useBotStore.getState().upsertWatch(watch);
+    persistBotsCacheSnapshot();
     return watch;
 }
 
@@ -384,6 +406,7 @@ export async function resumeBotLease(sessionId: string): Promise<BotWatchRecord>
     );
     const watch = normalizeWatchRow(res.watch);
     useBotStore.getState().upsertWatch(watch);
+    persistBotsCacheSnapshot();
     return watch;
 }
 

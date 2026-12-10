@@ -39,7 +39,8 @@ import { uploadChatImages } from './uploadChatImage';
 import { LocalImage } from '@/components/ImagePreview';
 import { applySettings, Settings, settingsDefaults, settingsParse, SUPPORTED_SCHEMA_VERSION } from './settings';
 import { Profile, profileParse } from './profile';
-import { loadPendingSettings, savePendingSettings, loadSessionLastViewedAt, saveSessionLastViewedAt, loadSessionsCache, saveSessionsCache } from './persistence';
+import { loadPendingSettings, savePendingSettings, loadSessionLastViewedAt, saveSessionLastViewedAt, loadSessionsCache, saveSessionsCache, loadBotsCache } from './persistence';
+import { useBotStore } from './bots/botStore';
 import { initializeTracking, tracking } from '@/track';
 import { parseToken } from '@/utils/parseToken';
 import { getServerUrl, onServerUrlChanged } from './serverConfig';
@@ -662,7 +663,15 @@ class Sync {
             });
         }
 
-        const cachedSessions = await loadSessionsCache(this.serverID);
+        const [cachedSessions, cachedBots] = await Promise.all([
+            loadSessionsCache(this.serverID),
+            loadBotsCache(this.serverID),
+        ]);
+        // Hydrate Bots BEFORE cached sessions so Bot home sessions never flash in the regular
+        // directory list while `/v1/bots` is still in flight on cold start.
+        if (cachedBots) {
+            useBotStore.getState().applyBotsSnapshot(cachedBots.bots, cachedBots.watchesByBotId);
+        }
         if (cachedSessions) {
             storage.getState().applyCachedSessions(cachedSessions.sessions, cachedSessions.sharedSessions);
             await this.restoreSessionEncryptionFromCache(cachedSessions.sessionDataKeys);
@@ -672,6 +681,10 @@ class Sync {
             }
             log.log(`📥 #init: hydrated ${Object.keys(cachedSessions.sessions).length} sessions from cache, cursor=${this.lastSessionsCursorMs}`);
         }
+
+        const botsHydratePromise = import('./bots/botOps')
+            .then(({ fetchBotsAndHydrate }) => fetchBotsAndHydrate())
+            .catch(() => {});
 
         this.sessionsSync.invalidate();
         this.settingsSync.invalidate();
@@ -688,10 +701,11 @@ class Sync {
         this.sharedSessionsSync.invalidate();
         log.log('🔄 #init: All syncs invalidated');
 
-        // Wait for both sessions and machines to load, then mark as ready
+        // Wait for sessions, machines, and initial Bots snapshot to load, then mark as ready
         Promise.all([
             this.sessionsSync.awaitQueue(),
-            this.machinesSync.awaitQueue()
+            this.machinesSync.awaitQueue(),
+            botsHydratePromise,
         ]).then(() => {
             gitStatusSync.invalidateForSessions([...Object.keys(storage.getState().sessions), ...Object.keys(storage.getState().sharedSessions)]);
             storage.getState().applyReady();
