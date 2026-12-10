@@ -34,13 +34,12 @@ const SESSION_ROW_HEIGHT = 42;
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
 
-// Tree-guide compact alignment: a 1px vertical guide line drops directly from the center of
-// the 24px project header icon (`x = 16 + 12 = 28`), the session status dot sits directly ON
-// that line (`x = 28`), and the session title starts at `x = 16 + 24 + 8 = 48` — strictly
-// left-aligned with the project directory name above.
+// Tree-guide compact alignment: the 24px rail column sits at `left: 16` (exact same horizontal
+// frame as the 24px project header icon and 24px dot slot) using flex `alignItems: 'center'`
+// so the 1pt rail shares the exact centering geometry of the dot slot.
 const PROJECT_HEADER_INSET = 16;
 const PROJECT_AVATAR_SIZE = 24;
-const TREE_GUIDE_X = PROJECT_HEADER_INSET + PROJECT_AVATAR_SIZE / 2;
+const TREE_RAIL_WIDTH = 1;
 
 const stylesheet = StyleSheet.create((theme) => ({
     // Projects stand 16 apart; the first one starts where its group does.
@@ -167,22 +166,28 @@ const stylesheet = StyleSheet.create((theme) => ({
     sessionRowOuter: {
         position: 'relative',
     },
-    // Per-row tree rail segments centered on `TREE_GUIDE_X` (x = 28), pausing cleanly around the dot
-    // at y = 21 so no line cuts through the status dot and the last row terminates cleanly on its dot.
+    // Per-row tree rail container matching the exact 24px column at x = 16..40 (`alignItems: 'center'`),
+    // pausing symmetrically at y = 14..28 around the dot center (y = 21) so no line cuts through the dot.
+    treeRailColumn: {
+        position: 'absolute',
+        left: PROJECT_HEADER_INSET,
+        width: PROJECT_AVATAR_SIZE,
+        top: 0,
+        bottom: 0,
+        alignItems: 'center',
+    },
     treeRailTop: {
         position: 'absolute',
-        left: TREE_GUIDE_X - 0.5,
         top: 0,
-        height: 15,
-        width: 1,
+        height: 14,
+        width: TREE_RAIL_WIDTH,
         backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
     treeRailBottom: {
         position: 'absolute',
-        left: TREE_GUIDE_X - 0.5,
-        top: 27,
+        top: 28,
         bottom: 0,
-        width: 1,
+        width: TREE_RAIL_WIDTH,
         backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
     sessionRowFrame: {
@@ -816,8 +821,12 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     return (
         <View ref={setRowRef} style={styles.sessionRowOuter}>
             {itemContent}
-            {!unindented && <View pointerEvents="none" style={styles.treeRailTop} />}
-            {!unindented && !isLastInProject && <View pointerEvents="none" style={styles.treeRailBottom} />}
+            {!unindented && (
+                <View pointerEvents="none" style={styles.treeRailColumn}>
+                    <View style={styles.treeRailTop} />
+                    {!isLastInProject && <View style={styles.treeRailBottom} />}
+                </View>
+            )}
             {selectionBar}
         </View>
     );
