@@ -17,3 +17,4 @@ export * from './messageLandmark';
 export * from './pendingSteer';
 export * from './scheduledTasks';
 export * from './usage';
+export * from './bots';
