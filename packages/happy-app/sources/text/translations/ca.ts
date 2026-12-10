@@ -948,6 +948,7 @@ export const ca: TranslationStructure = {
         },
         addMenuTitle: 'Afegeix',
         scheduleMessage: 'Programa un missatge',
+        stashToPending: 'Desa a la cua pendent',
         pasteFromClipboard: 'Enganxa des del porta-retalls',
         sharing: {
             title: 'Compartició',
@@ -1038,6 +1039,8 @@ export const ca: TranslationStructure = {
         save: 'Desa',
         editingPausedNotice: 'En pausa durant l\'edició: no s\'enviarà',
         saved: 'Desat',
+        stashed: 'Desat a la cua pendent',
+        stashEmpty: 'Escriu un missatge primer',
         scheduledAt: ({ time }: { time: string }) => `Programat · ${time}`,
         scheduledDue: 'Hora complerta · esperant l\'enviament',
         reschedule: 'Canvia l\'hora d\'enviament',

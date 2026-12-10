@@ -959,6 +959,7 @@ export const pl: TranslationStructure = {
         },
         addMenuTitle: 'Dodaj',
         scheduleMessage: 'Zaplanuj wiadomość',
+        stashToPending: 'Zapisz w kolejce oczekujących',
         pasteFromClipboard: 'Wklej ze schowka',
         sharing: {
             title: 'Udostępnianie',
@@ -1049,6 +1050,8 @@ export const pl: TranslationStructure = {
         save: 'Zapisz',
         editingPausedNotice: 'Wstrzymano podczas edycji — nie zostanie wysłane',
         saved: 'Zapisano',
+        stashed: 'Zapisano w kolejce oczekujących',
+        stashEmpty: 'Najpierw wpisz wiadomość',
         scheduledAt: ({ time }: { time: string }) => `Zaplanowano · ${time}`,
         scheduledDue: 'Czas minął · oczekuje na wysłanie',
         reschedule: 'Zmień czas wysłania',

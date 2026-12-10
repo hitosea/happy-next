@@ -1153,6 +1153,7 @@ export const ru: TranslationStructure = {
         },
         addMenuTitle: 'Добавить',
         scheduleMessage: 'Отложенное сообщение',
+        stashToPending: 'Сохранить в очередь',
         pasteFromClipboard: 'Вставить из буфера обмена',
         sharing: {
             title: 'Общий доступ',
@@ -1243,6 +1244,8 @@ export const ru: TranslationStructure = {
         save: 'Сохранить',
         editingPausedNotice: 'На паузе во время редактирования — не будет отправлено',
         saved: 'Сохранено',
+        stashed: 'Сохранено в очередь',
+        stashEmpty: 'Сначала введите сообщение',
         scheduledAt: ({ time }: { time: string }) => `Запланировано · ${time}`,
         scheduledDue: 'Время пришло · ожидает отправки',
         reschedule: 'Изменить время отправки',

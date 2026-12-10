@@ -959,6 +959,7 @@ export const en = {
         },
         addMenuTitle: 'Add',
         scheduleMessage: 'Schedule Message',
+        stashToPending: 'Stash Message',
         pasteFromClipboard: 'Paste from Clipboard',
         sharing: {
             title: 'Sharing',
@@ -1049,6 +1050,8 @@ export const en = {
         save: 'Save',
         editingPausedNotice: 'Paused while editing — won\'t be sent',
         saved: 'Saved',
+        stashed: 'Saved to pending queue',
+        stashEmpty: 'Please enter a message first',
         scheduledAt: ({ time }: { time: string }) => `Scheduled · ${time}`,
         scheduledDue: 'Due · waiting to send',
         reschedule: 'Change send time',

@@ -54,6 +54,7 @@ const sendMessageBodySchema = z.object({
     localId: z.string().min(1),
     trackCliDelivery: z.boolean().optional().default(false),
     deliverAt: z.number().int().positive().optional(),
+    paused: z.boolean().optional(),
 });
 
 const pendingMessageParamsSchema = z.object({
@@ -500,7 +501,7 @@ export function v3SessionRoutes(app: Fastify) {
     }, async (request, reply) => {
         const userId = request.userId;
         const { sessionId } = request.params;
-        const { localId, content, trackCliDelivery, deliverAt } = request.body;
+        const { localId, content, trackCliDelivery, deliverAt, paused } = request.body;
 
         if (!await canSendMessages(userId, sessionId)) {
             return reply.code(404).send({ error: "Session not found" });
@@ -537,6 +538,7 @@ export function v3SessionRoutes(app: Fastify) {
                 sentByName,
                 trackCliDelivery,
                 deliverAt: new Date(deliverAt),
+                pausedAt: paused ? new Date() : null,
             });
 
             if (created) {
@@ -549,6 +551,28 @@ export function v3SessionRoutes(app: Fastify) {
             });
         }
 
+        // A paused send stashes the message directly into the durable pending queue
+        // as a draft, without auto-dispatching even when the session is idle.
+        if (paused) {
+            const { message: pausedMessage, created } = await enqueuePendingMessage({
+                sessionId,
+                localId,
+                content,
+                sentBy: userId,
+                sentByName,
+                trackCliDelivery,
+                pausedAt: new Date(),
+            });
+
+            if (created) {
+                await emitPendingUpsert(ownerId, sessionId, pausedMessage);
+            }
+
+            return reply.send({
+                mode: "queued",
+                pending: toPendingResponseMessage(pausedMessage),
+            });
+        }
         // Only messages that are ready to go out gate new sends. Paused drafts and
         // not-yet-due scheduled messages are invisible to the queue decision: a
         // lone draft must not force every new message into the queue while the

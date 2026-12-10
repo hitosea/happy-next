@@ -1848,4 +1848,75 @@ describe("v3SessionRoutes", () => {
         expect(state.pendingMessages[0].pausedAt).not.toBeNull();
         expect(state.messages).toHaveLength(0);
     });
+
+    describe("paused (stashed) messages", () => {
+        const inject = (method: "POST", url: string, payload?: unknown) => app.inject({
+            method,
+            url,
+            headers: { "x-user-id": "user-1" },
+            payload: payload as any,
+        });
+
+        it("queues a paused /send even when the session is idle without dispatching", async () => {
+            seedSession({ id: "session-1", accountId: "user-1", seq: 0 });
+            app = await createApp();
+
+            const response = await inject("POST", "/v3/sessions/session-1/send", {
+                localId: "stashed-a",
+                content: "enc-stashed-a",
+                paused: true,
+            });
+
+            expect(response.statusCode).toBe(200);
+            const body = response.json();
+            expect(body.mode).toBe("queued");
+            expect(typeof body.pending.pausedAt).toBe("number");
+            expect(body.pending.deliverAt).toBeNull();
+            expect(state.messages).toHaveLength(0);
+            expect(state.pendingMessages).toHaveLength(1);
+            expect(state.pendingMessages[0].pausedAt).not.toBeNull();
+        });
+
+        it("does not force a subsequent normal /send into the queue after stashing a paused message", async () => {
+            seedSession({ id: "session-1", accountId: "user-1", seq: 0 });
+            app = await createApp();
+
+            const stashed = await inject("POST", "/v3/sessions/session-1/send", {
+                localId: "stashed-draft",
+                content: "enc-stashed-draft",
+                paused: true,
+            });
+            expect(stashed.statusCode).toBe(200);
+
+            const normal = await inject("POST", "/v3/sessions/session-1/send", {
+                localId: "normal-now",
+                content: "enc-normal-now",
+            });
+            expect(normal.statusCode).toBe(200);
+            expect(normal.json().mode).toBe("sent");
+            expect(state.messages.map((m) => m.localId)).toEqual(["normal-now"]);
+            expect(state.pendingMessages.map((m) => m.localId)).toEqual(["stashed-draft"]);
+        });
+
+        it("deduplicates repeated paused /send requests with the same localId", async () => {
+            seedSession({ id: "session-1", accountId: "user-1", seq: 0 });
+            app = await createApp();
+
+            const first = await inject("POST", "/v3/sessions/session-1/send", {
+                localId: "stashed-dup",
+                content: "enc-stashed-dup",
+                paused: true,
+            });
+            const second = await inject("POST", "/v3/sessions/session-1/send", {
+                localId: "stashed-dup",
+                content: "enc-stashed-dup",
+                paused: true,
+            });
+
+            expect(first.statusCode).toBe(200);
+            expect(second.statusCode).toBe(200);
+            expect(second.json().pending.id).toBe(first.json().pending.id);
+            expect(state.pendingMessages).toHaveLength(1);
+        });
+    });
 });
