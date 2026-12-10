@@ -1,5 +1,7 @@
 import * as z from 'zod';
 
+const ScheduledTaskBotRunModeSchema = z.enum(['normal', 'look_around', 'tidy_up']);
+
 /**
  * Shared protocol schemas, envelope shapes, and timezone-aware schedule math for
  * Happy Next Scheduled Tasks (used across happy-app, happy-server, and happy-cli).
@@ -160,6 +162,12 @@ export const ScheduledTaskEnvelopeSchema = z.object({
     timeoutSec: z.number().int().min(60).max(86_400).default(3600),
     externalContext: ScheduledTaskExternalContextSchema.optional(),
     dootaskActions: ScheduledTaskDooTaskActionsSchema.optional(),
+    /** Present for Bot background jobs (Look around / Tidy-up): sealed E2E so server cannot escalate runMode */
+    botContext: z.object({
+        botId: z.string().min(1).max(128),
+        botSlug: z.string().min(1).max(64),
+        runMode: ScheduledTaskBotRunModeSchema,
+    }).optional(),
 });
 export type ScheduledTaskEnvelope = z.infer<typeof ScheduledTaskEnvelopeSchema>;
 
@@ -213,6 +221,8 @@ export const ScheduledTaskDispatchPayloadSchema = z.object({
     reuseSessionId: z.string().min(1).nullable().optional(),
     timeoutSec: z.number().int().min(60).max(86_400),
     notifyPolicy: ScheduledTaskNotifyPolicySchema.optional(),
+    botId: z.string().min(1).nullable().optional(),
+    botRunMode: ScheduledTaskBotRunModeSchema.nullable().optional(),
 });
 export type ScheduledTaskDispatchPayload = z.infer<typeof ScheduledTaskDispatchPayloadSchema>;
 
