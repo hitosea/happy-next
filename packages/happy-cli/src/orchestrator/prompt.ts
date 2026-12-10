@@ -1,5 +1,6 @@
 import { trimIdent } from '@/utils/trimIdent';
 import { ORCHESTRATOR_ENV_KEYS } from './common';
+import { getBotSystemPrompt } from '@/bots/botSystemPrompt';
 
 export const CHAT_TITLE_INSTRUCTION = trimIdent(`
   # Chat title
@@ -72,8 +73,9 @@ export function getBaseSystemPrompt(
   const base = options.includeChatTitle === false
     ? FILE_SHARING_INSTRUCTION
     : `${CHAT_TITLE_INSTRUCTION}\n\n${FILE_SHARING_INSTRUCTION}`;
-  if (!options.includeOrchestrator) {
-    return base;
-  }
-  return buildFirstTurnToolingInstruction(base, env);
+  const withOrchestrator = options.includeOrchestrator
+    ? buildFirstTurnToolingInstruction(base, env)
+    : base;
+  const botPrompt = getBotSystemPrompt(env);
+  return botPrompt ? `${withOrchestrator}\n\n${botPrompt}` : withOrchestrator;
 }
