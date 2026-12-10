@@ -25,6 +25,7 @@ import { SessionTypeSelector, type SessionType } from '@/components/SessionTypeS
 import { BotCreateCard, type BotCreateDraft } from '@/components/bots/BotCreateCard';
 import { createBot, saveBotMemoryDoc, syncBotBackgroundSchedules, updateBotSettings } from '@/sync/bots/botOps';
 import { useBotStore } from '@/sync/bots/botStore';
+import { pickRandomBotAvatar } from '@/components/SessionAvatar';
 import type { BotAgentFlavor } from 'happy-wire';
 import { createWorktree } from '@/utils/createWorktree';
 import { createWorkspace, type WorkspaceRepoInput } from '@/utils/createWorkspace';
@@ -1115,9 +1116,11 @@ function NewSessionWizard() {
                     agentType === 'qoder' && qoderBuild === 'cn'
                         ? 'qodercn'
                         : (agentType as BotAgentFlavor);
+                const randomAvatar = pickRandomBotAvatar(Object.values(useBotStore.getState().bots));
                 const created = await createBot({
                     name: botName,
-                    avatarEmoji: botDraft.emoji,
+                    avatarIcon: randomAvatar.avatarIcon,
+                    avatarColor: randomAvatar.avatarColor,
                     tagline: botDraft.tagline || userPrompt.slice(0, 120),
                     hostMachineId: selectedMachineId,
                     defaultAgent: botAgent,

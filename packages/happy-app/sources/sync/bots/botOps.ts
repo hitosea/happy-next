@@ -215,6 +215,7 @@ export async function createBot(input: {
     slug?: string;
     tagline?: string;
     avatarColor?: string;
+    avatarIcon?: string;
     avatarEmoji?: string;
     hostMachineId: string | null;
     defaultAgent: BotAgentFlavor;
@@ -229,6 +230,7 @@ export async function createBot(input: {
         name: input.name.trim(),
         tagline: input.tagline?.trim() || undefined,
         avatarColor: input.avatarColor,
+        avatarIcon: input.avatarIcon,
         avatarEmoji: input.avatarEmoji,
         defaultModelMode: input.defaultModelMode,
         permissionPolicy: input.permissionPolicy ?? 'default',

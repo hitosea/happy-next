@@ -86,6 +86,7 @@ export const BotConfigEnvelopeSchema = z.object({
     name: z.string().trim().min(1).max(60),
     tagline: z.string().trim().max(280).optional(),
     avatarColor: z.string().max(32).optional(),
+    avatarIcon: z.string().max(40).optional(),
     avatarEmoji: z.string().max(16).optional(),
     defaultModelMode: z.string().max(120).optional(),
     permissionPolicy: BotPermissionPolicySchema.default('default'),

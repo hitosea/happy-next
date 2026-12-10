@@ -7,6 +7,13 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import { resolveSessionIcon } from '@/components/Avatar';
+import {
+    BOT_AVATAR_IONICONS,
+    resolveBotAvatarIconKey,
+    SESSION_AVATAR_COLORS,
+    SESSION_AVATAR_ICONS,
+    useSessionAvatar,
+} from '@/components/SessionAvatar';
 import type { BotRecord, BotWatchRecord } from '@/sync/bots/botStore';
 
 const FLAVOR_ICONS: Record<string, any> = {
@@ -37,8 +44,14 @@ function hashString(input: string): number {
 }
 
 export function getBotAvatarTone(botId: string, customColor?: string) {
-    if (customColor && customColor.startsWith('#')) {
-        return { bg: customColor, fg: '#FFFFFF', soft: `${customColor}24` };
+    if (customColor) {
+        if (Object.hasOwn(SESSION_AVATAR_COLORS, customColor)) {
+            const hex = SESSION_AVATAR_COLORS[customColor as keyof typeof SESSION_AVATAR_COLORS];
+            return { bg: hex, fg: '#FFFFFF', soft: `${hex}24` };
+        }
+        if (customColor.startsWith('#')) {
+            return { bg: customColor, fg: '#FFFFFF', soft: `${customColor}24` };
+        }
     }
     return BOT_AVATAR_PALETTE[hashString(botId) % BOT_AVATAR_PALETTE.length];
 }
@@ -46,7 +59,7 @@ export function getBotAvatarTone(botId: string, customColor?: string) {
 /**
  * Crisp geometric SVG Bot glyph rendered inside `BotAvatar` (no system emoji).
  */
-const BotMarkSvg = React.memo(({ size, color }: { size: number; color: string }) => (
+export const BotMarkSvg = React.memo(({ size, color }: { size: number; color: string }) => (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
         {/* Top antenna */}
         <Line x1="12" y1="3.5" x2="12" y2="6.5" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
@@ -198,7 +211,8 @@ export const BotAvatar = React.memo(({
     const tone = getBotAvatarTone(bot.id, bot.config?.avatarColor);
     const radius = shape === 'circle' ? size / 2 : Math.round(size * 0.28);
     const isPaused = bot.status === 'paused';
-    const glyphSize = Math.round(size * 0.6);
+    const iconKey = resolveBotAvatarIconKey(bot.config?.avatarIcon);
+    const glyphSize = Math.round(size * (iconKey === 'bot' ? 0.6 : 0.56));
     const glyphColor = isPaused ? theme.colors.textSecondary : tone.fg;
 
     const dotSize = size >= 30 ? 9 : 7;
@@ -216,7 +230,11 @@ export const BotAvatar = React.memo(({
                     opacity: isPaused ? 0.72 : 1,
                 }}
             >
-                <BotMarkSvg size={glyphSize} color={glyphColor} />
+                {iconKey === 'bot' ? (
+                    <BotMarkSvg size={glyphSize} color={glyphColor} />
+                ) : (
+                    <Ionicons name={BOT_AVATAR_IONICONS[iconKey]} size={glyphSize} color={glyphColor} />
+                )}
             </View>
             {!hideStatusDot && (hasNeedsYou || bot.status === 'active') && (
                 <View
@@ -250,10 +268,14 @@ const FLAVOR_CIRCLE_BG: Record<string, { light: string; dark: string }> = {
 };
 
 /**
- * Regular session row avatar in normal mode: borderless brand-tinted circle with clean Agent logo
- * and optional bottom-right `sessionIcon` badge (DooTask / GitHub / image URL / emoji).
+ * Regular session circular avatar:
+ * - When the user picked a custom preset in `settings.sessionAvatars`, renders a solid-color circle
+ *   with a crisp white vector icon.
+ * - Otherwise renders the unified default brand-tinted circle with the session's Agent logo.
+ * Preserves optional bottom-right `sessionIcon` badge (DooTask / GitHub / image URL / emoji).
  */
 export const SessionAgentCircleIcon = React.memo(({
+    sessionId,
     flavor,
     size = 34,
     connected = true,
@@ -261,6 +283,7 @@ export const SessionAgentCircleIcon = React.memo(({
     statusDotColor,
     showStatusDot = false,
 }: {
+    sessionId?: string | null;
     flavor?: string | null;
     size?: number;
     connected?: boolean;
@@ -269,10 +292,13 @@ export const SessionAgentCircleIcon = React.memo(({
     showStatusDot?: boolean;
 }) => {
     const { theme } = useUnistyles();
+    const customAvatar = useSessionAvatar(sessionId);
     const effectiveFlavor = (flavor || 'claude').toLowerCase();
     const iconSource = FLAVOR_ICONS[effectiveFlavor] ?? FLAVOR_ICONS.claude;
     const tone = FLAVOR_CIRCLE_BG[effectiveFlavor] ?? FLAVOR_CIRCLE_BG.claude;
-    const circleBg = theme.dark ? tone.dark : tone.light;
+    const circleBg = customAvatar
+        ? SESSION_AVATAR_COLORS[customAvatar.color]
+        : (theme.dark ? tone.dark : tone.light);
     const iconSize = Math.round(size * 0.56);
     const dotSize = size >= 38 ? 10 : 9;
     const badgeSize = Math.round(size * 0.42);
@@ -294,12 +320,20 @@ export const SessionAgentCircleIcon = React.memo(({
                     opacity: connected ? 1 : 0.48,
                 }}
             >
-                <Image
-                    source={iconSource}
-                    style={{ width: iconSize, height: iconSize }}
-                    contentFit="contain"
-                    tintColor={shouldTint ? theme.colors.text : undefined}
-                />
+                {customAvatar ? (
+                    <Ionicons
+                        name={SESSION_AVATAR_ICONS[customAvatar.icon]}
+                        size={iconSize}
+                        color="#FFFFFF"
+                    />
+                ) : (
+                    <Image
+                        source={iconSource}
+                        style={{ width: iconSize, height: iconSize }}
+                        contentFit="contain"
+                        tintColor={shouldTint ? theme.colors.text : undefined}
+                    />
+                )}
             </View>
             {resolvedSessionIcon && (
                 <View

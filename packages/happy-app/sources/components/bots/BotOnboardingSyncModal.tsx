@@ -271,6 +271,7 @@ export const BotOnboardingSyncModal = React.memo(({
                                     onPress={() => toggleId(s.id)}
                                 >
                                     <SessionAgentCircleIcon
+                                        sessionId={s.id}
                                         flavor={s.metadata?.flavor}
                                         size={32}
                                         connected={s.presence === 'online'}

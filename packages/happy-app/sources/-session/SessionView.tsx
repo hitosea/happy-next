@@ -4,7 +4,7 @@ import { AgentInput } from '@/components/AgentInput';
 import { AskUserQuestionDock } from '@/components/AskUserQuestionPanel';
 import { BotAskCardDock } from '@/components/bots/BotAskCardDock';
 import { BotSessionHeaderAction, BotSessionLeaseBanner, useHasBotLeaseBanner } from '@/components/bots/BotSessionLeaseBanner';
-import { BotAvatar } from '@/components/bots/BotVisuals';
+import { BotAvatar, SessionAgentCircleIcon } from '@/components/bots/BotVisuals';
 import { findBotByHomeSessionId, findPendingAskForBot, useBotStore, type BotRecord } from '@/sync/bots/botStore';
 import { fetchBotItems, reportSessionTyping } from '@/sync/bots/botOps';
 import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
@@ -295,6 +295,8 @@ export const SessionView = React.memo((props: { id: string }) => {
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <BotSessionHeaderAction session={session} />
                 <ChatHeaderRight
+                    sessionId={sessionId}
+                    flavor={session.metadata?.flavor}
                     avatarId={headerProps.avatarId}
                     homeBot={headerHomeBot}
                     isConnected={headerProps.isConnected}
@@ -1889,6 +1891,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
  * (`onOpenMenu`).
  */
 const ChatHeaderRight = React.memo((props: {
+    sessionId?: string;
+    flavor?: string | null;
     avatarId?: string;
     homeBot?: BotRecord | null;
     isConnected?: boolean;
@@ -1975,16 +1979,16 @@ const ChatHeaderRight = React.memo((props: {
                         hideStatusDot
                     />
                 </HeaderButton>
-            ) : props.avatarId && props.onAvatarPress && (
+            ) : (props.sessionId || props.avatarId) && props.onAvatarPress && (
                 <HeaderButton
                     onPress={props.onAvatarPress}
                     menu={menu}
                 >
-                    <Avatar
-                        id={props.avatarId}
+                    <SessionAgentCircleIcon
+                        sessionId={props.sessionId}
+                        flavor={props.flavor}
                         size={36}
-                        monochrome={!props.isConnected}
-                        hideBadges
+                        connected={props.isConnected}
                     />
                 </HeaderButton>
             )}

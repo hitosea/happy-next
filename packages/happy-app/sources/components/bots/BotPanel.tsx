@@ -40,6 +40,7 @@ import {
     type BotScheduledTaskSummary,
 } from '@/sync/bots/botOps';
 import { BotAvatar, BotHeaderStatusIcon, SessionAgentCircleIcon } from './BotVisuals';
+import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 import { BotOnboardingSyncModal } from './BotOnboardingSyncModal';
 import type { Session } from '@/sync/storageTypes';
 
@@ -550,6 +551,7 @@ export const BotPanel = React.memo(({
                                             subtitle={subtitle}
                                             icon={
                                                 <SessionAgentCircleIcon
+                                                    sessionId={w.sessionId}
                                                     flavor={sess?.metadata?.flavor}
                                                     size={30}
                                                     connected={sess?.presence === 'online'}
@@ -608,6 +610,7 @@ export const BotPanel = React.memo(({
                                                 subtitle={machineLabel}
                                                 icon={
                                                     <SessionAgentCircleIcon
+                                                        sessionId={s.id}
                                                         flavor={s.metadata?.flavor}
                                                         size={30}
                                                         connected={s.presence === 'online'}
@@ -718,6 +721,10 @@ export const BotPanel = React.memo(({
                             title="运行控制"
                             headerStyle={{ paddingTop: Platform.select({ ios: 20, default: 16 }) }}
                         >
+                            <SessionAvatarPicker
+                                sessionId={bot.homeSessionId ?? bot.id}
+                                homeBot={bot}
+                            />
                             <Item
                                 title="管理全部会话"
                                 subtitle="自动发现非私密会话；关闭则仅管理手动指定会话"

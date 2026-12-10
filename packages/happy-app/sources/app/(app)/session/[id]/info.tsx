@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { View, Text, Pressable, Platform, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, Platform, ActivityIndicator, ScrollView } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { Ionicons, AntDesign, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
@@ -48,12 +48,23 @@ import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, FAST_MODE_IC
 import { NativeMenu } from '@/components/NativeMenu';
 import { StatusDot } from '@/components/StatusDot';
 import { findBotByHomeSessionId, useBotStore } from '@/sync/bots/botStore';
-import { BotAvatar } from '@/components/bots/BotVisuals';
+import { BotAvatar, SessionAgentCircleIcon } from '@/components/bots/BotVisuals';
+import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 
 function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
     const { theme } = useUnistyles();
     const router = useRouter();
     const dismissToHome = useDismissToHome();
+    const listRef = React.useRef<ScrollView>(null);
+    const avatarSectionYRef = React.useRef(0);
+    const [avatarExpandSignal, setAvatarExpandSignal] = React.useState(0);
+    const handleHeroAvatarPress = useCallback(() => {
+        hapticsLight();
+        setAvatarExpandSignal((n) => n + 1);
+        requestAnimationFrame(() => {
+            listRef.current?.scrollTo({ y: Math.max(0, avatarSectionYRef.current - 12), animated: true });
+        });
+    }, []);
     const devModeEnabled = __DEV__;
     const sessionName = getSessionName(session);
     const sessionStatus = useSessionStatus(session);
@@ -717,15 +728,28 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     ),
                 }}
             />
-            <ItemList>
+            <ItemList ref={listRef}>
                 {/* Session Header */}
                 <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
                     <View style={{ alignItems: 'center', paddingVertical: 24, marginBottom: 8, marginTop: 16 }}>
-                        {homeBot ? (
-                            <BotAvatar bot={homeBot} size={80} hasNeedsYou={botNeedsYouCount > 0} />
-                        ) : (
-                            <Avatar id={getSessionAvatarId(session)} size={80} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
-                        )}
+                        <Pressable
+                            onPress={isOwner ? handleHeroAvatarPress : undefined}
+                            disabled={!isOwner}
+                            accessibilityRole="button"
+                            accessibilityLabel={homeBot ? '设置 Bot 图标' : '设置会话图标'}
+                        >
+                            {homeBot ? (
+                                <BotAvatar bot={homeBot} size={80} hasNeedsYou={botNeedsYouCount > 0} />
+                            ) : (
+                                <SessionAgentCircleIcon
+                                    sessionId={session.id}
+                                    flavor={session.metadata?.flavor}
+                                    size={80}
+                                    connected={sessionStatus.isConnected}
+                                    sessionIcon={session.metadata?.sessionIcon}
+                                />
+                            )}
+                        </Pressable>
                         <Pressable onPress={handleRenameSession} style={{ marginTop: 12, paddingHorizontal: 16 }}>
                             <Text style={{
                                 fontSize: 20,
@@ -1069,30 +1093,44 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 )}
 
                 {/* Session Details */}
-                <ItemGroup title={t('sessionInfo.sessionDetails')}>
-                    {sessionIds.map((id, index) => (
+                <View
+                    onLayout={(event) => {
+                        avatarSectionYRef.current = event.nativeEvent.layout.y;
+                    }}
+                >
+                    <ItemGroup title={t('sessionInfo.sessionDetails')}>
+                        {isOwner && (
+                            <SessionAvatarPicker
+                                sessionId={session.id}
+                                flavor={session.metadata?.flavor}
+                                homeBot={homeBot}
+                                expandSignal={avatarExpandSignal}
+                            />
+                        )}
+                        {sessionIds.map((id, index) => (
+                            <Item
+                                key={id.label}
+                                title={id.label}
+                                subtitle={`${id.value.substring(0, 8)}...${id.value.substring(id.value.length - 8)}`}
+                                icon={<Ionicons name={index === 0 ? 'finger-print-outline' : 'code-outline'} size={29} color={id.color} />}
+                                onPress={() => copySessionIdText(id.value, id.failed)}
+                                onLongPress={() => { hapticsLight(); setSessionIdMenuVisible(true); }}
+                            />
+                        ))}
                         <Item
-                            key={id.label}
-                            title={id.label}
-                            subtitle={`${id.value.substring(0, 8)}...${id.value.substring(id.value.length - 8)}`}
-                            icon={<Ionicons name={index === 0 ? 'finger-print-outline' : 'code-outline'} size={29} color={id.color} />}
-                            onPress={() => copySessionIdText(id.value, id.failed)}
-                            onLongPress={() => { hapticsLight(); setSessionIdMenuVisible(true); }}
+                            title={t('sessionInfo.created')}
+                            detail={formatShortDate(session.createdAt)}
+                            icon={<Ionicons name="calendar-outline" size={29} color="#007AFF" />}
+                            showChevron={false}
                         />
-                    ))}
-                    <Item
-                        title={t('sessionInfo.created')}
-                        detail={formatShortDate(session.createdAt)}
-                        icon={<Ionicons name="calendar-outline" size={29} color="#007AFF" />}
-                        showChevron={false}
-                    />
-                    <Item
-                        title={t('sessionInfo.lastUpdated')}
-                        detail={formatShortDate(session.updatedAt)}
-                        icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
-                        showChevron={false}
-                    />
-                </ItemGroup>
+                        <Item
+                            title={t('sessionInfo.lastUpdated')}
+                            detail={formatShortDate(session.updatedAt)}
+                            icon={<Ionicons name="time-outline" size={29} color="#007AFF" />}
+                            showChevron={false}
+                        />
+                    </ItemGroup>
+                </View>
 
                 {/* Metadata */}
                 {session.metadata && (
