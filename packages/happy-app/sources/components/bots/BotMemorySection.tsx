@@ -15,6 +15,7 @@ import { Typography } from '@/constants/Typography';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { Modal } from '@/modal';
+import { searchFieldMetrics } from '@/components/SearchField';
 import { useBotStore, type BotMemorySubTab, type BotRecord } from '@/sync/bots/botStore';
 import {
     BOT_MEMORY_INDEX_LINE_CAP,
@@ -93,25 +94,25 @@ const styles = StyleSheet.create((theme) => ({
         paddingTop: 12,
     },
     quickAddBox: {
+        height: searchFieldMetrics.height,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        height: 38,
-        borderRadius: 10,
-        paddingLeft: 10,
-        paddingRight: 8,
+        gap: searchFieldMetrics.gap,
+        paddingHorizontal: searchFieldMetrics.paddingHorizontal,
+        borderRadius: searchFieldMetrics.borderRadius,
         backgroundColor: theme.colors.surface,
     },
     quickAddInput: {
         flex: 1,
-        minWidth: 0,
-        height: 38,
-        paddingVertical: 0,
+        height: '100%',
+        padding: 0,
         margin: 0,
+        fontSize: searchFieldMetrics.fontSize,
         color: theme.colors.text,
-        fontSize: 14,
         textAlignVertical: 'center',
+        includeFontPadding: false,
         ...Typography.default(),
+        ...(Platform.OS === 'web' ? { outlineStyle: 'none', outlineWidth: 0 } as any : null),
     },
     quickAddBtn: {
         paddingHorizontal: 12,
@@ -816,7 +817,7 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                 <>
                     <View style={styles.quickAddWrap}>
                         <View style={styles.quickAddBox}>
-                            <Ionicons name="add" size={18} color={theme.colors.textSecondary} />
+                            <Ionicons name="add" size={searchFieldMetrics.iconSize} color={theme.colors.textSecondary} />
                             <TextInput
                                 style={styles.quickAddInput}
                                 value={quickAdd}
@@ -824,6 +825,9 @@ export const BotMemorySection = React.memo(function BotMemorySection({
                                 placeholder="记住新事情…"
                                 placeholderTextColor={theme.colors.textSecondary}
                                 editable={!busy}
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                underlineColorAndroid="transparent"
                                 returnKeyType="done"
                                 onSubmitEditing={() => void handleQuickAdd()}
                             />

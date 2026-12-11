@@ -123,16 +123,16 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         gap: 6,
     },
+    // Matches SearchField.tsx single-line input style
     nameInput: {
         flex: 1,
-        minWidth: 0,
         height: '100%',
         padding: 0,
         margin: 0,
+        fontSize: 14,
         color: theme.colors.text,
-        fontSize: 13.5,
-        includeFontPadding: false,
         textAlignVertical: 'center',
+        includeFontPadding: false,
         ...Typography.default(),
         ...(Platform.OS === 'web' ? { outlineStyle: 'none', outlineWidth: 0 } as any : null),
     },
@@ -291,7 +291,6 @@ export const BotCreateCard = React.memo(({
     const isDootaskConnected = Boolean(useDootaskProfile());
     const [showMore, setShowMore] = React.useState(false);
     const [activePresetId, setActivePresetId] = React.useState<string | null>(null);
-    const nameInputRef = React.useRef<TextInput>(null);
     const lastAutoNameRef = React.useRef<string | null>(null);
     const lastAutoPromptRef = React.useRef<string | null>(null);
 
@@ -364,25 +363,24 @@ export const BotCreateCard = React.memo(({
 
     return (
         <View style={embedded ? styles.embeddedContainer : styles.card}>
-            {/* Row 2: Pure Bot Name inline input */}
-            <Pressable
-                style={styles.lightRow}
-                onPress={() => nameInputRef.current?.focus()}
-            >
+            {/* Row 2: Pure Bot Name inline input (matches SearchField.tsx) */}
+            <View style={styles.lightRow}>
                 <Ionicons
                     name="sparkles-outline"
                     size={14}
                     color={draft.name.trim() ? theme.colors.textLink : theme.colors.textSecondary}
                 />
                 <TextInput
-                    ref={nameInputRef}
                     style={styles.nameInput}
                     value={draft.name}
                     onChangeText={(name) => onChange({ ...draft, name })}
                     placeholder="Bot 名称（选填）"
                     placeholderTextColor={theme.colors.textSecondary}
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    underlineColorAndroid="transparent"
                 />
-            </Pressable>
+            </View>
 
             {/* Row 3: Collapsible settings summary (`›` collapsed / `⌄` expanded) */}
             <Pressable
