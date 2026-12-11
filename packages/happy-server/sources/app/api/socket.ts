@@ -34,7 +34,21 @@ export function startSocket(app: Fastify) {
         serveClient: false // Don't serve the client files
     });
 
-    io.on("connection", async (socket) => {
+    type VerifiedSocketAuth = {
+        userId: string;
+        clientType: 'session-scoped' | 'user-scoped' | 'machine-scoped' | undefined;
+        sessionId: string | undefined;
+        machineId: string | undefined;
+        supportsMessageReceipt: boolean;
+        supportsCallbackLedger: boolean;
+        supportsPendingSteer: boolean;
+    };
+
+    // Authenticate during the Socket.IO handshake BEFORE acknowledging the connection.
+    // Running `await auth.verifyToken` inside `io.on("connection")` left a window where
+    // early client events (such as `rpc-register` sent immediately on client `connect`)
+    // arrived before `rpcHandler` attached its listeners and were silently dropped.
+    io.use(async (socket, next) => {
         log({ module: 'websocket' }, `New connection attempt from socket: ${socket.id}`);
         const token = socket.handshake.auth.token as string;
         const clientType = socket.handshake.auth.clientType as 'session-scoped' | 'user-scoped' | 'machine-scoped' | undefined;
@@ -46,37 +60,66 @@ export function startSocket(app: Fastify) {
 
         if (!token) {
             log({ module: 'websocket' }, `No token provided`);
-            socket.emit('error', { message: 'Missing authentication token' });
-            socket.disconnect();
+            next(new Error('Missing authentication token'));
             return;
         }
 
         // Validate session-scoped clients have sessionId
         if (clientType === 'session-scoped' && !sessionId) {
             log({ module: 'websocket' }, `Session-scoped client missing sessionId`);
-            socket.emit('error', { message: 'Session ID required for session-scoped clients' });
-            socket.disconnect();
+            next(new Error('Session ID required for session-scoped clients'));
             return;
         }
 
         // Validate machine-scoped clients have machineId
         if (clientType === 'machine-scoped' && !machineId) {
             log({ module: 'websocket' }, `Machine-scoped client missing machineId`);
-            socket.emit('error', { message: 'Machine ID required for machine-scoped clients' });
-            socket.disconnect();
+            next(new Error('Machine ID required for machine-scoped clients'));
             return;
         }
 
-        const verified = await auth.verifyToken(token);
-        if (!verified) {
-            log({ module: 'websocket' }, `Invalid token provided`);
-            socket.emit('error', { message: 'Invalid authentication token' });
+        try {
+            const verified = await auth.verifyToken(token);
+            if (!verified) {
+                log({ module: 'websocket' }, `Invalid token provided`);
+                next(new Error('Invalid authentication token'));
+                return;
+            }
+
+            const userId = verified.userId;
+            log({ module: 'websocket' }, `Token verified: ${userId}, clientType: ${clientType || 'user-scoped'}, sessionId: ${sessionId || 'none'}, machineId: ${machineId || 'none'}, socketId: ${socket.id}`);
+
+            socket.data.verifiedAuth = {
+                userId,
+                clientType,
+                sessionId,
+                machineId,
+                supportsMessageReceipt,
+                supportsCallbackLedger,
+                supportsPendingSteer,
+            } satisfies VerifiedSocketAuth;
+            next();
+        } catch (error) {
+            log({ module: 'websocket', level: 'error' }, `Token verification failed: ${error}`);
+            next(new Error('Invalid authentication token'));
+        }
+    });
+
+    io.on("connection", (socket) => {
+        const verifiedAuth = socket.data.verifiedAuth as VerifiedSocketAuth | undefined;
+        if (!verifiedAuth) {
             socket.disconnect();
             return;
         }
-
-        const userId = verified.userId;
-        log({ module: 'websocket' }, `Token verified: ${userId}, clientType: ${clientType || 'user-scoped'}, sessionId: ${sessionId || 'none'}, machineId: ${machineId || 'none'}, socketId: ${socket.id}`);
+        const {
+            userId,
+            clientType,
+            sessionId,
+            machineId,
+            supportsMessageReceipt,
+            supportsCallbackLedger,
+            supportsPendingSteer,
+        } = verifiedAuth;
 
         // Store connection based on type
         const metadata = { clientType: clientType || 'user-scoped', sessionId, machineId };
