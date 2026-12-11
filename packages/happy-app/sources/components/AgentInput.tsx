@@ -257,6 +257,7 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
     },
     unifiedPanelGlass: {
         backgroundColor: 'transparent',
+        overflow: 'visible',
     },
     glassBackground: {
         position: 'absolute',
@@ -2543,7 +2544,12 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                     style={[styles.unifiedPanel, statusInPanel && styles.unifiedPanelCompact, { marginHorizontal: panelHorizontalInset }, useGlassPanel && styles.unifiedPanelGlass]}
                 >
                     {useGlassPanel && (
-                        <GlassView pointerEvents="none" glassEffectStyle="regular" style={[styles.glassBackground, statusInPanel && styles.unifiedPanelCompact]} />
+                        <GlassView
+                            pointerEvents="none"
+                            glassEffectStyle={theme.dark ? 'regular' : 'clear'}
+                            tintColor={theme.dark ? undefined : 'rgba(120, 120, 128, 0.06)'}
+                            style={[styles.glassBackground, statusInPanel && styles.unifiedPanelCompact]}
+                        />
                     )}
 
                     {statusInPanel && statusBar}
