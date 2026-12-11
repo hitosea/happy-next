@@ -797,7 +797,19 @@ function RenderTableBlock(props: {
         if (maxH <= 0) return;
 
         setRowHeights((old) => {
-            if (old.length === totalRows && old[rowIndex] === maxH) return old;
+            // A cell can measure one point taller or shorter purely because its text frame lands on
+            // a different pixel boundary while the message re-renders mid-stream. Applying that
+            // change re-lays out the centered text, which often produces the opposite measurement
+            // on the next pass — the row height then visibly oscillates. Each measurement is an
+            // absolute height compared with the applied one, so ignoring a one-point difference
+            // can only ever leave the row one point off; a real reflow is a whole line (24).
+            if (
+                old.length === totalRows &&
+                old[rowIndex] != null &&
+                Math.abs(old[rowIndex]! - maxH) <= 1
+            ) {
+                return old;
+            }
             const next = Array.from({ length: totalRows }, (_, i) => old[i]);
             next[rowIndex] = maxH;
             return next;

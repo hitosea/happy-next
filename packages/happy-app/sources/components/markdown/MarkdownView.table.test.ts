@@ -136,6 +136,58 @@ describe('MarkdownView table row alignment', () => {
         });
     });
 
+    it('holds a row height through one-point measurement flips while streaming', () => {
+        const markdown = [
+            '| 列1 | 列2 |',
+            '| --- | --- |',
+            '| A | B |',
+        ].join('\n');
+
+        let renderer!: ReturnType<typeof create>;
+        act(() => {
+            renderer = create(React.createElement(MarkdownView, { markdown }));
+        });
+
+        const cells = findMeasuredCellViews(renderer.root);
+        act(() => {
+            cells[0].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+            cells[1].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+            cells[2].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+        });
+        expect(getSyncedMinHeights(renderer.root)).toEqual([24, 24, 24, 24]);
+
+        // The same single line measures 25 on a later layout pass; that one-point flip is noise and
+        // must not move the row in either direction.
+        act(() => {
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 25 } } });
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 25 } } });
+        });
+        expect(getSyncedMinHeights(renderer.root)).toEqual([24, 24, 24, 24]);
+
+        // A cumulative change of two points is no longer noise and is applied.
+        act(() => {
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 26 } } });
+        });
+        expect(getSyncedMinHeights(renderer.root)).toEqual([24, 26, 24, 26]);
+
+        // Reflow by a whole line still resizes the row, and shrinking back also applies.
+        act(() => {
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 48 } } });
+        });
+        expect(getSyncedMinHeights(renderer.root)).toEqual([24, 48, 24, 48]);
+
+        act(() => {
+            cells[3].props.onLayout({ nativeEvent: { layout: { width: 80, height: 24 } } });
+        });
+        expect(getSyncedMinHeights(renderer.root)).toEqual([24, 24, 24, 24]);
+
+        act(() => {
+            renderer.unmount();
+        });
+    });
+
     it('updates row heights when streaming expands a cell or appends new rows, and ignores hidden zero-height layouts', () => {
         const initialMarkdown = [
             '| 列1 | 列2 |',
