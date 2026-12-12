@@ -672,6 +672,10 @@ export const pl: TranslationStructure = {
         commandPaletteDisabled: 'Szybki dostęp do poleceń wyłączony',
         markdownCopyV2: 'Markdown Copy v2',
         markdownCopyV2Subtitle: 'Długie naciśnięcie otwiera modal kopiowania',
+        claudeIdleCompaction: 'Wstępna kompakcja Claude po 54 min bezczynności',
+        claudeIdleCompactionSubtitle: 'Automatycznie kompaktuj sesje z 1h pamięcią podręczną i ≥ 200k tokenów przed wygaśnięciem',
+        idleSubprocessStop: 'Zwolnij podproces po 60 min bezczynności',
+        idleSubprocessStopSubtitle: 'Utrzymuj sesję online, zwolnij pamięć i automatycznie wznów przy kolejnej wiadomości',
     },
 
     settingsDesktop: {
@@ -1130,6 +1134,11 @@ export const pl: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "Informacje o sesji",
+        avatar: 'Ikona sesji',
+        avatarDescription: 'Dostosuj ikonę i kolor tej sesji na listach i w czatach',
+        avatarIcon: 'Ikona',
+        avatarColor: 'Kolor',
+        avatarReset: 'Przywróć domyślny',
         browseCode: "Przeglądaj kod",
         commitHistory: "Historia commitów",
         resources: "Zasoby sesji",

@@ -660,6 +660,10 @@ export const it: TranslationStructure = {
         commandPaletteDisabled: 'Accesso rapido ai comandi disabilitato',
         markdownCopyV2: 'Markdown Copy v2',
         markdownCopyV2Subtitle: 'Pressione lunga apre la finestra di copia',
+        claudeIdleCompaction: 'Pre-compattazione Claude dopo 54 min di inattività',
+        claudeIdleCompactionSubtitle: 'Compatta automaticamente le sessioni con cache 1h e ≥ 200k token prima della scadenza',
+        idleSubprocessStop: 'Rilascia sottoprocesso dopo 60 min di inattività',
+        idleSubprocessStopSubtitle: 'Mantieni la sessione online, libera memoria e riprendi automaticamente al turno successivo',
     },
 
     settingsDesktop: {
@@ -1118,6 +1122,11 @@ export const it: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "Informazioni sessione",
+        avatar: 'Icona sessione',
+        avatarDescription: 'Personalizza icona e colore di questa sessione in elenchi e chat',
+        avatarIcon: 'Icona',
+        avatarColor: 'Colore',
+        avatarReset: 'Ripristina predefinito',
         browseCode: "Sfoglia codice",
         commitHistory: "Cronologia commit",
         resources: "Risorse della sessione",

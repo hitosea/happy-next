@@ -111,8 +111,8 @@ export default function FeaturesSettingsScreen() {
                     showChevron={false}
                 />
                 <Item
-                    title="Claude 54 分钟空闲预压缩"
-                    subtitle="1h 缓存且上下文 ≥ 200k 时在过期前自动压缩"
+                    title={t('settingsFeatures.claudeIdleCompaction')}
+                    subtitle={t('settingsFeatures.claudeIdleCompactionSubtitle')}
                     icon={<Ionicons name="archive-outline" size={26} color="#007AFF" />}
                     rightElement={
                         <Switch
@@ -123,8 +123,8 @@ export default function FeaturesSettingsScreen() {
                     showChevron={false}
                 />
                 <Item
-                    title="闲置 60 分钟释放子进程"
-                    subtitle="保持会话在线，闲置后释放内存并在下次自动恢复"
+                    title={t('settingsFeatures.idleSubprocessStop')}
+                    subtitle={t('settingsFeatures.idleSubprocessStopSubtitle')}
                     icon={<Ionicons name="leaf-outline" size={26} color="#34C759" />}
                     rightElement={
                         <Switch

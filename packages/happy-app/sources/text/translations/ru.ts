@@ -621,6 +621,10 @@ export const ru: TranslationStructure = {
         commandPaletteDisabled: 'Быстрый доступ к командам отключён',
         markdownCopyV2: 'Markdown Copy v2',
         markdownCopyV2Subtitle: 'Долгое нажатие открывает модальное окно копирования',
+        claudeIdleCompaction: 'Предсжатие Claude через 54 мин простоя',
+        claudeIdleCompactionSubtitle: 'Автосжатие сессий с 1ч-кэшем и контекстом ≥ 200k токенов до истечения',
+        idleSubprocessStop: 'Освобождать подпроцесс через 60 мин простоя',
+        idleSubprocessStopSubtitle: 'Сохранять сессию онлайн, освобождать память и автоматически возобновлять',
     },
 
     settingsDesktop: {
@@ -895,6 +899,11 @@ export const ru: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "Сведения о сессии",
+        avatar: 'Значок сессии',
+        avatarDescription: 'Настройте значок и цвет этой сессии в списках и чатах',
+        avatarIcon: 'Значок',
+        avatarColor: 'Цвет',
+        avatarReset: 'Сбросить',
         browseCode: "Просмотр кода",
         commitHistory: "История коммитов",
         resources: "Ресурсы сессии",

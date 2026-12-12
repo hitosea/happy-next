@@ -663,6 +663,10 @@ export const zhHans: TranslationStructure = {
         commandPaletteDisabled: '快速命令访问已禁用',
         markdownCopyV2: 'Markdown 复制 v2',
         markdownCopyV2Subtitle: '长按打开复制模态框',
+        claudeIdleCompaction: 'Claude 54 分钟空闲预压缩',
+        claudeIdleCompactionSubtitle: '1h 缓存且上下文 ≥ 200k 时在过期前自动压缩',
+        idleSubprocessStop: '闲置 60 分钟释放子进程',
+        idleSubprocessStopSubtitle: '保持会话在线，闲置后释放内存并在下次自动恢复',
     },
 
     settingsDesktop: {
@@ -1121,6 +1125,11 @@ export const zhHans: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "会话信息",
+        avatar: '会话图标',
+        avatarDescription: '自定义此会话在列表和对话中的图标与颜色',
+        avatarIcon: '图标',
+        avatarColor: '颜色',
+        avatarReset: '恢复默认',
         browseCode: "浏览代码",
         commitHistory: "提交记录",
         resources: "会话资源",

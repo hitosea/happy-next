@@ -7,6 +7,7 @@ import { Item } from '@/components/Item';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import { useSettingMutable } from '@/sync/storage';
+import { t } from '@/text';
 import {
     DEFAULT_SESSION_AVATAR,
     resolveSessionAvatar,
@@ -71,8 +72,8 @@ export const SessionAvatarPicker = React.memo(({
     return (
         <View>
             <Item
-                title="会话图标"
-                subtitle="自定义此会话在列表和对话中的图标与颜色"
+                title={t('sessionInfo.avatar')}
+                subtitle={t('sessionInfo.avatarDescription')}
                 icon={
                     <SessionAgentCircleIcon
                         sessionId={sessionId}
@@ -93,7 +94,7 @@ export const SessionAvatarPicker = React.memo(({
             />
             {expanded && (
                 <View style={styles.presets}>
-                    <Text style={styles.caption}>图标</Text>
+                    <Text style={styles.caption}>{t('sessionInfo.avatarIcon')}</Text>
                     <View style={styles.grid}>
                         {(Object.keys(SESSION_AVATAR_ICONS) as SessionAvatarIcon[]).map((icon) => {
                             const selected = sessionAvatar?.icon === icon;
@@ -122,7 +123,7 @@ export const SessionAvatarPicker = React.memo(({
                         })}
                     </View>
 
-                    <Text style={styles.caption}>颜色</Text>
+                    <Text style={styles.caption}>{t('sessionInfo.avatarColor')}</Text>
                     <View style={styles.grid}>
                         {SESSION_AVATAR_COLOR_KEYS.map((color) => {
                             const selected = sessionAvatar?.color === color;
@@ -153,7 +154,7 @@ export const SessionAvatarPicker = React.memo(({
                             hitSlop={8}
                             style={styles.reset}
                         >
-                            <Text style={styles.resetText}>恢复默认</Text>
+                            <Text style={styles.resetText}>{t('sessionInfo.avatarReset')}</Text>
                         </Pressable>
                     )}
                 </View>

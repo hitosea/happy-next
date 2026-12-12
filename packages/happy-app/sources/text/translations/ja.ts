@@ -663,6 +663,10 @@ export const ja: TranslationStructure = {
         commandPaletteDisabled: 'クイックコマンドアクセスは無効',
         markdownCopyV2: 'Markdownコピー v2',
         markdownCopyV2Subtitle: '長押しでコピーモーダルを開く',
+        claudeIdleCompaction: 'Claude 54分アイドル事前圧縮',
+        claudeIdleCompactionSubtitle: '1時間キャッシュかつコンテキスト ≥ 200k のとき期限前に自動圧縮',
+        idleSubprocessStop: '60分アイドルでサブプロセス解放',
+        idleSubprocessStopSubtitle: 'セッションをオンラインに保ちつつメモリを解放し、次回自動復帰',
     },
 
     settingsDesktop: {
@@ -1121,6 +1125,11 @@ export const ja: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "セッション情報",
+        avatar: 'セッションアイコン',
+        avatarDescription: '一覧やチャットでのこのセッションのアイコンと色をカスタマイズ',
+        avatarIcon: 'アイコン',
+        avatarColor: '色',
+        avatarReset: 'デフォルトに戻す',
         browseCode: "コードを閲覧",
         commitHistory: "コミット履歴",
         resources: "セッションリソース",

@@ -725,7 +725,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={isOwner ? handleHeroAvatarPress : undefined}
                             disabled={!isOwner}
                             accessibilityRole="button"
-                            accessibilityLabel="设置会话图标"
+                            accessibilityLabel={t('sessionInfo.avatar')}
                         >
                             <SessionAgentCircleIcon
                                 sessionId={session.id}

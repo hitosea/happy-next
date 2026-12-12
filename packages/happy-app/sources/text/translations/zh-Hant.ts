@@ -662,6 +662,10 @@ export const zhHant: TranslationStructure = {
         commandPaletteDisabled: '快速命令存取已停用',
         markdownCopyV2: 'Markdown 複製 v2',
         markdownCopyV2Subtitle: '長按開啟複製強制回應視窗',
+        claudeIdleCompaction: 'Claude 54 分鐘閒置預壓縮',
+        claudeIdleCompactionSubtitle: '1h 快取且上下文 ≥ 200k 時在過期前自動壓縮',
+        idleSubprocessStop: '閒置 60 分鐘釋放子程序',
+        idleSubprocessStopSubtitle: '保持會話在線，閒置後釋放記憶體並在下次自動恢復',
     },
 
     settingsDesktop: {
@@ -1120,6 +1124,11 @@ export const zhHant: TranslationStructure = {
 
     sessionInfo: {
         sessionDetails: "會話資訊",
+        avatar: '會話圖示',
+        avatarDescription: '自訂此會話在清單和對話中的圖示與顏色',
+        avatarIcon: '圖示',
+        avatarColor: '顏色',
+        avatarReset: '恢復預設',
         browseCode: "瀏覽代碼",
         commitHistory: "提交記錄",
         resources: "會話資源",
