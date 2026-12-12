@@ -5836,6 +5836,17 @@ class Sync {
             }
         }
 
+        if (updateData.type === 'subsession-callback') {
+            const subsession = storage.getState().sessions[updateData.subsessionId];
+            if (subsession) {
+                this.applySessions([{
+                    ...subsession,
+                    parentSessionId: subsession.parentSessionId ?? updateData.parentSessionId,
+                    subsessionStatus: updateData.status,
+                }]);
+            }
+        }
+
         // daemon-status ephemeral updates are deprecated, machine status is handled via machine-activity
     }
 

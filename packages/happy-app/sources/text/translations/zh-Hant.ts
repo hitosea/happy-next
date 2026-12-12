@@ -2816,7 +2816,7 @@ export const zhHant: TranslationStructure = {
         callbackStopped: ({ name }: { name: string }) => `子會話已中止：${name}`,
         batchProgress: ({ completed, total }: { completed: number; total: number }) => `同批進度 ${completed}/${total}`,
         archiveWithChildrenTitle: '封存父會話',
-        archiveWithChildrenMessage: ({ count }: { count: number }) => `目前會話下還有 ${count} 個活躍子會話，是否一併封存？`,
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `目前會話下還有 ${count} 個未封存子會話，是否一併封存？`,
         archiveAll: '一併封存',
         archiveParentOnly: '僅封存目前會話',
     },

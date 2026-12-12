@@ -1,44 +1,34 @@
 import React from 'react';
 import { View, Pressable, Platform, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
-import { router, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Session } from '@/sync/storageTypes';
 import { Ionicons } from '@expo/vector-icons';
-import { getSessionName, useSessionStatus, getSessionAvatarId } from '@/utils/sessionUtils';
+import { getSessionAvatarId } from '@/utils/sessionUtils';
 import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
-import { StatusDot } from './StatusDot';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { StyleSheet } from 'react-native-unistyles';
+import {
+    COMPACT_DOT_SLOT_SIZE,
+    COMPACT_LIST_INSET,
+    CompactSessionRow,
+    type AncestorTreeRail,
+} from './CompactSessionRow';
 import { SubsessionTreeBranch } from './SubsessionTreeBranch';
 import { t } from '@/text';
-import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { ProjectGitStatus } from './ProjectGitStatus';
-import { SessionContextMenu } from './SessionContextMenu';
-import { SessionForkSpinner } from './SessionForkSpinner';
-import { useSessionForking } from '@/utils/sessionForkProgress';
 import { SessionRowFlash } from './SessionRowFlash';
-import { PressHighlight } from './PressHighlight';
 import { getProjectHeaderFlashId, registerProjectHeader } from './sessionProjectLocate';
 import { ProjectLabelText } from './ProjectLabelText';
-import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
 
-// The list sits flat on the background: no cards, just headers and rows. A row is inset from the
-// list's edges and rounded, so its hover and selection read as a pill.
-const ROW_INSET = 8;
-const ROW_RADIUS = 6;
-const SESSION_ROW_HEIGHT = 42;
-// The colour marker is a short pill, centred on the row: a tag, not a selection.
-const MARKER_HEIGHT = 20;
-const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
-
 // Tree-guide compact alignment: the 24px rail column sits at `left: 16` (exact same horizontal
-// frame as the 24px project header icon and 24px dot slot) using flex `alignItems: 'center'`
-// so the 1pt rail shares the exact centering geometry of the dot slot.
-const PROJECT_HEADER_INSET = 16;
-const PROJECT_AVATAR_SIZE = 24;
-const TREE_RAIL_WIDTH = 1;
+// frame as the 24px project header icon and 24px dot slot).
+const PROJECT_HEADER_INSET = COMPACT_LIST_INSET;
+const PROJECT_AVATAR_SIZE = COMPACT_DOT_SLOT_SIZE;
+const PROJECT_ANCESTOR_RAILS: readonly AncestorTreeRail[] = [
+    { left: COMPACT_LIST_INSET, width: COMPACT_DOT_SLOT_SIZE },
+];
 
 const stylesheet = StyleSheet.create((theme) => ({
     // Projects stand 16 apart; the first one starts where its group does.
@@ -160,131 +150,6 @@ const stylesheet = StyleSheet.create((theme) => ({
     // Puts the chevron's glyph, not its box, on the header's padding.
     sectionHeaderChevronEdge: {
         marginRight: -4,
-    },
-    // Full width, so the selection's bar can stand at the list's edge beside the inset row.
-    sessionRowOuter: {
-        position: 'relative',
-    },
-    // Per-row tree rail container matching the exact 24px column at x = 16..40 (`alignItems: 'center'`),
-    // pausing symmetrically at y = 14..28 around the dot center (y = 21) so no line cuts through the dot.
-    treeRailColumn: {
-        position: 'absolute',
-        left: PROJECT_HEADER_INSET,
-        width: PROJECT_AVATAR_SIZE,
-        top: 0,
-        bottom: 0,
-        alignItems: 'center',
-    },
-    treeRailTop: {
-        position: 'absolute',
-        top: 0,
-        height: 14,
-        width: TREE_RAIL_WIDTH,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
-    },
-    treeRailBottom: {
-        position: 'absolute',
-        top: 28,
-        bottom: 0,
-        width: TREE_RAIL_WIDTH,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
-    },
-    sessionRowFrame: {
-        marginHorizontal: ROW_INSET,
-        marginBottom: 2,
-    },
-    rowShape: {
-        borderRadius: ROW_RADIUS,
-    },
-    sessionRow: {
-        height: SESSION_ROW_HEIGHT,
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderRadius: ROW_RADIUS,
-        overflow: 'hidden',
-        paddingRight: PROJECT_HEADER_INSET - ROW_INSET,
-        paddingLeft: PROJECT_HEADER_INSET - ROW_INSET,
-    },
-    // Exact 24px slot centered on `TREE_GUIDE_X` (x = 28) + 8px gap -> title starts at x = 48,
-    // strictly left-aligned with the project directory title above.
-    compactDotSlot: {
-        width: PROJECT_AVATAR_SIZE,
-        height: PROJECT_AVATAR_SIZE,
-        marginRight: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    compactIdleDot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-    },
-    // Not under a project header (the pinned group): the title starts where a header's would.
-    sessionRowUnindented: {
-        paddingLeft: PROJECT_HEADER_INSET - ROW_INSET,
-    },
-    sessionRowHovered: {
-        backgroundColor: theme.colors.sessionList.rowHover,
-    },
-    sessionRowSelected: {
-        backgroundColor: theme.colors.surfaceSelected,
-    },
-    // The selected row's bar, at the list's own edge rather than the row's: in the row's colour, or
-    // grey when it has none. The row's bottom margin is under the wrapper too, hence the 2.
-    selectionBar: {
-        position: 'absolute',
-        left: 0,
-        top: MARKER_INSET,
-        bottom: MARKER_INSET + 2,
-        width: 3,
-        borderRadius: 1.5,
-    },
-    sessionContent: {
-        flex: 1,
-        justifyContent: 'center',
-    },
-    sessionTitleRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    sessionTitle: {
-        fontSize: 16,
-        flex: 1,
-        ...Typography.default('regular'),
-    },
-    sessionTitleConnected: {
-        color: theme.colors.sessionList.text,
-    },
-    sessionTitleDisconnected: {
-        color: theme.colors.textSecondary,
-    },
-    // Finished while you were away: the one right-hand mark that is not a session state.
-    unreadDot: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        backgroundColor: '#007AFF',
-    },
-    // Gap between the title and the right-hand status mark.
-    statusMark: {
-        marginLeft: 8,
-    },
-    // Delegated tasks still running under this session. Sits beside the status mark rather than
-    // competing for its slot: it is a fact about the session, not one of its states.
-    taskMark: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginLeft: 8,
-    },
-    taskMarkIcon: {
-        lineHeight: 14,
-    },
-    taskMarkText: {
-        fontSize: 11,
-        lineHeight: 14,
-        marginLeft: 2,
-        color: theme.colors.textSecondary,
-        ...Typography.default('semiBold'),
     },
 }));
 
@@ -480,6 +345,7 @@ export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, regist
                             selectedSessionId={selectedSessionId}
                             registerSessionRowRef={registerSessionRowRef}
                             compact
+                            parentUnindented
                         />
                     </React.Fragment>
                 ))}
@@ -584,23 +450,27 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
                 const flatSessions = cardMachines.flatMap(([, machineGroup]) => machineGroup.sessions);
                 return (
                     <View>
-                        {flatSessions.map((session, index) => (
-                            <React.Fragment key={session.id}>
-                                <CompactSessionRow
-                                    session={session}
-                                    selected={selectedSessionId === session.id}
-                                    registerSessionRowRef={registerSessionRowRef}
-                                    isLastInProject={index === flatSessions.length - 1}
-                                />
-                                <SubsessionTreeBranch
-                                    parentSession={session}
-                                    childrenByParentId={subsessionChildrenByParentId}
-                                    selectedSessionId={selectedSessionId}
-                                    registerSessionRowRef={registerSessionRowRef}
-                                    compact
-                                />
-                            </React.Fragment>
-                        ))}
+                        {flatSessions.map((session, index) => {
+                            const isLastInProject = index === flatSessions.length - 1;
+                            return (
+                                <React.Fragment key={session.id}>
+                                    <CompactSessionRow
+                                        session={session}
+                                        selected={selectedSessionId === session.id}
+                                        registerSessionRowRef={registerSessionRowRef}
+                                        isLastInProject={isLastInProject}
+                                    />
+                                    <SubsessionTreeBranch
+                                        parentSession={session}
+                                        childrenByParentId={subsessionChildrenByParentId}
+                                        selectedSessionId={selectedSessionId}
+                                        registerSessionRowRef={registerSessionRowRef}
+                                        compact
+                                        ancestorRails={isLastInProject ? undefined : PROJECT_ANCESTOR_RAILS}
+                                    />
+                                </React.Fragment>
+                            );
+                        })}
                     </View>
                 );
             })()}
@@ -642,178 +512,3 @@ function sameProjectSection(prev: ProjectSectionProps, next: ProjectSectionProps
         && prev.shared === next.shared
         && sameProjectGroup(prev.projectGroup, next.projectGroup);
 }
-
-// Compact session row component with status line
-const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef, unindented, isLastInProject }: {
-    session: Session;
-    selected?: boolean;
-    // Not under a project header (the pinned group), so not indented under one.
-    unindented?: boolean;
-    isLastInProject?: boolean;
-    registerSessionRowRef?: (sessionId: string, ref: View | null) => void;
-}) => {
-    const styles = stylesheet;
-    const rowShape = styles.rowShape;
-    const sessionStatus = useSessionStatus(session);
-    const { theme } = useUnistyles();
-    const hasDraft = useSessionHasDraft(session.id);
-    const hasScheduled = useSessionHasScheduled(session.id);
-    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
-    const forking = useSessionForking(session.id);
-    const markerColor = useSessionMarkerColor(session.id);
-    const sessionName = getSessionName(session);
-    const navigateToSession = useNavigateToSession();
-    const setRowRef = React.useCallback((ref: View | null) => {
-        registerSessionRowRef?.(session.id, ref);
-    }, [registerSessionRowRef, session.id]);
-
-    const itemContent = (
-        <View style={styles.sessionRowFrame}>
-        <SessionContextMenu session={session} highlightShape={rowShape}>
-            <Pressable
-                // On web a row lights under the pointer, and the selected one stays lit. In the app a
-                // press tints the row like an Item (inbox, settings) does: an overlay on iOS, a ripple
-                // on Android.
-                style={({ hovered, pressed }: any) => [
-                styles.sessionRow,
-                unindented && styles.sessionRowUnindented,
-                // A marked row is tinted with its colour, deeper under the pointer and while selected.
-                markerColor
-                    ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest', theme.dark) }
-                    : [
-                        Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
-                        selected && styles.sessionRowSelected,
-                    ],
-            ]}
-            android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
-            onPress={() => {
-                navigateToSession(session.id);
-            }}
-        >
-            {({ pressed }) => (<>
-            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
-            <SessionRowFlash sessionId={session.id} style={rowShape} />
-            {!unindented && (
-                <View style={styles.compactDotSlot}>
-                    {sessionStatus.hasUnreadCompletion ? (
-                        <View style={styles.unreadDot} />
-                    ) : sessionStatus.state === 'permission_required' || sessionStatus.state === 'thinking'
-                        || sessionStatus.state === 'syncing' || sessionStatus.state === 'awaiting' ? (
-                        <StatusDot
-                            color={sessionStatus.statusDotColor}
-                            isPulsing={sessionStatus.isPulsing}
-                        />
-                    ) : (
-                        <View
-                            style={[
-                                styles.compactIdleDot,
-                                {
-                                    backgroundColor: sessionStatus.isConnected
-                                        ? theme.colors.status.connected
-                                        : theme.colors.textSecondary,
-                                    opacity: sessionStatus.isConnected ? 0.85 : 0.35,
-                                },
-                            ]}
-                        />
-                    )}
-                </View>
-            )}
-            <View style={styles.sessionContent}>
-                {/* Title line with status */}
-                <View style={styles.sessionTitleRow}>
-                    <Text
-                        style={[
-                            styles.sessionTitle,
-                            sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected
-                        ]}
-                        numberOfLines={1}
-                        ref={(el: any) => {
-                            if (Platform.OS === 'web' && el) {
-                                el.title = sessionName;
-                            }
-                        }}
-                    >
-                        {sessionName}
-                    </Text>
-                    {/* Right-hand status indicators:
-                        - Unindented (pinned) rows keep all marks here (unread dot, active dot, draft).
-                        - Project-grouped rows moved unread/busy dots onto the left tree rail, while
-                          preserving right-hand secondary marks like draft (`create-outline`). */}
-                    {(() => {
-                        if (unindented) {
-                            if (sessionStatus.hasUnreadCompletion) {
-                                return <View style={[styles.unreadDot, styles.statusMark]} />;
-                            }
-                            if (sessionStatus.state === 'permission_required' || sessionStatus.state === 'thinking'
-                                || sessionStatus.state === 'syncing' || sessionStatus.state === 'awaiting') {
-                                return (
-                                    <StatusDot
-                                        color={sessionStatus.statusDotColor}
-                                        isPulsing={sessionStatus.isPulsing}
-                                        style={styles.statusMark}
-                                    />
-                                );
-                            }
-                        }
-                        if (hasDraft) {
-                            return (
-                                <Ionicons
-                                    name="create-outline"
-                                    size={14}
-                                    color={theme.colors.textSecondary}
-                                    style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                                />
-                            );
-                        }
-                        return null;
-                    })()}
-                    {/* Session created by a scheduled task */}
-                    {isScheduledTask && (
-                        <Ionicons
-                            name="alarm-outline"
-                            size={14}
-                            color={theme.colors.textSecondary}
-                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                        />
-                    )}
-                    {/* Scheduled messages waiting to go out: after whatever mark the row has, so
-                        after the draft icon, and shown whatever state the session is in. */}
-                    {hasScheduled && (
-                        <Ionicons
-                            name="time-outline"
-                            size={14}
-                            color={theme.colors.textSecondary}
-                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                        />
-                    )}
-                    {/* Being copied or resumed: after whatever mark the row has, so after the
-                        draft icon, and shown whatever state the session is in. */}
-                    {forking && <SessionForkSpinner size={12} style={styles.statusMark} />}
-                </View>
-            </View>
-            </>)}
-            </Pressable>
-        </SessionContextMenu>
-        </View>
-    );
-    const selectionBar = selected ? (
-        <View
-            pointerEvents="none"
-            style={[styles.selectionBar, { backgroundColor: markerColor ? SESSION_MARKER_COLOR_VALUES[markerColor] : SESSION_SELECTION_BAR_GRAY }]}
-        />
-    ) : null;
-
-    return (
-        <View ref={setRowRef} style={styles.sessionRowOuter}>
-            {itemContent}
-            {!unindented && (
-                <View pointerEvents="none" style={styles.treeRailColumn}>
-                    <View style={styles.treeRailTop} />
-                    {!isLastInProject && <View style={styles.treeRailBottom} />}
-                </View>
-            )}
-            {selectionBar}
-        </View>
-    );
-});

@@ -2817,7 +2817,7 @@ export const zhHans: TranslationStructure = {
         callbackStopped: ({ name }: { name: string }) => `子会话已中止：${name}`,
         batchProgress: ({ completed, total }: { completed: number; total: number }) => `同批进度 ${completed}/${total}`,
         archiveWithChildrenTitle: '归档父会话',
-        archiveWithChildrenMessage: ({ count }: { count: number }) => `当前会话下还有 ${count} 个活跃子会话，是否一并归档？`,
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `当前会话下还有 ${count} 个未归档子会话，是否一并归档？`,
         archiveAll: '一并归档',
         archiveParentOnly: '仅归档当前会话',
     },

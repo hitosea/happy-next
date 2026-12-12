@@ -5,133 +5,82 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import type { Session } from '@/sync/storageTypes';
-import { useSessionMarkerColor } from '@/sync/storage';
-import { getSessionName, useSessionStatus } from '@/utils/sessionUtils';
-import { useNavigateToSession } from '@/hooks/useNavigateToSession';
+import { useSetting } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
-import { SessionContextMenu } from './SessionContextMenu';
-import { SessionRowFlash } from './SessionRowFlash';
-import { PressHighlight } from './PressHighlight';
-import { StatusDot } from './StatusDot';
-import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
+import { MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
+import {
+    COMPACT_DOT_SLOT_GAP,
+    COMPACT_DOT_SLOT_SIZE,
+    COMPACT_LIST_INSET,
+    COMPACT_ROW_INSET,
+    COMPACT_ROW_RADIUS,
+    COMPACT_TREE_RAIL_WIDTH,
+    CompactSessionRow,
+    type AncestorTreeRail,
+    type CompactSessionRightTag,
+} from './CompactSessionRow';
 import { sliceVisibleSubsessions } from './subsessionTree';
 import { t } from '@/text';
 
-const ROW_INSET = 8;
-const ROW_RADIUS = 6;
-const CHILD_ROW_HEIGHT = 36;
-const MARKER_HEIGHT = 18;
-const MARKER_INSET = (CHILD_ROW_HEIGHT - MARKER_HEIGHT) / 2;
+const NORMAL_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
+const NORMAL_AVATAR_GAP = 12;
+const SUBSESSION_ROW_HEIGHT = 34;
+const SUBSESSION_ROW_GAP = 0;
+const SUBSESSION_TITLE_FONT_SIZE = 15;
+const COMPACT_ROOT_EXTRA_BOTTOM_GAP = 3; // 0px row gap + 3px spacer = 3px total below compact subtree
+const MORE_ROW_HEIGHT = 30;
 
 const styles = StyleSheet.create((theme) => ({
-    container: {
-        marginBottom: 2,
+    containerNormalRoot: {
+        marginTop: -2,
+        marginBottom: 4,
+    },
+    compactRootBottomSpacer: {
+        position: 'relative',
+        height: COMPACT_ROOT_EXTRA_BOTTOM_GAP,
     },
     rowOuter: {
         position: 'relative',
     },
-    rowFrame: {
-        marginHorizontal: ROW_INSET,
-        marginBottom: 1,
-    },
-    rowShape: {
-        borderRadius: ROW_RADIUS,
-    },
-    row: {
-        height: CHILD_ROW_HEIGHT,
-        paddingRight: 8,
-        borderRadius: ROW_RADIUS,
-        overflow: 'hidden',
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    rowHovered: {
-        backgroundColor: theme.colors.sessionList.rowHover,
-    },
-    rowSelected: {
-        backgroundColor: theme.colors.surfaceSelected,
-    },
-    selectionBar: {
-        position: 'absolute',
-        left: 0,
-        top: MARKER_INSET,
-        bottom: MARKER_INSET + 1,
-        width: 3,
-        borderRadius: 1.5,
-        backgroundColor: SESSION_SELECTION_BAR_GRAY,
-    },
-    railVertical: {
+    treeRailColumn: {
         position: 'absolute',
         top: 0,
         bottom: 0,
-        width: 1.5,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)',
-    },
-    railVerticalHalf: {
-        bottom: CHILD_ROW_HEIGHT / 2,
-    },
-    railBranch: {
-        position: 'absolute',
-        top: CHILD_ROW_HEIGHT / 2 - 0.75,
-        height: 1.5,
-        width: 9,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)',
-    },
-    statusSlot: {
-        width: 14,
-        height: 14,
         alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
     },
-    unreadDot: {
-        width: 7,
-        height: 7,
-        borderRadius: 3.5,
-        backgroundColor: '#007AFF',
-    },
-    idleDot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-    },
-    title: {
+    treeRailFull: {
+        width: COMPACT_TREE_RAIL_WIDTH,
         flex: 1,
-        fontSize: 13.5,
-        lineHeight: 18,
-        ...Typography.default('regular'),
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
-    titleConnected: {
-        color: theme.colors.sessionList.text,
+    moreRailTop: {
+        position: 'absolute',
+        top: 0,
+        height: 8,
+        width: COMPACT_TREE_RAIL_WIDTH,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
-    titleDisconnected: {
-        color: theme.colors.textSecondary,
-    },
-    metaTag: {
-        fontSize: 11,
-        lineHeight: 14,
-        color: theme.colors.textSecondary,
-        paddingHorizontal: 5,
-        paddingVertical: 1,
-        borderRadius: 4,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)',
-        overflow: 'hidden',
-        flexShrink: 0,
-        maxWidth: 110,
-        ...Typography.default(),
+    moreRowFrame: {
+        marginHorizontal: COMPACT_ROW_INSET,
+        marginBottom: SUBSESSION_ROW_GAP,
     },
     moreRow: {
-        height: 30,
-        marginHorizontal: ROW_INSET,
-        borderRadius: ROW_RADIUS,
+        height: MORE_ROW_HEIGHT,
+        borderRadius: COMPACT_ROW_RADIUS,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        paddingRight: 8,
+        paddingRight: COMPACT_LIST_INSET - COMPACT_ROW_INSET,
+    },
+    moreRowHovered: {
+        backgroundColor: theme.colors.sessionList.rowHover,
+    },
+    moreIconSlot: {
+        height: COMPACT_DOT_SLOT_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     moreText: {
-        fontSize: 12,
+        fontSize: 13,
         color: theme.colors.textLink,
         ...Typography.default('medium'),
     },
@@ -141,188 +90,91 @@ function getSubsessionContextTag(
     child: Session,
     parent: Session,
     machineNames: ReadonlyMap<string, string>,
-): string | null {
+    machineAvatars: Record<string, { icon: string; color: string }>,
+): CompactSessionRightTag | null {
     const childMachineId = child.metadata?.machineId ?? null;
     const parentMachineId = parent.metadata?.machineId ?? null;
     if (childMachineId && parentMachineId && childMachineId !== parentMachineId) {
         const name = machineNames.get(childMachineId) ?? child.metadata?.host ?? childMachineId.slice(0, 8);
-        return `@${name}`;
+        const avatar = resolveMachineAvatar(machineAvatars, childMachineId);
+        return {
+            icon: avatar ? MACHINE_AVATAR_ICONS[avatar.icon] : 'desktop-outline',
+            label: name,
+        };
     }
     const branchName = (child.metadata as any)?.worktree?.branchName;
     if (typeof branchName === 'string' && branchName.trim().length > 0) {
-        return branchName.trim();
+        return {
+            icon: 'git-branch-outline',
+            label: branchName.trim(),
+        };
     }
     if (child.metadata?.path && parent.metadata?.path && child.metadata.path !== parent.metadata.path) {
         const parts = child.metadata.path.replace(/\\/g, '/').split('/').filter(Boolean);
         const leaf = parts[parts.length - 1];
         if (leaf && leaf.includes('worktree')) {
-            return 'worktree';
+            return {
+                icon: 'git-branch-outline',
+                label: 'worktree',
+            };
         }
     }
     return null;
 }
 
-interface SubsessionTreeRowProps {
-    session: Session;
-    parentSession: Session;
-    selectedSessionId?: string;
-    registerSessionRowRef?: (sessionId: string, ref: View | null) => void;
-    childrenByParentId?: ReadonlyMap<string, Session[]>;
-    depth: number;
-    compact: boolean;
-    isLastSibling: boolean;
-    machineNames: ReadonlyMap<string, string>;
+interface TreeSlotGeometry {
+    treeLeft: number;
+    treeSlotWidth: number;
+    treeSlotGap: number;
 }
 
-const SubsessionTreeRow = React.memo(function SubsessionTreeRow({
-    session,
-    parentSession,
-    selectedSessionId,
-    registerSessionRowRef,
-    childrenByParentId,
-    depth,
-    compact,
-    isLastSibling,
-    machineNames,
-}: SubsessionTreeRowProps) {
-    const { theme } = useUnistyles();
-    const sessionStatus = useSessionStatus(session);
-    const markerColor = useSessionMarkerColor(session.id);
-    const navigateToSession = useNavigateToSession();
-    const sessionName = getSessionName(session);
-    const selected = selectedSessionId === session.id;
-    const contextTag = getSubsessionContextTag(session, parentSession, machineNames);
+function resolveTreeSlotGeometry(
+    depth: number,
+    compact: boolean,
+    parentUnindented: boolean,
+): TreeSlotGeometry {
+    if (!compact) {
+        if (depth === 1) {
+            // Normal mode depth-1: vertical rail and status dot sit centered directly beneath the
+            // parent session's avatar, so child titles align strictly with the parent's title.
+            return {
+                treeLeft: COMPACT_LIST_INSET,
+                treeSlotWidth: NORMAL_AVATAR_SIZE,
+                treeSlotGap: NORMAL_AVATAR_GAP,
+            };
+        }
+        const depth1TitleX = COMPACT_LIST_INSET + NORMAL_AVATAR_SIZE + NORMAL_AVATAR_GAP;
+        const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20px per deeper level
+        const railCenterX = depth1TitleX + (depth - 2) * step;
+        return {
+            treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
+            treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
+            treeSlotGap: COMPACT_DOT_SLOT_GAP,
+        };
+    }
 
-    const setRowRef = React.useCallback((ref: View | null) => {
-        registerSessionRowRef?.(session.id, ref);
-    }, [registerSessionRowRef, session.id]);
+    if (parentUnindented) {
+        const baseCenterX = COMPACT_LIST_INSET + COMPACT_DOT_SLOT_SIZE / 2; // 28
+        const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20
+        const railCenterX = baseCenterX + (depth - 1) * step;
+        return {
+            treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
+            treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
+            treeSlotGap: COMPACT_DOT_SLOT_GAP,
+        };
+    }
 
-    // Base left anchor lines up neatly beneath the parent row's avatar/dot column
-    const baseIndent = compact ? 28 : 34;
-    const stepIndent = 16;
-    const railX = baseIndent + (depth - 1) * stepIndent;
-    const contentPaddingLeft = railX + 12 - ROW_INSET;
-
-    const childSessions = childrenByParentId?.get(session.id);
-
-    return (
-        <View>
-            <View ref={setRowRef} style={styles.rowOuter}>
-                {/* Subtle vertical tree rail + horizontal branch tick */}
-                <View
-                    pointerEvents="none"
-                    style={[
-                        styles.railVertical,
-                        { left: railX },
-                        isLastSibling && styles.railVerticalHalf,
-                    ]}
-                />
-                <View
-                    pointerEvents="none"
-                    style={[styles.railBranch, { left: railX }]}
-                />
-
-                <View style={styles.rowFrame}>
-                    <SessionContextMenu session={session} highlightShape={styles.rowShape}>
-                        <Pressable
-                            style={({ hovered, pressed }: any) => [
-                                styles.row,
-                                { paddingLeft: Math.max(8, contentPaddingLeft) },
-                                markerColor
-                                    ? {
-                                        backgroundColor: sessionMarkerTint(
-                                            markerColor,
-                                            selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest',
-                                            theme.dark,
-                                        ),
-                                    }
-                                    : [
-                                        Platform.OS === 'web' && (hovered || pressed) && styles.rowHovered,
-                                        selected && styles.rowSelected,
-                                    ],
-                            ]}
-                            android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
-                            onPress={() => navigateToSession(session.id)}
-                        >
-                            {({ pressed }) => (
-                                <>
-                                    {pressed && Platform.OS === 'ios' && <PressHighlight style={styles.rowShape} />}
-                                    <SessionRowFlash sessionId={session.id} style={styles.rowShape} />
-                                    <View style={styles.statusSlot}>
-                                        {sessionStatus.hasUnreadCompletion ? (
-                                            <View style={styles.unreadDot} />
-                                        ) : sessionStatus.state === 'permission_required'
-                                            || sessionStatus.state === 'thinking'
-                                            || sessionStatus.state === 'syncing'
-                                            || sessionStatus.state === 'awaiting' ? (
-                                            <StatusDot
-                                                color={sessionStatus.statusDotColor}
-                                                isPulsing={sessionStatus.isPulsing}
-                                            />
-                                        ) : (
-                                            <View
-                                                style={[
-                                                    styles.idleDot,
-                                                    {
-                                                        backgroundColor: sessionStatus.isConnected
-                                                            ? theme.colors.status.connected
-                                                            : theme.colors.textSecondary,
-                                                        opacity: sessionStatus.isConnected ? 0.85 : 0.35,
-                                                    },
-                                                ]}
-                                            />
-                                        )}
-                                    </View>
-                                    <Text
-                                        style={[
-                                            styles.title,
-                                            sessionStatus.isConnected ? styles.titleConnected : styles.titleDisconnected,
-                                        ]}
-                                        numberOfLines={1}
-                                        ref={(el: any) => {
-                                            if (Platform.OS === 'web' && el) {
-                                                el.title = sessionName;
-                                            }
-                                        }}
-                                    >
-                                        {sessionName}
-                                    </Text>
-                                    {contextTag ? (
-                                        <Text style={styles.metaTag} numberOfLines={1}>
-                                            {contextTag}
-                                        </Text>
-                                    ) : null}
-                                </>
-                            )}
-                        </Pressable>
-                    </SessionContextMenu>
-                </View>
-
-                {selected ? (
-                    <View
-                        pointerEvents="none"
-                        style={[
-                            styles.selectionBar,
-                            { backgroundColor: markerColor ? SESSION_MARKER_COLOR_VALUES[markerColor] : SESSION_SELECTION_BAR_GRAY },
-                        ]}
-                    />
-                ) : null}
-            </View>
-
-            {/* Render nested depth-2 subsessions recursively */}
-            {childSessions && childSessions.length > 0 ? (
-                <SubsessionTreeBranch
-                    parentSession={session}
-                    childrenByParentId={childrenByParentId}
-                    selectedSessionId={selectedSessionId}
-                    registerSessionRowRef={registerSessionRowRef}
-                    depth={depth + 1}
-                    compact={compact}
-                />
-            ) : null}
-        </View>
-    );
-});
+    // Compact mode under a project group: parent dot is at x=28 and parent title starts at x=48.
+    // Depth-1 rail centers at x=48 (right beneath parent title start), stepping +20px per deeper level.
+    const parentTitleX = COMPACT_LIST_INSET + COMPACT_DOT_SLOT_SIZE + COMPACT_DOT_SLOT_GAP; // 48
+    const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20
+    const railCenterX = parentTitleX + (depth - 1) * step;
+    return {
+        treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
+        treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
+        treeSlotGap: COMPACT_DOT_SLOT_GAP,
+    };
+}
 
 export interface SubsessionTreeBranchProps {
     parentSession: Session;
@@ -331,12 +183,16 @@ export interface SubsessionTreeBranchProps {
     registerSessionRowRef?: (sessionId: string, ref: View | null) => void;
     depth?: number;
     compact?: boolean;
+    /** True when the compact parent row itself has no left tree rail (e.g. pinned group). */
+    parentUnindented?: boolean;
+    /** Continuing ancestor vertical guide rails passed from outer levels. */
+    ancestorRails?: readonly AncestorTreeRail[];
 }
 
 /**
- * Renders a parent session's subsessions as an always-expanded tree directly beneath the parent row.
- * Never folds/collapses the tree itself; when there are more than 5 subsessions, shows the top 5
- * plus a "Show more (N more)" / "Show less" button underneath.
+ * Renders a parent session's subsessions as an always-expanded compact tree directly beneath
+ * the parent row, reusing the exact `CompactSessionRow` styling and tree-rail geometry.
+ * When there are more than 5 subsessions, shows the top 5 plus a "Show more (N more)" / "Show less" toggle.
  */
 export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     parentSession,
@@ -345,9 +201,12 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     registerSessionRowRef,
     depth = 1,
     compact = false,
+    parentUnindented = false,
+    ancestorRails,
 }: SubsessionTreeBranchProps) {
     const { theme } = useUnistyles();
     const machineNames = useMachineNameMap();
+    const machineAvatars = useSetting('machineAvatars');
     const [expanded, setExpanded] = React.useState(false);
 
     const children = childrenByParentId?.get(parentSession.id);
@@ -356,53 +215,117 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     }
 
     const { visible, hiddenCount, hasOverflow } = sliceVisibleSubsessions(children, expanded);
-    const baseIndent = compact ? 28 : 34;
-    const stepIndent = 16;
-    const railX = baseIndent + (depth - 1) * stepIndent;
-    const morePaddingLeft = Math.max(8, railX + 12 - ROW_INSET);
+    const { treeLeft, treeSlotWidth, treeSlotGap } = resolveTreeSlotGeometry(depth, compact, parentUnindented);
+    const morePaddingLeft = Math.max(COMPACT_LIST_INSET - COMPACT_ROW_INSET, treeLeft - COMPACT_ROW_INSET);
 
     return (
-        <View style={styles.container}>
-            {visible.map((child, index) => (
-                <SubsessionTreeRow
-                    key={child.id}
-                    session={child}
-                    parentSession={parentSession}
-                    selectedSessionId={selectedSessionId}
-                    registerSessionRowRef={registerSessionRowRef}
-                    childrenByParentId={childrenByParentId}
-                    depth={depth}
-                    compact={compact}
-                    isLastSibling={!hasOverflow && index === visible.length - 1}
-                    machineNames={machineNames}
-                />
-            ))}
+        <View style={depth === 1 ? (compact ? undefined : styles.containerNormalRoot) : undefined}>
+            {visible.map((child, index) => {
+                const isLastSibling = !hasOverflow && index === visible.length - 1;
+                const childSessions = childrenByParentId?.get(child.id);
+                const contextTag = getSubsessionContextTag(child, parentSession, machineNames, machineAvatars);
+                const nextAncestorRails: AncestorTreeRail[] | undefined = isLastSibling
+                    ? (ancestorRails ? [...ancestorRails] : undefined)
+                    : [...(ancestorRails ?? []), { left: treeLeft, width: treeSlotWidth }];
+
+                return (
+                    <View key={child.id}>
+                        <CompactSessionRow
+                            session={child}
+                            selected={selectedSessionId === child.id}
+                            registerSessionRowRef={registerSessionRowRef}
+                            isLastInProject={isLastSibling}
+                            treeLeft={treeLeft}
+                            treeSlotWidth={treeSlotWidth}
+                            treeSlotGap={treeSlotGap}
+                            ancestorRails={ancestorRails}
+                            rightTag={contextTag}
+                            rowHeight={SUBSESSION_ROW_HEIGHT}
+                            rowGap={SUBSESSION_ROW_GAP}
+                            titleFontSize={SUBSESSION_TITLE_FONT_SIZE}
+                        />
+                        {childSessions && childSessions.length > 0 ? (
+                            <SubsessionTreeBranch
+                                parentSession={child}
+                                childrenByParentId={childrenByParentId}
+                                selectedSessionId={selectedSessionId}
+                                registerSessionRowRef={registerSessionRowRef}
+                                depth={depth + 1}
+                                compact={compact}
+                                parentUnindented={parentUnindented}
+                                ancestorRails={nextAncestorRails}
+                            />
+                        ) : null}
+                    </View>
+                );
+            })}
 
             {hasOverflow ? (
                 <View style={styles.rowOuter}>
+                    {ancestorRails?.map((rail, index) => (
+                        <View
+                            key={`more-${rail.left}-${rail.width}-${index}`}
+                            pointerEvents="none"
+                            style={[
+                                styles.treeRailColumn,
+                                { left: rail.left, width: rail.width },
+                            ]}
+                        >
+                            <View style={styles.treeRailFull} />
+                        </View>
+                    ))}
                     <View
                         pointerEvents="none"
-                        style={[styles.railVertical, { left: railX, bottom: 15 }]}
-                    />
-                    <Pressable
-                        onPress={() => setExpanded((prev) => !prev)}
-                        style={({ hovered }: any) => [
-                            styles.moreRow,
-                            { paddingLeft: morePaddingLeft },
-                            Platform.OS === 'web' && hovered && styles.rowHovered,
+                        style={[
+                            styles.treeRailColumn,
+                            { left: treeLeft, width: treeSlotWidth },
                         ]}
                     >
-                        <Ionicons
-                            name={expanded ? 'chevron-up' : 'chevron-down'}
-                            size={13}
-                            color={theme.colors.textLink}
-                        />
-                        <Text style={styles.moreText}>
-                            {expanded
-                                ? t('subsession.collapse')
-                                : t('subsession.expandMore', { count: hiddenCount })}
-                        </Text>
-                    </Pressable>
+                        <View style={styles.moreRailTop} />
+                    </View>
+                    <View style={styles.moreRowFrame}>
+                        <Pressable
+                            onPress={() => setExpanded((prev) => !prev)}
+                            style={({ hovered }: any) => [
+                                styles.moreRow,
+                                { paddingLeft: morePaddingLeft },
+                                Platform.OS === 'web' && hovered && styles.moreRowHovered,
+                            ]}
+                        >
+                            <View
+                                style={[
+                                    styles.moreIconSlot,
+                                    { width: treeSlotWidth, marginRight: treeSlotGap },
+                                ]}
+                            >
+                                <Ionicons
+                                    name={expanded ? 'chevron-up' : 'chevron-down'}
+                                    size={13}
+                                    color={theme.colors.textLink}
+                                />
+                            </View>
+                            <Text style={styles.moreText}>
+                                {expanded
+                                    ? t('subsession.collapse')
+                                    : t('subsession.expandMore', { count: hiddenCount })}
+                            </Text>
+                        </Pressable>
+                    </View>
+                </View>
+            ) : null}
+            {depth === 1 && compact ? (
+                <View style={styles.compactRootBottomSpacer} pointerEvents="none">
+                    {ancestorRails?.map((rail, index) => (
+                        <View
+                            key={`spacer-${rail.left}-${rail.width}-${index}`}
+                            style={[
+                                styles.treeRailColumn,
+                                { left: rail.left, width: rail.width },
+                            ]}
+                        >
+                            <View style={styles.treeRailFull} />
+                        </View>
+                    ))}
                 </View>
             ) : null}
         </View>

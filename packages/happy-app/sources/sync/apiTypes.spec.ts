@@ -108,3 +108,22 @@ describe('ApiEphemeralUpdateSchema message delivery cleared compatibility', () =
         expect(parsed.data).toEqual(payload);
     });
 });
+
+describe('ApiEphemeralUpdateSchema subsession callback compatibility', () => {
+    it('accepts subsession-callback payload', () => {
+        const payload = {
+            type: 'subsession-callback',
+            subsessionId: 'cmxk-sub-1',
+            parentSessionId: 'cmxk-parent-1',
+            status: 'completed',
+            endedAt: '2026-12-12T13:18:07.132Z',
+        };
+
+        const parsed = ApiEphemeralUpdateSchema.safeParse(payload);
+        expect(parsed.success).toBe(true);
+        if (!parsed.success) {
+            throw new Error(parsed.error.message);
+        }
+        expect(parsed.data).toEqual(payload);
+    });
+});

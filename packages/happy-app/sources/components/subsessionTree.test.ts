@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Session } from '@/sync/storageTypes';
 import {
     buildSubsessionTree,
+    collectArchivableDescendantSubsessions,
     collectDescendantSubsessions,
     sliceVisibleSubsessions,
     SUBSESSION_VISIBLE_LIMIT,
@@ -99,5 +100,49 @@ describe('subsessionTree', () => {
         };
         const descendants = collectDescendantSubsessions('p', sessions);
         expect(descendants.map((s) => s.id).sort()).toEqual(['c1', 'c2', 'g1']);
+    });
+
+    it('collects both live and offline unarchived descendants while skipping archived and shared ones', () => {
+        const sessions = {
+            p: makeSession({ id: 'p' }),
+            liveChild: makeSession({ id: 'live-child', parentSessionId: 'p', active: true }),
+            offlineUnarchived: makeSession({
+                id: 'offline-unarchived',
+                parentSessionId: 'p',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm1' } as any,
+            }),
+            archivedChild: makeSession({
+                id: 'archived-child',
+                parentSessionId: 'p',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'archived' } as any,
+            }),
+            grandchildUnderArchived: makeSession({
+                id: 'grandchild-under-archived',
+                parentSessionId: 'archived-child',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm2' } as any,
+            }),
+            sharedChild: makeSession({
+                id: 'shared-child',
+                parentSessionId: 'p',
+                active: true,
+                accessLevel: 'view',
+            }),
+            offlineNoMachine: makeSession({
+                id: 'offline-no-machine',
+                parentSessionId: 'p',
+                active: false,
+                metadata: null,
+            }),
+        };
+
+        const archivable = collectArchivableDescendantSubsessions('p', sessions);
+        expect(archivable.map((s) => s.id).sort()).toEqual([
+            'grandchild-under-archived',
+            'live-child',
+            'offline-unarchived',
+        ]);
     });
 });

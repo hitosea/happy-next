@@ -5,7 +5,9 @@ import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
 import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
+import { storage } from '@/sync/storage';
 import type { Session } from '@/sync/storageTypes';
+import { collectArchivableDescendantSubsessions } from './subsessionTree';
 import { t } from '@/text';
 
 /**
@@ -43,7 +45,15 @@ export const DisconnectedSessionsHeader = React.memo(({ sessions }: { sessions: 
 // Not tied to the header: the sessions leave the block as their archive starts, which unmounts it.
 // Native (Codex) history may stay put while the machine is away; the sessions still archive.
 async function archiveAll(sessions: Session[]) {
-    const results = await Promise.allSettled(sessions.map(session => archiveSessionFromApp(session)));
+    const allSessions = storage.getState().sessions;
+    const byId = new Map<string, Session>();
+    for (const session of sessions) {
+        byId.set(session.id, session);
+        for (const child of collectArchivableDescendantSubsessions(session.id, allSessions)) {
+            byId.set(child.id, child);
+        }
+    }
+    const results = await Promise.allSettled(Array.from(byId.values()).map(session => archiveSessionFromApp(session)));
     const failed = results.filter(result => result.status === 'rejected').length;
     if (failed > 0) {
         Modal.alert(t('common.error'), t('sessionScope.archiveAllDisconnectedFailed', { count: failed }), [{ text: t('common.ok'), style: 'cancel' }]);

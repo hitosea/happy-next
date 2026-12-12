@@ -395,6 +395,14 @@ export const ApiEphemeralScheduledTaskRunUpdatedSchema = z.object({
     sessionId: z.string().nullable().optional(),
 });
 
+export const ApiEphemeralSubsessionCallbackSchema = z.object({
+    type: z.literal('subsession-callback'),
+    subsessionId: z.string(),
+    parentSessionId: z.string(),
+    status: z.string(),
+    endedAt: z.string(),
+});
+
 export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralActivityUpdateSchema,
     ApiEphemeralUsageUpdateSchema,
@@ -411,6 +419,7 @@ export const ApiEphemeralUpdateSchema = z.union([
     ApiEphemeralMachineStatusSchema,
     ApiEphemeralScheduledTaskUpdatedSchema,
     ApiEphemeralScheduledTaskRunUpdatedSchema,
+    ApiEphemeralSubsessionCallbackSchema,
 ]);
 
 export type ApiEphemeralActivityUpdate = z.infer<typeof ApiEphemeralActivityUpdateSchema>;
@@ -423,6 +432,7 @@ export type ApiEphemeralPendingMessageUpsertUpdate = z.infer<typeof ApiEphemeral
 export type ApiEphemeralPendingMessageDeleteUpdate = z.infer<typeof ApiEphemeralPendingMessageDeleteSchema>;
 export type ApiEphemeralOrchestratorRunTerminalUpdate = z.infer<typeof ApiEphemeralOrchestratorRunTerminalSchema>;
 export type ApiEphemeralMachineStatusUpdate = z.infer<typeof ApiEphemeralMachineStatusSchema>;
+export type ApiEphemeralSubsessionCallbackUpdate = z.infer<typeof ApiEphemeralSubsessionCallbackSchema>;
 export type ApiEphemeralUpdate = z.infer<typeof ApiEphemeralUpdateSchema>;
 
 // Machine metadata updates use Partial<MachineMetadata> from storageTypes

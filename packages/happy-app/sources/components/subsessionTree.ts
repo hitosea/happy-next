@@ -176,3 +176,19 @@ export function collectDescendantSubsessions(
     }
     return descendants;
 }
+
+/**
+ * Collects all descendant subsessions that have not been archived yet (both live and
+ * offline/disconnected own sessions), so parent archiving can cascade cleanly without
+ * leaving orphaned subsessions behind.
+ */
+export function collectArchivableDescendantSubsessions(
+    parentId: string,
+    allSessions: Readonly<Record<string, Session>>,
+): Session[] {
+    return collectDescendantSubsessions(parentId, allSessions).filter((child) => {
+        if (child.accessLevel) return false;
+        if (child.metadata?.lifecycleState === 'archived') return false;
+        return child.active || Boolean(child.metadata?.machineId);
+    });
+}

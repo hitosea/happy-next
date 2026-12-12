@@ -2840,7 +2840,7 @@ export const en = {
         callbackStopped: ({ name }: { name: string }) => `Subsession stopped: ${name}`,
         batchProgress: ({ completed, total }: { completed: number; total: number }) => `Batch ${completed}/${total}`,
         archiveWithChildrenTitle: 'Archive session with subsessions',
-        archiveWithChildrenMessage: ({ count }: { count: number }) => `This session still has ${count} active subsession${count === 1 ? '' : 's'}. Archive them together?`,
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `This session still has ${count} unarchived subsession${count === 1 ? '' : 's'}. Archive them together?`,
         archiveAll: 'Archive all',
         archiveParentOnly: 'Parent only',
     },
