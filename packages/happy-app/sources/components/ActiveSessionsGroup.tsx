@@ -26,16 +26,18 @@ import { getProjectHeaderFlashId, registerProjectHeader } from './sessionProject
 import { ProjectLabelText } from './ProjectLabelText';
 import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
+import { SessionAgentCircleIcon } from './SessionAvatar';
 
 // The list sits flat on the background: no cards, just headers and rows. A row is inset from the
 // list's edges and rounded, so its hover and selection read as a pill.
 const ROW_INSET = 8;
 const ROW_RADIUS = 6;
 const LIST_INSET = 16;
-const SESSION_ROW_HEIGHT = 72;
+const PROJECT_AVATAR_SIZE = 24;
+const SESSION_ROW_HEIGHT = Platform.OS === 'web' ? 60 : 64;
 // Two-line rows stand further apart than the compact ones, so tinted rows don't run together.
 const SESSION_ROW_GAP = 4;
-const SESSION_AVATAR_SIZE = 44;
+const SESSION_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
 // The colour marker is a short pill, centred on the row: a tag, not a selection.
 const MARKER_HEIGHT = 20;
 const MARKER_INSET = (SESSION_ROW_HEIGHT - MARKER_HEIGHT) / 2;
@@ -85,7 +87,14 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginRight: 8,
     },
     sectionHeaderSharedIcon: {
-        marginRight: 6,
+        width: PROJECT_AVATAR_SIZE,
+        height: PROJECT_AVATAR_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 8,
+    },
+    sectionHeaderAvatar: {
+        marginRight: 8,
     },
     // The project's name in the text colour; its path follows in the section-title grey.
     projectHeaderName: {
@@ -198,7 +207,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     sessionTitleRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 4,
+        marginBottom: 2,
     },
     sessionTitle: {
         fontSize: 16,
@@ -214,7 +223,8 @@ const stylesheet = StyleSheet.create((theme) => ({
     statusRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between'
+        justifyContent: 'space-between',
+        minHeight: 20,
     },
     // As tall as the dot and status text it stands in for.
     lastActivity: {
@@ -243,8 +253,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     statusIndicatorsRight: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        transform: [{ translateY: 1 }],
+        gap: 8,
     },
     avatarContainer: {
         position: 'relative',
@@ -254,13 +263,10 @@ const stylesheet = StyleSheet.create((theme) => ({
     taskStatusContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: theme.colors.surfaceHighest,
-        paddingHorizontal: 4,
-        height: 16,
-        borderRadius: 4,
+        justifyContent: 'center',
     },
     taskStatusText: {
-        fontSize: 10,
+        fontSize: 12,
         fontWeight: '500',
         color: theme.colors.textSecondary,
         ...Typography.default(),
@@ -305,6 +311,7 @@ function ProjectSectionHeader({
     onToggle,
     onNewSession,
     shared,
+    avatar,
     rightContent,
 }: {
     projectGroup: SessionProjectGroup;
@@ -312,6 +319,7 @@ function ProjectSectionHeader({
     onToggle: () => void;
     onNewSession?: () => void;
     shared?: boolean;
+    avatar?: React.ReactNode;
     rightContent: React.ReactNode;
 }) {
     const styles = stylesheet;
@@ -365,16 +373,18 @@ function ProjectSectionHeader({
             <Pressable
                 style={styles.projectHeader}
                 onPress={onToggle}
-                accessibilityRole="button"
+                accessibilityRole={isWeb && onNewSession ? undefined : 'button'}
                 accessibilityState={{ expanded: !collapsed }}
                 accessibilityLabel={`${collapsed ? t('duplicate.expandText') : t('duplicate.collapseText')} ${[projectGroup.label.name, projectGroup.label.detail].filter(Boolean).join(', ')}`}
             >
             <View style={styles.sectionHeaderLeft}>
-                {shared && (
+                {avatar ? (
+                    <View style={styles.sectionHeaderAvatar}>{avatar}</View>
+                ) : shared ? (
                     <View style={styles.sectionHeaderSharedIcon}>
                         <Ionicons name="people-outline" size={16} color={styles.sectionHeaderPath.color} />
                     </View>
-                )}
+                ) : null}
                 <ProjectLabelText
                     label={projectGroup.label}
                     fullPath={projectGroup.path}
@@ -494,6 +504,9 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                     router.push(`/new?${params.toString()}`);
                 } : undefined;
 
+                const firstSessionForAvatar = projectGroup.sessions[0];
+                const projectAvatarId = firstSessionForAvatar ? getSessionAvatarId(firstSessionForAvatar) : undefined;
+
                 return (
                     <View key={collapseKey} style={styles.projectSection}>
                         <ProjectSectionHeader
@@ -502,6 +515,13 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                             onToggle={() => toggleGroup(collapseKey)}
                             onNewSession={handleNewSession}
                             shared={shared}
+                            avatar={shared ? (
+                                <View style={styles.sectionHeaderSharedIcon}>
+                                    <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />
+                                </View>
+                            ) : projectAvatarId && firstSessionForAvatar ? (
+                                <Avatar id={projectAvatarId} size={PROJECT_AVATAR_SIZE} hideFlavorBadge sessionIcon={firstSessionForAvatar.metadata?.sessionIcon} />
+                            ) : null}
                             rightContent={singleMachineId && singleMachineSession?.metadata?.path ? (
                                 <ProjectGitStatus
                                     machineId={singleMachineId}
@@ -571,9 +591,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
 
-    const avatarId = React.useMemo(() => {
-        return getSessionAvatarId(session);
-    }, [session]);
     const plainOnline = sessionStatus.state === 'waiting';
 
     const itemContent = (
@@ -602,7 +619,14 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
             {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
             <SessionRowFlash sessionId={session.id} style={rowShape} />
             <View style={styles.avatarContainer}>
-                <Avatar id={avatarId} size={SESSION_AVATAR_SIZE} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
+                <SessionAgentCircleIcon
+                    sessionId={session.id}
+                    flavor={session.metadata?.flavor}
+                    size={SESSION_AVATAR_SIZE}
+                    connected={sessionStatus.isConnected}
+                    sessionIcon={session.metadata?.sessionIcon}
+                    showStatusDot={false}
+                />
             </View>
             <View style={styles.sessionContent}>
                 {/* Title line */}
@@ -649,7 +673,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="create-outline"
-                                    size={10}
+                                    size={15}
                                     color={styles.taskStatusText.color}
                                 />
                             </View>
@@ -660,7 +684,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="alarm-outline"
-                                    size={10}
+                                    size={15}
                                     color={styles.taskStatusText.color}
                                 />
                             </View>
@@ -671,16 +695,16 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="time-outline"
-                                    size={10}
+                                    size={15}
                                     color={styles.taskStatusText.color}
                                 />
                             </View>
                         )}
 
-                        {/* Being copied or resumed: after the draft icon, in the same chip */}
+                        {/* Being copied or resumed: after the draft icon */}
                         {forking && (
                             <View style={styles.taskStatusContainer}>
-                                <SessionForkSpinner size={10} />
+                                <SessionForkSpinner size={15} />
                             </View>
                         )}
 
@@ -690,7 +714,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="layers-outline"
-                                    size={10}
+                                    size={15}
                                     color={styles.taskStatusText.color}
                                     style={{ marginRight: 2 }}
                                 />
@@ -702,12 +726,12 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
 
                         {/* Shared status indicator */}
                         {session.ownerProfile ? (
-                            <Avatar id={session.ownerProfile.id} size={18} imageUrl={session.ownerProfile.avatar ?? undefined} />
+                            <Avatar id={session.ownerProfile.id} size={20} imageUrl={session.ownerProfile.avatar ?? undefined} />
                         ) : session.isShared ? (
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="share-social-outline"
-                                    size={10}
+                                    size={15}
                                     color={styles.taskStatusText.color}
                                 />
                             </View>

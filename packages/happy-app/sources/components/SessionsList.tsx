@@ -166,6 +166,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        minHeight: 20,
     },
     statusDotContainer: {
         alignItems: 'center',
@@ -183,13 +184,10 @@ const stylesheet = StyleSheet.create((theme) => ({
     taskStatusContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: theme.colors.surfaceHighest,
-        paddingHorizontal: 4,
-        height: 16,
-        borderRadius: 4,
+        justifyContent: 'center',
     },
     taskStatusText: {
-        fontSize: 10,
+        fontSize: 12,
         fontWeight: '500',
         color: theme.colors.textSecondary,
         ...Typography.default(),
@@ -197,8 +195,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     statusIndicatorsRight: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        transform: [{ translateY: 1 }],
+        gap: 8,
     },
     avatarContainer: {
         position: 'relative',
@@ -1420,7 +1417,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                                         <View style={styles.taskStatusContainer}>
                                             <Ionicons
                                                 name="layers-outline"
-                                                size={10}
+                                                size={15}
                                                 color={styles.taskStatusText.color}
                                                 style={{ marginRight: 2 }}
                                             />
@@ -1432,12 +1429,12 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
 
                                     {/* Shared status indicator */}
                                     {session.ownerProfile ? (
-                                        <Avatar id={session.ownerProfile.id} size={18} imageUrl={session.ownerProfile.avatar ?? undefined} />
+                                        <Avatar id={session.ownerProfile.id} size={20} imageUrl={session.ownerProfile.avatar ?? undefined} />
                                     ) : session.isShared ? (
                                         <View style={styles.taskStatusContainer}>
                                             <Ionicons
                                                 name="share-social-outline"
-                                                size={10}
+                                                size={15}
                                                 color={styles.taskStatusText.color}
                                             />
                                         </View>
