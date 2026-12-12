@@ -37,7 +37,6 @@ import { voiceHooks } from '@/realtime/hooks/voiceHooks';
 import { startRealtimeSession, stopRealtimeSession } from '@/realtime/RealtimeSession';
 import { sessionAbort, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
 import { storage, useIsDataReady, useRealtimeStatus, useSessionMessages, useSessionMessagesFetching, useSessionPendingMessages, useSessionCanSteer, useSessionUsage, useSetting } from '@/sync/storage';
-import { getSessionParentId } from '@/components/subsessionTree';
 import { useMachine, useRememberedModelMode, useSession } from '@/sync/storage';
 import { agentChoiceOf, type AgentType } from '@/utils/agentChoice';
 import { useInputHistory } from '@/hooks/useInputHistory';
@@ -118,17 +117,6 @@ export const SessionView = React.memo((props: { id: string }) => {
     const headerInset = shouldUseTransparentNativeHeader ? headerHeight : 0;
     const listUnderHeader = shouldUseTransparentNativeHeader && !showVoiceStatusBar;
     const { width: screenWidth } = useWindowDimensions();
-    const parentSessionId = session ? getSessionParentId(session) : null;
-    const parentSession = useSession(parentSessionId ?? '');
-    const parentSessionLabel = parentSession
-        ? getSessionName(parentSession)
-        : parentSessionId
-            ? parentSessionId.slice(0, 12)
-            : null;
-    const handleOpenParentSession = React.useCallback(() => {
-        if (!parentSessionId) return;
-        router.push(`/session/${parentSessionId}`);
-    }, [router, parentSessionId]);
 
     // Start a new session, carrying over the current session's machine and path
     const handleNewSession = React.useCallback(() => {
@@ -342,42 +330,6 @@ export const SessionView = React.memo((props: { id: string }) => {
                             elevation: 20,
                         }}
                     />
-                )}
-                {parentSessionId && parentSessionLabel && (
-                    <View style={{
-                        paddingHorizontal: 14,
-                        paddingVertical: 6,
-                        marginTop: !showVoiceStatusBar ? headerInset : 0,
-                        borderBottomWidth: Platform.OS === 'web' ? 1 : 0.5,
-                        borderBottomColor: theme.colors.divider,
-                        backgroundColor: theme.colors.surface,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        zIndex: 15,
-                    }}>
-                        <Pressable
-                            onPress={handleOpenParentSession}
-                            style={({ pressed }) => ({
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 6,
-                                paddingHorizontal: 8,
-                                paddingVertical: 3,
-                                borderRadius: 6,
-                                backgroundColor: theme.dark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)',
-                                opacity: pressed ? 0.7 : 1,
-                                maxWidth: '100%',
-                            })}
-                        >
-                            <Ionicons name="return-up-back-outline" size={14} color={theme.colors.textLink} />
-                            <Text
-                                style={{ fontSize: 12.5, color: theme.colors.textLink, flexShrink: 1 }}
-                                numberOfLines={1}
-                            >
-                                {t('subsession.parentSessionBadge', { name: parentSessionLabel })}
-                            </Text>
-                        </Pressable>
-                    </View>
                 )}
                 {!isDataReady ? (
                     // Loading state - initial data not ready
