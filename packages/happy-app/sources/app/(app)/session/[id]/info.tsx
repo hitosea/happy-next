@@ -49,10 +49,12 @@ import { NativeMenu } from '@/components/NativeMenu';
 import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
+import { usePushToSession } from '@/hooks/useNavigateToSession';
 
 function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
     const { theme } = useUnistyles();
     const router = useRouter();
+    const pushToSession = usePushToSession();
     const dismissToHome = useDismissToHome();
     const listRef = React.useRef<ScrollView>(null);
     const avatarSectionYRef = React.useRef(0);
@@ -827,7 +829,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             title={t('subsession.parentSession')}
                             subtitle={parentSession ? getSessionName(parentSession) : parentSessionId}
                             icon={<Ionicons name="return-up-back-outline" size={26} color="#007AFF" />}
-                            onPress={() => router.push(`/session/${parentSessionId}`)}
+                            onPress={() => pushToSession(parentSessionId)}
                         />
                     )}
                     {isAdmin && (
@@ -905,7 +907,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                         color={child.active ? '#007AFF' : theme.colors.textSecondary}
                                     />
                                 }
-                                onPress={() => router.push(`/session/${child.id}`)}
+                                onPress={() => pushToSession(child.id)}
                             />
                         ))}
                     </ItemGroup>

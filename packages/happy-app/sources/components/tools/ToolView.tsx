@@ -12,6 +12,7 @@ import { ToolError } from './ToolError';
 import { knownTools } from '@/components/tools/knownTools';
 import { Metadata } from '@/sync/storageTypes';
 import { useRouter } from 'expo-router';
+import { usePushToSession } from '@/hooks/useNavigateToSession';
 import { PermissionFooter } from './PermissionFooter';
 import { parseToolUseError } from '@/utils/toolErrorParser';
 import { formatMCPTitle, useMCPSubtitle, formatMCPIcon } from './views/MCPToolView';
@@ -75,6 +76,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         childSessionId,
     } = interaction;
     const openHtmlPreview = useOpenHtmlPreview(previewHtmlInput, sessionId);
+    const pushToSession = usePushToSession();
 
     const openMessageDetail = React.useCallback(() => {
         if (canOpenMessageDetail && sessionId && messageId) {
@@ -99,7 +101,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
             return;
         }
         if (singleSubsessionNavId) {
-            router.push(`/session/${singleSubsessionNavId}`);
+            pushToSession(singleSubsessionNavId);
             return;
         }
         if (previewHtmlInput) {
@@ -107,7 +109,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
             return;
         }
         openMessageDetail();
-    }, [onPress, openHtmlPreview, openMessageDetail, previewHtmlInput, router, singleSubsessionNavId]);
+    }, [onPress, openHtmlPreview, openMessageDetail, previewHtmlInput, pushToSession, singleSubsessionNavId]);
 
     let knownTool = knownTools[tool.name as keyof typeof knownTools] as any;
 

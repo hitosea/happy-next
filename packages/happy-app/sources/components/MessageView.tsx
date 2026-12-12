@@ -27,7 +27,7 @@ import { OptionItem as OptionItemData } from './markdown/parseMarkdown';
 import { Modal } from "@/modal";
 import { sync } from "@/sync/sync";
 import { storage, useSession, useSetting } from "@/sync/storage";
-import { useNavigateToSession } from '@/hooks/useNavigateToSession';
+import { usePushToSession } from '@/hooks/useNavigateToSession';
 import { getSessionName } from '@/utils/sessionUtils';
 import { showCopiedToast, showToast } from '@/components/Toast';
 import { formatMessageTime, formatFullMessageTime } from '@/utils/messageTime';
@@ -542,7 +542,7 @@ function UserTextBlock(props: {
   }, [props.isSharedSession, props.showSenderName, props.message.sentBy, props.currentUserId, props.message.sentByName]);
 
   const { hovered, handlers: hoverHandlers } = useMessageHover();
-  const navigateToSession = useNavigateToSession();
+  const pushToSession = usePushToSession();
   const resolvedDisplay = React.useMemo(
     () => resolveUserMessageDisplay(props.message.text, props.message.displayText, props.message.meta),
     [props.message.text, props.message.displayText, props.message.meta],
@@ -559,8 +559,8 @@ function UserTextBlock(props: {
   const handlePeerSourcePress = React.useCallback(() => {
     if (!peerSource?.sessionId) return;
     hapticsLight();
-    navigateToSession(peerSource.sessionId);
-  }, [navigateToSession, peerSource?.sessionId]);
+    pushToSession(peerSource.sessionId);
+  }, [pushToSession, peerSource?.sessionId]);
 
   const subsessionCallback = resolvedDisplay.subsessionCallback;
   const subsessionCallbackSession = useSession(subsessionCallback?.subsessionId ?? '');
@@ -580,8 +580,8 @@ function UserTextBlock(props: {
   const handleSubsessionCallbackPress = React.useCallback(() => {
     if (!subsessionCallback?.subsessionId) return;
     hapticsLight();
-    navigateToSession(subsessionCallback.subsessionId);
-  }, [navigateToSession, subsessionCallback?.subsessionId]);
+    pushToSession(subsessionCallback.subsessionId);
+  }, [pushToSession, subsessionCallback?.subsessionId]);
 
   const renderedText = resolvedDisplay.text;
   const messageText = (peerSource || subsessionCallback) ? renderedText : props.message.text;
@@ -911,11 +911,11 @@ function LimitNoticeText(props: {
 function ForkedHistoryNotice(props: { event: Extract<AgentEvent, { type: 'forked-history' }> }) {
   const { sourceSessionId, sourceTitle, omittedTurns } = props.event;
   const source = useSession(sourceSessionId ?? '');
-  const navigateToSession = useNavigateToSession();
+  const pushToSession = usePushToSession();
   const title = source ? getSessionName(source) : sourceTitle;
   const handleOpenSource = React.useCallback(() => {
-    if (sourceSessionId) navigateToSession(sourceSessionId);
-  }, [navigateToSession, sourceSessionId]);
+    if (sourceSessionId) pushToSession(sourceSessionId);
+  }, [pushToSession, sourceSessionId]);
   const { theme } = useUnistyles();
   return (
     <>
