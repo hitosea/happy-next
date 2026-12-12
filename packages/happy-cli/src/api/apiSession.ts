@@ -28,6 +28,7 @@ import { appendAttachmentsToPrompt } from '../modules/common/fileUpload';
 import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
+import { getCliRuntimeFeatureFlags, type CliRuntimeFeatureFlags } from './accountFeatureFlags';
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
@@ -2409,6 +2410,10 @@ export class ApiSessionClient extends EventEmitter {
                 resolve();
             }, 10000);
         });
+    }
+
+    async getRuntimeFeatureFlags(forceRefresh?: boolean): Promise<CliRuntimeFeatureFlags> {
+        return getCliRuntimeFeatureFlags(this.token, { forceRefresh });
     }
 
     async close() {

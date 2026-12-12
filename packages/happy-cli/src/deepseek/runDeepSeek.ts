@@ -17,6 +17,7 @@ import React from 'react';
 import { randomUUID } from 'node:crypto';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent, type DeepSeekPermissionMode } from 'happy-wire';
+import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 
 import { ApiClient } from '@/api/api';
 import { logger } from '@/ui/logger';
@@ -925,6 +926,29 @@ export async function runDeepSeek(opts: {
   // Main loop
   //
 
+  const idleSubprocess = new IdleSubprocessController({
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canStop: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      deepSeekBackend !== null &&
+      Boolean(deepSeekBackend.getSessionId() ?? deepSeekSessionId),
+    onIdleStop: async () => {
+      await withBackendLock(async () => {
+        const previous = deepSeekBackend;
+        if (!previous) return;
+        deepSeekSessionId = previous.getSessionId() ?? deepSeekSessionId;
+        deepSeekBackend = null;
+        runningDshPermissionMode = null;
+        appliedSystemPrompt = undefined;
+        closeSteerBridge();
+        await previous.dispose();
+      });
+    },
+    onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
+  });
+
   try {
     while (!shouldExit) {
       const batch = await messageQueue.waitForMessagesAndGetAsString();
@@ -932,6 +956,7 @@ export async function runDeepSeek(opts: {
         if (messageQueue.isClosed()) break;
         continue;
       }
+      idleSubprocess.disarm();
 
       if (parseClear(batch.message).isClear) {
         messageBuffer.addMessage('Context was reset', 'status');
@@ -1020,7 +1045,10 @@ export async function runDeepSeek(opts: {
           session.sendAgentMessage('deepseek', { type: 'task_complete', id: randomUUID() });
         }
         setThinking(false);
-        if (!shouldExit && messageQueue.size() === 0) sendReady();
+        if (!shouldExit && messageQueue.size() === 0) {
+          sendReady();
+          idleSubprocess.arm();
+        }
         isProcessingMessage = false;
         if (pendingSessionSwap) {
           adoptSession(pendingSessionSwap);
@@ -1029,6 +1057,7 @@ export async function runDeepSeek(opts: {
       }
     }
   } finally {
+    idleSubprocess.dispose();
     logger.debug('[DeepSeek] Final cleanup');
     reconnectionHandle?.cancel();
     permissionHandler.reset();

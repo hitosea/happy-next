@@ -173,6 +173,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: true
@@ -215,6 +217,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             });
         });
 
@@ -257,6 +261,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             };
             const delta: Partial<Settings> = {};
             expect(applySettings(currentSettings, delta)).toEqual(currentSettings);
@@ -301,6 +307,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: false
@@ -350,6 +358,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             };
             expect(applySettings(currentSettings, {})).toEqual(currentSettings);
         });
@@ -408,6 +418,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
             };
             const delta: any = {
                 wrapLinesInDiffs: false,
@@ -476,6 +488,8 @@ describe('settings', () => {
                 lastUsedSessionMcpDooTask: false,
                 lastUsedSessionMcpGitHub: false,
                 lastUsedSessionMcpIds: [],
+                claudeIdleCompactionEnabled: true,
+                idleSubprocessStopEnabled: true,
                 showThinkingMessages: false,
                 foldTurnProcess: true,
             });

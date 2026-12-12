@@ -18,6 +18,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
+import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -699,6 +700,28 @@ export async function runQoder(opts: {
   // Main loop
   //
 
+  let idleResumeSessionId: string | undefined;
+  const idleSubprocess = new IdleSubprocessController({
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canStop: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      qoderBackend !== null &&
+      Boolean(qoderBackend.getSessionId()),
+    onIdleStop: async () => {
+      const live = qoderBackend;
+      if (!live) return;
+      const sid = live.getSessionId();
+      if (!sid) return;
+      idleResumeSessionId = sid;
+      qoderBackend = null;
+      appliedSystemPrompt = undefined;
+      await live.dispose();
+    },
+    onLog: (m) => logger.debug(`[Qoder] ${m}`),
+  });
+
   try {
     while (!shouldExit) {
       const batch = await messageQueue.waitForMessagesAndGetAsString();
@@ -707,12 +730,14 @@ export async function runQoder(opts: {
         if (messageQueue.isClosed()) break;
         continue;
       }
+      idleSubprocess.disarm();
 
       if (parseClear(batch.message).isClear) {
         messageBuffer.addMessage('Context was reset', 'status');
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await qoderBackend?.dispose();
         qoderBackend = null;
+        idleResumeSessionId = undefined;
         appliedSystemPrompt = undefined;
         hasSessionHistory = false;
         permissionHandler.reset();
@@ -779,7 +804,11 @@ export async function runQoder(opts: {
             );
           }
         }
-        if (!qoderBackend) await startBackend(undefined, launch, batch.mode.appendSystemPrompt);
+        if (!qoderBackend) {
+          const resumeAfterIdle = idleResumeSessionId;
+          idleResumeSessionId = undefined;
+          await startBackend(resumeAfterIdle, launch, batch.mode.appendSystemPrompt);
+        }
         const backend = qoderBackend!;
         await applyPermissionMode(backend, batch.mode.permissionMode);
         if (model && model !== appliedModel) {
@@ -816,7 +845,10 @@ export async function runQoder(opts: {
           session.sendAgentMessage('qoder', { type: 'task_complete', id: randomUUID() });
         }
         setThinking(false);
-        if (!shouldExit && messageQueue.size() === 0) sendReady();
+        if (!shouldExit && messageQueue.size() === 0) {
+          sendReady();
+          idleSubprocess.arm();
+        }
         isProcessingMessage = false;
         if (pendingSessionSwap) {
           adoptSession(pendingSessionSwap);
@@ -825,6 +857,7 @@ export async function runQoder(opts: {
       }
     }
   } finally {
+    idleSubprocess.dispose();
     logger.debug('[Qoder] Final cleanup');
     clearTimeout(backgroundTurnEndTimer);
     reconnectionHandle?.cancel();

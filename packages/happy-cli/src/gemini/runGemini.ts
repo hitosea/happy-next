@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 
 import { ApiClient } from '@/api/api';
+import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -1105,9 +1106,39 @@ export async function runGemini(opts: {
   let sessionGuidance = firstTurnInstruction;
   let appliedAppendSystemPrompt: string | undefined = undefined;
 
+  let idleResumeSessionId: string | undefined;
+  let idleSubprocess: IdleSubprocessController | null = null;
+
   try {
     let currentModeHash: string | null = null;
     let pending: { message: string; mode: GeminiMode; isolate: boolean; hash: string } | null = null;
+
+    // Adaptive Gemini 60m idle subprocess stop:
+    // ONLY releases the inner Gemini CLI process when the host's Gemini CLI advertised
+    // `agentCapabilities.loadSession === true` (>= 0.68.0); older Gemini CLIs stay warm
+    // so conversations never degrade to summary-prefix replay.
+    idleSubprocess = new IdleSubprocessController({
+      isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+      canStop: () =>
+        !shouldExit &&
+        !isProcessingMessage &&
+        !thinking &&
+        !pending &&
+        messageQueue.size() === 0 &&
+        geminiBackend !== null &&
+        Boolean(acpSessionId) &&
+        geminiBackend.supportsLoadSession(),
+      onIdleStop: async () => {
+        const live = geminiBackend;
+        if (!live || !acpSessionId || !live.supportsLoadSession()) return;
+        idleResumeSessionId = acpSessionId;
+        geminiBackend = null;
+        acpSessionId = null;
+        wasSessionCreated = false;
+        await live.dispose();
+      },
+      onLog: (m) => logger.debug(`[Gemini] ${m}`),
+    });
 
     while (!shouldExit) {
       let message: { message: string; mode: GeminiMode; isolate: boolean; hash: string } | null = pending;
@@ -1132,6 +1163,7 @@ export async function runGemini(opts: {
       if (!message) {
         break;
       }
+      idleSubprocess.disarm();
 
       // Handle /clear command - reset session
       if (parseClear(message.message).isClear) {
@@ -1140,6 +1172,7 @@ export async function runGemini(opts: {
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
 
         // Dispose current backend
+        idleResumeSessionId = undefined;
         if (geminiBackend) {
           await geminiBackend.dispose();
           geminiBackend = null;
@@ -1257,6 +1290,8 @@ export async function runGemini(opts: {
 
           // First message or session not created yet - create backend and start session
           if (!geminiBackend) {
+            const resumeAfterIdle = idleResumeSessionId;
+            idleResumeSessionId = undefined;
             const modelToUse = message.mode?.model === undefined ? undefined : (message.mode.model || null);
             const backendResult = createGeminiBackend({
               cwd: process.cwd(),
@@ -1269,6 +1304,7 @@ export async function runGemini(opts: {
               // If explicitly null, will skip local config and use env/default
               model: modelToUse,
               approvalMode: message.mode.permissionMode as 'default' | 'auto_edit' | 'plan' | 'yolo',
+              ...(resumeAfterIdle ? { resumeSessionId: resumeAfterIdle } : {}),
             });
             geminiBackend = backendResult.backend;
 
@@ -1613,11 +1649,16 @@ export async function runGemini(opts: {
         isProcessingMessage = false;
         applyPendingSessionSwap();
 
+        if (!shouldExit && !pending && messageQueue.size() === 0) {
+          idleSubprocess?.arm();
+        }
+
         logger.debug(`[gemini] Main loop: turn completed, continuing to next iteration (queue size: ${messageQueue.size()})`);
       }
     }
 
   } finally {
+    idleSubprocess?.dispose();
     // Clean up resources
     logger.debug('[gemini]: Final cleanup start');
 

@@ -1,3 +1,4 @@
+import React from 'react';
 import { Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Item } from '@/components/Item';
@@ -6,15 +7,94 @@ import { ItemList } from '@/components/ItemList';
 import { useSettingMutable } from '@/sync/storage';
 import { Switch } from '@/components/Switch';
 import { t } from '@/text';
+import { sync } from '@/sync/sync';
+import { getServerUrl } from '@/sync/serverConfig';
+import { encodeBase64 } from '@/encryption/base64';
+
+const CLI_RUNTIME_FEATURE_FLAGS_KV_KEY = 'cli_runtime_feature_flags';
+
+async function mirrorCliFeatureFlagsToKv(flags: {
+    claudeIdleCompactionEnabled: boolean;
+    idleSubprocessStopEnabled: boolean;
+}): Promise<void> {
+    const token = sync.getCredentials()?.token;
+    if (!token) return;
+    const serverUrl = getServerUrl();
+    const headers = {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+    };
+    try {
+        let version = -1;
+        const getRes = await fetch(`${serverUrl}/v1/kv/${encodeURIComponent(CLI_RUNTIME_FEATURE_FLAGS_KV_KEY)}`, {
+            headers,
+        });
+        if (getRes.ok) {
+            const existing = await getRes.json();
+            if (typeof existing?.version === 'number') {
+                version = existing.version;
+            }
+        }
+        const json = JSON.stringify({
+            v: 1,
+            claudeIdleCompactionEnabled: flags.claudeIdleCompactionEnabled,
+            idleSubprocessStopEnabled: flags.idleSubprocessStopEnabled,
+            updatedAt: Date.now(),
+        });
+        const encoded = encodeBase64(new TextEncoder().encode(json));
+        await fetch(`${serverUrl}/v1/kv`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                mutations: [
+                    {
+                        key: CLI_RUNTIME_FEATURE_FLAGS_KV_KEY,
+                        value: encoded,
+                        version,
+                    },
+                ],
+            }),
+        });
+    } catch {
+        // Best-effort KV mirror; account settings already persist the source of truth
+    }
+}
 
 export default function FeaturesSettingsScreen() {
     const [experiments, setExperiments] = useSettingMutable('experiments');
     const [agentInputEnterToSend, setAgentInputEnterToSend] = useSettingMutable('agentInputEnterToSend');
+    const [claudeIdleCompactionEnabled, setClaudeIdleCompactionEnabled] = useSettingMutable('claudeIdleCompactionEnabled');
+    const [idleSubprocessStopEnabled, setIdleSubprocessStopEnabled] = useSettingMutable('idleSubprocessStopEnabled');
+
+    const updateCliFlag = React.useCallback(
+        (patch: Partial<{
+            claudeIdleCompactionEnabled: boolean;
+            idleSubprocessStopEnabled: boolean;
+        }>) => {
+            const next = {
+                claudeIdleCompactionEnabled: patch.claudeIdleCompactionEnabled ?? claudeIdleCompactionEnabled,
+                idleSubprocessStopEnabled: patch.idleSubprocessStopEnabled ?? idleSubprocessStopEnabled,
+            };
+            if (patch.claudeIdleCompactionEnabled !== undefined) {
+                setClaudeIdleCompactionEnabled(patch.claudeIdleCompactionEnabled);
+            }
+            if (patch.idleSubprocessStopEnabled !== undefined) {
+                setIdleSubprocessStopEnabled(patch.idleSubprocessStopEnabled);
+            }
+            void mirrorCliFeatureFlagsToKv(next);
+        },
+        [
+            claudeIdleCompactionEnabled,
+            idleSubprocessStopEnabled,
+            setClaudeIdleCompactionEnabled,
+            setIdleSubprocessStopEnabled,
+        ],
+    );
 
     return (
         <ItemList style={{ paddingTop: 0 }}>
             {/* Experimental Features */}
-            <ItemGroup 
+            <ItemGroup
                 title={t('settingsFeatures.experiments')}
                 footer={t('settingsFeatures.experimentsDescription')}
             >
@@ -30,11 +110,35 @@ export default function FeaturesSettingsScreen() {
                     }
                     showChevron={false}
                 />
+                <Item
+                    title="Claude 54 分钟空闲预压缩"
+                    subtitle="1h 缓存且上下文 ≥ 200k 时在过期前自动压缩"
+                    icon={<Ionicons name="archive-outline" size={26} color="#007AFF" />}
+                    rightElement={
+                        <Switch
+                            value={claudeIdleCompactionEnabled}
+                            onValueChange={(value) => updateCliFlag({ claudeIdleCompactionEnabled: value })}
+                        />
+                    }
+                    showChevron={false}
+                />
+                <Item
+                    title="闲置 60 分钟释放子进程"
+                    subtitle="保持会话在线，闲置后释放内存并在下次自动恢复"
+                    icon={<Ionicons name="leaf-outline" size={26} color="#34C759" />}
+                    rightElement={
+                        <Switch
+                            value={idleSubprocessStopEnabled}
+                            onValueChange={(value) => updateCliFlag({ idleSubprocessStopEnabled: value })}
+                        />
+                    }
+                    showChevron={false}
+                />
             </ItemGroup>
 
             {/* Web-only Features */}
             {Platform.OS === 'web' && (
-                <ItemGroup 
+                <ItemGroup
                     title={t('settingsFeatures.webFeatures')}
                     footer={t('settingsFeatures.webFeaturesDescription')}
                 >

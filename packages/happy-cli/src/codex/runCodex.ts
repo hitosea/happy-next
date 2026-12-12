@@ -12,6 +12,7 @@ import { ReasoningProcessor } from './utils/reasoningProcessor';
 import { DiffProcessor } from './utils/diffProcessor';
 import { parseClear } from '@/parsers/specialCommands';
 import { randomUUID } from 'node:crypto';
+import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -1321,11 +1322,35 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
         session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
     }
 
+    let idleSubprocess: IdleSubprocessController | null = null;
     try {
         let wasCreated = false;
         let currentModeHash: string | null = null;
         let pending: { message: string; mode: EnhancedMode; isolate: boolean; hash: string } | null = null;
         let nextResumeFile: string | null = null;
+
+        idleSubprocess = new IdleSubprocessController({
+            isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            canStop: () =>
+                !shouldExit &&
+                !thinking &&
+                !pending &&
+                messageQueue.size() === 0 &&
+                backend !== null &&
+                backend.isAlive &&
+                Boolean(backend.getSessionId()),
+            onIdleStop: async () => {
+                const live = backend;
+                if (!live) return;
+                const sid = live.getSessionId();
+                if (!sid) return;
+                storedSessionIdForResume = sid;
+                wasCreated = false;
+                backend = null;
+                try { await live.dispose(); } catch { /* ignore */ }
+            },
+            onLog: (m) => logger.debug(`[Codex] ${m}`),
+        });
 
         while (!shouldExit) {
             logActiveHandles('loop-top');
@@ -1345,6 +1370,7 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                 }
                 message = batch;
             }
+            idleSubprocess.disarm();
 
             if (!message) break;
 
@@ -1610,11 +1636,15 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                     shouldExit,
                     sendReady,
                 });
+                if (!shouldExit && !pending && messageQueue.size() === 0) {
+                    idleSubprocess?.arm();
+                }
                 logActiveHandles('after-turn');
             }
         }
 
     } finally {
+        idleSubprocess?.dispose();
         logger.debug('[codex]: Final cleanup start');
         logActiveHandles('cleanup-start');
 

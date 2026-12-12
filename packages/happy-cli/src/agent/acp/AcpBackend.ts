@@ -425,6 +425,12 @@ export class AcpBackend implements AgentBackend {
   private disposed = false;
   /** True while `session/load` replays history; replayed updates are not new output. */
   private replayingHistory = false;
+  /** True when the ACP agent advertised `agentCapabilities.loadSession === true` during initialize(). */
+  private loadSessionSupported = false;
+
+  supportsLoadSession(): boolean {
+    return this.loadSessionSupported;
+  }
   /** Track active tool calls to prevent duplicate events */
   private activeToolCalls = new Set<string>();
   private toolCallTimeouts = new Map<string, NodeJS.Timeout>();
@@ -918,7 +924,7 @@ export class AcpBackend implements AgentBackend {
       const isNonRetryableStartupError = (error: Error): boolean =>
         isNonRetryableAcpStartupError(error, startupFailure);
 
-      await withRetry(
+      const initResponse = await withRetry(
         async () => {
           let timeoutHandle: NodeJS.Timeout | null = null;
           try {
@@ -952,7 +958,10 @@ export class AcpBackend implements AgentBackend {
           shouldRetry: (error) => !isNonRetryableStartupError(error),
         }
       );
-      logger.debug(`[AcpBackend] Initialize completed`);
+      this.loadSessionSupported = Boolean(
+        (initResponse as { agentCapabilities?: { loadSession?: boolean } } | null)?.agentCapabilities?.loadSession,
+      );
+      logger.debug(`[AcpBackend] Initialize completed (loadSessionSupported=${this.loadSessionSupported})`);
 
       // Create a new session with retry
       const mcpServers = this.options.mcpServers

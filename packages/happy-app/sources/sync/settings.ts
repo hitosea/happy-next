@@ -78,6 +78,9 @@ export const SettingsSchema = z.object({
     lastUsedSessionMcpDooTask: z.boolean().describe('Whether DooTask MCP was enabled in the last normal session'),
     lastUsedSessionMcpGitHub: z.boolean().describe('Whether GitHub MCP was enabled in the last normal session'),
     lastUsedSessionMcpIds: z.array(z.string()).describe('Enabled customMcpServers IDs from the last session'),
+    // CLI runtime feature flags (default ON, synced to happy-cli via KV mirror)
+    claudeIdleCompactionEnabled: z.boolean().describe('Auto-compact idle Claude 1h prompt-cache sessions (>=200k tokens) at 54 minutes'),
+    idleSubprocessStopEnabled: z.boolean().describe('Release idle inner agent subprocesses after 60 minutes while keeping sessions online'),
 });
 
 //
@@ -139,6 +142,8 @@ export const settingsDefaults: Settings = {
     lastUsedSessionMcpDooTask: false,
     lastUsedSessionMcpGitHub: false,
     lastUsedSessionMcpIds: [],
+    claudeIdleCompactionEnabled: true,
+    idleSubprocessStopEnabled: true,
 };
 Object.freeze(settingsDefaults);
 

@@ -25,6 +25,8 @@ import { buildClaudeSlashCommandMetadata } from "./utils/slashCommandMetadata";
 import { enhancedModeRestartHash, withRunningContextWindow } from "./utils/enhancedModeHash";
 import { isClaudeMode, toRunnableClaudeMode } from "./utils/permissionMode";
 import { inlinePreviewHtmlFileArgs, previewHtmlFilePath } from "@/utils/previewHtmlFile";
+import { ClaudeIdleCompactionController, ClaudePromptCacheClock } from "./utils/claudeIdleCompaction";
+import { IdleSubprocessController } from "@/utils/idleSubprocessStop";
 
 interface PermissionsField {
     date: number;
@@ -254,9 +256,13 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     // Lives in agentState rather than metadata: only the CLI writes agentState, so an app that
     // predates the field can't drop it by rewriting.
     let currentSyncedContextWindowSize: number | undefined;
+    let autoCompactEnabled = true;
     function syncContextWindowSize(query: Query) {
         query.getContextUsage()
             .then((usage) => {
+                if (typeof (usage as { isAutoCompactEnabled?: boolean } | null)?.isAutoCompactEnabled === 'boolean') {
+                    autoCompactEnabled = Boolean((usage as { isAutoCompactEnabled?: boolean }).isAutoCompactEnabled);
+                }
                 const size = usage?.maxTokens;
                 if (!size || size <= 0 || size === currentSyncedContextWindowSize) return;
                 currentSyncedContextWindowSize = size;
@@ -595,13 +601,52 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         // actually changes (e.g., new session started or /clear command used).
         // See: https://github.com/anthropics/happy-cli/issues/143
         let previousSessionId: string | null = null;
+        let lastActiveMode: EnhancedMode | null = null;
+        let idleStopTriggered = false;
+        const promptCacheClock = new ClaudePromptCacheClock();
+        const idleCompaction = new ClaudeIdleCompactionController({
+            isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).claudeIdleCompactionEnabled,
+            canCompact: () =>
+                !exitReason &&
+                !session.thinking &&
+                autoCompactEnabled &&
+                !pending &&
+                session.queue.size() === 0 &&
+                currentQuery !== null &&
+                lastActiveMode !== null,
+            triggerCompact: async () => {
+                if (!lastActiveMode) return;
+                session.queue.pushImmediate('/compact', lastActiveMode);
+            },
+            onLog: (m) => logger.debug(m),
+        });
+        const idleSubprocess = new IdleSubprocessController({
+            isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            canStop: () =>
+                !exitReason &&
+                !session.thinking &&
+                !pending &&
+                session.queue.size() === 0 &&
+                currentQuery !== null &&
+                session.sessionId !== null,
+            onIdleStop: async () => {
+                idleStopTriggered = true;
+                await abort({ graceful: false });
+            },
+            onLog: (m) => logger.debug(m),
+        });
+
+        try {
         while (!exitReason) {
+            idleStopTriggered = false;
             logger.debug('[remote]: launch');
             messageBuffer.addMessage('═'.repeat(40), 'status');
 
             // Only reset parent chain and show "new session" message when session ID actually changes
             const isNewSession = session.sessionId !== previousSessionId;
             if (isNewSession) {
+                promptCacheClock.reset();
+                idleCompaction.cancel();
                 messageBuffer.addMessage('Starting new Claude session...', 'status');
                 // A brand-new conversation only gets its id during its first run, so that change
                 // keeps the "don't ask again" rules; a different conversation (/clear) drops them
@@ -635,10 +680,13 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         if (pending) {
                             let p = pending;
                             pending = null;
+                            idleCompaction.cancel();
+                            idleSubprocess.disarm();
                             // The subprocess is being spawned with this mode — make it the
                             // baseline so the next mode change is detected against it.
                             modeHash = p.hash;
                             mode = p.mode;
+                            lastActiveMode = p.mode;
                             permissionHandler.handleModeChange(p.mode.permissionMode);
                             syncModelMetadata(p.mode);
                             return p;
@@ -648,6 +696,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
                         // Check if mode has changed
                         if (msg) {
+                            idleCompaction.cancel();
+                            idleSubprocess.disarm();
                             const modeChanged = (modeHash !== null && msg.hash !== modeHash) || msg.isolate;
                             const incomingMode = withRunningContextWindow(msg.mode, mode, currentSyncedContextWindowSize);
                             if (modeChanged) {
@@ -667,6 +717,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             }
                             modeHash = msg.hash;
                             mode = incomingMode;
+                            lastActiveMode = incomingMode;
                             permissionHandler.handleModeChange(mode.permissionMode);
                             syncModelMetadata(mode);
                             return {
@@ -688,13 +739,18 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     onTurnEnd: () => session.client.endTurn(),
                     claudeEnvVars: session.claudeEnvVars,
                     claudeArgs: session.claudeArgs,
-                    onMessage,
+                    onMessage: (message) => {
+                        promptCacheClock.observeMessage(message);
+                        onMessage(message);
+                    },
                     onCompletionEvent: (message: string) => {
                         logger.debug(`[remote]: Completion event: ${message}`);
                         session.client.sendSessionEvent({ type: 'message', message });
                     },
                     onSessionReset: () => {
                         logger.debug('[remote]: Session reset');
+                        promptCacheClock.reset();
+                        idleCompaction.cancel();
                         session.clearSessionId();
                     },
                     onSteerChange: (steer) => {
@@ -724,6 +780,9 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                                     taskCompleted: Date.now()
                                 }));
                             });
+                            // Arm 54m 1h-cache pre-compaction and 60m idle subprocess release
+                            idleCompaction.arm(promptCacheClock.current);
+                            idleSubprocess.arm();
                         }
                     },
                     signal: abortController.signal,
@@ -732,7 +791,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 // Consume one-time Claude flags after spawn
                 session.consumeOneTimeFlags();
                 
-                if (!exitReason && abortController.signal.aborted) {
+                if (!exitReason && abortController.signal.aborted && !idleStopTriggered) {
                     session.client.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
                 }
             } catch (e) {
@@ -774,6 +833,10 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 modeHash = null;
                 mode = null;
             }
+        }
+        } finally {
+            idleCompaction.dispose();
+            idleSubprocess.dispose();
         }
     } finally {
 

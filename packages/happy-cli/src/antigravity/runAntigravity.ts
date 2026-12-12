@@ -14,6 +14,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
+import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -646,6 +647,28 @@ export async function runAntigravity(opts: {
   // Main loop
   //
 
+  let idleResumeSessionId: string | undefined;
+  const idleSubprocess = new IdleSubprocessController({
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canStop: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      antigravityBackend !== null &&
+      Boolean(antigravityBackend.getSessionId()),
+    onIdleStop: async () => {
+      const live = antigravityBackend;
+      if (!live) return;
+      const sid = live.getSessionId();
+      if (!sid) return;
+      idleResumeSessionId = sid;
+      antigravityBackend = null;
+      appliedSystemPrompt = undefined;
+      await live.dispose();
+    },
+    onLog: (m) => logger.debug(`[Antigravity] ${m}`),
+  });
+
   try {
     while (!shouldExit) {
       const batch = await messageQueue.waitForMessagesAndGetAsString();
@@ -654,12 +677,14 @@ export async function runAntigravity(opts: {
         if (messageQueue.isClosed()) break;
         continue;
       }
+      idleSubprocess.disarm();
 
       if (parseClear(batch.message).isClear) {
         messageBuffer.addMessage('Context was reset', 'status');
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await antigravityBackend?.dispose();
         antigravityBackend = null;
+        idleResumeSessionId = undefined;
         appliedSystemPrompt = undefined;
         hasSessionHistory = false;
         lastPlanSignature = null;
@@ -711,7 +736,11 @@ export async function runAntigravity(opts: {
             sendAgentText('The Antigravity conversation could not be continued with the updated system prompt, so it starts fresh.');
           }
         }
-        if (!antigravityBackend) await startBackend(undefined, batch.mode.appendSystemPrompt);
+        if (!antigravityBackend) {
+          const resumeAfterIdle = idleResumeSessionId;
+          idleResumeSessionId = undefined;
+          await startBackend(resumeAfterIdle, batch.mode.appendSystemPrompt);
+        }
         const backend = antigravityBackend!;
         const model = batch.mode.model ?? defaultModel;
         if (model && model !== appliedModel) {
@@ -798,7 +827,10 @@ export async function runAntigravity(opts: {
           session.sendSessionEvent({ type: 'message', message: 'Compaction failed' });
         }
         setThinking(false);
-        if (!shouldExit && messageQueue.size() === 0) sendReady();
+        if (!shouldExit && messageQueue.size() === 0) {
+          sendReady();
+          idleSubprocess.arm();
+        }
         isProcessingMessage = false;
         if (pendingSessionSwap) {
           adoptSession(pendingSessionSwap);
@@ -807,6 +839,7 @@ export async function runAntigravity(opts: {
       }
     }
   } finally {
+    idleSubprocess.dispose();
     logger.debug('[Antigravity] Final cleanup');
     reconnectionHandle?.cancel();
     try {

@@ -57,6 +57,9 @@ export interface GeminiBackendOptions extends AgentFactoryOptions {
    * E.g., maps "change_title" → "mcp:happy:change_title" to align with Codex convention.
    */
   normalizeToolName?: (rawName: string) => string;
+
+  /** Optional native Gemini session ID to restore via ACP `session/load` when supported. */
+  resumeSessionId?: string;
 }
 
 /**
@@ -157,6 +160,7 @@ export function createGeminiBackend(options: GeminiBackendOptions): GeminiBacken
     permissionHandler: options.permissionHandler,
     transportHandler: geminiTransport,
     normalizeToolName: options.normalizeToolName,
+    ...(options.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),
     // Check if prompt instructs the agent to change title (for auto-approval of change_title tool)
     hasChangeTitleInstruction: (prompt: string) => {
       const lower = prompt.toLowerCase();
