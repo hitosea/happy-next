@@ -5,6 +5,7 @@ import * as React from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Fonts from 'expo-font';
 import * as Notifications from 'expo-notifications';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { FontAwesome, FontAwesome6, Ionicons, Octicons, MaterialCommunityIcons, AntDesign, SimpleLineIcons } from '@expo/vector-icons';
 import { AuthCredentials, TokenStorage } from '@/auth/tokenStorage';
 import { AuthProvider } from '@/auth/AuthContext';
@@ -36,7 +37,7 @@ import { monkeyPatchConsoleForRemoteLoggingForFasterAiAutoDebuggingOnlyInLocalBu
 import { useUnistyles } from 'react-native-unistyles';
 import { AsyncLock } from '@/utils/lock';
 import { storage } from '@/sync/storage';
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useDootaskGlobalWebSocket } from '@/hooks/useDootaskGlobalWebSocket';
 import { isTauriDesktop } from '@/utils/tauri';
 import { DesktopBridge } from '@/desktop/DesktopBridge';
@@ -59,6 +60,63 @@ featureFlags.experiment.iosPreventReattachmentOfDismissedScreens = true;
 
 let currentAppState: string = AppState.currentState;
 let currentSessionId: string | null = null;
+const handledNotificationResponseKeys = new Map<string, number>();
+const NOTIFICATION_DEDUPE_WINDOW_MS = 3_500;
+
+function claimNotificationNavigation(dedupeKey: string, fingerprint: string): boolean {
+    const now = Date.now();
+    for (const [key, at] of handledNotificationResponseKeys) {
+        if (now - at > 60_000) {
+            handledNotificationResponseKeys.delete(key);
+        }
+    }
+    if (handledNotificationResponseKeys.has(dedupeKey)) {
+        return false;
+    }
+    const lastFp = handledNotificationResponseKeys.get(fingerprint);
+    if (lastFp !== undefined && now - lastFp < NOTIFICATION_DEDUPE_WINDOW_MS) {
+        return false;
+    }
+    handledNotificationResponseKeys.set(dedupeKey, now);
+    handledNotificationResponseKeys.set(fingerprint, now);
+    return true;
+}
+
+async function routeFromNotificationData(
+    rawData: unknown,
+    dedupeId?: string | null,
+    opts?: { delayMs?: number },
+): Promise<void> {
+    const sessionId = getNotificationSessionId(rawData);
+    if (!sessionId) {
+        return;
+    }
+
+    const fingerprint = `fp:session:${sessionId}`;
+    const dedupeKey = dedupeId ? `id:${dedupeId}` : fingerprint;
+    if (!claimNotificationNavigation(dedupeKey, fingerprint)) {
+        return;
+    }
+
+    if (opts?.delayMs && opts.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, opts.delayMs));
+    }
+
+    if (currentSessionId !== sessionId) {
+        router.push(`/session/${encodeURIComponent(sessionId)}`);
+    }
+}
+
+async function routeFromNotificationResponse(
+    response: Notifications.NotificationResponse | null,
+    opts?: { delayMs?: number },
+): Promise<void> {
+    if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+        return;
+    }
+    const dedupeId = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+    await routeFromNotificationData(response.notification.request.content.data, dedupeId, opts);
+}
 
 function shouldHideForegroundNotification(notification: Notifications.Notification): boolean {
     if (currentAppState !== 'active') {
@@ -306,6 +364,50 @@ export default function RootLayout() {
             }
         })();
     }, []);
+
+    React.useEffect(() => {
+        if (!initState?.credentials || Platform.OS === 'web') {
+            return;
+        }
+        let cancelled = false;
+        const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+            void routeFromNotificationResponse(response);
+        });
+        void Notifications.getLastNotificationResponseAsync()
+            .then((lastResponse) => routeFromNotificationResponse(lastResponse, { delayMs: 120 }))
+            .catch(() => {});
+
+        // Also bridge native DooPush click/open events into the same deep-link router.
+        // Guard with `requireOptionalNativeModule` first so dev clients / builds that do not
+        // link `DooPushReactNativeSDK` never evaluate `DooPushModule.js` (which calls
+        // `requireNativeModule` at module top level and throws a fatal redbox in Metro dev).
+        const dooSubs: Array<{ remove(): void }> = [];
+        if (requireOptionalNativeModule('DooPushReactNativeSDK')) {
+            void import('doopush-react-native-sdk')
+                .then(({ DooPush }) => {
+                    if (cancelled) return;
+                    const handleDooClick = (msg: { messageId?: string; pushLogId?: string; data?: Record<string, unknown> }) => {
+                        const id = msg.messageId || msg.pushLogId || null;
+                        void routeFromNotificationData(msg.data, id ? `doopush:${id}` : null);
+                    };
+                    if (typeof DooPush.addNotificationClickListener === 'function') {
+                        dooSubs.push(DooPush.addNotificationClickListener(handleDooClick));
+                    }
+                    if (typeof DooPush.addNotificationOpenListener === 'function') {
+                        dooSubs.push(DooPush.addNotificationOpenListener(handleDooClick));
+                    }
+                })
+                .catch(() => {});
+        }
+
+        return () => {
+            cancelled = true;
+            subscription.remove();
+            for (const sub of dooSubs) {
+                sub.remove();
+            }
+        };
+    }, [initState?.credentials]);
 
     React.useEffect(() => {
         if (initState) {
