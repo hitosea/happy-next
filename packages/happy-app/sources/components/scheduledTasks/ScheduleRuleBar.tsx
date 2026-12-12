@@ -106,6 +106,11 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
             onPress: () => onPoliciesChange({ ...policies, sessionMode: 'new' }),
         },
         {
+            label: t('scheduledTasks.sessionModeNewArchive'),
+            selected: policies.sessionMode === 'new_archive',
+            onPress: () => onPoliciesChange({ ...policies, sessionMode: 'new_archive' }),
+        },
+        {
             label: t('scheduledTasks.sessionModeReuse'),
             selected: policies.sessionMode === 'reuse',
             onPress: () => onPoliciesChange({ ...policies, sessionMode: 'reuse' }),
@@ -464,7 +469,9 @@ export const ScheduleRuleBar = React.memo(function ScheduleRuleBar({
                             <Text style={styles.policySelectText} numberOfLines={1}>
                                 {policies.sessionMode === 'new'
                                     ? t('scheduledTasks.sessionModeNew')
-                                    : t('scheduledTasks.sessionModeReuse')}
+                                    : policies.sessionMode === 'new_archive'
+                                        ? t('scheduledTasks.sessionModeNewArchive')
+                                        : t('scheduledTasks.sessionModeReuse')}
                             </Text>
                             <Ionicons name="chevron-down" size={14} color={theme.colors.textSecondary} />
                         </NativeMenu>

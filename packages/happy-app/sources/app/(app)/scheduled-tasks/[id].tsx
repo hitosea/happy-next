@@ -369,7 +369,9 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                             title={t('scheduledTasks.sessionMode')}
                             detail={task.sessionMode === 'reuse'
                                 ? t('scheduledTasks.sessionModeReuse')
-                                : t('scheduledTasks.sessionModeNew')}
+                                : task.sessionMode === 'new_archive'
+                                    ? t('scheduledTasks.sessionModeNewArchive')
+                                    : t('scheduledTasks.sessionModeNew')}
                             showChevron={false}
                         />
                         {task.sessionMode === 'reuse' && (

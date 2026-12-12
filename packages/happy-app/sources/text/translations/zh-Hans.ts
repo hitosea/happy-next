@@ -2569,6 +2569,7 @@ export const zhHans: TranslationStructure = {
         offlineSkip: "直接跳过",
         sessionMode: "会话模式",
         sessionModeNew: "每次新建会话",
+        sessionModeNewArchive: "新建并自动归档",
         sessionModeReuse: "复用同一会话",
         promptPlaceholder: "到点后让 Agent 执行什么？",
         promptRequired: "请输入定时任务的提示词",

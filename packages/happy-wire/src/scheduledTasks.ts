@@ -32,7 +32,7 @@ export type ScheduledTaskOfflinePolicy = z.infer<typeof ScheduledTaskOfflinePoli
 export const ScheduledTaskNotifyPolicySchema = z.enum(['always', 'on_error', 'never']);
 export type ScheduledTaskNotifyPolicy = z.infer<typeof ScheduledTaskNotifyPolicySchema>;
 
-export const ScheduledTaskSessionModeSchema = z.enum(['new', 'reuse']);
+export const ScheduledTaskSessionModeSchema = z.enum(['new', 'new_archive', 'reuse']);
 export type ScheduledTaskSessionMode = z.infer<typeof ScheduledTaskSessionModeSchema>;
 
 export const ScheduledTaskTriggerTypeSchema = z.enum(['scheduled', 'manual', 'catch_up']);

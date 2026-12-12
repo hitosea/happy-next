@@ -406,6 +406,7 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     title: envelope.title || undefined,
                     permissionMode: envelope.permissionMode,
                     modelMode: envelope.modelMode,
+                    sessionMode: envelope.sessionMode,
                     notifyPolicy: payload.notifyPolicy,
                     externalContext: envelope.externalContext,
                     sessionIcon: envelope.externalContext?.source === 'dootask' ? 'dootask' : undefined,

@@ -7,6 +7,7 @@ import {
     parseCronExpression,
     ScheduleSpecSchema,
     ScheduledTaskEnvelopeSchema,
+    ScheduledTaskSessionModeSchema,
 } from './scheduledTasks';
 
 describe('scheduledTasks schedule calculator', () => {
@@ -105,5 +106,12 @@ describe('scheduledTasks schedule calculator', () => {
         expect(env.useWorktree).toBe(false);
         expect(env.sessionMode).toBe('new');
         expect(env.timeoutSec).toBe(3600);
+
+        const archiveEnv = ScheduledTaskEnvelopeSchema.parse({
+            ...env,
+            sessionMode: 'new_archive',
+        });
+        expect(archiveEnv.sessionMode).toBe('new_archive');
+        expect(ScheduledTaskSessionModeSchema.parse('new_archive')).toBe('new_archive');
     });
 });

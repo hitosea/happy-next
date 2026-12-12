@@ -1,4 +1,4 @@
-import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled } from '@/daemon/controlClient';
+import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled, stopDaemonSession } from '@/daemon/controlClient';
 import { recordSessionBinding } from '@/daemon/sessionBinding';
 import { reportWithRetry } from '@/daemon/orchestratorShell';
 import { logger } from '@/ui/logger'
@@ -276,6 +276,7 @@ export class ApiSessionClient extends EventEmitter {
     private scheduledTaskBootstrap: ScheduledTaskBootstrap | null = null;
     private scheduledTaskPromptDispatched = false;
     private scheduledTaskCompleted = false;
+    private scheduledTaskUserIntervened = false;
     private scheduledTaskLastText = '';
     private scheduledTaskRunningPromise: Promise<void> | null = null;
     private lastScheduledTaskActivityNotifyAt = 0;
@@ -399,6 +400,9 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 // A steer takes the preference into the running turn from here on
                 this.applyThinkingPolicy(message);
+                if (this.scheduledTaskBootstrap && message.meta?.sentFrom !== 'cli') {
+                    this.scheduledTaskUserIntervened = true;
+                }
                 answer(await this.pendingSteerHandler(message, request.data.pendingId));
             } catch (error) {
                 logger.debug('[API] pending-steer failed:', error);
@@ -447,6 +451,9 @@ export class ApiSessionClient extends EventEmitter {
                         if (userResult.data.meta?.sentFrom === 'cli') {
                             logger.debug('[SOCKET] [UPDATE] Ignoring echo of CLI-originated user message');
                             return;
+                        }
+                        if (this.scheduledTaskBootstrap) {
+                            this.scheduledTaskUserIntervened = true;
                         }
                         // Sent from the app, so it never passed through the outbox — archive it here
                         const searchable = extractSearchableMessage(body);
@@ -970,12 +977,14 @@ export class ApiSessionClient extends EventEmitter {
             title: envelope.title || undefined,
             permissionMode: envelope.permissionMode,
             modelMode: envelope.modelMode,
+            sessionMode: envelope.sessionMode,
             notifyPolicy: payload.notifyPolicy,
             externalContext: envelope.externalContext,
             sessionIcon: envelope.externalContext?.source === 'dootask' ? 'dootask' : undefined,
         };
         this.scheduledTaskPromptDispatched = false;
         this.scheduledTaskCompleted = false;
+        this.scheduledTaskUserIntervened = false;
         this.scheduledTaskLastText = '';
         this.lastScheduledTaskActivityNotifyAt = 0;
         setScheduledTaskCompletionPushPolicy(payload.notifyPolicy ?? null);
@@ -1074,6 +1083,20 @@ export class ApiSessionClient extends EventEmitter {
                         timeout: 30_000,
                     },
                 ).then(() => undefined), Date.now() + 5 * 60_000);
+
+                // For `new_archive` scheduled runs, auto-archive & stop the ephemeral session once
+                // completion has been reported cleanly — unless the user took over.
+                if (
+                    bootstrap.sessionMode === 'new_archive'
+                    && !this.scheduledTaskUserIntervened
+                    && !this.thinking
+                ) {
+                    logger.debug(`[SCHEDULED TASK] Auto-archiving completed new_archive session ${this.sessionId} for run ${bootstrap.runId}`);
+                    const killed = await this.rpcHandlerManager.invokeLocal('killSession');
+                    if (!killed) {
+                        await stopDaemonSession(this.sessionId).catch(() => {});
+                    }
+                }
             } catch (error) {
                 logger.debug(`[SCHEDULED TASK] Failed to report completion for run ${bootstrap.runId}:`, error);
             }
@@ -2125,6 +2148,7 @@ export class ApiSessionClient extends EventEmitter {
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
         const turnEnded = this.thinking && !thinking;
         if (thinking && !this.thinking && this.scheduledTaskCompleted) {
+            this.scheduledTaskUserIntervened = true;
             setScheduledTaskCompletionPushPolicy(null);
         }
         this.thinking = thinking;

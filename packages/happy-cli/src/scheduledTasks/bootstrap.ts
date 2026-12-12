@@ -6,6 +6,7 @@ import type {
     ScheduledTaskEnvelope,
     ScheduledTaskExternalContext,
     ScheduledTaskNotifyPolicy,
+    ScheduledTaskSessionMode,
     SessionScheduledTaskMetadata,
 } from 'happy-wire';
 
@@ -44,6 +45,7 @@ export interface ScheduledTaskBootstrap {
     title?: string;
     permissionMode: string;
     modelMode?: string;
+    sessionMode?: ScheduledTaskSessionMode;
     notifyPolicy?: ScheduledTaskNotifyPolicy;
     externalContext?: ScheduledTaskExternalContext;
     sessionIcon?: string;

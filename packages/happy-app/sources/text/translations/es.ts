@@ -2567,6 +2567,7 @@ export const es: TranslationStructure = {
         offlineSkip: "Skip run",
         sessionMode: "Session mode",
         sessionModeNew: "New session each run",
+        sessionModeNewArchive: "New session & auto-archive",
         sessionModeReuse: "Reuse same session",
         promptPlaceholder: "What should the agent run on schedule?",
         promptRequired: "Please enter a prompt for the scheduled task",

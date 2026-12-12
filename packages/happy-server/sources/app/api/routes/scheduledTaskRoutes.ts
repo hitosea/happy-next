@@ -289,7 +289,7 @@ export function scheduledTaskRoutes(app: Fastify) {
         }
 
         const effectiveSessionMode = body.sessionMode ?? existing.sessionMode;
-        const nextReuseSessionId = effectiveSessionMode === 'new'
+        const nextReuseSessionId = effectiveSessionMode !== 'reuse'
             ? null
             : body.reuseSessionId !== undefined
                 ? body.reuseSessionId

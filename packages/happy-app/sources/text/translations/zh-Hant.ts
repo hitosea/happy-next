@@ -2568,6 +2568,7 @@ export const zhHant: TranslationStructure = {
         offlineSkip: "直接略過",
         sessionMode: "對話模式",
         sessionModeNew: "每次新建對話",
+        sessionModeNewArchive: "新建並自動封存",
         sessionModeReuse: "沿用同一對話",
         promptPlaceholder: "到點後讓 Agent 執行什麼？",
         promptRequired: "請輸入排程任務的提示詞",
