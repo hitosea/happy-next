@@ -730,7 +730,11 @@ export const storage = create<StorageState>()((set, get) => {
                 // An archived session is never online, even if a late server heartbeat says active.
                 // Resuming writes lifecycleState: 'running', which lifts this again.
                 const mergedMetadata = useExistingMetadata ? existing.metadata : session.metadata;
-                const isArchived = mergedMetadata?.lifecycleState === 'archived';
+                const resolvedSubsessionStatus = session.subsessionStatus !== undefined
+                    ? session.subsessionStatus
+                    : existing?.subsessionStatus;
+                const isArchived = mergedMetadata?.lifecycleState === 'archived'
+                    || resolvedSubsessionStatus === 'archived';
                 const finalActive = resolvedActive && !isArchived;
                 const resolvedPresence = isPreservingArchive
                     ? resolveSessionOnlineState({ active: false, activeAt: existing!.activeAt })

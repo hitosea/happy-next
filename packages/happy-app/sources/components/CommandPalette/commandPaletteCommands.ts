@@ -4,6 +4,7 @@ import type { DesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { t } from '@/text';
 import { isMachineOnline } from '@/utils/machineUtils';
 import type { Command } from './types';
+import { isSessionArchived } from '@/utils/sessionLifecycle';
 import { compareSessionsByLastMessage, sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
 
 type CommandPaletteCommandOptions = {
@@ -228,7 +229,7 @@ export function buildCommandPaletteCommands(options: CommandPaletteCommandOption
     const sortedSessions = [...options.sessions].sort(compareSessionsByLastMessage);
     sortedSessions.forEach((session, index) => {
         // An archived session is read-only, so a draft left in it can't be sent and earns it no place up top
-        const archived = session.metadata?.lifecycleState === 'archived';
+        const archived = isSessionArchived(session);
         const hasDraft = !archived && !!options.drafts[session.id];
         commands.push({
             id: `session-${session.id}`,

@@ -117,6 +117,7 @@ export async function computeSubsessionBatchProgress(
                 entry.failed += 1;
                 break;
             case 'stopped':
+            case 'archived':
                 entry.stopped += 1;
                 break;
             default:

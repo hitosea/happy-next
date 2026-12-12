@@ -890,6 +890,9 @@ describe('ApiSessionClient orchestrator callbacks', () => {
         });
         // The server's ledger: an ack settles the rounds that ended by the time it names
         vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            if (url.includes('/subsession-callbacks')) {
+                return { data: { ok: true, data: { callbacks: [] } } };
+            }
             if (url.endsWith('/callbacks/ack')) {
                 owed = owed.filter((callback) => !body.runs.some((run: any) => run.runId === callback.runId && Date.parse(callback.endedAt) <= Date.parse(run.knownAt)));
                 return { data: { ok: true } };
@@ -1269,5 +1272,149 @@ describe('ApiSessionClient scheduledTaskCreate and scheduledTaskUpdate modelMode
 
         expect(updated.modelMode).toBe('claude-opus-4-6:medium');
         expect(updated.permissionMode).toBe('auto');
+    });
+});
+
+describe('ApiSessionClient subsessionControl', () => {
+    const key = new Uint8Array(32).fill(9);
+    const sealMeta = (metadata: object) =>
+        encryptionModule.encodeBase64(encryptionModule.encrypt(key, 'legacy', metadata));
+
+    let emitWithAck: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        emitWithAck = vi.fn();
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            timeout: vi.fn(() => ({ emitWithAck })),
+        });
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    function createClient(encryptionVariant: 'legacy' | 'dataKey' = 'legacy') {
+        return new ApiSessionClient('fake-token', {
+            id: 'parent-1',
+            seq: 0,
+            metadata: { path: '/repo', host: 'apang', machineId: 'm-1' },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant,
+        } as any, async () => key);
+    }
+
+    it('surfaces plaintext RPC handler rejection instead of silently returning archived_offline', async () => {
+        emitWithAck.mockResolvedValue({
+            ok: true,
+            result: { error: 'This method takes encrypted params only' },
+        });
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
+
+        const client = createClient();
+        await expect(client.subsessionControl('sub-1', 'archive')).rejects.toMatchObject({
+            code: 'subsession_control_failed',
+            message: 'This method takes encrypted params only',
+        });
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('does not treat RPC timeout or transient errors as offline archive', async () => {
+        emitWithAck.mockRejectedValue(new Error('operation has timed out'));
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+
+        const client = createClient();
+        await expect(client.subsessionControl('sub-live', 'archive')).rejects.toThrow('operation has timed out');
+        expect(post).not.toHaveBeenCalled();
+        expect(get).not.toHaveBeenCalled();
+    });
+
+    it('marks an offline subsession inactive on the server and skips metadata write under dataKey variant', async () => {
+        emitWithAck.mockResolvedValue({ ok: false, error: 'RPC method not available' });
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({
+            data: { ok: true, data: { subsessionId: 'sub-dk', active: false, status: 'archived' } },
+        });
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+
+        const client = createClient('dataKey');
+        const result = await client.subsessionControl('sub-dk', 'archive');
+
+        expect(result).toEqual({
+            ok: true,
+            sessionId: 'sub-dk',
+            action: 'archive',
+            status: 'archived_offline',
+        });
+        expect(post).toHaveBeenCalledWith(
+            expect.stringContaining('/v1/subsessions/sub-dk/archive'),
+            {},
+            expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } }),
+        );
+        expect(get).not.toHaveBeenCalled();
+        expect(emitWithAck.mock.calls.find(([event]) => event === 'update-metadata')).toBeUndefined();
+    });
+
+    it('marks an offline subsession inactive on the server and writes archived metadata on archive', async () => {
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'rpc-call') {
+                return { ok: false, error: 'RPC method not available' };
+            }
+            if (event === 'update-metadata') {
+                return { result: 'success', version: payload.expectedVersion + 1, metadata: payload.metadata };
+            }
+            return { ok: true };
+        });
+
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({
+            data: { ok: true, data: { subsessionId: 'sub-offline', active: false, status: 'stopped' } },
+        });
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                metadata: sealMeta({ path: '/repo', host: 'apang', lifecycleState: 'running' }),
+                metadataVersion: 3,
+            },
+        });
+
+        const client = createClient();
+        const result = await client.subsessionControl('sub-offline', 'archive');
+
+        expect(result).toEqual({
+            ok: true,
+            sessionId: 'sub-offline',
+            action: 'archive',
+            status: 'archived_offline',
+        });
+        expect(post).toHaveBeenCalledWith(
+            expect.stringContaining('/v1/subsessions/sub-offline/archive'),
+            {},
+            expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } }),
+        );
+        expect(get).toHaveBeenCalledWith(
+            expect.stringContaining('/v1/sessions/sub-offline/metadata'),
+            expect.anything(),
+        );
+
+        const updateCall = emitWithAck.mock.calls.find(([event]) => event === 'update-metadata');
+        expect(updateCall).toBeDefined();
+        expect(updateCall?.[1].sid).toBe('sub-offline');
+        expect(updateCall?.[1].expectedVersion).toBe(3);
+        const updatedMeta = encryptionModule.decrypt(
+            key,
+            'legacy',
+            encryptionModule.decodeBase64(updateCall?.[1].metadata),
+        ) as any;
+        expect(updatedMeta.lifecycleState).toBe('archived');
+        expect(updatedMeta.archivedBy).toBe('cli');
     });
 });

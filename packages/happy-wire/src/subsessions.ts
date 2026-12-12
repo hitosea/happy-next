@@ -8,7 +8,7 @@ import * as z from 'zod';
  */
 export const SUBSESSION_MAX_DEPTH = 2;
 
-export const SubsessionStatusSchema = z.enum(['running', 'completed', 'failed', 'stopped']);
+export const SubsessionStatusSchema = z.enum(['running', 'completed', 'failed', 'stopped', 'archived']);
 export type SubsessionStatus = z.infer<typeof SubsessionStatusSchema>;
 
 export const SubsessionCallbackStatusSchema = z.enum(['completed', 'failed', 'stopped']);

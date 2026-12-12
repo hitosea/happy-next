@@ -59,7 +59,7 @@ import { useDeviceType, useIsLandscape, useIsTablet } from '@/utils/responsive';
 import { formatPathRelativeToHome, generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
-import { canEditSession, canForkSession } from '@/utils/sessionLifecycle';
+import { canEditSession, canForkSession, isSessionArchived } from '@/utils/sessionLifecycle';
 import { ArchivedSessionBanner } from '@/components/ArchivedSessionBanner';
 import { sendFailureKey } from '@/utils/sendFailure';
 import { getNativeHeaderTitleWidth } from '@/utils/nativeHeaderTitleWidth';
@@ -1733,7 +1733,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             onRetryFile={fileAttachments.retryFile}
         />
         </AskUserQuestionDock>
-    ) : session.metadata?.lifecycleState === 'archived' ? (
+    ) : isSessionArchived(session) ? (
         <ArchivedSessionBanner session={session} glass={useFloatingComposer} />
     ) : null;
 

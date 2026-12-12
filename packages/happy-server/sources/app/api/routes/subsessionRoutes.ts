@@ -2,6 +2,12 @@ import { z } from "zod";
 import { SubsessionCallbackStatusSchema } from "happy-wire";
 import { db } from "@/storage/db";
 import { type Fastify } from "../types";
+import { activityCache } from "@/app/presence/sessionCache";
+import {
+    buildSessionActivityEphemeral,
+    buildSubsessionCallbackEphemeral,
+    eventRouter,
+} from "@/app/events/eventRouter";
 import {
     ackSubsessionCallbacks,
     pullSubsessionCallbacks,
@@ -19,7 +25,10 @@ export function subsessionRoutes(app: Fastify) {
         schema: {
             querystring: z.object({
                 parentSessionId: z.string().min(1).max(128),
-                includeArchived: z.coerce.boolean().optional(),
+                includeArchived: z.union([
+                    z.boolean(),
+                    z.enum(['true', 'false', '1', '0']),
+                ]).transform((v) => (typeof v === 'boolean' ? v : v === 'true' || v === '1')).optional(),
                 limit: z.coerce.number().int().min(1).max(200).optional(),
             }),
         },
@@ -151,6 +160,82 @@ export function subsessionRoutes(app: Fastify) {
         }
 
         return reply.send({ ok: true, data: { subsessionId, status: 'running' } });
+    });
+
+    /**
+     * Marks an offline/unreachable subsession inactive on the server when archived via CLI.
+     */
+    app.post('/v1/subsessions/:subsessionId/archive', {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                subsessionId: z.string().min(1).max(128),
+            }),
+        },
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { subsessionId } = request.params;
+
+        const existing = await db.session.findFirst({
+            where: {
+                id: subsessionId,
+                accountId: userId,
+                parentSessionId: { not: null },
+            },
+            select: {
+                id: true,
+                parentSessionId: true,
+                subsessionStatus: true,
+            },
+        });
+
+        if (!existing || !existing.parentSessionId) {
+            return reply.code(404).send({
+                ok: false,
+                error: 'subsession_not_found',
+                message: `Subsession ${subsessionId} was not found`,
+            });
+        }
+
+        const now = Date.now();
+        const endedAtIso = new Date(now).toISOString();
+
+        activityCache.markSessionEnded(subsessionId, now);
+
+        await db.session.update({
+            where: { id: subsessionId },
+            data: {
+                active: false,
+                lastActiveAt: new Date(now),
+                subsessionStatus: 'archived',
+            },
+        });
+
+        const sessionActivity = buildSessionActivityEphemeral(subsessionId, false, now, false);
+        eventRouter.emitEphemeral({
+            userId,
+            payload: sessionActivity,
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+        eventRouter.emitEphemeral({
+            userId,
+            payload: buildSubsessionCallbackEphemeral(
+                subsessionId,
+                existing.parentSessionId,
+                'archived',
+                endedAtIso,
+            ),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+
+        return reply.send({
+            ok: true,
+            data: {
+                subsessionId,
+                active: false,
+                status: 'archived',
+            },
+        });
     });
 
     /**

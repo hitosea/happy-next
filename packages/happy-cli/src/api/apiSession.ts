@@ -3829,6 +3829,62 @@ export class ApiSessionClient extends EventEmitter {
         });
     }
 
+    private async archiveOfflineSessionMetadata(sessionId: string): Promise<void> {
+        if (this.encryptionVariant !== 'legacy') {
+            return;
+        }
+        try {
+            const response = await axios.get<{ metadata?: string; metadataVersion?: number }>(
+                `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(sessionId)}/metadata`,
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    timeout: 10_000,
+                },
+            );
+            const rawEncoded = response.data?.metadata;
+            const rawVersion = response.data?.metadataVersion;
+            if (typeof rawEncoded !== 'string' || typeof rawVersion !== 'number') {
+                return;
+            }
+            let encoded: string = rawEncoded;
+            let expectedVersion: number = rawVersion;
+
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                const decrypted = decrypt(this.encryptionKey, 'legacy', decodeBase64(encoded));
+                if (!decrypted || typeof decrypted !== 'object') {
+                    return;
+                }
+                const current = decrypted as Metadata;
+                if (current.lifecycleState === 'archived') {
+                    return;
+                }
+                const updated: Metadata = {
+                    ...current,
+                    lifecycleState: 'archived',
+                    lifecycleStateSince: Date.now(),
+                    archivedBy: 'cli',
+                    archiveReason: 'Archived by parent session',
+                };
+                const answer: any = await this.socket.timeout(10_000).emitWithAck('update-metadata', {
+                    sid: sessionId,
+                    expectedVersion,
+                    metadata: encodeBase64(encrypt(this.encryptionKey, 'legacy', updated)),
+                });
+                if (answer?.result === 'success') {
+                    return;
+                }
+                if (answer?.result === 'version-mismatch' && typeof answer.metadata === 'string' && typeof answer.version === 'number') {
+                    encoded = answer.metadata;
+                    expectedVersion = answer.version;
+                    continue;
+                }
+                return;
+            }
+        } catch (error) {
+            logger.debug(`[SUBSESSION] Failed to persist archived metadata for offline subsession ${sessionId}:`, error);
+        }
+    }
+
     async subsessionControl(subsessionId: string, action: 'stop' | 'archive'): Promise<{
         ok: true;
         sessionId: string;
@@ -3847,6 +3903,11 @@ export class ApiSessionClient extends EventEmitter {
 
         try {
             const sealedRes = await this.callMachineRpc(`${subsessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            if (sealedRes && typeof sealedRes === 'object' && 'error' in (sealedRes as any) && !('sealed' in (sealedRes as any))) {
+                const err = new Error(String((sealedRes as any).error || `Failed to ${action} subsession ${subsessionId}`));
+                (err as any).code = 'subsession_control_failed';
+                throw err;
+            }
             const opened = openPeerPayload<
                 | { ok: true; sessionId: string; action: 'stop' | 'archive'; status: string }
                 | { ok: false; code?: string; error?: string }
@@ -3858,10 +3919,12 @@ export class ApiSessionClient extends EventEmitter {
             }
             return opened;
         } catch (error: any) {
-            if (error?.code === 'not_a_subsession' || error?.code === 'subsession_control_failed') {
+            const message = typeof error?.message === 'string' ? error.message : '';
+            const isTargetOffline = message.includes('RPC method not available');
+            if (!isTargetOffline) {
                 throw error;
             }
-            // If offline: mark stopped on server for `stop`, or report already offline for `archive`
+            // Target subsession is genuinely offline (no RPC listener registered): finalize state on the server.
             if (action === 'stop') {
                 await axios.post(
                     `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(subsessionId)}/report`,
@@ -3870,6 +3933,18 @@ export class ApiSessionClient extends EventEmitter {
                 ).catch(() => {});
                 return { ok: true, sessionId: subsessionId, action, status: 'stopped' };
             }
+            await axios.post(
+                `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(subsessionId)}/archive`,
+                {},
+                { headers: { Authorization: `Bearer ${this.token}` }, timeout: 15_000 },
+            ).catch((archiveError: any) => {
+                if (archiveError?.response?.data?.error === 'subsession_not_found') {
+                    const err = new Error(archiveError?.response?.data?.message || `Subsession ${subsessionId} was not found`);
+                    (err as any).code = 'not_a_subsession';
+                    throw err;
+                }
+            });
+            await this.archiveOfflineSessionMetadata(subsessionId);
             return { ok: true, sessionId: subsessionId, action, status: 'archived_offline' };
         }
     }

@@ -13,14 +13,24 @@ export function canForkSession(session: Session | undefined): boolean {
     );
 }
 
+/**
+ * True when the session has been explicitly archived — either via encrypted metadata
+ * (`lifecycleState === 'archived'`) or via the server-readable `subsessionStatus === 'archived'`
+ * (used when a parent CLI archives an offline subsession under a `dataKey` account).
+ */
+export function isSessionArchived(session: Pick<Session, 'metadata' | 'subsessionStatus'> | null | undefined): boolean {
+    if (!session) return false;
+    return session.metadata?.lifecycleState === 'archived' || session.subsessionStatus === 'archived';
+}
+
 export function canEditSession(session: Session): boolean {
     // Heartbeat expiry also clears active; only an explicit archive is read-only.
-    return session.accessLevel !== 'view' && session.metadata?.lifecycleState !== 'archived';
+    return session.accessLevel !== 'view' && !isSessionArchived(session);
 }
 
 export function canArchiveSession(session: Session, isConnected: boolean): boolean {
     if (session.accessLevel) return false;
-    if (session.metadata?.lifecycleState === 'archived') return false;
+    if (isSessionArchived(session)) return false;
     // A stopped session archives without its process: sessionArchive then only marks it archived.
     // One with no machine is not listed as disconnected and has no native history to sync.
     return isConnected || (!session.active && !!session.metadata?.machineId);
@@ -36,7 +46,7 @@ export const DISCONNECTED_SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
  */
 export function isSessionDisconnected(session: Session, now: number = Date.now()): boolean {
     return !session.active
-        && session.metadata?.lifecycleState !== 'archived'
+        && !isSessionArchived(session)
         && !!session.metadata?.machineId
         && now - session.activeAt <= DISCONNECTED_SESSION_MAX_AGE_MS;
 }
@@ -47,5 +57,5 @@ export function isSessionDisconnected(session: Session, now: number = Date.now()
  * disconnected beside the one that took it over. A live one was copied, not resumed, and stays.
  */
 export function shouldArchiveAfterResume(session: Session): boolean {
-    return !session.active && session.metadata?.lifecycleState !== 'archived';
+    return !session.active && !isSessionArchived(session);
 }

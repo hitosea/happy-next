@@ -1,11 +1,11 @@
 import type { Session } from '@/sync/storageTypes';
 import type { DecryptedScheduledTask, DecryptedScheduledTaskRun } from '@/sync/apiScheduledTasks';
-import { isSessionDisconnected } from '@/utils/sessionLifecycle';
+import { isSessionArchived, isSessionDisconnected } from '@/utils/sessionLifecycle';
 
 /** An own, non-archived session that is still running or sits in the disconnected list. */
 function isArchivableSession(session: Session | undefined, now: number): session is Session {
     if (!session || session.accessLevel) return false;
-    if (session.metadata?.lifecycleState === 'archived') return false;
+    if (isSessionArchived(session)) return false;
     return session.active || isSessionDisconnected(session, now);
 }
 

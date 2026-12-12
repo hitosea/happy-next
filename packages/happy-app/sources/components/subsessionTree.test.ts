@@ -118,6 +118,13 @@ describe('subsessionTree', () => {
                 active: false,
                 metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'archived' } as any,
             }),
+            serverArchivedSubsession: makeSession({
+                id: 'server-archived-sub',
+                parentSessionId: 'p',
+                active: false,
+                subsessionStatus: 'archived',
+                metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'running' } as any,
+            }),
             grandchildUnderArchived: makeSession({
                 id: 'grandchild-under-archived',
                 parentSessionId: 'archived-child',

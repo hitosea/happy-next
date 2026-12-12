@@ -1,5 +1,6 @@
 import type { Session } from '@/sync/storageTypes';
 import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
+import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 /**
  * Maximum number of subsessions shown inline under a parent before displaying
@@ -188,7 +189,7 @@ export function collectArchivableDescendantSubsessions(
 ): Session[] {
     return collectDescendantSubsessions(parentId, allSessions).filter((child) => {
         if (child.accessLevel) return false;
-        if (child.metadata?.lifecycleState === 'archived') return false;
+        if (isSessionArchived(child)) return false;
         return child.active || Boolean(child.metadata?.machineId);
     });
 }

@@ -204,6 +204,11 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
 
 vi.mock("@/storage/db", () => ({ db: dbMock }));
 vi.mock("@/storage/seq", () => ({ allocateUserSeq: vi.fn(async () => 1) }));
+vi.mock("@/app/presence/sessionCache", () => ({
+    activityCache: {
+        markSessionEnded: vi.fn(),
+    },
+}));
 vi.mock("@/app/events/eventRouter", () => ({
     eventRouter: eventRouterMock,
     buildNewSessionUpdate: vi.fn((session: any, seq: number, id: string) => ({
@@ -212,6 +217,18 @@ vi.mock("@/app/events/eventRouter", () => ({
         body: { t: 'new-session', id: session.id, parentSessionId: session.parentSessionId ?? null },
         createdAt: Date.now(),
     })),
+    buildSessionActivityEphemeral: (
+        id: string,
+        active: boolean,
+        activeAt: number,
+        thinking: boolean,
+    ) => ({
+        type: 'activity',
+        id,
+        active,
+        activeAt,
+        thinking,
+    }),
     buildSubsessionCallbackEphemeral: (
         subsessionId: string,
         parentSessionId: string,
@@ -476,5 +493,101 @@ describe('first-class subsessions server routes', () => {
             url: `/v1/subsessions?parentSessionId=${encodeURIComponent(newParent.id)}`,
         });
         expect(inheritedList.json().data.subsessions.map((s: any) => s.id)).toEqual([child.id]);
+    });
+
+    it('archives an offline subsession by marking active=false, setting status=archived, and emitting app updates idempotently', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root-archive', metadata: '{}' },
+        })).json().session;
+        const child = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'child-archive', metadata: '{}', parentSessionId: root.id },
+        })).json().session;
+
+        const archiveRes = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/archive`,
+        });
+        expect(archiveRes.statusCode).toBe(200);
+        expect(archiveRes.json()).toEqual({
+            ok: true,
+            data: {
+                subsessionId: child.id,
+                active: false,
+                status: 'archived',
+            },
+        });
+
+        const stored = state.sessions.find((s) => s.id === child.id);
+        expect(stored?.active).toBe(false);
+        expect(stored?.subsessionStatus).toBe('archived');
+
+        const activeOnlyList = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions?parentSessionId=${encodeURIComponent(root.id)}&includeArchived=false`,
+        });
+        expect(activeOnlyList.json().data.subsessions).toEqual([]);
+
+        expect(state.emittedEphemerals).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    userId: 'user-1',
+                    recipientFilter: { type: 'user-scoped-only' },
+                    payload: expect.objectContaining({
+                        type: 'activity',
+                        id: child.id,
+                        active: false,
+                    }),
+                }),
+                expect.objectContaining({
+                    userId: 'user-1',
+                    recipientFilter: { type: 'user-scoped-only' },
+                    payload: expect.objectContaining({
+                        type: 'subsession-callback',
+                        subsessionId: child.id,
+                        parentSessionId: root.id,
+                        status: 'archived',
+                    }),
+                }),
+            ]),
+        );
+
+        // Idempotent: archiving an already-archived subsession returns 200 cleanly
+        const secondArchive = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/archive`,
+        });
+        expect(secondArchive.statusCode).toBe(200);
+        expect(secondArchive.json().data).toEqual({
+            subsessionId: child.id,
+            active: false,
+            status: 'archived',
+        });
+
+        // Non-subsession root cannot be archived via /v1/subsessions/:id/archive
+        const rejectRoot = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${root.id}/archive`,
+        });
+        expect(rejectRoot.statusCode).toBe(404);
+
+        // Cross-account subsession cannot be archived (404)
+        state.sessions.push({
+            ...stored!,
+            id: 'other-user-sub',
+            accountId: 'user-2',
+            parentSessionId: 'other-user-root',
+            active: true,
+            subsessionStatus: 'running',
+        });
+        const rejectCrossAccount = await app.inject({
+            method: 'POST',
+            url: '/v1/subsessions/other-user-sub/archive',
+        });
+        expect(rejectCrossAccount.statusCode).toBe(404);
+        expect(state.sessions.find((s) => s.id === 'other-user-sub')?.active).toBe(true);
     });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MetadataSchema, type Session } from '@/sync/storageTypes';
-import { canArchiveSession, canEditSession, canForkSession, DISCONNECTED_SESSION_MAX_AGE_MS, isSessionDisconnected, shouldArchiveAfterResume } from './sessionLifecycle';
+import { canArchiveSession, canEditSession, canForkSession, DISCONNECTED_SESSION_MAX_AGE_MS, isSessionArchived, isSessionDisconnected, shouldArchiveAfterResume } from './sessionLifecycle';
 
 function session(flavor: string, lifecycleState?: string): Session {
     return {
@@ -103,9 +103,19 @@ describe('isSessionDisconnected', () => {
     it('drops live, archived and machineless sessions', () => {
         expect(isSessionDisconnected({ ...stopped('running'), active: true }, now)).toBe(false);
         expect(isSessionDisconnected(stopped('archived'), now)).toBe(false);
+        expect(isSessionDisconnected({ ...stopped('running'), subsessionStatus: 'archived' }, now)).toBe(false);
         const machineless = stopped('running');
         machineless.metadata = { ...machineless.metadata!, machineId: undefined };
         expect(isSessionDisconnected(machineless, now)).toBe(false);
+    });
+
+    it('treats server-side subsessionStatus=archived as archived across lifecycle checks', () => {
+        const archivedSub: Session = { ...stopped('running'), subsessionStatus: 'archived' };
+        expect(isSessionArchived(archivedSub)).toBe(true);
+        expect(canEditSession(archivedSub)).toBe(false);
+        expect(canArchiveSession(archivedSub, false)).toBe(false);
+        expect(canArchiveSession(archivedSub, true)).toBe(false);
+        expect(shouldArchiveAfterResume(archivedSub)).toBe(false);
     });
 
     it('drops leftovers older than the cutoff', () => {

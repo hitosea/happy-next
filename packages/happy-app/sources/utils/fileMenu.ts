@@ -1,5 +1,6 @@
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import type { Session } from '@/sync/storageTypes';
+import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 const fileMenuOrder = [
     'copyRelativePath', 'copyFileName', 'edit', 'history',
@@ -13,7 +14,7 @@ export function buildFileMenuItems(
 }
 
 export function canMutateFile(
-    session: Pick<Session, 'accessLevel' | 'metadata'> | null,
+    session: Pick<Session, 'accessLevel' | 'metadata' | 'subsessionStatus'> | null,
     version: 'worktree' | 'index' | 'commit',
     exists: boolean,
     isExternal: boolean = false
@@ -21,7 +22,7 @@ export function canMutateFile(
     // Shared-session file writes and shell deletion both require admin, not edit.
     // External files outside the session workspace are always read-only.
     return !!session && exists && !isExternal && version === 'worktree' &&
-        session.metadata?.lifecycleState !== 'archived' &&
+        !isSessionArchived(session) &&
         (!session.accessLevel || session.accessLevel === 'admin');
 }
 
