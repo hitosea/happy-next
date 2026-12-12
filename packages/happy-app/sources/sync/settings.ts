@@ -68,6 +68,10 @@ export const SettingsSchema = z.object({
         icon: z.string(),
         color: z.string(),
     })).describe('Preset avatar (icon and color keys) per machine ID; machines without one show their default look'),
+    sessionAvatars: z.record(z.string(), z.object({
+        icon: z.string(),
+        color: z.string(),
+    })).describe('Preset avatar (icon and color keys) per session ID; sessions without one show their default agent logo'),
     // User-managed MCP servers (encrypted in account settings, usable across all agents)
     customMcpServers: z.array(CustomMcpServerSchema).describe('User-configured HTTP/STDIO MCP servers'),
     // Remembered MCP selections from the last normal session creation (never overwritten by DooTask task entry)
@@ -130,6 +134,7 @@ export const settingsDefaults: Settings = {
     showFullProjectPath: false,
     hideIdleMachines: false,
     machineAvatars: {},
+    sessionAvatars: {},
     customMcpServers: [],
     lastUsedSessionMcpDooTask: false,
     lastUsedSessionMcpGitHub: false,

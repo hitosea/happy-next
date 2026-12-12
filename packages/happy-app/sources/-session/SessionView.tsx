@@ -3,7 +3,7 @@ import { layout } from '@/components/layout';
 import { AgentInput } from '@/components/AgentInput';
 import { AskUserQuestionDock } from '@/components/AskUserQuestionPanel';
 import { usePendingAskUserQuestion } from '@/hooks/usePendingAskUserQuestion';
-import { Avatar } from '@/components/Avatar';
+import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { MultiTextInputHandle } from '@/components/MultiTextInput';
 import { getSuggestions } from '@/components/autocomplete/suggestions';
 import { ChatHeaderTitle } from '@/components/ChatHeaderTitle';
@@ -273,6 +273,8 @@ export const SessionView = React.memo((props: { id: string }) => {
         ) : undefined,
         headerRight: hasSession ? () => (
             <ChatHeaderRight
+                sessionId={sessionId}
+                flavor={session.metadata?.flavor}
                 avatarId={headerProps.avatarId}
                 isConnected={headerProps.isConnected}
                 onAvatarPress={headerProps.onAvatarPress}
@@ -1892,6 +1894,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
  * (`onOpenMenu`).
  */
 const ChatHeaderRight = React.memo((props: {
+    sessionId?: string;
+    flavor?: string | null;
     avatarId?: string;
     isConnected?: boolean;
     onAvatarPress?: () => void;
@@ -1965,16 +1969,16 @@ const ChatHeaderRight = React.memo((props: {
                 >
                     <Ionicons name="arrow-up-circle-outline" size={30} color={theme.colors.box.success.text} />
                 </HeaderButton>
-            ) : props.avatarId && props.onAvatarPress && (
+            ) : (props.sessionId || props.avatarId) && props.onAvatarPress && (
                 <HeaderButton
                     onPress={props.onAvatarPress}
                     menu={menu}
                 >
-                    <Avatar
-                        id={props.avatarId}
+                    <SessionAgentCircleIcon
+                        sessionId={props.sessionId}
+                        flavor={props.flavor}
                         size={36}
-                        monochrome={!props.isConnected}
-                        hideBadges
+                        connected={props.isConnected}
                     />
                 </HeaderButton>
             )}
