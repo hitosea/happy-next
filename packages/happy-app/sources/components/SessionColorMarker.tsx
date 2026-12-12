@@ -7,6 +7,10 @@ import { liquidGlassAvailable } from './GlassSurface';
 import { SESSION_MARKER_COLORS, type SessionMarkerColor } from '@/sync/sessionAppearance';
 import { useSessionMarkerColor } from '@/sync/storage';
 
+// The palette's height, so a menu that hosts it can clamp against the window edge.
+export const SESSION_COLOR_PALETTE_HEIGHT = 64;
+export const SESSION_COLOR_PALETTE_COMPACT_HEIGHT = 46;
+
 export const SESSION_MARKER_COLOR_VALUES: Record<SessionMarkerColor, string> = {
     red: '#FF5F57',
     orange: '#FF9F0A',
@@ -48,7 +52,7 @@ const styles = StyleSheet.create((theme) => ({
         width: 4,
     },
     paletteSection: {
-        height: 64,
+        height: SESSION_COLOR_PALETTE_HEIGHT,
         paddingHorizontal: 12,
         alignItems: 'center',
         justifyContent: 'center',
@@ -56,7 +60,7 @@ const styles = StyleSheet.create((theme) => ({
         borderTopColor: theme.colors.divider,
     },
     paletteSectionCompact: {
-        height: 46,
+        height: SESSION_COLOR_PALETTE_COMPACT_HEIGHT,
         paddingHorizontal: 8,
     },
     palette: {

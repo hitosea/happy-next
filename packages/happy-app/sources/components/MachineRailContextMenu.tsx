@@ -20,6 +20,8 @@ export type MachineRailMenuItem = {
     onPress: () => void;
     destructive?: boolean;
     disabled?: boolean;
+    /** Draws a divider above this row, as a native menu's section break does. */
+    startsSection?: boolean;
 };
 
 export type MachineRailMenu = { x: number; y: number; items: MachineRailMenuItem[] };
@@ -43,10 +45,18 @@ export function menuAt(event: ContextMenuEvent, items: MachineRailMenuItem[]): M
 const MENU_WIDTH = 212;
 const ITEM_HEIGHT = 42;
 const MENU_PADDING = 4;
+const SECTION_DIVIDER_HEIGHT = 9;
 const EDGE_GAP = 8;
 const ICON_SIZE = 18;
 
-export function MachineRailContextMenu({ menu, onClose }: { menu: MachineRailMenu | null; onClose: () => void }) {
+export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0 }: {
+    menu: MachineRailMenu | null;
+    onClose: () => void;
+    /** Drawn below the rows, as the session colour palette is in a row's menu. */
+    footer?: React.ReactNode;
+    /** The footer's height, counted into the menu so it still clamps against the window edge. */
+    footerHeight?: number;
+}) {
     const { theme } = useUnistyles();
     const { width, height } = useWindowDimensions();
     const [hovered, setHovered] = React.useState<number | null>(null);
@@ -87,7 +97,9 @@ export function MachineRailContextMenu({ menu, onClose }: { menu: MachineRailMen
 
     if (Platform.OS !== 'web' || menu === null) return null;
 
-    const menuHeight = menu.items.length * ITEM_HEIGHT + MENU_PADDING * 2;
+    const dividerCount = menu.items.filter((item) => item.startsSection).length;
+    const menuHeight = menu.items.length * ITEM_HEIGHT + MENU_PADDING * 2
+        + dividerCount * SECTION_DIVIDER_HEIGHT + (footer ? footerHeight : 0);
     const left = Math.max(EDGE_GAP, Math.min(menu.x, width - MENU_WIDTH - EDGE_GAP));
     const top = Math.max(EDGE_GAP, Math.min(menu.y, height - menuHeight - EDGE_GAP));
 
@@ -99,26 +111,29 @@ export function MachineRailContextMenu({ menu, onClose }: { menu: MachineRailMen
                 style={[styles.menu, { left, top }]}
             >
                 {menu.items.map((item, index) => (
-                    <Pressable
-                        key={item.label}
-                        disabled={item.disabled}
-                        onHoverIn={() => setHovered(index)}
-                        onHoverOut={() => setHovered(current => current === index ? null : current)}
-                        onPress={(event) => {
-                            event.stopPropagation?.();
-                            onClose();
-                            item.onPress();
-                        }}
-                        style={({ pressed }) => [
-                            styles.item,
-                            (pressed || hovered === index) && { backgroundColor: theme.colors.surfacePressed },
-                            item.disabled && styles.disabled,
-                        ]}
-                    >
-                        <Ionicons name={item.icon} size={ICON_SIZE} color={item.destructive ? theme.colors.textDestructive : theme.colors.textSecondary} />
-                        <Text style={[styles.itemText, item.destructive && styles.destructiveText]} numberOfLines={1}>{item.label}</Text>
-                    </Pressable>
+                    <React.Fragment key={item.label}>
+                        {item.startsSection && <View style={styles.sectionDivider} />}
+                        <Pressable
+                            disabled={item.disabled}
+                            onHoverIn={() => setHovered(index)}
+                            onHoverOut={() => setHovered(current => current === index ? null : current)}
+                            onPress={(event) => {
+                                event.stopPropagation?.();
+                                onClose();
+                                item.onPress();
+                            }}
+                            style={({ pressed }) => [
+                                styles.item,
+                                (pressed || hovered === index) && { backgroundColor: theme.colors.surfacePressed },
+                                item.disabled && styles.disabled,
+                            ]}
+                        >
+                            <Ionicons name={item.icon} size={ICON_SIZE} color={item.destructive ? theme.colors.textDestructive : theme.colors.textSecondary} />
+                            <Text style={[styles.itemText, item.destructive && styles.destructiveText]} numberOfLines={1}>{item.label}</Text>
+                        </Pressable>
+                    </React.Fragment>
                 ))}
+                {footer}
             </View>
         </SessionContextMenuPortal>
     );
@@ -139,6 +154,11 @@ const styles = StyleSheet.create((theme) => ({
         shadowRadius: 20,
         elevation: 12,
         overflow: 'hidden',
+    },
+    sectionDivider: {
+        height: StyleSheet.hairlineWidth,
+        marginVertical: 4,
+        backgroundColor: theme.colors.divider,
     },
     item: {
         height: ITEM_HEIGHT,
