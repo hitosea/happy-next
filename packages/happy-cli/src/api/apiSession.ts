@@ -1,5 +1,6 @@
 import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled, stopDaemonSession } from '@/daemon/controlClient';
-import { recordSessionBinding } from '@/daemon/sessionBinding';
+import { readSessionBinding, recordSessionBinding } from '@/daemon/sessionBinding';
+import { hostname } from 'node:os';
 import { reportWithRetry } from '@/daemon/orchestratorShell';
 import { logger } from '@/ui/logger'
 import { EventEmitter } from 'node:events'
@@ -29,6 +30,28 @@ import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { getCliRuntimeFeatureFlags, type CliRuntimeFeatureFlags } from './accountFeatureFlags';
+import {
+    computeNextPeerCallChain,
+    extractReadablePeerMessage,
+    formatIncomingPeerMessage,
+    formatQuotedSessionData,
+    isSessionPeerPrivate,
+    openPeerPayload,
+    readPeerDirectoryCache,
+    resolveMaxPeerCallDepth,
+    sealPeerPayload,
+    SESSION_PEER_INFO_RPC,
+    SESSION_PEER_READ_RPC,
+    SESSION_PEER_SEND_RPC,
+    SESSION_PEER_SPAWN_RPC,
+    updatePeerDirectoryCache,
+    type PeerCallChainState,
+    type PeerDirectoryEntry,
+    type PeerReadableMessage,
+    type PeerReadResult,
+    type PeerSendResult,
+    type PeerSessionInfo,
+} from '@/cli/sessionPeer';
 import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
@@ -41,6 +64,7 @@ import {
     MODEL_MODE_DEFAULT,
     PENDING_STEER_HANDSHAKE_FLAG,
     PendingSteerRequestSchema,
+    PermissionModeSchema,
     ScheduledTaskAgentSchema,
     ScheduledTaskCancelPayloadSchema,
     ScheduledTaskDispatchPayloadSchema,
@@ -281,6 +305,10 @@ export class ApiSessionClient extends EventEmitter {
     private scheduledTaskLastText = '';
     private scheduledTaskRunningPromise: Promise<void> | null = null;
     private lastScheduledTaskActivityNotifyAt = 0;
+    /** Autonomous cross-session call chain state; reset to null whenever a real human sends a message. */
+    private peerCallChain: PeerCallChainState | null = null;
+    /** In-flight privacy toggle override so concurrent peer requests and callers see the new state immediately. */
+    private peerPrivateOverride: boolean | null = null;
     private lastUserContextWindow: number | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
 
@@ -317,6 +345,15 @@ export class ApiSessionClient extends EventEmitter {
         });
         this.rpcHandlerManager.registerHandler('scheduled-task-cancel', async (params: unknown) => {
             return this.handleScheduledTaskCancel(params);
+        });
+        this.rpcHandlerManager.registerHandler(SESSION_PEER_INFO_RPC, async (params: unknown) => {
+            return this.handleSessionPeerInfo(params);
+        });
+        this.rpcHandlerManager.registerHandler(SESSION_PEER_READ_RPC, async (params: unknown) => {
+            return this.handleSessionPeerRead(params);
+        });
+        this.rpcHandlerManager.registerHandler(SESSION_PEER_SEND_RPC, async (params: unknown) => {
+            return this.handleSessionPeerSend(params);
         });
 
         // Initialize HTTP outbox sync for reliable message delivery
@@ -404,6 +441,9 @@ export class ApiSessionClient extends EventEmitter {
                 if (this.scheduledTaskBootstrap && message.meta?.sentFrom !== 'cli') {
                     this.scheduledTaskUserIntervened = true;
                 }
+                if (message.meta?.sentFrom !== 'cli') {
+                    this.peerCallChain = null;
+                }
                 answer(await this.pendingSteerHandler(message, request.data.pendingId));
             } catch (error) {
                 logger.debug('[API] pending-steer failed:', error);
@@ -456,6 +496,8 @@ export class ApiSessionClient extends EventEmitter {
                         if (this.scheduledTaskBootstrap) {
                             this.scheduledTaskUserIntervened = true;
                         }
+                        // A real human message from the app resets the autonomous cross-session hop counter
+                        this.peerCallChain = null;
                         // Sent from the app, so it never passed through the outbox — archive it here
                         const searchable = extractSearchableMessage(body);
                         if (searchable) {
@@ -1438,7 +1480,7 @@ export class ApiSessionClient extends EventEmitter {
                 const text = [
                     '<orchestrator-callback>',
                     `Run "${title}" (${callback.runId}) reached terminal state: ${callback.status}.`,
-                    'Use orchestrator_list or orchestrator_pend to fetch its results.',
+                    `Run \`happy orch pend ${callback.runId}\` (or \`happy orch list\`) to fetch its results.`,
                     '</orchestrator-callback>',
                 ].join('\n');
                 const message = { role: 'user' as const, content: { type: 'text' as const, text }, meta: {} };
@@ -2302,7 +2344,11 @@ export class ApiSessionClient extends EventEmitter {
      * @param handler - Handler function that returns the updated metadata
      */
     updateMetadata(handler: (metadata: Metadata) => Metadata) {
-        this.metadataLock.inLock(async () => {
+        void this.updateMetadataAsync(handler);
+    }
+
+    private updateMetadataAsync(handler: (metadata: Metadata) => Metadata): Promise<void> {
+        return this.metadataLock.inLock(async () => {
             await backoff(async () => {
                 const next = handler(this.metadata!); // Weird state if metadata is null - should never happen but here we are
                 // A handler that changes nothing returns the metadata as it is: skip the round trip, so a
@@ -2317,6 +2363,7 @@ export class ApiSessionClient extends EventEmitter {
                     this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
                     this.metadataVersion = answer.version;
                     this.syncedModel = this.metadata?.model?.trim() || null;
+                    void this.syncOwnPeerDirectoryEntry();
                 } else if (answer.result === 'version-mismatch') {
                     this.adoptServerMetadata(answer.metadata, answer.version);
                     throw new Error('Metadata version mismatch');
@@ -2325,6 +2372,29 @@ export class ApiSessionClient extends EventEmitter {
                 }
             });
         });
+    }
+
+    private async syncOwnPeerDirectoryEntry(): Promise<void> {
+        try {
+            const accountKey = await this.loadOrchestratorKey();
+            if (this.isPeerPrivate()) {
+                updatePeerDirectoryCache(accountKey, { removeIds: [this.sessionId] });
+                return;
+            }
+            updatePeerDirectoryCache(accountKey, {
+                upsert: [{
+                    sessionId: this.sessionId,
+                    title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+                    flavor: this.metadata?.flavor ?? null,
+                    machineId: this.metadata?.machineId ?? null,
+                    host: this.metadata?.host ?? null,
+                    path: this.metadata?.path ?? null,
+                    updatedAt: Date.now(),
+                }],
+            });
+        } catch {
+            // Best-effort local cache update
+        }
     }
 
 
@@ -2414,6 +2484,724 @@ export class ApiSessionClient extends EventEmitter {
 
     async getRuntimeFeatureFlags(forceRefresh?: boolean): Promise<CliRuntimeFeatureFlags> {
         return getCliRuntimeFeatureFlags(this.token, { forceRefresh });
+    }
+
+    // ─── Cross-Session Peer Protocol (`happy session`) ────────────────────
+
+    isPeerPrivate(): boolean {
+        if (this.peerPrivateOverride !== null) {
+            return this.peerPrivateOverride;
+        }
+        return isSessionPeerPrivate(this.metadata);
+    }
+
+    async setPeerPrivacy(isPrivate: boolean): Promise<boolean> {
+        const nextAccess = isPrivate ? 'private' : 'default';
+        this.peerPrivateOverride = isPrivate;
+        try {
+            await this.updateMetadataAsync((current) => ({ ...current, peerAccess: nextAccess }));
+            return this.isPeerPrivate();
+        } finally {
+            this.peerPrivateOverride = null;
+        }
+    }
+
+    getPeerCallChain(): PeerCallChainState | null {
+        return this.peerCallChain ? { ...this.peerCallChain, visited: [...this.peerCallChain.visited] } : null;
+    }
+
+    private getPeerBusyState(): { busy: boolean; reason: string | null } {
+        if (!this.pendingMessageCallback) {
+            return { busy: true, reason: 'starting' };
+        }
+        if (this.thinking) {
+            return { busy: true, reason: 'thinking' };
+        }
+        const pendingPermissions = Object.keys(this.agentState?.requests ?? {}).length;
+        if (pendingPermissions > 0) {
+            return { busy: true, reason: 'awaiting_user_approval' };
+        }
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted) {
+            return { busy: true, reason: 'running_scheduled_task' };
+        }
+        if (this.pendingMessages.length > 0) {
+            return { busy: true, reason: 'processing_queued_messages' };
+        }
+        return { busy: false, reason: null };
+    }
+
+    private async handleSessionPeerInfo(rawParams: unknown) {
+        const accountKey = await this.loadOrchestratorKey();
+        openPeerPayload(rawParams, accountKey, {
+            purpose: 'session-peer-info',
+            targetSessionId: this.sessionId,
+        });
+        if (this.isPeerPrivate()) {
+            const privateInfo: PeerSessionInfo = {
+                sessionId: this.sessionId,
+                peerPrivate: true,
+                active: true,
+            };
+            return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info: privateInfo }, accountKey);
+        }
+        const busyState = this.getPeerBusyState();
+        const info: PeerSessionInfo = {
+            sessionId: this.sessionId,
+            peerPrivate: false,
+            title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+            flavor: this.metadata?.flavor ?? null,
+            machineId: this.metadata?.machineId ?? null,
+            host: this.metadata?.host ?? null,
+            path: this.metadata?.path ?? null,
+            active: true,
+            busy: busyState.busy,
+            busyReason: busyState.reason,
+            autoCallDepth: this.peerCallChain?.depth ?? 0,
+            maxAutoCallDepth: resolveMaxPeerCallDepth(),
+        };
+        return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info }, accountKey);
+    }
+
+    private async handleSessionPeerRead(rawParams: unknown) {
+        const accountKey = await this.loadOrchestratorKey();
+        const req = openPeerPayload<{ limit?: number; afterSeq?: number }>(rawParams, accountKey, {
+            purpose: 'session-peer-read',
+            targetSessionId: this.sessionId,
+        });
+        if (this.isPeerPrivate()) {
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: false,
+                code: 'session_private',
+                error: 'Target session is marked private and cannot be read by other sessions.',
+            }, accountKey);
+        }
+
+        const limit = Math.min(100, Math.max(1, typeof req.limit === 'number' ? Math.floor(req.limit) : 20));
+        const params: Record<string, string | number> = { limit: Math.min(100, limit * 3) };
+        if (typeof req.afterSeq === 'number' && req.afterSeq >= 0) {
+            params.after_seq = Math.floor(req.afterSeq);
+        }
+
+        const response = await axios.get(
+            `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(this.sessionId)}/messages`,
+            {
+                headers: { Authorization: `Bearer ${this.token}` },
+                params,
+                timeout: 15_000,
+            },
+        );
+        const rawMessages: Array<{ seq: number; createdAt: number; content?: { t?: string; c?: string } }> =
+            Array.isArray(response.data?.messages) ? response.data.messages : [];
+        // When querying latest messages (no after_seq), server returns newest-first; reverse to chronological order
+        const ordered = params.after_seq !== undefined ? rawMessages : [...rawMessages].reverse();
+        const extracted: PeerReadableMessage[] = [];
+        for (const msg of ordered) {
+            if (!msg?.content?.c) continue;
+            try {
+                const decrypted = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(msg.content.c));
+                const readable = extractReadablePeerMessage(decrypted, {
+                    seq: msg.seq,
+                    createdAt: msg.createdAt,
+                });
+                if (readable) {
+                    extracted.push(readable);
+                }
+            } catch {
+                // Skip undecryptable or malformed frames
+            }
+        }
+        const trimmed = extracted.slice(-limit);
+        const result: PeerReadResult = {
+            ok: true,
+            sessionId: this.sessionId,
+            title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+            messages: trimmed,
+            hasMore: Boolean(response.data?.hasMore) || extracted.length > trimmed.length,
+        };
+        return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...result }, accountKey);
+    }
+
+    private async handleSessionPeerSend(rawParams: unknown) {
+        const accountKey = await this.loadOrchestratorKey();
+        const req = openPeerPayload<{
+            fromSessionId: string;
+            fromTitle?: string | null;
+            fromMachineId?: string | null;
+            message: string;
+            modelMode?: string;
+            permissionMode?: string;
+            chainId: string;
+            depth: number;
+            visited: string[];
+        }>(rawParams, accountKey, {
+            purpose: 'session-peer-send',
+            targetSessionId: this.sessionId,
+        });
+
+        const maxDepth = resolveMaxPeerCallDepth();
+
+        if (req.fromSessionId === this.sessionId) {
+            const refused: PeerSendResult = {
+                ok: false,
+                accepted: false,
+                sessionId: this.sessionId,
+                code: 'self_call_not_allowed',
+                reason: 'A session cannot send cross-session messages to itself.',
+            };
+            return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
+        }
+
+        if (this.isPeerPrivate()) {
+            const refused: PeerSendResult = {
+                ok: false,
+                accepted: false,
+                sessionId: this.sessionId,
+                code: 'session_private',
+                reason: 'Target session is marked private and refuses cross-session messages.',
+            };
+            return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
+        }
+
+        const busyState = this.getPeerBusyState();
+        if (busyState.busy) {
+            const refused: PeerSendResult = {
+                ok: false,
+                accepted: false,
+                sessionId: this.sessionId,
+                code: 'session_busy',
+                reason: `Target session is currently busy (${busyState.reason}) and cannot accept cross-session calls right now.`,
+            };
+            return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
+        }
+
+        const incomingDepth = typeof req.depth === 'number' && Number.isFinite(req.depth) ? req.depth : 1;
+        if (incomingDepth > maxDepth) {
+            const refused: PeerSendResult = {
+                ok: false,
+                accepted: false,
+                sessionId: this.sessionId,
+                code: 'peer_call_limit_reached',
+                reason: `Autonomous cross-session call limit (${maxDepth}) reached without human intervention.`,
+                depth: incomingDepth,
+                maxDepth,
+            };
+            return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
+        }
+
+        this.peerCallChain = {
+            chainId: req.chainId,
+            depth: incomingDepth,
+            visited: Array.isArray(req.visited) ? req.visited.slice(-20) : [req.fromSessionId, this.sessionId],
+            updatedAt: Date.now(),
+        };
+
+        const formattedText = formatIncomingPeerMessage({
+            fromSessionId: req.fromSessionId,
+            fromTitle: req.fromTitle,
+            fromMachineId: req.fromMachineId,
+            message: req.message,
+            depth: incomingDepth,
+            maxDepth,
+        });
+
+        const modelOverride = typeof req.modelMode === 'string' && req.modelMode.trim()
+            ? resolveModelSelectionForFlavor(this.metadata?.flavor, req.modelMode.trim())
+            : null;
+        const parsedPermissionMode = req.permissionMode !== undefined
+            ? PermissionModeSchema.safeParse(req.permissionMode)
+            : null;
+        const permissionMode = parsedPermissionMode?.success ? parsedPermissionMode.data : undefined;
+
+        const userMessage: UserMessage = {
+            role: 'user',
+            content: {
+                type: 'text',
+                text: formattedText,
+            },
+            localKey: `peer-${req.chainId}-${incomingDepth}-${randomUUID()}`,
+            meta: {
+                sentFrom: 'cli',
+                displayText: req.message.trim(),
+                ...(permissionMode ? { permissionMode } : {}),
+                ...(modelOverride ? {
+                    model: modelOverride.model,
+                    reasoningEffort: modelOverride.reasoningEffort,
+                    ...(modelOverride.contextWindow !== undefined ? { contextWindow: modelOverride.contextWindow } : {}),
+                } : {}),
+                peerSource: {
+                    sessionId: req.fromSessionId,
+                    title: req.fromTitle ?? null,
+                    machineId: req.fromMachineId ?? null,
+                    depth: incomingDepth,
+                    maxDepth,
+                },
+            },
+        };
+        this.enqueueMessage(userMessage);
+        this.pendingMessageCallback!(userMessage);
+
+        const accepted: PeerSendResult = {
+            ok: true,
+            accepted: true,
+            sessionId: this.sessionId,
+            chainId: req.chainId,
+            depth: incomingDepth,
+            maxDepth,
+        };
+        return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...accepted }, accountKey);
+    }
+
+    async peerListSessions(opts?: {
+        activeOnly?: boolean;
+        peersOnly?: boolean;
+        machineId?: string;
+        limit?: number;
+        includeSelf?: boolean;
+    }): Promise<{
+        currentSessionId: string;
+        sessions: Array<{
+            sessionId: string;
+            isCurrent: boolean;
+            active: boolean;
+            onlinePeer: boolean;
+            busy: boolean | null;
+            busyReason: string | null;
+            title: string | null;
+            flavor: string | null;
+            machineId: string | null;
+            host: string | null;
+            path: string | null;
+            updatedAt: number;
+            lastMessageAt: number | null;
+        }>;
+    }> {
+        const limit = Math.min(200, Math.max(1, opts?.limit ?? 50));
+        const res = await axios.get(`${configuration.serverUrl}/v1/sessions`, {
+            headers: { Authorization: `Bearer ${this.token}` },
+            params: { limit: Math.min(200, Math.max(limit * 2, 50)) },
+            timeout: 15_000,
+        });
+        const rows: Array<{
+            id: string;
+            active: boolean;
+            updatedAt: number;
+            lastMessageAt: number | null;
+            metadata?: string;
+        }> = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
+
+        const accountKey = await this.loadOrchestratorKey();
+        const cachedDirectory = readPeerDirectoryCache(accountKey);
+        const cacheUpserts: PeerDirectoryEntry[] = [];
+        const cacheRemovals: string[] = [];
+        const localMachineId = this.metadata?.machineId ?? null;
+        const localHost = this.metadata?.host ?? hostname();
+
+        const filteredRows = rows.filter((row) => {
+            if (opts?.activeOnly && !row.active) return false;
+            if (opts?.peersOnly && !row.active) return false;
+            if (!opts?.includeSelf && row.id === this.sessionId) return false;
+            return true;
+        });
+
+        const results: Array<{
+            sessionId: string;
+            isCurrent: boolean;
+            active: boolean;
+            onlinePeer: boolean;
+            busy: boolean | null;
+            busyReason: string | null;
+            title: string | null;
+            flavor: string | null;
+            machineId: string | null;
+            host: string | null;
+            path: string | null;
+            updatedAt: number;
+            lastMessageAt: number | null;
+        }> = [];
+
+        const concurrency = 8;
+        let cursor = 0;
+        const worker = async () => {
+            while (cursor < filteredRows.length) {
+                const row = filteredRows[cursor++];
+                if (row.id === this.sessionId) {
+                    if (this.isPeerPrivate()) {
+                        cacheRemovals.push(this.sessionId);
+                        continue;
+                    }
+                    const busyState = this.getPeerBusyState();
+                    const ownEntry = {
+                        sessionId: this.sessionId,
+                        title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+                        flavor: this.metadata?.flavor ?? null,
+                        machineId: this.metadata?.machineId ?? null,
+                        host: this.metadata?.host ?? null,
+                        path: this.metadata?.path ?? null,
+                        updatedAt: row.updatedAt,
+                    };
+                    cacheUpserts.push(ownEntry);
+                    results.push({
+                        sessionId: this.sessionId,
+                        isCurrent: true,
+                        active: true,
+                        onlinePeer: true,
+                        busy: busyState.busy,
+                        busyReason: busyState.reason,
+                        title: ownEntry.title,
+                        flavor: ownEntry.flavor,
+                        machineId: ownEntry.machineId,
+                        host: ownEntry.host,
+                        path: ownEntry.path,
+                        updatedAt: row.updatedAt,
+                        lastMessageAt: row.lastMessageAt ?? null,
+                    });
+                    continue;
+                }
+
+                let peerInfo: PeerSessionInfo | null = null;
+                if (row.active) {
+                    try {
+                        const sealedReq = sealPeerPayload({
+                            v: 1,
+                            purpose: 'session-peer-info',
+                            fromSessionId: this.sessionId,
+                            targetSessionId: row.id,
+                            issuedAt: Date.now(),
+                        }, accountKey);
+                        const sealedRes = await this.callMachineRpc(`${row.id}:${SESSION_PEER_INFO_RPC}`, sealedReq, 2_000);
+                        const opened = openPeerPayload<{ info: PeerSessionInfo }>(sealedRes, accountKey, {
+                            purpose: 'session-peer-response',
+                        });
+                        peerInfo = opened.info;
+                    } catch {
+                        // Peer offline or older CLI without session-peer-info
+                    }
+                }
+
+                if (peerInfo?.peerPrivate) {
+                    cacheRemovals.push(row.id);
+                    continue;
+                }
+
+                if (opts?.peersOnly && peerInfo === null) {
+                    continue;
+                }
+
+                if (peerInfo) {
+                    cacheUpserts.push({
+                        sessionId: row.id,
+                        title: peerInfo.title ?? null,
+                        flavor: peerInfo.flavor ?? null,
+                        machineId: peerInfo.machineId ?? null,
+                        host: peerInfo.host ?? null,
+                        path: peerInfo.path ?? null,
+                        updatedAt: row.updatedAt,
+                    });
+                }
+
+                // Fallback for offline or older-CLI sessions:
+                // 1) legacy-encryption server metadata, 2) sealed local peer cache, 3) local session binding
+                let fallbackMeta: Metadata | null = null;
+                if (!peerInfo && this.encryptionVariant === 'legacy' && typeof row.metadata === 'string' && row.metadata) {
+                    try {
+                        const dec = decrypt(this.encryptionKey, 'legacy', decodeBase64(row.metadata));
+                        if (dec && typeof dec === 'object') {
+                            fallbackMeta = dec as Metadata;
+                        }
+                    } catch {
+                        // Ignore
+                    }
+                }
+                if (fallbackMeta?.peerAccess === 'private') {
+                    cacheRemovals.push(row.id);
+                    continue;
+                }
+
+                const cached = !peerInfo ? cachedDirectory[row.id] ?? null : null;
+                let localBinding: { provider?: string; cwd?: string } | null = null;
+                if (!peerInfo) {
+                    try {
+                        localBinding = readSessionBinding(row.id);
+                    } catch {
+                        localBinding = null;
+                    }
+                }
+
+                const machineId = peerInfo?.machineId
+                    ?? fallbackMeta?.machineId
+                    ?? cached?.machineId
+                    ?? (localBinding ? localMachineId : null);
+                if (opts?.machineId && machineId !== opts.machineId) {
+                    continue;
+                }
+
+                results.push({
+                    sessionId: row.id,
+                    isCurrent: false,
+                    active: row.active,
+                    onlinePeer: peerInfo !== null,
+                    busy: peerInfo ? Boolean(peerInfo.busy) : null,
+                    busyReason: peerInfo?.busyReason ?? null,
+                    title: peerInfo?.title ?? fallbackMeta?.summary?.text ?? fallbackMeta?.name ?? cached?.title ?? null,
+                    flavor: peerInfo?.flavor ?? fallbackMeta?.flavor ?? cached?.flavor ?? localBinding?.provider ?? null,
+                    machineId,
+                    host: peerInfo?.host ?? fallbackMeta?.host ?? cached?.host ?? (localBinding ? localHost : null),
+                    path: peerInfo?.path ?? fallbackMeta?.path ?? cached?.path ?? localBinding?.cwd ?? null,
+                    updatedAt: row.updatedAt,
+                    lastMessageAt: row.lastMessageAt ?? null,
+                });
+            }
+        };
+
+        await Promise.all(Array.from({ length: Math.min(concurrency, filteredRows.length) }, () => worker()));
+        updatePeerDirectoryCache(accountKey, { upsert: cacheUpserts, removeIds: cacheRemovals });
+
+        // Sort callable online peers first, then most recently updated
+        results.sort((a, b) => {
+            if (a.onlinePeer !== b.onlinePeer) {
+                return a.onlinePeer ? -1 : 1;
+            }
+            return b.updatedAt - a.updatedAt;
+        });
+
+        return {
+            currentSessionId: this.sessionId,
+            sessions: results.slice(0, limit),
+        };
+    }
+
+    async peerReadSession(opts: {
+        sessionId: string;
+        limit?: number;
+        afterSeq?: number;
+    }): Promise<{
+        sessionId: string;
+        title: string | null;
+        hasMore: boolean;
+        messageCount: number;
+        quotedData: string;
+        messages: PeerReadableMessage[];
+    }> {
+        if (opts.sessionId === this.sessionId) {
+            throw new Error('Cannot use cross-session read on the current session itself.');
+        }
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-read',
+            fromSessionId: this.sessionId,
+            targetSessionId: opts.sessionId,
+            limit: opts.limit ?? 20,
+            ...(opts.afterSeq !== undefined ? { afterSeq: opts.afterSeq } : {}),
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        let sealedRes: unknown;
+        try {
+            sealedRes = await this.callMachineRpc(`${opts.sessionId}:${SESSION_PEER_READ_RPC}`, sealedReq, 15_000);
+        } catch (error) {
+            throw new Error(
+                `Target session "${opts.sessionId}" is offline or running an older Happy CLI that does not support cross-session read (${error instanceof Error ? error.message : String(error)}).`,
+            );
+        }
+
+        const opened = openPeerPayload<PeerReadResult | { ok: false; code?: string; error?: string }>(sealedRes, accountKey, {
+            purpose: 'session-peer-response',
+        });
+        if (!opened.ok) {
+            const err = new Error(opened.error || 'Target session refused read request');
+            (err as any).code = opened.code || 'peer_read_refused';
+            throw err;
+        }
+
+        return {
+            sessionId: opened.sessionId,
+            title: opened.title,
+            hasMore: opened.hasMore,
+            messageCount: opened.messages.length,
+            quotedData: formatQuotedSessionData(opened.sessionId, opened.messages),
+            messages: opened.messages,
+        };
+    }
+
+    async peerSendToSession(opts: {
+        sessionId: string;
+        message: string;
+        modelMode?: string;
+        permissionMode?: string;
+    }): Promise<PeerSendResult> {
+        const nextChain = computeNextPeerCallChain(
+            this.peerCallChain,
+            this.sessionId,
+            opts.sessionId,
+            resolveMaxPeerCallDepth(),
+        );
+        if (!nextChain.ok) {
+            const err = new Error(nextChain.reason);
+            (err as any).code = nextChain.code;
+            (err as any).details = { depth: nextChain.depth, maxDepth: nextChain.maxDepth };
+            throw err;
+        }
+
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-send',
+            fromSessionId: this.sessionId,
+            fromTitle: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+            fromMachineId: this.metadata?.machineId ?? null,
+            targetSessionId: opts.sessionId,
+            message: opts.message,
+            ...(opts.modelMode ? { modelMode: opts.modelMode } : {}),
+            ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+            chainId: nextChain.next.chainId,
+            depth: nextChain.next.depth,
+            visited: nextChain.next.visited,
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        let sealedRes: unknown;
+        try {
+            sealedRes = await this.callMachineRpc(`${opts.sessionId}:${SESSION_PEER_SEND_RPC}`, sealedReq, 15_000);
+        } catch (error) {
+            const err = new Error(
+                `Target session "${opts.sessionId}" is offline or unreachable for cross-session send (${error instanceof Error ? error.message : String(error)}).`,
+            );
+            (err as any).code = 'session_offline';
+            throw err;
+        }
+
+        const result = openPeerPayload<PeerSendResult>(sealedRes, accountKey, {
+            purpose: 'session-peer-response',
+        });
+        if (!result.accepted) {
+            const err = new Error(result.reason || 'Target session refused cross-session message');
+            (err as any).code = result.code || 'peer_send_refused';
+            (err as any).details = {
+                sessionId: opts.sessionId,
+                ...(result.depth !== undefined ? { depth: result.depth, maxDepth: result.maxDepth } : {}),
+            };
+            throw err;
+        }
+
+        // Update caller's chain state too so a single session cannot fan out infinite autonomous hops
+        this.peerCallChain = nextChain.next;
+        return result;
+    }
+
+    async peerCreateSession(opts: {
+        machineId?: string;
+        directory?: string;
+        agent?: string;
+        qoderBuild?: 'intl' | 'cn';
+        title?: string;
+        createDirectory?: boolean;
+        useWorktree?: boolean;
+        prompt?: string;
+        modelMode?: string;
+        permissionMode?: string;
+    }): Promise<{
+        sessionId: string;
+        machineId: string;
+        directory: string;
+        worktreeBasePath?: string;
+        worktreeBranchName?: string;
+        initialMessage?: PeerSendResult;
+        note?: string;
+    }> {
+        const targetMachineId = opts.machineId ?? this.metadata?.machineId;
+        if (!targetMachineId) {
+            throw new Error('Pass --machine <machineId> (current session has no machineId metadata).');
+        }
+        const directory = opts.directory ?? this.metadata?.path;
+        if (!directory) {
+            throw new Error('Pass --directory <path> for the new session.');
+        }
+
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-spawn',
+            fromSessionId: this.sessionId,
+            targetMachineId,
+            directory,
+            ...(opts.agent ? { agent: opts.agent } : {}),
+            ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
+            ...(opts.title ? { sessionTitle: opts.title } : {}),
+            ...(opts.createDirectory ? { createDirectory: true } : {}),
+            ...(opts.useWorktree ? { useWorktree: true } : {}),
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        const sealedRes = await this.callMachineRpc(`${targetMachineId}:${SESSION_PEER_SPAWN_RPC}`, sealedReq, 30_000);
+        const opened = openPeerPayload<
+            | {
+                ok: true;
+                sessionId: string;
+                machineId: string;
+                directory: string;
+                worktreeBasePath?: string;
+                worktreeBranchName?: string;
+            }
+            | { ok: false; code?: string; error?: string }
+        >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+
+        if (!opened.ok) {
+            const err = new Error(opened.error || 'Failed to create session on target machine');
+            (err as any).code = opened.code || 'spawn_failed';
+            throw err;
+        }
+
+        const baseResult = {
+            sessionId: opened.sessionId,
+            machineId: opened.machineId,
+            directory: opened.directory,
+            ...(opened.worktreeBasePath ? { worktreeBasePath: opened.worktreeBasePath } : {}),
+            ...(opened.worktreeBranchName ? { worktreeBranchName: opened.worktreeBranchName } : {}),
+        };
+
+        const initialPrompt = opts.prompt?.trim();
+        if (initialPrompt) {
+            const deadline = Date.now() + 15_000;
+            let lastError: unknown = null;
+            while (Date.now() < deadline) {
+                try {
+                    const initialMessage = await this.peerSendToSession({
+                        sessionId: opened.sessionId,
+                        message: initialPrompt,
+                        modelMode: opts.modelMode,
+                        permissionMode: opts.permissionMode,
+                    });
+                    return {
+                        ...baseResult,
+                        initialMessage,
+                    };
+                } catch (error: any) {
+                    lastError = error;
+                    const code = typeof error?.code === 'string' ? error.code : '';
+                    const msg = error instanceof Error ? error.message : String(error);
+                    const isBooting = code === 'session_offline' || (code === 'session_busy' && msg.includes('(starting)'));
+                    if (!isBooting) {
+                        throw error;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 400));
+                }
+            }
+            throw lastError instanceof Error
+                ? lastError
+                : new Error(`Session ${opened.sessionId} started, but initial prompt delivery timed out.`);
+        }
+
+        if (opts.modelMode || opts.permissionMode) {
+            return {
+                ...baseResult,
+                note: 'Session created without an initial prompt; pass --model / --permission-mode on your first `happy session send` (or pass --prompt on `happy session create`) so those settings take effect on the first turn.',
+            };
+        }
+
+        return baseResult;
     }
 
     async close() {

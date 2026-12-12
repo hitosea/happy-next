@@ -1,0 +1,474 @@
+/**
+ * Session Bridge Action Handlers for Orchestrator (`orch.*`) and Scheduled Tasks (`schedule.*`).
+ *
+ * All validation, callback-ledger settlement, and server RPC calls live here in one place
+ * so `happy orch ...` and `happy schedule ...` CLI commands run cleanly inside the live
+ * session process with full session context (sessionId, machineId, cwd, encryption, RPC).
+ */
+
+import { z } from 'zod';
+import { MODEL_MODE_DEFAULT, PermissionModeSchema } from 'happy-wire';
+import type { ApiSessionClient } from '@/api/apiSession';
+import { ORCHESTRATOR_PROVIDERS, applyDefaultWorkingDirectory, compactShellTasks } from '@/orchestrator/common';
+import { fillMachineModelModes } from '@/orchestrator/machineModelModes';
+import {
+    ORCHESTRATOR_CANCEL_INPUT_SCHEMA,
+    ORCHESTRATOR_EXEC_INPUT_SCHEMA,
+    ORCHESTRATOR_LIST_INPUT_SCHEMA,
+    ORCHESTRATOR_PEND_INPUT_SCHEMA,
+    ORCHESTRATOR_SEND_MESSAGE_INPUT_SCHEMA,
+    ORCHESTRATOR_SUBMIT_INPUT_SCHEMA,
+    ORCHESTRATOR_TRANSFER_INPUT_SCHEMA,
+} from '@/orchestrator/actionSchemas';
+import {
+    buildScheduleSpecFromArgs,
+    SCHEDULED_TASK_CREATE_INPUT_SCHEMA,
+    SCHEDULED_TASK_DELETE_INPUT_SCHEMA,
+    SCHEDULED_TASK_LIST_INPUT_SCHEMA,
+    SCHEDULED_TASK_UPDATE_INPUT_SCHEMA,
+} from '@/scheduledTasks/actionSchemas';
+import {
+    SessionBridgeActionError,
+    type SessionBridgeActionHandler,
+} from './sessionBridge';
+
+function describeRequestError(error: unknown): string {
+    const serverData = (error as any)?.response?.data;
+    if (typeof serverData === 'string' && serverData.trim()) {
+        return serverData;
+    }
+    if (serverData && typeof serverData === 'object') {
+        if (typeof serverData.error === 'string' && serverData.error.trim()) {
+            return serverData.error;
+        }
+        try {
+            return JSON.stringify(serverData);
+        } catch {
+            // fall through
+        }
+    }
+    return error instanceof Error ? error.message : String(error);
+}
+
+function parseActionArgs<T extends Record<string, z.ZodTypeAny>>(
+    shape: T,
+    rawArgs: Record<string, unknown>,
+): z.infer<z.ZodObject<T>> {
+    const result = z.object(shape).safeParse(rawArgs);
+    if (!result.success) {
+        const issues = result.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`);
+        throw new SessionBridgeActionError(
+            'invalid_arguments',
+            `Invalid arguments: ${issues.join('; ')}`,
+            { statusCode: 400, details: { issues: result.error.issues } },
+        );
+    }
+    return result.data;
+}
+
+function compactTasksResponse(response: any, taskId?: string) {
+    const tasks: any[] | undefined = response?.data?.tasks;
+    if (!tasks) {
+        return response;
+    }
+    const compacted = compactShellTasks(taskId ? tasks.filter((task) => task.taskId === taskId) : tasks);
+    return { ...response, data: { ...response.data, tasks: compacted } };
+}
+
+function settleShownRun(client: ApiSessionClient, response: any, signal: AbortSignal): void {
+    const data = response?.data;
+    const shown = data?.terminal === true && !signal.aborted && data.tasks?.length === data.run?.summary?.total;
+    if (shown) {
+        void client.orchestratorCallbacksAck([{ runId: data.runId, knownAt: data.run.updatedAt }]);
+    }
+}
+
+function wrapActionError(code: string, prefix: string, error: unknown): never {
+    if (error instanceof SessionBridgeActionError) {
+        throw error;
+    }
+    const explicitCode = typeof (error as any)?.code === 'string' && (error as any).code.length > 0
+        ? (error as any).code as string
+        : code;
+    const explicitDetails = (error as any)?.details;
+    const isClientRefusal = explicitCode === 'session_busy'
+        || explicitCode === 'session_private'
+        || explicitCode === 'self_call_not_allowed'
+        || explicitCode === 'peer_call_limit_reached'
+        || explicitCode === 'directory_not_found';
+    throw new SessionBridgeActionError(
+        explicitCode,
+        isClientRefusal ? describeRequestError(error) : `${prefix}: ${describeRequestError(error)}`,
+        {
+            statusCode: isClientRefusal ? 409 : 500,
+            ...(explicitDetails !== undefined ? { details: explicitDetails } : {}),
+        },
+    );
+}
+
+/**
+ * Registers the 8 `orch.*` and 4 `schedule.*` session bridge actions into `actions`.
+ * Caller skips calling this in orchestrator worker sessions (`!shouldEnableOrchestratorTools()`).
+ */
+export function registerPlatformSessionBridgeActions(
+    actions: Map<string, SessionBridgeActionHandler>,
+): void {
+    // ─── Orchestrator ──────────────────────────────────────────────────────
+    actions.set('orch.context', async (_rawArgs, { client }) => {
+        try {
+            const metadata = client.getMetadataSnapshot();
+            const fallback = {
+                controllerSessionId: client.sessionId,
+                machineId: metadata?.machineId ?? null,
+                workingDirectory: metadata?.path ?? null,
+                defaults: {
+                    mode: 'async',
+                    maxConcurrency: 2,
+                    retryMaxAttempts: 1,
+                    retryBackoffMs: 0,
+                },
+                providers: ORCHESTRATOR_PROVIDERS,
+                modelModes: Object.fromEntries(ORCHESTRATOR_PROVIDERS.map((provider) => [provider, [MODEL_MODE_DEFAULT]])),
+                machines: [],
+            };
+            try {
+                const response = await client.orchestratorGetContext();
+                const data = response?.data ?? null;
+                if (data) {
+                    const machines = await fillMachineModelModes(
+                        data.machines ?? [],
+                        (method, params, timeoutMs) => client.callMachineRpc(method, params, timeoutMs),
+                    );
+                    const currentMachine = machines.find((m: any) => m.machineId === metadata?.machineId);
+                    return {
+                        ...fallback,
+                        defaults: data.defaults ?? fallback.defaults,
+                        providers: currentMachine?.providers ?? data.providers ?? fallback.providers,
+                        modelModes: currentMachine?.modelModes ?? data.modelModes ?? fallback.modelModes,
+                        machines,
+                    };
+                }
+            } catch {
+                // fallback to local-only context for backward compatibility
+            }
+            return fallback;
+        } catch (error) {
+            wrapActionError('orch_context_failed', 'Failed to load orchestrator context', error);
+        }
+    });
+
+    actions.set('orch.submit', async (rawArgs, { client }) => {
+        const args = parseActionArgs(ORCHESTRATOR_SUBMIT_INPUT_SCHEMA, rawArgs);
+        try {
+            const metadata = client.getMetadataSnapshot();
+            const submitBody = {
+                title: args.title,
+                controllerSessionId: args.controllerSessionId ?? client.sessionId,
+                controllerMachineId: metadata?.machineId ?? undefined,
+                tasks: applyDefaultWorkingDirectory(args.tasks, metadata?.path, metadata?.machineId),
+                maxConcurrency: args.maxConcurrency,
+                idempotencyKey: args.idempotencyKey,
+                metadata: args.metadata,
+                mode: 'async' as const,
+            };
+            const submit = await client.orchestratorSubmit(submitBody);
+            return {
+                mode: 'async',
+                ...(submit?.data ?? {}),
+            };
+        } catch (error) {
+            wrapActionError('orch_submit_failed', 'Failed to submit orchestrator run', error);
+        }
+    });
+
+    actions.set('orch.exec', async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs(ORCHESTRATOR_EXEC_INPUT_SCHEMA, rawArgs);
+        const machineIds = args.allOnline ? ('all_online' as const) : args.machineIds;
+        if (!machineIds) {
+            throw new SessionBridgeActionError('invalid_arguments', 'Pass machineIds, or allOnline: true', { statusCode: 400 });
+        }
+        try {
+            const response = await client.orchestratorExec({
+                command: args.command,
+                machineIds,
+                workingDirectory: args.workingDirectory,
+                timeoutMs: args.timeoutMs,
+                waitMs: args.waitMs,
+                maxConcurrency: args.maxConcurrency,
+                title: args.title,
+                controllerSessionId: client.sessionId,
+            });
+            const result = compactTasksResponse(response);
+            settleShownRun(client, result, signal);
+            return result?.data ?? result;
+        } catch (error) {
+            wrapActionError('orch_exec_failed', 'Failed to run the command', error);
+        }
+    });
+
+    actions.set('orch.transfer', async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs(ORCHESTRATOR_TRANSFER_INPUT_SCHEMA, rawArgs);
+        const toMachineIds = args.allOnline ? ('all_online' as const) : args.toMachineIds;
+        if (!toMachineIds) {
+            throw new SessionBridgeActionError('invalid_arguments', 'Pass toMachineIds, or allOnline: true', { statusCode: 400 });
+        }
+        const currentMachineId = client.getMetadataSnapshot()?.machineId;
+        if (!currentMachineId && [args.fromMachineId, ...(args.toMachineIds ?? [])].includes('current')) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'This session does not know its machine, so "current" cannot be used; pass machine IDs from `happy orch context`',
+                { statusCode: 400 },
+            );
+        }
+        const resolveMachineId = (machineId: string) => (machineId === 'current' ? currentMachineId! : machineId);
+        try {
+            const response = await client.orchestratorTransfer({
+                from: { machineId: resolveMachineId(args.fromMachineId), path: args.fromPath },
+                to: {
+                    machineIds: toMachineIds === 'all_online' ? toMachineIds : toMachineIds.map(resolveMachineId),
+                    path: args.toPath,
+                },
+                overwrite: args.overwrite,
+                timeoutMs: args.timeoutMs,
+                waitMs: args.waitMs,
+                title: args.title,
+                controllerSessionId: client.sessionId,
+            });
+            settleShownRun(client, response, signal);
+            return response?.data ?? response;
+        } catch (error) {
+            wrapActionError('orch_transfer_failed', 'Failed to transfer', error);
+        }
+    });
+
+    actions.set('orch.pend', async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs(ORCHESTRATOR_PEND_INPUT_SCHEMA, rawArgs);
+        try {
+            const { cursor: _cursor, changed: _changed, ...data } = (await client.orchestratorPend(args.runId)).data;
+            const wrapped = compactTasksResponse({
+                ok: true,
+                data: {
+                    ...data,
+                    next: data.terminal
+                        ? undefined
+                        : { hint: 'Not finished. End your turn and await <orchestrator-callback>; do not poll.', runId: args.runId },
+                },
+            }, args.taskId);
+            settleShownRun(client, wrapped, signal);
+            return wrapped.data;
+        } catch (error) {
+            wrapActionError('orch_pend_failed', 'Failed to pend orchestrator run', error);
+        }
+    });
+
+    actions.set('orch.list', async (rawArgs, { client }) => {
+        const args = parseActionArgs(ORCHESTRATOR_LIST_INPUT_SCHEMA, rawArgs);
+        try {
+            const response = await client.orchestratorListRuns({
+                status: args.status,
+                limit: args.limit,
+                cursor: args.cursor,
+            });
+            return response?.data ?? response;
+        } catch (error) {
+            wrapActionError('orch_list_failed', 'Failed to list orchestrator runs', error);
+        }
+    });
+
+    actions.set('orch.cancel', async (rawArgs, { client }) => {
+        const args = parseActionArgs(ORCHESTRATOR_CANCEL_INPUT_SCHEMA, rawArgs);
+        try {
+            const response = await client.orchestratorCancel(args.runId, { reason: args.reason });
+            return response?.data ?? response;
+        } catch (error) {
+            wrapActionError('orch_cancel_failed', 'Failed to cancel orchestrator run', error);
+        }
+    });
+
+    actions.set('orch.send', async (rawArgs, { client }) => {
+        const args = parseActionArgs(ORCHESTRATOR_SEND_MESSAGE_INPUT_SCHEMA, rawArgs);
+        try {
+            const response = await client.orchestratorSendMessage({
+                taskId: args.taskId,
+                message: args.message,
+                controllerSessionId: args.controllerSessionId ?? client.sessionId,
+            });
+            return response?.data ?? response;
+        } catch (error) {
+            wrapActionError('orch_send_failed', 'Failed to send message to orchestrator task', error);
+        }
+    });
+
+    // ─── Scheduled Tasks ───────────────────────────────────────────────────
+    actions.set('schedule.list', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_LIST_INPUT_SCHEMA, rawArgs);
+        try {
+            const tasks = await client.scheduledTaskList({
+                machineId: args.machineId,
+                includeDisabled: args.includeDisabled,
+            });
+            return { tasks };
+        } catch (error) {
+            wrapActionError('schedule_list_failed', 'Failed to list scheduled tasks', error);
+        }
+    });
+
+    actions.set('schedule.create', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_CREATE_INPUT_SCHEMA, rawArgs);
+        try {
+            const scheduleSpec = buildScheduleSpecFromArgs(args);
+            const task = await client.scheduledTaskCreate({
+                title: args.title,
+                prompt: args.prompt,
+                scheduleSpec,
+                timezone: args.timezone,
+                machineId: args.machineId,
+                directory: args.directory,
+                agent: args.agent,
+                qoderBuild: args.qoderBuild,
+                modelMode: args.modelMode,
+                permissionMode: args.permissionMode,
+                sessionMode: args.sessionMode,
+                reuseCurrentSession: args.reuseCurrentSession,
+                useWorktree: args.useWorktree,
+                offlinePolicy: args.offlinePolicy,
+                overlapPolicy: args.overlapPolicy,
+                timeoutSec: args.timeoutSec,
+                enabled: args.enabled,
+            });
+            return { task };
+        } catch (error) {
+            wrapActionError('schedule_create_failed', 'Failed to create scheduled task', error);
+        }
+    });
+
+    actions.set('schedule.update', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_UPDATE_INPUT_SCHEMA, rawArgs);
+        try {
+            const scheduleSpec = args.scheduleKind
+                ? buildScheduleSpecFromArgs({
+                    scheduleKind: args.scheduleKind,
+                    hour: args.hour,
+                    minute: args.minute,
+                    weekdaysOnly: args.weekdaysOnly,
+                    daysOfWeek: args.daysOfWeek,
+                    dayOfMonth: args.dayOfMonth,
+                    everyMinutes: args.everyMinutes,
+                    cronExpression: args.cronExpression,
+                    runAt: args.runAt,
+                })
+                : undefined;
+            const task = await client.scheduledTaskUpdate({
+                taskId: args.taskId,
+                enabled: args.enabled,
+                title: args.title,
+                prompt: args.prompt,
+                scheduleSpec,
+                timezone: args.timezone,
+                modelMode: args.modelMode,
+                permissionMode: args.permissionMode,
+                sessionMode: args.sessionMode,
+                useWorktree: args.useWorktree,
+                offlinePolicy: args.offlinePolicy,
+                overlapPolicy: args.overlapPolicy,
+                timeoutSec: args.timeoutSec,
+            });
+            return { task };
+        } catch (error) {
+            wrapActionError('schedule_update_failed', 'Failed to update scheduled task', error);
+        }
+    });
+
+    actions.set('schedule.delete', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_DELETE_INPUT_SCHEMA, rawArgs);
+        try {
+            return await client.scheduledTaskDelete(args.taskId);
+        } catch (error) {
+            wrapActionError('schedule_delete_failed', 'Failed to delete scheduled task', error);
+        }
+    });
+
+    // ─── Cross-Session Peer Protocol (`happy session`) ────────────────────
+    actions.set('session.list', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            activeOnly: z.boolean().optional(),
+            peersOnly: z.boolean().optional(),
+            machineId: z.string().min(1).optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+            includeSelf: z.boolean().optional(),
+        }, rawArgs);
+        try {
+            return await client.peerListSessions(args);
+        } catch (error) {
+            wrapActionError('session_list_failed', 'Failed to list sessions', error);
+        }
+    });
+
+    actions.set('session.read', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            sessionId: z.string().min(1),
+            limit: z.number().int().min(1).max(100).optional(),
+            afterSeq: z.number().int().min(0).optional(),
+        }, rawArgs);
+        try {
+            return await client.peerReadSession(args);
+        } catch (error) {
+            wrapActionError('session_read_failed', 'Failed to read session messages', error);
+        }
+    });
+
+    actions.set('session.send', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            sessionId: z.string().min(1),
+            message: z.string().min(1).max(32_000),
+            modelMode: z.string().min(1).max(128).optional(),
+            permissionMode: PermissionModeSchema.optional(),
+        }, rawArgs);
+        try {
+            return await client.peerSendToSession(args);
+        } catch (error) {
+            wrapActionError('session_send_failed', 'Failed to send cross-session message', error);
+        }
+    });
+
+    actions.set('session.create', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            machineId: z.string().min(1).optional(),
+            directory: z.string().min(1).optional(),
+            agent: z.enum(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder', 'qodercn']).optional(),
+            qoderBuild: z.enum(['intl', 'cn']).optional(),
+            title: z.string().min(1).max(160).optional(),
+            createDirectory: z.boolean().optional(),
+            useWorktree: z.boolean().optional(),
+            prompt: z.string().min(1).max(32_000).optional(),
+            modelMode: z.string().min(1).max(128).optional(),
+            permissionMode: PermissionModeSchema.optional(),
+        }, rawArgs);
+        try {
+            return await client.peerCreateSession(args);
+        } catch (error) {
+            wrapActionError('session_create_failed', 'Failed to create session', error);
+        }
+    });
+
+    actions.set('session.privacy', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            private: z.boolean().optional(),
+        }, rawArgs);
+        try {
+            if (args.private !== undefined) {
+                const peerPrivate = await client.setPeerPrivacy(args.private);
+                return {
+                    sessionId: client.sessionId,
+                    peerPrivate,
+                };
+            }
+            return {
+                sessionId: client.sessionId,
+                peerPrivate: client.isPeerPrivate(),
+            };
+        } catch (error) {
+            wrapActionError('session_privacy_failed', 'Failed to update session privacy', error);
+        }
+    });
+}

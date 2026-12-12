@@ -12,6 +12,7 @@ import { logger } from '@/ui/logger';
 import type { PermissionMode } from '@/api/types';
 import { BasePermissionHandler, type PermissionResult } from '@/utils/BasePermissionHandler';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from '@/agent/mcp/happyToolsApproved';
+import { isAutoApprovedHappyCliToolCall } from '@/cli/happyCliPermissions';
 
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING = HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED;
 
@@ -62,6 +63,7 @@ export class DeepSeekPermissionHandler extends BasePermissionHandler {
             if (
                 this.permissionMode === 'yolo'
                 || HAPPY_TOOLS_APPROVED_WITHOUT_ASKING.includes(toolName)
+                || isAutoApprovedHappyCliToolCall(toolName, toolInput)
                 || autoApprovePostPlanWorkspaceWrite
             ) {
                 logger.debug(`${this.getLogPrefix()} Auto-approving ${toolName} (${toolCallId}) in ${this.permissionMode} mode`);

@@ -75,6 +75,8 @@ export interface McpContext {
      * Useful for agents (like Gemini) that don't prefix tool names.
      */
     normalizeToolName(rawName: string): string;
+    /** Session CLI bridge environment variables published for this session */
+    bridgeEnv(): Record<string, string>;
     /** Stop all MCP servers and release resources */
     stop(): void;
 }
@@ -260,6 +262,10 @@ export async function createMcpContext(session: ApiSessionClient, options?: Crea
                 }
             }
             return rawName;
+        },
+
+        bridgeEnv() {
+            return { ...(happyServer.bridgeEnv ?? {}) };
         },
 
         stop() {

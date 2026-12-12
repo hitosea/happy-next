@@ -16,7 +16,7 @@ describe('first-turn instruction', () => {
 
     expect(instruction).toContain('# Chat title');
     expect(instruction).toContain('# Orchestrator');
-    expect(instruction).toContain('orchestrator_get_context');
+    expect(instruction).toContain('happy orch context');
   });
 
   it('returns no first-turn instruction for orchestrator worker sessions', () => {

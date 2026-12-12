@@ -2340,6 +2340,7 @@ export const pt: TranslationStructure = {
         confirmOldOptionMessage: 'This option is from an earlier message. Are you sure you want to send it?',
         you: 'Você',
         unknownSender: 'Desconhecido',
+        fromSession: ({ name }: { name: string }) => `De: ${name}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Confirmar ação',

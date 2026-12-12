@@ -5,6 +5,7 @@ import { Metadata } from '@/sync/storageTypes';
 import { knownTools } from '@/components/tools/knownTools';
 import { toolFullViewStyles } from '../ToolFullView';
 import { CommandView } from '@/components/CommandView';
+import { extractShellContentText } from '../parseMcpResult';
 
 interface BashViewFullProps {
     tool: ToolCall;
@@ -24,17 +25,22 @@ export const BashViewFull = React.memo<BashViewFullProps>(({ tool, metadata }) =
             // Handle unparsed string result
             unparsedOutput = result;
         } else {
-            // Try to parse as structured result
+            // Try to parse as structured `{ stdout, stderr }` result; note both fields are optional in
+            // the schema, so only accept the structured parse when at least one is actually present.
             const parsed = knownTools.Bash.result.safeParse(result);
-            if (parsed.success) {
+            if (parsed.success && (parsed.data.stdout !== undefined || parsed.data.stderr !== undefined)) {
                 parsedResult = parsed.data;
             } else {
-                // If parsing fails but it's not a string, stringify it
-                unparsedOutput = JSON.stringify(result);
+                const contentText = extractShellContentText(result);
+                unparsedOutput = contentText ?? JSON.stringify(result);
             }
         }
-    } else if (state === 'error' && typeof result === 'string') {
-        error = result;
+    } else if (state === 'error' && result) {
+        if (typeof result === 'string') {
+            error = result;
+        } else {
+            error = extractShellContentText(result) ?? JSON.stringify(result);
+        }
     }
 
     return (

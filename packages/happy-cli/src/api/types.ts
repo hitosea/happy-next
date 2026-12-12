@@ -10,6 +10,7 @@ import {
   UpdateSchema as WireUpdateSchema,
   createEnvelope,
   messageAttachmentSchema,
+  peerMessageSourceSchema,
   type PendingSteerAck,
   type PendingSteerResult,
 } from 'happy-wire'
@@ -288,9 +289,11 @@ export const MessageMetaSchema = z.object({
   appendSystemPrompt: z.string().nullable().optional(), // Append to system prompt for this message (null = reset)
   allowedTools: z.array(z.string()).nullable().optional(), // Allowed tools for this message (null = reset)
   disallowedTools: z.array(z.string()).nullable().optional(), // Disallowed tools for this message (null = reset)
+  displayText: z.string().optional(), // Optional text to display in UI instead of actual message text
   attachments: z.array(messageAttachmentSchema).optional(), // Files the user attached, already on this machine
   suppressThinking: z.boolean().optional(), // The sending device asked this turn's thinking stay off the server; absent = upload it
-  turn: z.string().optional() // The Claude turn an agent message went out under (see ApiSession.turn)
+  turn: z.string().optional(), // The Claude turn an agent message went out under (see ApiSession.turn)
+  peerSource: peerMessageSourceSchema.optional(), // Provenance metadata when delivered from another Happy session via CLI
 })
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>
@@ -419,6 +422,8 @@ export type Metadata = {
     updatedAt: number
   },
   summaryPinned?: boolean,
+  /** Cross-session privacy boundary: `'private'` hides this session from `happy session list/read/send`. */
+  peerAccess?: 'default' | 'private',
   machineId?: string,
   // A resumed or copied session's history, sent in after the session is created: pending until the
   // backfill has ended, while the app's composer reads "loading…" instead of "online"

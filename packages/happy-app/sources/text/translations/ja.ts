@@ -2342,6 +2342,7 @@ export const ja: TranslationStructure = {
         confirmOldOptionMessage: 'このオプションは以前のメッセージからのものです。送信してもよろしいですか？',
         you: 'あなた',
         unknownSender: '不明',
+        fromSession: ({ name }: { name: string }) => `送信元: ${name}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: '操作の確認',

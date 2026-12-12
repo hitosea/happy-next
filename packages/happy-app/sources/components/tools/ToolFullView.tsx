@@ -13,6 +13,7 @@ import { t } from '@/text';
 import { ToolOutputDetail } from './ToolOutputDetail';
 import { formatToolOutputContent } from './toolOutputContent';
 import { CopyableText, LongPressCopy, useCopySelectable } from '../LongPressCopy';
+import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
 
 function hasResultContent(result: unknown): boolean {
     if (result == null) return false;
@@ -30,80 +31,81 @@ interface ToolFullViewProps {
 }
 
 export function ToolFullView({ tool, metadata, messages = [], sessionId }: ToolFullViewProps) {
+    const effectiveTool = React.useMemo(() => asVirtualHappyPlatformTool(tool) ?? tool, [tool]);
     // Check if there's a specialized content view for this tool
-    const SpecializedFullView = getToolFullViewComponent(tool);
+    const SpecializedFullView = getToolFullViewComponent(effectiveTool);
     // A specialized view with nothing to show — an image this call never registered — hands the
     // page back to the generic body, which is what the tool looked like before that view existed.
     const [unavailable, setUnavailable] = React.useState(false);
     const handleUnavailable = React.useCallback(() => setUnavailable(true), []);
-    React.useEffect(() => setUnavailable(false), [tool.callId]);
+    React.useEffect(() => setUnavailable(false), [effectiveTool.callId]);
     const screenWidth = useWindowDimensions().width;
     const devModeEnabled = (useLocalSetting('devModeEnabled') || __DEV__);
     const selectable = useCopySelectable();
     const errorText = React.useMemo(() => {
-        if (tool.state !== 'error') return '';
+        if (effectiveTool.state !== 'error') return '';
         const content = formatToolOutputContent({
-            toolName: tool.name,
-            toolInput: tool.input,
-            result: tool.result,
+            toolName: effectiveTool.name,
+            toolInput: effectiveTool.input,
+            result: effectiveTool.result,
             kind: 'text',
         });
-        return content.kind === 'text' ? content.text : String(tool.result);
-    }, [tool.state, tool.name, tool.input, tool.result]);
+        return content.kind === 'text' ? content.text : String(effectiveTool.result);
+    }, [effectiveTool.state, effectiveTool.name, effectiveTool.input, effectiveTool.result]);
     return (
         <ScrollView contentInsetAdjustmentBehavior="automatic" style={[styles.container, { paddingHorizontal: screenWidth > 700 ? 16 : 0 }]}>
             <View style={styles.contentWrapper}>
                 {/* Tool-specific content or generic fallback */}
                 {SpecializedFullView && !unavailable ? (
-                    <SpecializedFullView tool={tool} metadata={metadata || null} messages={messages} sessionId={sessionId} onUnavailable={handleUnavailable} />
+                    <SpecializedFullView tool={effectiveTool} metadata={metadata || null} messages={messages} sessionId={sessionId} onUnavailable={handleUnavailable} />
                 ) : (
                     <>
                     {/* Generic fallback for tools without specialized views */}
                     {/* Tool Description */}
-                    {tool.description && (
+                    {effectiveTool.description && (
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <Ionicons name="information-circle" size={20} color="#5856D6" />
                                 <Text style={styles.sectionTitle}>{t('tools.fullView.description')}</Text>
                             </View>
-                            <CopyableText style={styles.description}>{tool.description}</CopyableText>
+                            <CopyableText style={styles.description}>{effectiveTool.description}</CopyableText>
                         </View>
                     )}
                     {/* Input Parameters */}
-                    {tool.input && (
+                    {effectiveTool.input && Object.keys(effectiveTool.input).length > 0 && (
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <Ionicons name="log-in" size={20} color="#5856D6" />
                                 <Text style={styles.sectionTitle}>{t('tools.fullView.inputParams')}</Text>
                             </View>
-                            <ToolInputView input={tool.input} toolName={tool.name} />
+                            <ToolInputView input={effectiveTool.input} toolName={effectiveTool.name} />
                         </View>
                     )}
 
                     {/* Every tool a subagent (Task / Agent) ran; the chat card lists only the last few */}
-                    {(tool.name === 'Task' || tool.name === 'Agent') && messages.some((m) => m.kind === 'tool-call' && m.tool.name !== 'SubagentHandback') && (
+                    {(effectiveTool.name === 'Task' || effectiveTool.name === 'Agent') && messages.some((m) => m.kind === 'tool-call' && m.tool.name !== 'SubagentHandback') && (
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <Ionicons name="list" size={20} color="#5856D6" />
                                 <Text style={styles.sectionTitle}>{t('tools.taskView.toolsTitle')}</Text>
                             </View>
-                            <TaskView tool={tool} metadata={metadata || null} messages={messages} showAll />
+                            <TaskView tool={effectiveTool} metadata={metadata || null} messages={messages} showAll />
                         </View>
                     )}
 
                     {/* Result/Output */}
-                    {tool.state === 'completed' && hasResultContent(tool.result) && (
+                    {effectiveTool.state === 'completed' && hasResultContent(effectiveTool.result) && (
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <Ionicons name="log-out" size={20} color="#34C759" />
                                 <Text style={styles.sectionTitle}>{t('tools.fullView.output')}</Text>
                             </View>
-                            <ToolOutputDetail tool={tool} />
+                            <ToolOutputDetail tool={effectiveTool} />
                         </View>
                     )}
 
                     {/* Error Details */}
-                    {tool.state === 'error' && tool.result && (
+                    {effectiveTool.state === 'error' && effectiveTool.result && (
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <Ionicons name="close-circle" size={20} color="#FF3B30" />
@@ -118,7 +120,7 @@ export function ToolFullView({ tool, metadata, messages = [], sessionId }: ToolF
                     )}
 
                     {/* No Output Message */}
-                    {tool.state === 'completed' && !hasResultContent(tool.result) && (
+                    {effectiveTool.state === 'completed' && !hasResultContent(effectiveTool.result) && (
                         <View style={styles.section}>
                             <View style={styles.emptyOutputContainer}>
                                 <Ionicons name="checkmark-circle-outline" size={48} color="#34C759" />

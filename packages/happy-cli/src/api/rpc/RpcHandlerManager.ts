@@ -31,6 +31,11 @@ const PLAINTEXT_METHODS = new Set([
     'antigravity-list-models',
     'qoder-list-models',
     'agent-list-models',
+    // Cross-session peer RPCs: outer envelope is `{ sealed: base64 }` encrypted with the account key
+    'session-peer-info',
+    'session-peer-read',
+    'session-peer-send',
+    'session-peer-spawn',
 ]);
 
 export class RpcHandlerManager {

@@ -104,7 +104,9 @@ export const ToolOutputDetail = React.memo<ToolOutputDetailProps>(({ tool }) => 
         if (orchestratorView) {
             return orchestratorView;
         }
-        return <SmartDataView data={tool.result} />;
+        const isMcpOrPlatformTool = tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:');
+        const displayData = isMcpOrPlatformTool ? parseMcpResult(tool.result) : tool.result;
+        return <SmartDataView data={displayData} />;
     }
 
     if (loading) {
@@ -142,6 +144,14 @@ export const ToolOutputDetail = React.memo<ToolOutputDetailProps>(({ tool }) => 
     const orchestratorView = renderOrchestratorStructuredOutput(tool, loadedResult, loadedResult ?? tool.result);
     if (orchestratorView) {
         return orchestratorView;
+    }
+
+    const isMcpOrPlatformTool = tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:');
+    if (isMcpOrPlatformTool) {
+        const parsedLoaded = parseMcpResult(loadedResult);
+        if (parsedLoaded !== loadedResult) {
+            return <SmartDataView data={parsedLoaded} />;
+        }
     }
 
     const content = formatToolOutputContent({

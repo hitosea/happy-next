@@ -173,8 +173,8 @@ describe('orchestrator skill frontmatter and command prompt', () => {
     const prompt = buildOrchestratorCommandPrompt('review auth.ts in parallel');
     expect(prompt).toContain('explicitly invoked /orchestrator');
     expect(prompt).toContain('review auth.ts in parallel');
-    expect(prompt).toContain('Use only the `orchestrator_*` tools');
-    expect(prompt).toContain('call `orchestrator_get_context`');
+    expect(prompt).toContain('Use only the `happy orch` CLI commands');
+    expect(prompt).toContain('run `happy orch context`');
     expect(prompt).toContain('`<orchestrator-callback>`');
     expect(prompt).not.toContain('If this skill is selected implicitly');
   });

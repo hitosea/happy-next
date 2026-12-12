@@ -37,6 +37,7 @@ import { SegmentFoldLine } from './SegmentFoldLine';
 import { useMessageTts } from '@/hooks/useMessageTts';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { userTextPresentation, type CollapsedTextReason } from './messageCollapse';
+import { resolveUserMessageDisplay } from './peerMessageDisplay';
 import { textGroupEndingAt } from './messageTextGroup';
 
 export const MessageView = (props: {
@@ -472,6 +473,7 @@ function UserTextBlock(props: {
   forkLoading?: boolean;
 }) {
   const router = useRouter();
+  const { theme } = useUnistyles();
   const gallery = useSessionImageGallery();
   const [imageViewerVisible, setImageViewerVisible] = React.useState(false);
   const [imageViewerIndex, setImageViewerIndex] = React.useState(0);
@@ -540,12 +542,31 @@ function UserTextBlock(props: {
   }, [props.isSharedSession, props.showSenderName, props.message.sentBy, props.currentUserId, props.message.sentByName]);
 
   const { hovered, handlers: hoverHandlers } = useMessageHover();
-  const messageText = props.message.text;
+  const navigateToSession = useNavigateToSession();
+  const resolvedDisplay = React.useMemo(
+    () => resolveUserMessageDisplay(props.message.text, props.message.displayText, props.message.meta),
+    [props.message.text, props.message.displayText, props.message.meta],
+  );
+  const peerSource = resolvedDisplay.peerSource;
+  const peerSourceSession = useSession(peerSource?.sessionId ?? '');
+  const peerSourceLabel = React.useMemo(() => {
+    if (!peerSource) return null;
+    if (peerSourceSession) {
+      return getSessionName(peerSourceSession);
+    }
+    return peerSource.title || peerSource.sessionId.slice(0, 8);
+  }, [peerSource, peerSourceSession]);
+  const handlePeerSourcePress = React.useCallback(() => {
+    if (!peerSource?.sessionId) return;
+    hapticsLight();
+    navigateToSession(peerSource.sessionId);
+  }, [navigateToSession, peerSource?.sessionId]);
+
+  const renderedText = resolvedDisplay.text;
+  const messageText = peerSource ? renderedText : props.message.text;
   const handleCopy = React.useCallback(() => {
     copyMessageText(messageText);
   }, [messageText]);
-
-  const renderedText = props.message.displayText || props.message.text;
   const attachments = props.message.meta?.attachments ?? [];
   const presentation = userTextPresentation(renderedText, props.message.meta);
   // The reason travels as the entry point, so the screen it opens knows what to call itself.
@@ -562,6 +583,25 @@ function UserTextBlock(props: {
     <View style={styles.userMessageContainer} {...hoverHandlers}>
       {senderLabel && (
         <Text style={styles.senderLabel}>{senderLabel}</Text>
+      )}
+      {peerSource && peerSourceLabel && (
+        <Pressable
+          onPress={handlePeerSourcePress}
+          style={({ pressed }) => [styles.peerSourceChip, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={t('message.fromSession', { name: peerSourceLabel })}
+        >
+          <Ionicons name="chatbubbles-outline" size={12} color={theme.colors.textSecondary} />
+          <Text style={styles.peerSourceChipText} numberOfLines={1} ellipsizeMode="tail">
+            {t('message.fromSession', { name: peerSourceLabel })}
+          </Text>
+          {peerSource.depth !== null && peerSource.maxDepth !== null && (
+            <Text style={styles.peerSourceHopText}>
+              {peerSource.depth}/{peerSource.maxDepth}
+            </Text>
+          )}
+          <Ionicons name="chevron-forward" size={11} color={theme.colors.textSecondary} />
+        </Pressable>
       )}
       <View style={styles.userMessageBubble}>
         {images.length > 0 && (
@@ -961,6 +1001,29 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 12,
     marginBottom: 2,
     paddingRight: 4,
+  },
+  peerSourceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: '100%',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceHigh,
+    marginBottom: 2,
+  },
+  peerSourceChipText: {
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+    flexShrink: 1,
+    ...Typography.default(),
+  },
+  peerSourceHopText: {
+    color: theme.colors.textSecondary,
+    fontSize: 10,
+    opacity: 0.75,
+    ...Typography.mono(),
   },
   deliveryErrorText: {
     color: theme.colors.textDestructive,

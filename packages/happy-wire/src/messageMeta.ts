@@ -3,6 +3,15 @@ import { PermissionModeSchema } from './permissionModes';
 import { messageAttachmentSchema } from './fileUpload';
 import { sharedImageSchema } from './sharedFile';
 
+export const peerMessageSourceSchema = z.object({
+  sessionId: z.string(),
+  title: z.string().nullable().optional(),
+  machineId: z.string().nullable().optional(),
+  depth: z.number().int().positive().optional(),
+  maxDepth: z.number().int().positive().optional(),
+});
+export type PeerMessageSource = z.infer<typeof peerMessageSourceSchema>;
+
 export const MessageMetaSchema = z.object({
   sentFrom: z.string().optional(),
   permissionMode: PermissionModeSchema.optional(),
@@ -18,5 +27,7 @@ export const MessageMetaSchema = z.object({
   attachments: z.array(messageAttachmentSchema).optional(),
   /** Local images an agent message embeds in Markdown, described by the CLI that granted them. */
   sharedImages: z.array(sharedImageSchema).optional(),
+  /** Provenance metadata when a user message was delivered from another Happy session via CLI. */
+  peerSource: peerMessageSourceSchema.optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMetaSchema>;

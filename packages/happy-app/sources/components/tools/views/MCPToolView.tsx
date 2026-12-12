@@ -101,7 +101,7 @@ export function formatMCPTitle(tool: ToolCall): string {
     const withoutPrefix = stripMCPPrefix(tool.name);
 
     let prefix = "MCP: ";
-    if (/^orchestrator_/.test(withoutPrefix) || /^preview_html$/.test(withoutPrefix)) {
+    if (/^orchestrator_/.test(withoutPrefix) || /^scheduled_task_/.test(withoutPrefix) || /^session_/.test(withoutPrefix) || /^preview_html$/.test(withoutPrefix)) {
         prefix = "";
     }
 
@@ -186,6 +186,17 @@ export function useMCPSubtitle(tool: ToolCall): string {
     if (toolName === "orchestrator_send_message") {
         return cachedTitle ?? (tool.input?.taskId ? `Task ID: ${tool.input.taskId}` : '');
     }
+    if (/^scheduled_task_/.test(toolName) && typeof tool.input?.title === 'string') {
+        return tool.input.title;
+    }
+    if (/^session_/.test(toolName)) {
+        if (typeof tool.input?.title === 'string' && tool.input.title) {
+            return tool.input.title;
+        }
+        if (typeof tool.input?.sessionId === 'string' && tool.input.sessionId) {
+            return tool.input.sessionId;
+        }
+    }
 
     return '';
 }
@@ -203,6 +214,14 @@ export function formatMCPIcon(tool: ToolCall, size: number = 18, color: string =
 
     if (/^orchestrator_/.test(withoutPrefix)) {
         return <MaterialCommunityIcons name="robot-outline" size={size} color={color} />;
+    }
+
+    if (/^scheduled_task_/.test(withoutPrefix)) {
+        return <Ionicons name="alarm-outline" size={size} color={color} />;
+    }
+
+    if (/^session_/.test(withoutPrefix)) {
+        return <Ionicons name="chatbubbles-outline" size={size} color={color} />;
     }
 
     if (withoutPrefix === "preview_html") {

@@ -138,6 +138,7 @@ export function createScheduledWorktree(
     basePath: string,
     title?: string,
     now: Date = new Date(),
+    prefix: string = 'sched',
 ): ScheduledWorktreeResult {
     try {
         execFileSync('git', ['rev-parse', '--git-dir'], {
@@ -151,7 +152,7 @@ export function createScheduledWorktree(
 
     const slug = slugifyBranchSegment(title);
     const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
-    const baseName = `sched-${slug}-${stamp}`;
+    const baseName = `${prefix}-${slug}-${stamp}`;
 
     let branchName = baseName;
     let attempt = 1;

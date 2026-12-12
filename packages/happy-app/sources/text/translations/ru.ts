@@ -2338,6 +2338,7 @@ export const ru: TranslationStructure = {
         confirmOldOptionMessage: 'This option is from an earlier message. Are you sure you want to send it?',
         you: 'Вы',
         unknownSender: 'Неизвестно',
+        fromSession: ({ name }: { name: string }) => `Из: ${name}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Подтвердите действие',

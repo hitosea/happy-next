@@ -19,6 +19,7 @@ import { delay } from "@/utils/time";
 import { addBashRules, isBashCommandAllowed } from "happy-wire";
 import { persistAllowRules } from "@/utils/allowRulesSettings";
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from "@/agent/mcp/happyToolsApproved";
+import { isAutoApprovedHappyCliToolCall } from "@/cli/happyCliPermissions";
 import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
 
 interface PermissionResponse {
@@ -174,7 +175,10 @@ export class PermissionHandler {
         // Check if tool is explicitly allowed
         if (toolName === 'Bash') {
             const inputObj = input as { command?: string };
-            if (inputObj?.command && isBashCommandAllowed(inputObj.command, this.allowedBashLiterals, this.allowedBashPrefixes)) {
+            if (
+                isAutoApprovedHappyCliToolCall(toolName, input)
+                || (inputObj?.command && isBashCommandAllowed(inputObj.command, this.allowedBashLiterals, this.allowedBashPrefixes))
+            ) {
                 return { behavior: 'allow', updatedInput: input as Record<string, unknown> };
             }
         } else if (this.allowedTools.has(toolName)) {

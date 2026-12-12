@@ -2342,6 +2342,7 @@ export const zhHans: TranslationStructure = {
         confirmOldOptionMessage: '该选项来自较早的消息，确定要发送吗？',
         you: '你',
         unknownSender: '未知',
+        fromSession: ({ name }: { name: string }) => `来自：${name}`,
         confirmOverwriteInput: '覆盖当前输入？',
         confirmOverwriteInputMessage: '输入框已有内容，是否替换？',
         confirmDestructive: '确认操作',

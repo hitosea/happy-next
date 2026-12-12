@@ -2341,6 +2341,7 @@ export const zhHant: TranslationStructure = {
         confirmOldOptionMessage: '該選項來自較早的訊息，確定要發送嗎？',
         you: '你',
         unknownSender: '未知',
+        fromSession: ({ name }: { name: string }) => `來自：${name}`,
         confirmOverwriteInput: '覆蓋當前輸入？',
         confirmOverwriteInputMessage: '輸入框已有內容，是否替換？',
         confirmDestructive: '確認操作',

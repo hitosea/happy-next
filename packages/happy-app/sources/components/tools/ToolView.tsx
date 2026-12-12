@@ -19,6 +19,7 @@ import { t } from '@/text';
 import { useOrchestratorActiveRunIds } from '@/sync/storage';
 import { shouldShowOrchestratorSubmitActivityIndicator } from './toolStatusIconRules';
 import { extractOrchestratorSubmitRunId } from './orchestratorRunId';
+import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
 import { useOpenHtmlPreview } from './previewHtml';
 import { resolveToolViewInteraction } from './toolViewInteraction';
 
@@ -133,19 +134,23 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         }
     }
 
+    const virtualPlatformTool = React.useMemo(() => asVirtualHappyPlatformTool(tool), [tool]);
+    const displayTool = virtualPlatformTool ?? tool;
+
     // Must be called unconditionally (React hooks rule) — drives orchestrator title cache
-    const mcpSubtitle = useMCPSubtitle(tool);
+    const mcpSubtitle = useMCPSubtitle(displayTool);
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(childSessionId ?? '');
     const orchestratorSubmitRunId = React.useMemo(() => extractOrchestratorSubmitRunId(tool), [tool]);
 
     // Handle optional title and function type
     let toolTitle = tool.name;
 
-    // Special handling for MCP tools
-    if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
-        toolTitle = formatMCPTitle(tool);
+    // Special handling for MCP tools and Happy platform CLI commands (`happy orch` / `happy schedule`)
+    const isMcpOrPlatformCli = Boolean(virtualPlatformTool) || tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:');
+    if (isMcpOrPlatformCli) {
+        toolTitle = formatMCPTitle(displayTool);
         description = mcpSubtitle;
-        icon = formatMCPIcon(tool, 18, theme.colors.text, theme.colors.textSecondary);
+        icon = formatMCPIcon(displayTool, 18, theme.colors.text, theme.colors.textSecondary);
         minimal = true;
     } else if (knownTool?.title) {
         if (typeof knownTool.title === 'function') {
@@ -155,13 +160,13 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         }
     }
 
-    if (knownTool && typeof knownTool.extractSubtitle === 'function') {
+    if (!isMcpOrPlatformCli && knownTool && typeof knownTool.extractSubtitle === 'function') {
         const subtitle = knownTool.extractSubtitle({ tool, metadata: props.metadata });
         if (typeof subtitle === 'string' && subtitle) {
             description = subtitle;
         }
     }
-    if (knownTool && knownTool.minimal !== undefined) {
+    if (!isMcpOrPlatformCli && knownTool && knownTool.minimal !== undefined) {
         if (typeof knownTool.minimal === 'function') {
             minimal = knownTool.minimal({ tool, metadata: props.metadata, messages: props.messages });
         } else {
@@ -169,8 +174,8 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         }
     }
     
-    // Special handling for CodexBash to determine icon based on parsed_cmd
-    if (tool.name === 'CodexBash' && tool.input?.parsed_cmd && Array.isArray(tool.input.parsed_cmd) && tool.input.parsed_cmd.length > 0) {
+    // Special handling for CodexBash to determine icon based on parsed_cmd (skip when rendered as Happy platform card)
+    if (!isMcpOrPlatformCli && tool.name === 'CodexBash' && tool.input?.parsed_cmd && Array.isArray(tool.input.parsed_cmd) && tool.input.parsed_cmd.length > 0) {
         const parsedCmd = tool.input.parsed_cmd[0];
         if (parsedCmd.type === 'read') {
             icon = <Octicons name="eye" size={18} color={theme.colors.text} />;
@@ -179,7 +184,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         } else {
             icon = <Octicons name="terminal" size={18} color={theme.colors.text} />;
         }
-    } else if (knownTool && typeof knownTool.icon === 'function') {
+    } else if (!isMcpOrPlatformCli && knownTool && typeof knownTool.icon === 'function') {
         icon = knownTool.icon(18, theme.colors.text);
     }
     
@@ -191,7 +196,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
     }
 
     const showOrchestratorSubmitCompletedSpinner = shouldShowOrchestratorSubmitActivityIndicator({
-        toolName: tool.name,
+        toolName: displayTool.name,
         toolState: tool.state,
         hasSessionId: !!childSessionId,
         isMatchingOrchestratorSubmitRunId: !!orchestratorSubmitRunId && activeOrchestratorRunIds.includes(orchestratorSubmitRunId),

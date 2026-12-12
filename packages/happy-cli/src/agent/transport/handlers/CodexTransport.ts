@@ -59,32 +59,14 @@ export class CodexTransport implements TransportHandler {
   }
 
   getToolPatterns(): ToolPattern[] {
-    const orchestratorTools = [
-    'orchestrator_get_context',
-    'orchestrator_submit',
-    // Before 'bash' below, whose 'exec' pattern it would otherwise match
-    'orchestrator_exec',
-    'orchestrator_transfer',
-    'orchestrator_pend',
-    'orchestrator_list',
-    'orchestrator_cancel',
-    'orchestrator_send_message',
-    'scheduled_task_create',
-    'scheduled_task_list',
-    'scheduled_task_update',
-    'scheduled_task_delete',
-  ];
+    return [
+      this.createTool('change_title'),
+      this.createTool('preview_html'),
+      this.createTool('send_file'),
 
-  return [
-    this.createTool('change_title'),
-    this.createTool('preview_html'),
-    this.createTool('send_file'),
-
-    ...orchestratorTools.map(name => this.createTool(name)),
-
-    this.createTool('bash', ['bash', 'shell', 'terminal', 'exec']),
-    this.createTool('edit', ['edit', 'write', 'patch', 'apply_patch']),
-  ];
+      this.createTool('bash', ['bash', 'shell', 'terminal', 'exec']),
+      this.createTool('edit', ['edit', 'write', 'patch', 'apply_patch']),
+    ];
   }
 
   getIdleTimeout(): number {

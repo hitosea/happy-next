@@ -1,3 +1,5 @@
+import { extractShellContentText } from './parseMcpResult';
+
 export type ToolResultKind = 'command' | 'structured' | 'text';
 
 export interface TrimmedToolOutputMarker {
@@ -73,11 +75,14 @@ function isToolResultKind(value: unknown): value is ToolResultKind {
 
 function formatCommandOutput(toolName: string, toolInput: unknown, result: unknown): ToolOutputContentModel {
     const data = isPlainObject(result) ? result : {};
+    const stdout = getCommandText(data.stdout)
+        ?? getCommandText(data.formatted_output)
+        ?? extractShellContentText(result);
 
     return {
         kind: 'command',
         command: getCommandDisplay(toolName, toolInput),
-        stdout: getCommandText(data.stdout) ?? getCommandText(data.formatted_output),
+        stdout,
         stderr: getCommandText(data.stderr),
         error: getCommandText(data.error),
     };

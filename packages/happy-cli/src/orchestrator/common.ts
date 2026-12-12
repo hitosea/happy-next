@@ -279,7 +279,7 @@ export function compactShellTasks(tasks: Array<Record<string, any>>): Array<Reco
     left -= share;
   });
 
-  const omittedHint = tasks.length > 1 ? '; orchestrator_pend with taskId shows more' : '';
+  const omittedHint = tasks.length > 1 ? '; run `happy orch pend <runId> --task <taskId>` for more' : '';
   const compacted = tasks.map(({ stdoutFile, stderrFile, ...task }) => task);
   for (const stream of streams) {
     const { text, file } = stream;
@@ -289,7 +289,7 @@ export function compactShellTasks(tasks: Array<Record<string, any>>): Array<Reco
       ? 'The full output is saved'
       : `Its first ${SHELL_OUTPUT_FILE_MAX_BYTES / 1024 / 1024} MB are saved`;
     compacted[stream.index][stream.field] = file
-      ? `[Output too long: ${file.chars} characters in ${file.lines} lines, showing the last ${shown}. ${saved} on machine ${tasks[stream.index].machineId} at ${file.path}; read parts of it with orchestrator_exec on that machine (grep -n, tail -n, sed -n).]\n${text.slice(-shown)}`
+      ? `[Output too long: ${file.chars} characters in ${file.lines} lines, showing the last ${shown}. ${saved} on machine ${tasks[stream.index].machineId} at ${file.path}; read parts of it with \`happy orch exec\` on that machine (grep -n, tail -n, sed -n).]\n${text.slice(-shown)}`
       : text.length > shown
         ? `${text.slice(0, head)}\n[... ${text.length - shown} characters omitted${omittedHint} ...]\n${text.slice(text.length - shown + head)}`
         : text;

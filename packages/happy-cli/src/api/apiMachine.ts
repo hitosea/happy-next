@@ -9,6 +9,12 @@ import { configuration } from '@/configuration';
 import { isDebug } from '@/utils/env';
 import { MachineMetadata, DaemonState, Machine, Update, UpdateMachineBody } from './types';
 import { registerCommonHandlers, SpawnSessionOptions, SpawnSessionResult } from '../modules/common/registerCommonHandlers';
+import {
+    openPeerPayload,
+    sealPeerPayload,
+    SESSION_PEER_SPAWN_RPC,
+    type PeerSpawnRequestPayload,
+} from '@/cli/sessionPeer';
 import { registerTerminalHandlers } from '../modules/terminal/registerTerminalHandlers';
 import type { TerminalManager } from '../modules/terminal/terminalManager';
 import { isModelListingAgent, type ModelListingAgent, searchMessagesRequestSchema, userPromptText, type TerminalFrame, ScheduledTaskDispatchPayloadSchema, ScheduledTaskCancelPayloadSchema, type ScheduledTaskDispatchPayload, type ScheduledTaskCancelPayload } from 'happy-wire';
@@ -29,6 +35,7 @@ import { fetchLatestQoderModelDescriptions, readCachedQoderModelDescriptions } f
 import { readAllCodexSessionUserMessages, listCodexSessions, getCodexSessionPreview, saveCodexSessionCacheStats } from '@/codex/utils/codexSessionReader';
 import { forkCodexSession, forkAndTruncateCodexSession } from '@/codex/utils/codexSessionFork';
 import { executeSessionArchive } from '@/daemon/executeSessionArchive';
+import { createScheduledWorktree } from '@/daemon/scheduledTaskExecutor';
 import type { CheckResult, CliUpdatePreflight, UpdateNowResult } from '@/daemon/cliUpdater';
 import type { AgentCliUpdateResult } from '@/daemon/agentCliUpdater';
 import type { AgentCliStatus } from '@/api/types';
@@ -233,6 +240,8 @@ type MachineRpcHandlers = {
     scheduledTaskCancel?: (params: ScheduledTaskCancelPayload) => Promise<{ accepted: boolean; notFound?: boolean }>;
     /** Install the latest CLI now (the daemon then restarts on it by itself) */
     updateCli: () => Promise<UpdateNowResult>;
+    /** Loads the account-wide symmetric key for opening cross-session peer RPCs */
+    loadAccountKey?: () => Promise<Uint8Array>;
     /** Look up the latest CLI, and the installed agent CLIs, unless the last lookup is at most `maxAgeMs` old */
     checkCliUpdate: (maxAgeMs: number) => Promise<CheckResult & { agentClis: AgentCliStatus[] }>;
     /** Update one agent's CLI now, or with no agent every agent CLI with a newer version */
@@ -349,6 +358,7 @@ export class ApiMachineClient {
         cliUpdatePreflight,
         updateAgentCli,
         syncUsageNow,
+        loadAccountKey,
     }: MachineRpcHandlers) {
         this.orchestratorReconcile = orchestratorReconcile;
 
@@ -380,6 +390,86 @@ export class ApiMachineClient {
                     throw new Error(result.errorMessage);
             }
         });
+
+        // Sealed cross-session spawn handler (for `happy session create` across machines on any E2EE mode)
+        if (loadAccountKey) {
+            this.rpcHandlerManager.registerHandler(SESSION_PEER_SPAWN_RPC, async (rawParams: unknown) => {
+                const accountKey = await loadAccountKey();
+                const req = openPeerPayload<PeerSpawnRequestPayload>(rawParams, accountKey, {
+                    purpose: 'session-peer-spawn',
+                    targetMachineId: this.machine.id,
+                });
+                if (!req.directory || typeof req.directory !== 'string') {
+                    throw new Error('directory is required');
+                }
+                const allowedAgents = new Set(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder']);
+                let agent: SpawnSessionOptions['agent'] | undefined;
+                let qoderBuild: QoderBuild | undefined = parseQoderBuild(req.qoderBuild);
+                if (req.agent === 'qodercn') {
+                    agent = 'qoder';
+                    qoderBuild = 'cn';
+                } else if (req.agent && allowedAgents.has(req.agent)) {
+                    agent = req.agent as SpawnSessionOptions['agent'];
+                }
+
+                let targetDirectory = req.directory;
+                let worktreeBasePath: string | undefined;
+                let worktreeBranchName: string | undefined;
+                if (req.useWorktree) {
+                    try {
+                        const wt = createScheduledWorktree(req.directory, req.sessionTitle, new Date(), 'session');
+                        targetDirectory = wt.worktreePath;
+                        worktreeBasePath = wt.basePath;
+                        worktreeBranchName = wt.branchName;
+                    } catch (error) {
+                        return sealPeerPayload({
+                            v: 1,
+                            purpose: 'session-peer-response',
+                            ok: false,
+                            code: 'worktree_failed',
+                            error: error instanceof Error ? error.message : String(error),
+                        }, accountKey);
+                    }
+                }
+
+                const result = await spawnSession({
+                    directory: targetDirectory,
+                    agent,
+                    qoderBuild,
+                    sessionTitle: req.sessionTitle,
+                    machineId: this.machine.id,
+                    approvedNewDirectoryCreation: Boolean(req.createDirectory),
+                    ...(worktreeBasePath ? { worktreeBasePath, worktreeBranchName } : {}),
+                });
+                if (result.type === 'success') {
+                    return sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: result.sessionId,
+                        machineId: this.machine.id,
+                        directory: targetDirectory,
+                        ...(worktreeBasePath ? { worktreeBasePath, worktreeBranchName } : {}),
+                    }, accountKey);
+                }
+                if (result.type === 'requestToApproveDirectoryCreation') {
+                    return sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: false,
+                        code: 'directory_not_found',
+                        error: `Directory does not exist on target machine: ${result.directory} (pass --create-dir to create it automatically)`,
+                    }, accountKey);
+                }
+                return sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: false,
+                    code: 'spawn_failed',
+                    error: result.errorMessage,
+                }, accountKey);
+            });
+        }
 
         // Register archive-workspace handler
         this.rpcHandlerManager.registerHandler('archive-workspace', async (params: any) => {

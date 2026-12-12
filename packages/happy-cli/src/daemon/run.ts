@@ -1238,6 +1238,7 @@ export async function startDaemon(): Promise<void> {
       cliUpdatePreflight: cliUpdater.preflight,
       updateAgentCli: agentCliUpdater.updateNow,
       syncUsageNow: () => usageSyncer.sync(),
+      loadAccountKey: () => api.orchestratorKey(),
     });
 
     // Connect to server

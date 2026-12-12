@@ -129,7 +129,7 @@ describe('orchestrator common helpers', () => {
     }]);
 
     const [marker, shown] = task.stdout.split('\n');
-    expect(marker).toBe('[Output too long: 500000 characters in 9000 lines, showing the last 4000. The full output is saved on machine m1 at /home/u/.happy-next/exec-output/r1/t1.stdout.log; read parts of it with orchestrator_exec on that machine (grep -n, tail -n, sed -n).]');
+    expect(marker).toBe('[Output too long: 500000 characters in 9000 lines, showing the last 4000. The full output is saved on machine m1 at /home/u/.happy-next/exec-output/r1/t1.stdout.log; read parts of it with `happy orch exec` on that machine (grep -n, tail -n, sed -n).]');
     expect(shown).toBe(stdout.slice(-4_000));
     expect(task).not.toHaveProperty('stdoutFile');
     expect(task.stderr).toBe('');
@@ -151,7 +151,7 @@ describe('orchestrator common helpers', () => {
     for (const [task, label] of [[tasks[0], 'a'], [tasks[1], 'b']] as const) {
       expect(task.stdout.startsWith(`${label}-start`)).toBe(true);
       expect(task.stdout.endsWith(`${label}-end`)).toBe(true);
-      expect(task.stdout).toMatch(/\n\[\.\.\. \d+ characters omitted; orchestrator_pend with taskId shows more \.\.\.\]\n/);
+      expect(task.stdout).toMatch(/\n\[\.\.\. \d+ characters omitted; run `happy orch pend <runId> --task <taskId>` for more \.\.\.\]\n/);
     }
     const shown = (text: string) => text.replace(/\n\[\.\.\. .* \.\.\.\]\n/, '').length;
     expect(shown(tasks[0].stdout) + shown(tasks[1].stdout) + 'oops'.length).toBe(SHELL_OUTPUT_BUDGET_CHARS);

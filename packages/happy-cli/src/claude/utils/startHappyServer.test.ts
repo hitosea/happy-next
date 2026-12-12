@@ -2,10 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ApiSessionClient } from '@/api/apiSession';
+import { invokeSessionBridgeAction } from '@/cli/bridgeClient';
+import {
+    HAPPY_SESSION_BRIDGE_TOKEN_ENV,
+    HAPPY_SESSION_BRIDGE_URL_ENV,
+    HAPPY_SESSION_ID_ENV,
+} from '@/cli/sessionBridge';
 import { startHappyServer } from './startHappyServer';
 
-// The orchestrator tools settle a run's callback when their result shows the run ended in full
-describe('orchestrator tools and the callback ledger', () => {
+// The orchestrator CLI bridge actions settle a run's callback when their result shows the run ended in full,
+// while the MCP surface itself stays slim (UI-only tools: change_title, preview_html, send_file).
+describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
     const endedAt = '2026-11-03T00:00:05.000Z';
     const task = (taskId: string) => ({ taskId, status: 'completed', outputText: `${taskId} done` });
     const ended = (tasks: unknown[], total: number) => ({
@@ -24,45 +31,66 @@ describe('orchestrator tools and the callback ledger', () => {
             orchestratorCallbacksAck: vi.fn(async () => {}),
             orchestratorPend: vi.fn(),
             orchestratorExec: vi.fn(),
+            scheduledTaskList: vi.fn(async () => [{ id: 'sched-1', title: 'Daily check' }]),
         };
-        server = await startHappyServer({ sessionId: 'session-1', getMetadataSnapshot: () => null, ...api } as unknown as ApiSessionClient);
+        server = await startHappyServer(
+            { sessionId: 'session-1', getMetadataSnapshot: () => null, ...api } as unknown as ApiSessionClient,
+            { publishCliBridge: false },
+        );
         mcp = new Client({ name: 'test', version: '1.0.0' });
         await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
     });
 
     afterEach(async () => {
         await mcp.close();
-        server.stop();
+        await server.stop();
     });
 
-    const call = async (name: string, args: Record<string, unknown>) => {
-        const result = await mcp.callTool({ name, arguments: args });
-        return JSON.parse((result.content as Array<{ text: string }>)[0].text);
-    };
+    const invoke = <T = any>(action: string, args: Record<string, unknown>) =>
+        invokeSessionBridgeAction<T>(action, args, {
+            env: {
+                [HAPPY_SESSION_ID_ENV]: 'session-1',
+                [HAPPY_SESSION_BRIDGE_URL_ENV]: server.bridgeUrl,
+                [HAPPY_SESSION_BRIDGE_TOKEN_ENV]: server.bridgeToken,
+            },
+        });
 
-    it('pend fetches the run as it is now, and settles its callback when every task is shown', async () => {
+    it('exposes only UI-focused tools over MCP and moves orch/schedule to the session bridge', async () => {
+        const listed = await mcp.listTools();
+        expect(listed.tools.map((t) => t.name).sort()).toEqual([
+            'change_title',
+            'preview_html',
+            'send_file',
+        ]);
+        expect(server.toolNames).toEqual(['change_title', 'preview_html', 'send_file']);
+
+        const sched = await invoke<{ tasks: unknown[] }>('schedule.list', {});
+        expect(sched.tasks).toEqual([{ id: 'sched-1', title: 'Daily check' }]);
+    });
+
+    it('orch.pend fetches the run as it is now, and settles its callback when every task is shown', async () => {
         api.orchestratorPend.mockResolvedValue({ ok: true, data: { ...ended([task('a'), task('b')], 2), changed: true, cursor: 'c1' } });
 
-        const result = await call('orchestrator_pend', { runId: 'run-1' });
+        const data = await invoke('orch.pend', { runId: 'run-1' });
         expect(api.orchestratorPend).toHaveBeenCalledWith('run-1');
-        expect(result.data).not.toHaveProperty('cursor');
-        expect(result.data).not.toHaveProperty('next');
-        expect(result.data.tasks).toHaveLength(2);
+        expect(data).not.toHaveProperty('cursor');
+        expect(data).not.toHaveProperty('next');
+        expect(data.tasks).toHaveLength(2);
         expect(api.orchestratorCallbacksAck).toHaveBeenCalledWith([{ runId: 'run-1', knownAt: endedAt }]);
     });
 
-    it('pend of one task leaves the callback owed, as does a run still going, which it says to await', async () => {
+    it('orch.pend of one task leaves the callback owed, as does a run still going, which it says to await', async () => {
         api.orchestratorPend.mockResolvedValueOnce({ ok: true, data: ended([task('a'), task('b')], 2) });
-        expect((await call('orchestrator_pend', { runId: 'run-1', taskId: 'b' })).data.tasks).toEqual([expect.objectContaining({ taskId: 'b' })]);
+        expect((await invoke('orch.pend', { runId: 'run-1', taskId: 'b' })).tasks).toEqual([expect.objectContaining({ taskId: 'b' })]);
 
         api.orchestratorPend.mockResolvedValueOnce({ ok: true, data: { ...ended([task('a')], 1), terminal: false, run: { status: 'running', updatedAt: endedAt, summary: { total: 1 } } } });
-        expect((await call('orchestrator_pend', { runId: 'run-1' })).data.next.hint).toContain('<orchestrator-callback>');
+        expect((await invoke('orch.pend', { runId: 'run-1' })).next.hint).toContain('<orchestrator-callback>');
         expect(api.orchestratorCallbacksAck).not.toHaveBeenCalled();
     });
 
-    it('exec settles the callback of a run it returns finished', async () => {
+    it('orch.exec settles the callback of a run it returns finished', async () => {
         api.orchestratorExec.mockResolvedValue({ ok: true, data: ended([task('a')], 1) });
-        await call('orchestrator_exec', { command: 'true', machineIds: ['machine-1'] });
+        await invoke('orch.exec', { command: 'true', machineIds: ['machine-1'] });
         expect(api.orchestratorCallbacksAck).toHaveBeenCalledWith([{ runId: 'run-1', knownAt: endedAt }]);
     });
 });

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { extractOrchestratorSubmitRunId, getOrchestratorToolNavigationTarget } from './orchestratorRunId';
+import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
+import { extractShellContentText, parseMcpResult } from './parseMcpResult';
+import { formatToolOutputContent } from './toolOutputContent';
 import { ToolCall } from '@/sync/typesMessage';
 
 function createTool(overrides: Partial<ToolCall>): ToolCall {
@@ -100,5 +103,122 @@ describe('getOrchestratorToolNavigationTarget', () => {
             name: 'mcp__happy__orchestrator_submit',
             result: { data: {} },
         }))).toBeNull();
+    });
+
+    it('adapts Bash / CodexBash `happy orch` and `happy schedule` CLI invocations into native cards and navigation targets', () => {
+        const cliSubmit = createTool({
+            name: 'Bash',
+            input: { command: 'happy orch submit --title "Parallel review" --input-file /tmp/plan.json' },
+            result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-cli-1', title: 'Parallel review' } }), stderr: '' },
+        });
+        expect(extractOrchestratorSubmitRunId(cliSubmit)).toBe('run-cli-1');
+        expect(getOrchestratorToolNavigationTarget(cliSubmit)).toEqual({
+            type: 'run',
+            runId: 'run-cli-1',
+            title: 'Parallel review',
+        });
+
+        const codexExec = createTool({
+            name: 'CodexBash',
+            input: { command: ['/bin/bash', '-lc', 'happy orch exec --command "df -h" --all-online'] },
+            result: JSON.stringify({ ok: true, data: { runId: 'run-cli-exec' } }),
+        });
+        expect(extractOrchestratorSubmitRunId(codexExec)).toBe('run-cli-exec');
+        expect(getOrchestratorToolNavigationTarget(codexExec)).toEqual({
+            type: 'run',
+            runId: 'run-cli-exec',
+            title: '$ df -h',
+        });
+
+        const cliPend = createTool({
+            name: 'execute',
+            input: { command: 'happy orch pend run-cli-2' },
+        });
+        expect(getOrchestratorToolNavigationTarget(cliPend)).toEqual({
+            type: 'run',
+            runId: 'run-cli-2',
+            title: null,
+        });
+
+        const cliList = createTool({
+            name: 'Bash',
+            input: { command: 'happy orch list --json' },
+        });
+        expect(getOrchestratorToolNavigationTarget(cliList)).toEqual({ type: 'list' });
+
+        const cliSchedule = createTool({
+            name: 'Bash',
+            input: { command: 'happy schedule create --title "Daily backup" --schedule-kind daily --hour 9 --minute 0' },
+        });
+        const virtualSched = asVirtualHappyPlatformTool(cliSchedule);
+        expect(virtualSched?.name).toBe('mcp__happy__scheduled_task_create');
+        expect(virtualSched?.input?.title).toBe('Daily backup');
+
+        const cliSessionRead = createTool({
+            name: 'Bash',
+            input: { command: 'happy session read sess-other-1 --limit 10' },
+            result: { stdout: JSON.stringify({ ok: true, data: { sessionId: 'sess-other-1', title: 'Frontend Debug' } }), stderr: '' },
+        });
+        const virtualSessionRead = asVirtualHappyPlatformTool(cliSessionRead);
+        expect(virtualSessionRead?.name).toBe('mcp__happy__session_read');
+        expect(virtualSessionRead?.input?.sessionId).toBe('sess-other-1');
+        expect(virtualSessionRead?.input?.title).toBe('Frontend Debug');
+
+        const cliSessionSend = createTool({
+            name: 'CodexBash',
+            input: { command: ['/bin/bash', '-lc', 'happy session send sess-other-2 --message "Check logs"'] },
+        });
+        const virtualSessionSend = asVirtualHappyPlatformTool(cliSessionSend);
+        expect(virtualSessionSend?.name).toBe('mcp__happy__session_send');
+        expect(virtualSessionSend?.input?.sessionId).toBe('sess-other-2');
+
+        // Help or chained bash commands stay plain Bash
+        expect(asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy orch submit --help' },
+        }))).toBeNull();
+        expect(asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy orch list && echo done' },
+        }))).toBeNull();
+    });
+
+    it('unwraps Antigravity content-array shell envelopes for both MCP JSON parsing and command output', () => {
+        const antigravityResult = {
+            content: [
+                {
+                    text: 'Command exited with code 0.\n\nCommand output:\n{"ok":true,"data":{"currentSessionId":"s1","sessions":[{"sessionId":"s2","title":"Peer"}]}}',
+                },
+            ],
+        };
+
+        expect(parseMcpResult(antigravityResult)).toEqual({
+            ok: true,
+            data: {
+                currentSessionId: 's1',
+                sessions: [{ sessionId: 's2', title: 'Peer' }],
+            },
+        });
+        expect(extractShellContentText(antigravityResult)).toContain('Command exited with code 0.');
+        expect(formatToolOutputContent({
+            toolName: 'Bash',
+            toolInput: { command: 'happy session list --include-self --limit 3' },
+            result: antigravityResult,
+            kind: 'command',
+        })).toEqual({
+            kind: 'command',
+            command: 'happy session list --include-self --limit 3',
+            stdout: expect.stringContaining('"currentSessionId":"s1"'),
+            stderr: null,
+            error: null,
+        });
+
+        const virtualList = asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy session list --include-self --limit 3' },
+            result: antigravityResult,
+        }));
+        expect(virtualList?.name).toBe('mcp__happy__session_list');
+        expect(virtualList?.input).toEqual({ includeSelf: true, limit: 3 });
     });
 });

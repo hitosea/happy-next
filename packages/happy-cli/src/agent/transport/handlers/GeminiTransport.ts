@@ -69,23 +69,8 @@ function createTool(config: {
   };
 }
 
-const ORCHESTRATOR_TOOLS = [
-  'orchestrator_get_context',
-  'orchestrator_submit',
-  'orchestrator_exec',
-  'orchestrator_transfer',
-  'orchestrator_pend',
-  'orchestrator_list',
-  'orchestrator_cancel',
-  'orchestrator_send_message',
-  'scheduled_task_create',
-  'scheduled_task_list',
-  'scheduled_task_update',
-  'scheduled_task_delete',
-];
-
 const GEMINI_TOOL_PATTERNS: ExtendedToolPattern[] = [
-  // Happy MCP
+  // Happy MCP (UI-only tools)
   createTool({
     name: 'change_title',
     inputFields: ['title'],
@@ -98,27 +83,6 @@ const GEMINI_TOOL_PATTERNS: ExtendedToolPattern[] = [
   createTool({
     name: 'send_file',
     inputFields: ['files'],
-  }),
-
-  // Happy Orchestrator MCP
-  ...ORCHESTRATOR_TOOLS.map(name => createTool({ name })),
-
-  // Covered with parameters (only override necessary fields)
-  createTool({
-    name: 'orchestrator_submit',
-    inputFields: ['result'],
-  }),
-  createTool({
-    name: 'orchestrator_pend',
-    inputFields: ['reason'],
-  }),
-  createTool({
-    name: 'orchestrator_cancel',
-    inputFields: ['taskId'],
-  }),
-  createTool({
-    name: 'orchestrator_send_message',
-    inputFields: ['message'],
   }),
 
   // Gemini built-in

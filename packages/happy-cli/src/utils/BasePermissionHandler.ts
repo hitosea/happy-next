@@ -13,6 +13,7 @@ import { AgentState, PermissionMode } from "@/api/types";
 import { PushNotificationClient } from "@/api/pushNotifications";
 import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
 import { SHELL_TOOLS, addBashRules, isBashCommandAllowed, shellCommandOf } from "happy-wire";
+import { isAutoApprovedHappyCliToolCall } from "@/cli/happyCliPermissions";
 
 /**
  * Permission response from the mobile app.
@@ -166,8 +167,11 @@ export abstract class BasePermissionHandler {
     /** Saves shell rules where the agent finds them on its next start; by default they last as long as the handler. */
     protected persistShellRules(_rules: string[]): void {}
 
-    /** Whether "don't ask again" already covers this shell command, so it can run without asking */
+    /** Whether "don't ask again" or the read-only Happy CLI allowlist covers this shell command */
     protected isShellCommandAllowed(toolName: string, input: unknown): boolean {
+        if (isAutoApprovedHappyCliToolCall(toolName, input)) {
+            return true;
+        }
         const command = SHELL_TOOLS.has(toolName) ? shellCommandOf(input) : null;
         return !!command && isBashCommandAllowed(command, this.allowedShellLiterals, this.allowedShellPrefixes);
     }

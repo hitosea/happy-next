@@ -9,7 +9,11 @@ export const PUBLIC_HAPPY_COMMANDS = [
   'doctor',
   'gemini',
   'notify',
+  'orch',
   'qoder',
+  'schedule',
+  'session',
+  'status',
   'update',
 ] as const;
 

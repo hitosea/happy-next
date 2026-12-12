@@ -43,6 +43,12 @@ describe('resolveCliInvocation', () => {
       kind: 'happy-command',
       command: 'daemon',
     });
+    for (const cmd of ['status', 'session', 'orch', 'schedule']) {
+      expect(resolveCliInvocation([cmd, '--help'])).toEqual({
+        kind: 'happy-command',
+        command: cmd,
+      });
+    }
   });
 
   it('rejects a misspelled command and suggests the intended command', () => {

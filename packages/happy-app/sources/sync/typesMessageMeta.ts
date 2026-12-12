@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { messageAttachmentSchema, sharedImageSchema } from 'happy-wire';
+import { messageAttachmentSchema, peerMessageSourceSchema, sharedImageSchema } from 'happy-wire';
 
 // Shared message metadata schema
 export const MessageMetaSchema = z.object({
@@ -18,7 +18,8 @@ export const MessageMetaSchema = z.object({
     sharedImages: z.array(sharedImageSchema).optional().catch(undefined), // Local images an agent's reply embeds, granted by the CLI and fetched from the machine
     isCompactSummary: z.boolean().optional(), // Claude Code's post-compaction summary record; the list shows it, the minimap leaves it off the rail
     suppressThinking: z.boolean().optional(), // Tells the CLI to keep this turn's thinking off the server; absent = upload it
-    turn: z.string().optional() // The Claude turn an agent message went out under; a new one with no prompt is Claude resuming on its own
+    turn: z.string().optional(), // The Claude turn an agent message went out under; a new one with no prompt is Claude resuming on its own
+    peerSource: peerMessageSourceSchema.optional().catch(undefined), // Provenance metadata when delivered from another Happy session via CLI
 });
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>;

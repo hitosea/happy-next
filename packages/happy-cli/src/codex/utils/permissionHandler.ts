@@ -10,6 +10,7 @@ import { ApiSessionClient } from "@/api/apiSession";
 import { PushNotificationClient } from "@/api/pushNotifications";
 import type { PermissionMode } from '@/api/types';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/agent/mcp/happyToolsApproved';
+import { isAutoApprovedHappyCliToolCall } from '@/cli/happyCliPermissions';
 import {
     BasePermissionHandler,
     PermissionResult,
@@ -85,7 +86,7 @@ export class CodexPermissionHandler extends BasePermissionHandler {
         toolName: string,
         input: unknown
     ): Promise<PermissionResult> {
-        if (this.shouldAutoApprove(toolName, toolCallId)) {
+        if (this.shouldAutoApprove(toolName, toolCallId) || isAutoApprovedHappyCliToolCall(toolName, input)) {
             logger.debug(`${this.getLogPrefix()} Auto-approving tool ${toolName} (${toolCallId}) in ${this.currentPermissionMode} mode`);
 
             this.session.updateAgentState((currentState) => ({

@@ -4,6 +4,7 @@ import { ToolCall } from '@/sync/typesMessage';
 import { knownTools } from '@/components/tools/knownTools';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { formatMCPTitle, formatMCPIcon } from './views/MCPToolView';
+import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
 
 interface ToolHeaderProps {
     tool: ToolCall;
@@ -15,30 +16,35 @@ interface ToolHeaderProps {
  * custom title view (the iOS soft header drops its edge effect and subtitle as soon as one is set).
  */
 export function getToolHeaderText(tool: ToolCall): { title: string; subtitle: string | null } {
-    const knownTool = knownTools[tool.name as keyof typeof knownTools] as any;
+    const virtualTool = asVirtualHappyPlatformTool(tool);
+    const effectiveTool = virtualTool ?? tool;
+    const knownTool = knownTools[effectiveTool.name as keyof typeof knownTools] as any;
 
     // Handle optional title and function type
-    let title = tool.name;
+    let title = effectiveTool.name;
     if (knownTool?.title) {
         if (typeof knownTool.title === 'function') {
-            title = knownTool.title({ tool, metadata: null });
+            title = knownTool.title({ tool: effectiveTool, metadata: null });
         } else {
             title = knownTool.title;
         }
     }
 
     // Special handling for MCP tools
-    if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
-        title = formatMCPTitle(tool);
+    if (effectiveTool.name.startsWith('mcp__') || effectiveTool.name.startsWith('mcp:')) {
+        title = formatMCPTitle(effectiveTool);
     }
 
     // Extract subtitle using the same logic as ToolView
     let subtitle: string | null = null;
-    if (tool.name !== 'view_image' && knownTool && typeof knownTool.extractSubtitle === 'function') {
-        const extractedSubtitle = knownTool.extractSubtitle({ tool, metadata: null });
+    if (effectiveTool.name !== 'view_image' && knownTool && typeof knownTool.extractSubtitle === 'function') {
+        const extractedSubtitle = knownTool.extractSubtitle({ tool: effectiveTool, metadata: null });
         if (typeof extractedSubtitle === 'string' && extractedSubtitle) {
             subtitle = extractedSubtitle;
         }
+    }
+    if (!subtitle && virtualTool && typeof tool.input?.command === 'string' && tool.input.command.trim()) {
+        subtitle = tool.input.command.trim();
     }
 
     return { title, subtitle };
@@ -46,12 +52,13 @@ export function getToolHeaderText(tool: ToolCall): { title: string; subtitle: st
 
 export function ToolHeader({ tool, maxWidth }: ToolHeaderProps) {
     const { theme } = useUnistyles();
-    const knownTool = knownTools[tool.name as keyof typeof knownTools] as any;
+    const effectiveTool = asVirtualHappyPlatformTool(tool) ?? tool;
+    const knownTool = knownTools[effectiveTool.name as keyof typeof knownTools] as any;
     const { title: toolTitle, subtitle } = getToolHeaderText(tool);
 
     let icon = knownTool?.icon ? knownTool.icon(18, theme.colors.header.tint) : <Ionicons name="construct-outline" size={18} color={theme.colors.header.tint} />;
-    if (tool.name.startsWith('mcp__') || tool.name.startsWith('mcp:')) {
-        icon = formatMCPIcon(tool, 18, theme.colors.header.tint);
+    if (effectiveTool.name.startsWith('mcp__') || effectiveTool.name.startsWith('mcp:')) {
+        icon = formatMCPIcon(effectiveTool, 18, theme.colors.header.tint);
     }
 
     return (

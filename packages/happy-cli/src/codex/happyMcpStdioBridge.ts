@@ -1,8 +1,8 @@
 /**
  * Happy MCP STDIO Bridge
  *
- * Minimal STDIO MCP server exposing Happy tools
- * (`change_title`, `preview_html`, `send_file`, `orchestrator_*`) for controller sessions.
+ * Minimal STDIO MCP server exposing UI-only Happy tools
+ * (`change_title`, `preview_html`, `send_file`) for controller sessions.
  * Orchestrator worker sessions expose no Happy tools to avoid recursive orchestration or UI side effects.
  * On invocation it forwards tool calls to an existing Happy HTTP MCP server
  * using the StreamableHTTPClientTransport.
@@ -19,23 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
 import { shouldEnableOrchestratorTools } from '@/orchestrator/prompt';
-import {
-  ORCHESTRATOR_CANCEL_TOOL_SCHEMA,
-  ORCHESTRATOR_EXEC_TOOL_SCHEMA,
-  ORCHESTRATOR_TRANSFER_TOOL_SCHEMA,
-  ORCHESTRATOR_GET_CONTEXT_TOOL_SCHEMA,
-  ORCHESTRATOR_LIST_TOOL_SCHEMA,
-  ORCHESTRATOR_PEND_TOOL_SCHEMA,
-  ORCHESTRATOR_SEND_MESSAGE_TOOL_SCHEMA,
-  ORCHESTRATOR_SUBMIT_TOOL_SCHEMA,
-} from '@/orchestrator/mcpToolSchemas';
 import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
-import {
-  SCHEDULED_TASK_CREATE_TOOL_SCHEMA,
-  SCHEDULED_TASK_DELETE_TOOL_SCHEMA,
-  SCHEDULED_TASK_LIST_TOOL_SCHEMA,
-  SCHEDULED_TASK_UPDATE_TOOL_SCHEMA,
-} from '@/scheduledTasks/mcpToolSchemas';
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -125,20 +109,6 @@ async function main() {
     });
 
     registerForwardedTool('send_file', SEND_FILE_TOOL_SCHEMA);
-
-    registerForwardedTool('orchestrator_get_context', ORCHESTRATOR_GET_CONTEXT_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_submit', ORCHESTRATOR_SUBMIT_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_exec', ORCHESTRATOR_EXEC_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_transfer', ORCHESTRATOR_TRANSFER_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_pend', ORCHESTRATOR_PEND_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_list', ORCHESTRATOR_LIST_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_cancel', ORCHESTRATOR_CANCEL_TOOL_SCHEMA);
-    registerForwardedTool('orchestrator_send_message', ORCHESTRATOR_SEND_MESSAGE_TOOL_SCHEMA);
-
-    registerForwardedTool('scheduled_task_create', SCHEDULED_TASK_CREATE_TOOL_SCHEMA);
-    registerForwardedTool('scheduled_task_list', SCHEDULED_TASK_LIST_TOOL_SCHEMA);
-    registerForwardedTool('scheduled_task_update', SCHEDULED_TASK_UPDATE_TOOL_SCHEMA);
-    registerForwardedTool('scheduled_task_delete', SCHEDULED_TASK_DELETE_TOOL_SCHEMA);
   }
 
   // Start STDIO transport

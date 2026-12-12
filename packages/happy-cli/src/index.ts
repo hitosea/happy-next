@@ -74,7 +74,11 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   if (!args.includes('--version')) {
   }
 
-  if (subcommand === 'orchestrator-oneshot') {
+  if (subcommand === 'status' || subcommand === 'session' || subcommand === 'orch' || subcommand === 'schedule') {
+    const { handlePlatformCommand } = await import('@/cli/platformCommands');
+    const exitCode = await handlePlatformCommand(subcommand, args.slice(1));
+    process.exit(exitCode);
+  } else if (subcommand === 'orchestrator-oneshot') {
     try {
       const { runOrchestratorOneShot } = await import('@/orchestrator/runOneShot');
       const exitCode = await runOrchestratorOneShot(args.slice(1));
