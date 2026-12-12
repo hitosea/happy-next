@@ -78,21 +78,21 @@ describe('sessionPeer protocol & safety guardrails', () => {
     });
 
     it('enforces self-call refusal and autonomous call-chain hop limit circuit breaker', () => {
-        expect(DEFAULT_MAX_PEER_CALL_DEPTH).toBe(5);
+        expect(DEFAULT_MAX_PEER_CALL_DEPTH).toBe(6);
 
         // Self-call refused immediately
-        const selfRes = computeNextPeerCallChain(null, 'sess-a', 'sess-a', 5);
+        const selfRes = computeNextPeerCallChain(null, 'sess-a', 'sess-a', 6);
         expect(selfRes.ok).toBe(false);
         if (!selfRes.ok) {
             expect(selfRes.code).toBe('self_call_not_allowed');
         }
 
-        // Simulate autonomous hops: A -> B -> C -> A -> B -> C (limit 5)
+        // Simulate autonomous hops: 3 full round-trips (limit 6)
         let chain = null;
-        for (let hop = 1; hop <= 5; hop++) {
+        for (let hop = 1; hop <= 6; hop++) {
             const from = hop % 2 === 1 ? 'sess-a' : 'sess-b';
             const to = hop % 2 === 1 ? 'sess-b' : 'sess-a';
-            const step = computeNextPeerCallChain(chain, from, to, 5);
+            const step = computeNextPeerCallChain(chain, from, to, 6);
             expect(step.ok).toBe(true);
             if (step.ok) {
                 expect(step.next.depth).toBe(hop);
@@ -100,13 +100,13 @@ describe('sessionPeer protocol & safety guardrails', () => {
             }
         }
 
-        // Hop 6 trips circuit breaker
-        const blocked = computeNextPeerCallChain(chain, 'sess-b', 'sess-a', 5);
+        // Hop 7 trips circuit breaker
+        const blocked = computeNextPeerCallChain(chain, 'sess-a', 'sess-b', 6);
         expect(blocked.ok).toBe(false);
         if (!blocked.ok) {
             expect(blocked.code).toBe('peer_call_limit_reached');
-            expect(blocked.depth).toBe(5);
-            expect(blocked.maxDepth).toBe(5);
+            expect(blocked.depth).toBe(6);
+            expect(blocked.maxDepth).toBe(6);
         }
 
         // Clamps env override to [1, 10]

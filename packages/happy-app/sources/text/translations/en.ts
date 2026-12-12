@@ -2358,6 +2358,8 @@ export const en: TranslationStructure = {
         you: 'You',
         unknownSender: 'Unknown',
         fromSession: ({ name }: { name: string }) => `From: ${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `Auto-reply limit reached (${count})`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `Cross-session auto-reply ${depth} of ${max}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Confirm action',

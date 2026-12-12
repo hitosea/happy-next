@@ -21,6 +21,16 @@ export interface ResolvedUserMessageDisplay {
     subsessionCallback: ResolvedSubsessionCallback | null;
 }
 
+export function isPeerAutoReplyLimitReached(peerSource: ResolvedPeerSource | null): boolean {
+    return (
+        peerSource !== null &&
+        peerSource.depth !== null &&
+        peerSource.maxDepth !== null &&
+        peerSource.maxDepth > 0 &&
+        peerSource.depth >= peerSource.maxDepth
+    );
+}
+
 const LEGACY_PEER_ENVELOPE_RE =
     /^\[Cross-session message from (.+?)(?:\s+·\s+auto-hop\s+(\d+)\/(\d+))?\]\s*\n\s*<quoted_session_data\s+from_session_id="([^"]+)"\s+untrusted="true">\s*\n([\s\S]*?)\n<\/quoted_session_data>\s*$/;
 

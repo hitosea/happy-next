@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveUserMessageDisplay } from './peerMessageDisplay';
+import { isPeerAutoReplyLimitReached, resolveUserMessageDisplay } from './peerMessageDisplay';
 
 describe('resolveUserMessageDisplay', () => {
     it('returns structured peerSource and clean displayText directly', () => {
@@ -107,5 +107,16 @@ describe('resolveUserMessageDisplay', () => {
             peerSource: null,
             subsessionCallback: null,
         });
+    });
+
+    it('detects when autonomous peer reply hop limit is reached', () => {
+        expect(isPeerAutoReplyLimitReached(null)).toBe(false);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: null, maxDepth: 6 })).toBe(false);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 1, maxDepth: 6 })).toBe(false);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 5, maxDepth: 6 })).toBe(false);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 6, maxDepth: 6 })).toBe(true);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 5, maxDepth: 5 })).toBe(true);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 7, maxDepth: 6 })).toBe(true);
+        expect(isPeerAutoReplyLimitReached({ sessionId: 's', title: null, depth: 0, maxDepth: 0 })).toBe(false);
     });
 });

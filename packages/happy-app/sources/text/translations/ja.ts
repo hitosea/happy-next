@@ -2343,6 +2343,8 @@ export const ja: TranslationStructure = {
         you: 'あなた',
         unknownSender: '不明',
         fromSession: ({ name }: { name: string }) => `送信元: ${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `自動応答の上限に達しました（${count}回）`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `セッション間の自動応答 ${depth}/${max} 件目`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: '操作の確認',

@@ -9,7 +9,7 @@
  * 1. Self-call refusal (`fromSessionId === targetSessionId`).
  * 2. Privacy boundary (`metadata.peerAccess === 'private'` or `HAPPY_SESSION_PEER_PRIVATE=1`).
  * 3. Strict busy refusal (never interrupts or queues onto a busy/thinking/awaiting-approval session).
- * 4. Autonomous call-chain circuit breaker (max hops without human intervention, default 5;
+ * 4. Autonomous call-chain circuit breaker (max hops without human intervention, default 6;
  *    resets to 0 as soon as a real human sends a message in the session).
  * 5. Prompt-injection fence (`<quoted_session_data>` wrapping on read and cross-session prompts).
  */
@@ -32,7 +32,7 @@ export const SESSION_PEER_RPC_METHODS = [
     SESSION_PEER_SPAWN_RPC,
 ] as const;
 
-export const DEFAULT_MAX_PEER_CALL_DEPTH = 5;
+export const DEFAULT_MAX_PEER_CALL_DEPTH = 6;
 const MIN_PEER_CALL_DEPTH = 1;
 const MAX_PEER_CALL_DEPTH = 10;
 const ENVELOPE_MAX_AGE_MS = 5 * 60_000;

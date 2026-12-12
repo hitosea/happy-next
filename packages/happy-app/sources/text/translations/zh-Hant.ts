@@ -2342,6 +2342,8 @@ export const zhHant: TranslationStructure = {
         you: '你',
         unknownSender: '未知',
         fromSession: ({ name }: { name: string }) => `來自：${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `已達自動對話上限（${count} 次）`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `跨工作階段自動對話第 ${depth} 則（上限 ${max} 則）`,
         confirmOverwriteInput: '覆蓋當前輸入？',
         confirmOverwriteInputMessage: '輸入框已有內容，是否替換？',
         confirmDestructive: '確認操作',

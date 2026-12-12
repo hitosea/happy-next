@@ -37,7 +37,8 @@ import { SegmentFoldLine } from './SegmentFoldLine';
 import { useMessageTts } from '@/hooks/useMessageTts';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { userTextPresentation, type CollapsedTextReason } from './messageCollapse';
-import { resolveUserMessageDisplay } from './peerMessageDisplay';
+import { isPeerAutoReplyLimitReached, resolveUserMessageDisplay } from './peerMessageDisplay';
+import { Tooltip } from './Tooltip';
 import { textGroupEndingAt } from './messageTextGroup';
 
 export const MessageView = (props: {
@@ -548,6 +549,14 @@ function UserTextBlock(props: {
     [props.message.text, props.message.displayText, props.message.meta],
   );
   const peerSource = resolvedDisplay.peerSource;
+  const peerLimitReached = isPeerAutoReplyLimitReached(peerSource);
+  const peerHopTooltip =
+    peerSource && peerSource.depth !== null && peerSource.maxDepth !== null
+      ? t('message.peerAutoReplyHopTooltip', {
+          depth: peerSource.depth,
+          max: peerSource.maxDepth,
+        })
+      : null;
   const peerSourceSession = useSession(peerSource?.sessionId ?? '');
   const peerSourceLabel = React.useMemo(() => {
     if (!peerSource) return null;
@@ -601,6 +610,7 @@ function UserTextBlock(props: {
   }, [renderedText, router]);
 
   return (
+    <>
     <View style={styles.userMessageContainer} {...hoverHandlers}>
       {senderLabel && (
         <Text style={styles.senderLabel}>{senderLabel}</Text>
@@ -644,23 +654,26 @@ function UserTextBlock(props: {
         </Pressable>
       )}
       {peerSource && peerSourceLabel && (
-        <Pressable
-          onPress={handlePeerSourcePress}
-          style={({ pressed }) => [styles.peerSourceChip, pressed && { opacity: 0.7 }]}
-          accessibilityRole="button"
-          accessibilityLabel={t('message.fromSession', { name: peerSourceLabel })}
-        >
-          <Ionicons name="chatbubbles-outline" size={12} color={theme.colors.textSecondary} />
-          <Text style={styles.peerSourceChipText} numberOfLines={1} ellipsizeMode="tail">
-            {t('message.fromSession', { name: peerSourceLabel })}
-          </Text>
-          {peerSource.depth !== null && peerSource.maxDepth !== null && (
-            <Text style={styles.peerSourceHopText}>
-              {peerSource.depth}/{peerSource.maxDepth}
-            </Text>
-          )}
-          <Ionicons name="chevron-forward" size={11} color={theme.colors.textSecondary} />
-        </Pressable>
+        <View style={styles.peerSourceChipWrap}>
+          <Tooltip label={peerHopTooltip ?? ''} disabled={!peerHopTooltip} multiline>
+            {(tooltip) => (
+              <Pressable
+                {...tooltip}
+                onPress={handlePeerSourcePress}
+                style={({ pressed }) => [styles.peerSourceChip, pressed && { opacity: 0.7 }]}
+                accessibilityRole="button"
+                accessibilityLabel={t('message.fromSession', { name: peerSourceLabel })}
+                accessibilityHint={peerHopTooltip ?? undefined}
+              >
+                <Ionicons name="chatbubbles-outline" size={12} color={theme.colors.textSecondary} />
+                <Text style={styles.peerSourceChipText} numberOfLines={1} ellipsizeMode="tail">
+                  {t('message.fromSession', { name: peerSourceLabel })}
+                </Text>
+                <Ionicons name="chevron-forward" size={11} color={theme.colors.textSecondary} />
+              </Pressable>
+            )}
+          </Tooltip>
+        </View>
       )}
       <View style={styles.userMessageBubble}>
         {images.length > 0 && (
@@ -731,6 +744,14 @@ function UserTextBlock(props: {
         />
       )}
     </View>
+    {peerLimitReached && peerSource?.maxDepth != null && (
+      <View style={styles.agentEventContainer}>
+        <Text style={styles.agentEventText}>
+          {t('message.peerAutoReplyLimitReached', { count: peerSource.maxDepth })}
+        </Text>
+      </View>
+    )}
+    </>
   );
 }
 
@@ -1060,6 +1081,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 12,
     marginBottom: 2,
     paddingRight: 4,
+  },
+  peerSourceChipWrap: {
+    maxWidth: '100%',
   },
   peerSourceChip: {
     flexDirection: 'row',

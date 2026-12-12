@@ -2341,6 +2341,8 @@ export const pt: TranslationStructure = {
         you: 'Você',
         unknownSender: 'Desconhecido',
         fromSession: ({ name }: { name: string }) => `De: ${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `Limite de respostas automáticas atingido (${count})`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `Resposta automática entre sessões ${depth} de ${max}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Confirmar ação',

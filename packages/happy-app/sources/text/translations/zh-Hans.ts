@@ -2343,6 +2343,8 @@ export const zhHans: TranslationStructure = {
         you: '你',
         unknownSender: '未知',
         fromSession: ({ name }: { name: string }) => `来自：${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `已达自动对话上限（${count} 次）`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `跨会话自动对话第 ${depth} 条（上限 ${max} 条）`,
         confirmOverwriteInput: '覆盖当前输入？',
         confirmOverwriteInputMessage: '输入框已有内容，是否替换？',
         confirmDestructive: '确认操作',

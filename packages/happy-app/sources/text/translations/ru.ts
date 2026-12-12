@@ -2339,6 +2339,8 @@ export const ru: TranslationStructure = {
         you: 'Вы',
         unknownSender: 'Неизвестно',
         fromSession: ({ name }: { name: string }) => `Из: ${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `Достигнут лимит автоответов (${count})`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `Автоответ между сессиями: ${depth} из ${max}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Подтвердите действие',

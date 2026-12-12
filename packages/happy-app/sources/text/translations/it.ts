@@ -2340,6 +2340,8 @@ export const it: TranslationStructure = {
         you: 'Tu',
         unknownSender: 'Sconosciuto',
         fromSession: ({ name }: { name: string }) => `Da: ${name}`,
+        peerAutoReplyLimitReached: ({ count }: { count: number }) => `Limite di risposte automatiche raggiunto (${count})`,
+        peerAutoReplyHopTooltip: ({ depth, max }: { depth: number; max: number }) => `Risposta automatica tra sessioni ${depth} di ${max}`,
         confirmOverwriteInput: 'Overwrite current input?',
         confirmOverwriteInputMessage: 'The input box already has content. Do you want to replace it?',
         confirmDestructive: 'Conferma azione',
