@@ -35,6 +35,14 @@ describe('createAntigravityBackend', () => {
     const lastOptions = mocks.createBackend.mock.calls.at(-1)?.[0] as AcpBackendOptions;
     expect(lastOptions.sessionMeta).toBeUndefined();
   });
+
+  it('forwards resumeSessionId and resumeMethod to AcpBackend', () => {
+    createAntigravityBackend({ cwd: '/work', resumeSessionId: 'agy-sess-1', resumeMethod: 'resume' });
+    expect(mocks.createBackend).toHaveBeenLastCalledWith(expect.objectContaining({
+      resumeSessionId: 'agy-sess-1',
+      resumeMethod: 'resume',
+    }));
+  });
 });
 
 const transport = new AntigravityTransport('antigravity');

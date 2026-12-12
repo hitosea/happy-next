@@ -453,6 +453,7 @@ export async function runAntigravity(opts: {
   const startBackend = async (
     resumeSessionId?: string,
     appendSystemPrompt: string | null | undefined = desiredAppendSystemPrompt,
+    resumeMethod: 'load' | 'resume' = 'load',
   ): Promise<SessionNotification['update'][]> => {
     const replayed: SessionNotification['update'][] = [];
     const systemPrompt = composeAcpSystemPrompt({
@@ -465,6 +466,7 @@ export async function runAntigravity(opts: {
       permissionHandler,
       systemPrompt,
       resumeSessionId,
+      resumeMethod: resumeSessionId ? resumeMethod : undefined,
       onReplayedUpdate: (update) => replayed.push(update),
     });
     backend.onMessage(handleBackendMessage);
@@ -730,7 +732,7 @@ export async function runAntigravity(opts: {
           antigravityBackend = null;
           appliedSystemPrompt = undefined;
           await previousBackend.dispose();
-          await startBackend(systemPromptRestart.resumeSessionId, batch.mode.appendSystemPrompt);
+          await startBackend(systemPromptRestart.resumeSessionId, batch.mode.appendSystemPrompt, 'resume');
           if (systemPromptRestart.resumeSessionId && antigravityBackend!.getSessionId() !== systemPromptRestart.resumeSessionId) {
             hasSessionHistory = false;
             sendAgentText('The Antigravity conversation could not be continued with the updated system prompt, so it starts fresh.');
@@ -739,7 +741,7 @@ export async function runAntigravity(opts: {
         if (!antigravityBackend) {
           const resumeAfterIdle = idleResumeSessionId;
           idleResumeSessionId = undefined;
-          await startBackend(resumeAfterIdle, batch.mode.appendSystemPrompt);
+          await startBackend(resumeAfterIdle, batch.mode.appendSystemPrompt, 'resume');
         }
         const backend = antigravityBackend!;
         const model = batch.mode.model ?? defaultModel;

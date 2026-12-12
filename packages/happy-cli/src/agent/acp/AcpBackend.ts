@@ -51,11 +51,14 @@ const RETRY_CONFIG = {
 } as const;
 
 /**
- * Delay (ms) before sending the first prompt when MCP servers are configured.
- * Gemini CLI's ACP mode does not fully block on MCP discovery before accepting
- * prompts, so we need to give it time to connect and register tools.
+ * Delay (ms) before sending the first prompt after a session is created or restored
+ * when MCP servers are configured.
+ * ACP agents (e.g. Gemini CLI, Antigravity `agy acp`) may return from `session/new`,
+ * `session/load`, or `session/resume` before finishing async MCP tool/context binding,
+ * causing an immediately following `session/prompt` (such as after idle-subprocess
+ * release or system-prompt restart) to race with MCP registration.
  */
-const MCP_DISCOVERY_DELAY_MS = 2000;
+export const MCP_DISCOVERY_DELAY_MS = 2000;
 
 import {
   type TransportHandler,
@@ -222,6 +225,12 @@ export interface AcpBackendOptions {
 
   /** Optional cleanup hook invoked when the backend is disposed. */
   onDispose?: () => void;
+
+  /**
+   * Override the post-session MCP discovery readiness window (ms) before the first
+   * prompt. Defaults to `MCP_DISCOVERY_DELAY_MS` when MCP servers are configured, or 0.
+   */
+  mcpDiscoveryDelayMs?: number;
 }
 
 /** An ACP `elicitation/create` request in form mode: a flat JSON Schema for the answers. */
@@ -427,6 +436,17 @@ export class AcpBackend implements AgentBackend {
   private replayingHistory = false;
   /** True when the ACP agent advertised `agentCapabilities.loadSession === true` during initialize(). */
   private loadSessionSupported = false;
+  /** True when the ACP agent advertised `agentCapabilities.sessionCapabilities.resume` during initialize(). */
+  private resumeSessionSupported = false;
+  /** Timestamp (ms) when the current ACP session finished creating/restoring. */
+  private sessionReadyAt: number | null = null;
+  /** Whether the post-session MCP discovery wait has already been satisfied for this session. */
+  private mcpDiscoveryAwaited = false;
+  /** Active timer handle for the MCP discovery wait so cancel()/dispose() can interrupt it immediately. */
+  private mcpDiscoveryTimer: NodeJS.Timeout | null = null;
+  private mcpDiscoveryAbort: (() => void) | null = null;
+  /** Monotonic counter incremented on cancel() to abort pre-prompt waits cleanly. */
+  private cancelGeneration = 0;
 
   supportsLoadSession(): boolean {
     return this.loadSessionSupported;
@@ -958,10 +978,19 @@ export class AcpBackend implements AgentBackend {
           shouldRetry: (error) => !isNonRetryableStartupError(error),
         }
       );
-      this.loadSessionSupported = Boolean(
-        (initResponse as { agentCapabilities?: { loadSession?: boolean } } | null)?.agentCapabilities?.loadSession,
+      const agentCapabilities = (
+        initResponse as {
+          agentCapabilities?: {
+            loadSession?: boolean;
+            sessionCapabilities?: { resume?: unknown };
+          };
+        } | null
+      )?.agentCapabilities;
+      this.loadSessionSupported = Boolean(agentCapabilities?.loadSession);
+      this.resumeSessionSupported = agentCapabilities?.sessionCapabilities?.resume != null;
+      logger.debug(
+        `[AcpBackend] Initialize completed (loadSessionSupported=${this.loadSessionSupported}, resumeSessionSupported=${this.resumeSessionSupported})`,
       );
-      logger.debug(`[AcpBackend] Initialize completed (loadSessionSupported=${this.loadSessionSupported})`);
 
       // Create a new session with retry
       const mcpServers = this.options.mcpServers
@@ -997,9 +1026,18 @@ export class AcpBackend implements AgentBackend {
       };
 
       const resumeSessionId = this.options.resumeSessionId;
-      const resumeMethod = this.options.resumeMethod ?? 'load';
+      const requestedResumeMethod = this.options.resumeMethod ?? 'load';
+      const resumeMethod: 'load' | 'resume' =
+        requestedResumeMethod === 'resume' && !this.resumeSessionSupported && this.loadSessionSupported
+          ? 'load'
+          : requestedResumeMethod;
       let loadedSession: LoadSessionResponse | null = null;
       if (resumeSessionId) {
+        if (resumeMethod !== requestedResumeMethod) {
+          logger.debug(
+            `[AcpBackend] Agent does not advertise session/resume; falling back to session/load for ${resumeSessionId}`,
+          );
+        }
         logger.debug(`[AcpBackend] Restoring session ${resumeSessionId} via ${resumeMethod}...`);
         this.replayingHistory = resumeMethod === 'load';
         let timeoutHandle: NodeJS.Timeout | null = null;
@@ -1065,31 +1103,19 @@ export class AcpBackend implements AgentBackend {
         }
       );
       this.acpSessionId = sessionResponse.sessionId;
+      this.sessionReadyAt = Date.now();
+      this.mcpDiscoveryAwaited = false;
       logger.debug(`[AcpBackend] Session created: ${this.acpSessionId}`);
       this.emitInitialSessionMetadata(sessionResponse);
 
       this.emitIdleStatus();
 
-      // Send initial prompt if provided
+      // Send initial prompt if provided (sendPrompt enforces the MCP discovery window).
       if (initialPrompt) {
-        // Gemini CLI's ACP mode does not fully block on MCP discovery before
-        // accepting prompts. Add a brief delay so tools are registered in time.
-        const hasHttpMcp = this.options.mcpServers &&
-          Object.values(this.options.mcpServers).some(c => 'type' in c && c.type === 'http');
-        const mcpDelay = hasHttpMcp ? MCP_DISCOVERY_DELAY_MS : 0;
-
-        const sendInitialPrompt = async () => {
-          if (mcpDelay > 0) {
-            logger.debug(`[AcpBackend] Waiting ${mcpDelay}ms for MCP discovery before first prompt`);
-            await new Promise(r => setTimeout(r, mcpDelay));
-          }
-          await this.sendPrompt(sessionId, initialPrompt);
-        };
-        sendInitialPrompt().catch((error) => {
+        this.sendPrompt(sessionId, initialPrompt).catch((error) => {
           const normalizedError = normalizeAcpError(error);
           // Log to file only, not console
           logger.debug('[AcpBackend] Error sending initial prompt:', normalizedError);
-          this.emit({ type: 'status', status: 'error', detail: normalizedError.message });
         });
       }
 
@@ -1372,6 +1398,59 @@ export class AcpBackend implements AgentBackend {
     logger.debug('[AcpBackend] Steered prompt settled');
   }
 
+  private getMcpDiscoveryDelayMs(): number {
+    if (this.options.mcpDiscoveryDelayMs !== undefined) {
+      return Math.max(0, this.options.mcpDiscoveryDelayMs);
+    }
+    const hasConfiguredMcp = Boolean(
+      this.options.mcpServers && Object.keys(this.options.mcpServers).length > 0,
+    );
+    return hasConfiguredMcp ? MCP_DISCOVERY_DELAY_MS : 0;
+  }
+
+  /**
+   * Ensures at least `MCP_DISCOVERY_DELAY_MS` has elapsed since session creation/restore
+   * before dispatching the first `session/prompt` when MCP servers are configured.
+   * When the user sends a prompt later (elapsed >= delay), this is a 0ms no-op.
+   */
+  private async waitForMcpDiscoveryIfNeeded(): Promise<void> {
+    if (this.mcpDiscoveryAwaited) {
+      return;
+    }
+
+    const delayMs = this.getMcpDiscoveryDelayMs();
+    if (delayMs <= 0 || this.sessionReadyAt === null) {
+      this.mcpDiscoveryAwaited = true;
+      return;
+    }
+
+    const remaining = delayMs - (Date.now() - this.sessionReadyAt);
+    if (remaining <= 0) {
+      this.mcpDiscoveryAwaited = true;
+      return;
+    }
+
+    logger.debug(`[AcpBackend] Waiting ${remaining}ms for MCP discovery before first prompt`);
+    let aborted = false;
+    await new Promise<void>((resolve) => {
+      this.mcpDiscoveryAbort?.();
+      const finish = (wasAborted: boolean) => {
+        if (this.mcpDiscoveryTimer) {
+          clearTimeout(this.mcpDiscoveryTimer);
+          this.mcpDiscoveryTimer = null;
+        }
+        this.mcpDiscoveryAbort = null;
+        aborted = wasAborted;
+        resolve();
+      };
+      this.mcpDiscoveryAbort = () => finish(true);
+      this.mcpDiscoveryTimer = setTimeout(() => finish(false), remaining);
+    });
+    if (!aborted) {
+      this.mcpDiscoveryAwaited = true;
+    }
+  }
+
   async sendPrompt(sessionId: SessionId, prompt: string, options?: SendPromptOptions): Promise<void> {
     // Check if prompt contains change_title instruction (via optional callback)
     const promptHasChangeTitle = this.options.hasChangeTitleInstruction?.(prompt) ?? false;
@@ -1396,6 +1475,20 @@ export class AcpBackend implements AgentBackend {
     this.waitingForResponse = true;
 
     try {
+      const startCancelGen = this.cancelGeneration;
+      await this.waitForMcpDiscoveryIfNeeded();
+      if (this.disposed) {
+        throw new Error('Backend has been disposed');
+      }
+      if (!this.connection || !this.acpSessionId) {
+        throw new Error('Session not started');
+      }
+      if (this.cancelGeneration !== startCancelGen) {
+        logger.debug('[AcpBackend] Prompt cancelled while waiting for MCP discovery');
+        this.waitingForResponse = false;
+        return;
+      }
+
       logger.debug(`[AcpBackend] Sending prompt (length: ${prompt.length}): ${prompt.substring(0, 100)}...`);
       logger.debug(`[AcpBackend] Full prompt: ${prompt}`);
 
@@ -1562,6 +1655,8 @@ export class AcpBackend implements AgentBackend {
   }
 
   async cancel(sessionId: SessionId): Promise<boolean> {
+    this.cancelGeneration++;
+    this.mcpDiscoveryAbort?.();
     if (!this.connection || !this.acpSessionId) {
       return false;
     }
@@ -1614,6 +1709,13 @@ export class AcpBackend implements AgentBackend {
     
     logger.debug('[AcpBackend] Disposing backend');
     this.disposed = true;
+    this.mcpDiscoveryAbort?.();
+    if (this.mcpDiscoveryTimer) {
+      clearTimeout(this.mcpDiscoveryTimer);
+      this.mcpDiscoveryTimer = null;
+    }
+    this.sessionReadyAt = null;
+    this.mcpDiscoveryAwaited = false;
 
     // Try graceful shutdown first
     if (this.connection && this.acpSessionId) {

@@ -26,8 +26,10 @@ export interface AntigravityBackendOptions extends AgentFactoryOptions {
   permissionHandler?: AcpPermissionHandler;
   /** Session-level instructions appended to Antigravity's native system prompt via ACP `_meta`. */
   systemPrompt?: string;
-  /** Antigravity session id to restore with session/load. */
+  /** Antigravity session id to restore with session/load or session/resume. */
   resumeSessionId?: string;
+  /** ACP restore method: `'load'` replays history for backfill; `'resume'` restores in place without replay. */
+  resumeMethod?: 'load' | 'resume';
   /** Receives the history agy replays while loading `resumeSessionId`. */
   onReplayedUpdate?: (update: SessionNotification['update']) => void;
 }
@@ -255,6 +257,7 @@ export function createAntigravityBackend(options: AntigravityBackendOptions): Ac
     command,
     cwd: options.cwd,
     resumeSessionId: options.resumeSessionId,
+    resumeMethod: options.resumeMethod,
     hasSystemPrompt: Boolean(systemPrompt),
     mcpServerCount: options.mcpServers ? Object.keys(options.mcpServers).length : 0,
   });
@@ -269,6 +272,7 @@ export function createAntigravityBackend(options: AntigravityBackendOptions): Ac
     permissionHandler: options.permissionHandler,
     transportHandler: antigravityTransport,
     resumeSessionId: options.resumeSessionId,
+    resumeMethod: options.resumeMethod,
     onReplayedUpdate: options.onReplayedUpdate,
     ...(systemPrompt ? { sessionMeta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}),
   });
