@@ -211,6 +211,35 @@ index ff70d67..462ae1f 100644
  const getTouchFromPressEvent = (event: GestureResponderEvent) => {
    const {changedTouches, touches} = event.nativeEvent;
  
+diff --git a/node_modules/react-native/Libraries/Text/TextInput/Singleline/RCTUITextField.mm b/node_modules/react-native/Libraries/Text/TextInput/Singleline/RCTUITextField.mm
+index 377f41e..e0a1562 100644
+--- a/node_modules/react-native/Libraries/Text/TextInput/Singleline/RCTUITextField.mm
++++ b/node_modules/react-native/Libraries/Text/TextInput/Singleline/RCTUITextField.mm
+@@ -88,12 +88,21 @@
+ 
+ - (void)setDefaultTextAttributes:(NSDictionary<NSAttributedStringKey, id> *)defaultTextAttributes
+ {
+-  if ([_defaultTextAttributes isEqualToDictionary:defaultTextAttributes]) {
++  NSMutableDictionary<NSAttributedStringKey, id> *normalized =
++      defaultTextAttributes ? [defaultTextAttributes mutableCopy] : [NSMutableDictionary new];
++  if (normalized[NSParagraphStyleAttributeName] == nil) {
++    // happy: always include an explicit paragraph style on single-line UITextField so Fabric view
++    // recycling from a multiline input with lineHeight cannot leave UIKit's placeholder/text using
++    // the stale NSParagraphStyle (minimumLineHeight/maximumLineHeight) when lineHeight is unset.
++    normalized[NSParagraphStyleAttributeName] = [NSParagraphStyle defaultParagraphStyle];
++  }
++
++  if ([_defaultTextAttributes isEqualToDictionary:normalized]) {
+     return;
+   }
+ 
+-  _defaultTextAttributes = defaultTextAttributes;
+-  [super setDefaultTextAttributes:defaultTextAttributes];
++  _defaultTextAttributes = [normalized copy];
++  [super setDefaultTextAttributes:_defaultTextAttributes];
+   [self _updatePlaceholder];
+ }
+ 
 diff --git a/node_modules/react-native/React/DevSupport/RCTInspectorDevServerHelper.mm b/node_modules/react-native/React/DevSupport/RCTInspectorDevServerHelper.mm
 index a9aedca..c61df89 100644
 --- a/node_modules/react-native/React/DevSupport/RCTInspectorDevServerHelper.mm
