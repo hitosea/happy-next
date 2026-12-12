@@ -36,6 +36,7 @@ import { readAllCodexSessionUserMessages, listCodexSessions, getCodexSessionPrev
 import { forkCodexSession, forkAndTruncateCodexSession } from '@/codex/utils/codexSessionFork';
 import { executeSessionArchive } from '@/daemon/executeSessionArchive';
 import { createScheduledWorktree } from '@/daemon/scheduledTaskExecutor';
+import { buildSubsessionEnvVars } from '@/cli/subsession';
 import type { CheckResult, CliUpdatePreflight, UpdateNowResult } from '@/daemon/cliUpdater';
 import type { AgentCliUpdateResult } from '@/daemon/agentCliUpdater';
 import type { AgentCliStatus } from '@/api/types';
@@ -417,7 +418,8 @@ export class ApiMachineClient {
                 let worktreeBranchName: string | undefined;
                 if (req.useWorktree) {
                     try {
-                        const wt = createScheduledWorktree(req.directory, req.sessionTitle, new Date(), 'session');
+                        const worktreePrefix = req.subsession ? 'subsession' : 'session';
+                        const wt = createScheduledWorktree(req.directory, req.sessionTitle, new Date(), worktreePrefix);
                         targetDirectory = wt.worktreePath;
                         worktreeBasePath = wt.basePath;
                         worktreeBranchName = wt.branchName;
@@ -432,6 +434,10 @@ export class ApiMachineClient {
                     }
                 }
 
+                const environmentVariables = req.subsession
+                    ? buildSubsessionEnvVars(req.subsession)
+                    : undefined;
+
                 const result = await spawnSession({
                     directory: targetDirectory,
                     agent,
@@ -439,6 +445,7 @@ export class ApiMachineClient {
                     sessionTitle: req.sessionTitle,
                     machineId: this.machine.id,
                     approvedNewDirectoryCreation: Boolean(req.createDirectory),
+                    ...(environmentVariables ? { environmentVariables } : {}),
                     ...(worktreeBasePath ? { worktreeBasePath, worktreeBranchName } : {}),
                 });
                 if (result.type === 'success') {

@@ -348,14 +348,6 @@ export const SettingsView = React.memo(function SettingsView() {
                     icon={<Ionicons name="flask-outline" size={29} color="#FF9500" />}
                     onPress={() => router.push('/settings/features')}
                 />
-                {isTablet && (
-                    <Item
-                        title={t('settings.orchestratorRuns')}
-                        subtitle={t('settings.orchestratorRunsSubtitle')}
-                        icon={<Ionicons name="layers-outline" size={29} color="#34C759" />}
-                        onPress={() => router.push('/orchestrator')}
-                    />
-                )}
                 {isTablet && experiments && (
                     <Item
                         title={t('settings.usage')}

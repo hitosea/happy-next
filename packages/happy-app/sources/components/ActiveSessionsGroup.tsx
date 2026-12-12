@@ -9,7 +9,8 @@ import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
-import { useOrchestratorRunningTaskCount, useSetting, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { useSetting, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { SubsessionTreeBranch } from './SubsessionTreeBranch';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { machineSpawnNewSession } from '@/sync/ops';
@@ -292,6 +293,8 @@ interface ActiveSessionsGroupProps {
     byMachine?: boolean;
     // Sessions cut off by their machine: their projects fold apart from the same live ones.
     disconnected?: boolean;
+    // First-class subsession tree lookup (always expanded under each parent row).
+    subsessionChildrenByParentId?: ReadonlyMap<string, Session[]>;
 }
 
 function PinnedSessionsHeader() {
@@ -451,7 +454,7 @@ function ProjectSectionHeader({
 }
 
 
-export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected }: ActiveSessionsGroupProps) {
+export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
     const styles = stylesheet;
     const router = useRouter();
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
@@ -462,12 +465,20 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
             <View style={styles.pinnedSection}>
                 <PinnedSessionsHeader />
                 {sessions.map((session) => (
-                    <CompactSessionRow
-                        key={session.id}
-                        session={session}
-                        selected={selectedSessionId === session.id}
-                        registerSessionRowRef={registerSessionRowRef}
-                    />
+                    <React.Fragment key={session.id}>
+                        <CompactSessionRow
+                            session={session}
+                            selected={selectedSessionId === session.id}
+                            registerSessionRowRef={registerSessionRowRef}
+                        />
+                        <SubsessionTreeBranch
+                            parentSession={session}
+                            childrenByParentId={subsessionChildrenByParentId}
+                            selectedSessionId={selectedSessionId}
+                            registerSessionRowRef={registerSessionRowRef}
+                            compact={false}
+                        />
+                    </React.Fragment>
                 ))}
             </View>
         );
@@ -540,12 +551,20 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
                             {cardMachines.map(([machineId, machineGroup]) => (
                                 <View key={`${projectPath}-${machineId}`}>
                                     {machineGroup.sessions.map((session) => (
-                                        <CompactSessionRow
-                                            key={session.id}
-                                            session={session}
-                                            selected={selectedSessionId === session.id}
-                                            registerSessionRowRef={registerSessionRowRef}
-                                        />
+                                        <React.Fragment key={session.id}>
+                                            <CompactSessionRow
+                                                session={session}
+                                                selected={selectedSessionId === session.id}
+                                                registerSessionRowRef={registerSessionRowRef}
+                                            />
+                                            <SubsessionTreeBranch
+                                                parentSession={session}
+                                                childrenByParentId={subsessionChildrenByParentId}
+                                                selectedSessionId={selectedSessionId}
+                                                registerSessionRowRef={registerSessionRowRef}
+                                                compact={false}
+                                            />
+                                        </React.Fragment>
                                     ))}
                                 </View>
                             ))}
@@ -585,7 +604,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
-    const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const navigateToSession = useNavigateToSession();
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
@@ -709,20 +727,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                         )}
 
                         {/* No longer showing git status per item - it's in the header */}
-
-                        {runningTaskCount > 0 && (
-                            <View style={styles.taskStatusContainer}>
-                                <Ionicons
-                                    name="layers-outline"
-                                    size={15}
-                                    color={styles.taskStatusText.color}
-                                    style={{ marginRight: 2 }}
-                                />
-                                <Text style={styles.taskStatusText}>
-                                    {runningTaskCount > 99 ? '99+' : runningTaskCount}
-                                </Text>
-                            </View>
-                        )}
 
                         {/* Shared status indicator */}
                         {session.ownerProfile ? (

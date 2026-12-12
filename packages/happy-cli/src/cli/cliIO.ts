@@ -150,6 +150,18 @@ export async function readStructuredJsonInput(
     flags: ParsedPlatformArgs['flags'],
     opts?: { readStdin?: () => Promise<string> },
 ): Promise<Record<string, unknown> | null> {
+    const value = await readStructuredJsonValue(flags, opts);
+    if (value === null) return null;
+    if (Array.isArray(value)) {
+        throw new HappyCliError('invalid_json_input', 'JSON input must be an object.', { exitCode: 2 });
+    }
+    return value;
+}
+
+export async function readStructuredJsonValue(
+    flags: ParsedPlatformArgs['flags'],
+    opts?: { readStdin?: () => Promise<string> },
+): Promise<Record<string, unknown> | unknown[] | null> {
     const inline = typeof flags.input === 'string' ? flags.input : undefined;
     const inputFile = typeof flags['input-file'] === 'string' ? flags['input-file'] : undefined;
 
@@ -187,10 +199,10 @@ export async function readStructuredJsonInput(
             { exitCode: 2 },
         );
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new HappyCliError('invalid_json_input', 'JSON input must be an object.', { exitCode: 2 });
+    if (!parsed || typeof parsed !== 'object') {
+        throw new HappyCliError('invalid_json_input', 'JSON input must be an object or array.', { exitCode: 2 });
     }
-    return parsed as Record<string, unknown>;
+    return parsed as Record<string, unknown> | unknown[];
 }
 
 export function writeCliJsonSuccess(data: unknown, opts?: { pretty?: boolean }): void {

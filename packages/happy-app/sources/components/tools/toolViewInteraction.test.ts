@@ -48,7 +48,7 @@ describe('resolveToolViewInteraction', () => {
         expect(result.childSessionId).toBeUndefined();
     });
 
-    it('disables orchestrator navigation in readOnly mode', () => {
+    it('disables click-through navigation on legacy orchestrator cards after /orchestrator pages are retired', () => {
         const tool = makeTool({
             name: 'mcp__happy__orchestrator_submit',
             input: { title: 'Test run' },
@@ -61,20 +61,39 @@ describe('resolveToolViewInteraction', () => {
             messageId: 'msg-1',
             hasCustomOnPress: false,
         });
-        expect(normal.orchestratorNavigationTarget).not.toBeNull();
-        expect(normal.isPressable).toBe(true);
-        expect(normal.showMessageDetailButton).toBe(true);
+        expect(normal.orchestratorNavigationTarget).toBeNull();
+        expect(normal.isPressable).toBe(false);
+        expect(normal.canOpenMessageDetail).toBe(false);
+        expect(normal.showMessageDetailButton).toBe(false);
 
-        const readOnly = resolveToolViewInteraction({
-            tool,
+        const execTool = makeTool({
+            name: 'Bash',
+            input: { command: 'happy exec --command "uptime" --all-online' },
+            result: JSON.stringify({ ok: true, data: { runId: 'run-exec' } }),
+        });
+        const execInteraction = resolveToolViewInteraction({
+            tool: execTool,
             sessionId: 'sess-1',
             messageId: 'msg-1',
             hasCustomOnPress: false,
-            readOnly: true,
         });
-        expect(readOnly.orchestratorNavigationTarget).toBeNull();
-        expect(readOnly.isPressable).toBe(false);
-        expect(readOnly.showMessageDetailButton).toBe(false);
+        expect(execInteraction.orchestratorNavigationTarget).toBeNull();
+        expect(execInteraction.canOpenMessageDetail).toBe(true);
+        expect(execInteraction.isPressable).toBe(true);
+
+        const runReadTool = makeTool({
+            name: 'Bash',
+            input: { command: 'happy run read run-exec' },
+            result: JSON.stringify({ ok: true, data: { runId: 'run-exec', terminal: true } }),
+        });
+        const runReadInteraction = resolveToolViewInteraction({
+            tool: runReadTool,
+            sessionId: 'sess-1',
+            messageId: 'msg-1',
+            hasCustomOnPress: false,
+        });
+        expect(runReadInteraction.canOpenMessageDetail).toBe(true);
+        expect(runReadInteraction.isPressable).toBe(true);
     });
 
     it('keeps standalone preview_html pressable in readOnly mode while hiding the message detail button', () => {

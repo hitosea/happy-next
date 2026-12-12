@@ -13,7 +13,9 @@ import type { ActionMenuItem } from '@/components/ActionMenu';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
 import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
+import { storage } from '@/sync/storage';
 import type { Session } from '@/sync/storageTypes';
+import { collectDescendantSubsessions } from '@/components/subsessionTree';
 import { t } from '@/text';
 import { HappyError } from '@/utils/errors';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
@@ -28,15 +30,22 @@ export function useSessionArchive(session: Session | null | undefined, options: 
     const latestRef = React.useRef({ session, options });
     latestRef.current = { session, options };
 
-    const runArchive = React.useCallback(async () => {
+    const runArchive = React.useCallback(async (includeActiveChildren = false) => {
         const { session, options } = latestRef.current;
         if (!session) return;
         options.beforeArchive?.();
+        if (includeActiveChildren) {
+            const activeChildren = collectDescendantSubsessions(session.id, storage.getState().sessions)
+                .filter((child) => child.active);
+            await Promise.allSettled(activeChildren.map((child) => archiveSessionFromApp(child)));
+        }
         const { nativeArchiveError } = await archiveSessionFromApp(session);
         if (nativeArchiveError) throw new HappyError(t('sessionInfo.codexArchiveFailed') + ': ' + nativeArchiveError, false);
         options.onArchived?.();
     }, []);
-    const [archiving, performArchive] = useHappyAction(runArchive);
+    const [archivingParent, performArchiveParentOnly] = useHappyAction(() => runArchive(false));
+    const [archivingWithChildren, performArchiveWithChildren] = useHappyAction(() => runArchive(true));
+    const archiving = archivingParent || archivingWithChildren;
 
     const [archiveMenuVisible, setArchiveMenuVisible] = React.useState(false);
     const [archiveMenuItems, setArchiveMenuItems] = React.useState<ActionMenuItem[]>([]);
@@ -59,21 +68,35 @@ export function useSessionArchive(session: Session | null | undefined, options: 
                 } catch (error) {
                     console.warn('Worktree cleanup failed:', error);
                 }
-                performArchive();
+                performArchiveParentOnly();
             };
             setArchiveMenuItems([
-                { label: t('sessionInfo.worktree.archiveKeepWorktree'), onPress: performArchive },
+                { label: t('sessionInfo.worktree.archiveKeepWorktree'), onPress: performArchiveParentOnly },
                 { label: t('sessionInfo.worktree.archiveCleanupKeepBranch'), onPress: cleanUpThenArchive(false) },
                 { label: t('sessionInfo.worktree.archiveCleanupDeleteBranch'), destructive: true, onPress: cleanUpThenArchive(true) },
             ]);
             setArchiveMenuVisible(true);
             return;
         }
+        const activeChildren = collectDescendantSubsessions(session.id, storage.getState().sessions)
+            .filter((child) => child.active);
+        if (activeChildren.length > 0) {
+            Modal.alert(
+                t('subsession.archiveWithChildrenTitle'),
+                t('subsession.archiveWithChildrenMessage', { count: activeChildren.length }),
+                [
+                    { text: t('common.cancel'), style: 'cancel' },
+                    { text: t('subsession.archiveParentOnly'), onPress: performArchiveParentOnly },
+                    { text: t('subsession.archiveAll'), style: 'destructive', onPress: performArchiveWithChildren },
+                ],
+            );
+            return;
+        }
         Modal.alert(t('sessionInfo.archiveSession'), t('sessionInfo.archiveSessionConfirm'), [
             { text: t('common.cancel'), style: 'cancel' },
-            { text: t('sessionInfo.archiveSession'), style: 'destructive', onPress: performArchive },
+            { text: t('sessionInfo.archiveSession'), style: 'destructive', onPress: performArchiveParentOnly },
         ]);
-    }, [performArchive]);
+    }, [performArchiveParentOnly, performArchiveWithChildren]);
 
     const archiveMenu = (
         <ActionMenuModal

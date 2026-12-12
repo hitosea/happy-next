@@ -7,18 +7,16 @@
  */
 
 import { z } from 'zod';
-import { MODEL_MODE_DEFAULT, PermissionModeSchema } from 'happy-wire';
+import { MODEL_MODE_DEFAULT, PERMISSION_MODES_BY_AGENT, PermissionModeSchema } from 'happy-wire';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { ORCHESTRATOR_PROVIDERS, applyDefaultWorkingDirectory, compactShellTasks } from '@/orchestrator/common';
+import { ORCHESTRATOR_PROVIDERS, compactShellTasks } from '@/orchestrator/common';
 import { fillMachineModelModes } from '@/orchestrator/machineModelModes';
 import {
-    ORCHESTRATOR_CANCEL_INPUT_SCHEMA,
     ORCHESTRATOR_EXEC_INPUT_SCHEMA,
-    ORCHESTRATOR_LIST_INPUT_SCHEMA,
-    ORCHESTRATOR_PEND_INPUT_SCHEMA,
-    ORCHESTRATOR_SEND_MESSAGE_INPUT_SCHEMA,
-    ORCHESTRATOR_SUBMIT_INPUT_SCHEMA,
     ORCHESTRATOR_TRANSFER_INPUT_SCHEMA,
+    RUN_CANCEL_INPUT_SCHEMA,
+    RUN_LIST_INPUT_SCHEMA,
+    RUN_READ_INPUT_SCHEMA,
 } from '@/orchestrator/actionSchemas';
 import {
     buildScheduleSpecFromArgs,
@@ -95,7 +93,10 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'session_private'
         || explicitCode === 'self_call_not_allowed'
         || explicitCode === 'peer_call_limit_reached'
-        || explicitCode === 'directory_not_found';
+        || explicitCode === 'directory_not_found'
+        || explicitCode === 'subsession_depth_limit_reached'
+        || explicitCode === 'subsession_not_found'
+        || explicitCode === 'not_a_subsession';
     throw new SessionBridgeActionError(
         explicitCode,
         isClientRefusal ? describeRequestError(error) : `${prefix}: ${describeRequestError(error)}`,
@@ -113,10 +114,13 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
 export function registerPlatformSessionBridgeActions(
     actions: Map<string, SessionBridgeActionHandler>,
 ): void {
-    // ─── Orchestrator ──────────────────────────────────────────────────────
-    actions.set('orch.context', async (_rawArgs, { client }) => {
+    // ─── Shared Environment Context ───────────────────────────────────────
+    const handleContext: SessionBridgeActionHandler = async (rawArgs, { client }) => {
         try {
             const metadata = client.getMetadataSnapshot();
+            const filterMachineId = typeof rawArgs.machineId === 'string' && rawArgs.machineId.trim().length > 0
+                ? rawArgs.machineId.trim()
+                : undefined;
             const fallback = {
                 controllerSessionId: client.sessionId,
                 machineId: metadata?.machineId ?? null,
@@ -128,6 +132,8 @@ export function registerPlatformSessionBridgeActions(
                     retryBackoffMs: 0,
                 },
                 providers: ORCHESTRATOR_PROVIDERS,
+                permissionModes: PermissionModeSchema.options,
+                permissionModesByAgent: PERMISSION_MODES_BY_AGENT,
                 modelModes: Object.fromEntries(ORCHESTRATOR_PROVIDERS.map((provider) => [provider, [MODEL_MODE_DEFAULT]])),
                 machines: [],
             };
@@ -135,11 +141,14 @@ export function registerPlatformSessionBridgeActions(
                 const response = await client.orchestratorGetContext();
                 const data = response?.data ?? null;
                 if (data) {
-                    const machines = await fillMachineModelModes(
+                    const allMachines = await fillMachineModelModes(
                         data.machines ?? [],
                         (method, params, timeoutMs) => client.callMachineRpc(method, params, timeoutMs),
                     );
-                    const currentMachine = machines.find((m: any) => m.machineId === metadata?.machineId);
+                    const machines = filterMachineId
+                        ? allMachines.filter((m: any) => m.machineId === filterMachineId)
+                        : allMachines;
+                    const currentMachine = allMachines.find((m: any) => m.machineId === metadata?.machineId);
                     return {
                         ...fallback,
                         defaults: data.defaults ?? fallback.defaults,
@@ -153,35 +162,12 @@ export function registerPlatformSessionBridgeActions(
             }
             return fallback;
         } catch (error) {
-            wrapActionError('orch_context_failed', 'Failed to load orchestrator context', error);
+            wrapActionError('context_failed', 'Failed to load environment context', error);
         }
-    });
+    };
+    actions.set('context', handleContext);
 
-    actions.set('orch.submit', async (rawArgs, { client }) => {
-        const args = parseActionArgs(ORCHESTRATOR_SUBMIT_INPUT_SCHEMA, rawArgs);
-        try {
-            const metadata = client.getMetadataSnapshot();
-            const submitBody = {
-                title: args.title,
-                controllerSessionId: args.controllerSessionId ?? client.sessionId,
-                controllerMachineId: metadata?.machineId ?? undefined,
-                tasks: applyDefaultWorkingDirectory(args.tasks, metadata?.path, metadata?.machineId),
-                maxConcurrency: args.maxConcurrency,
-                idempotencyKey: args.idempotencyKey,
-                metadata: args.metadata,
-                mode: 'async' as const,
-            };
-            const submit = await client.orchestratorSubmit(submitBody);
-            return {
-                mode: 'async',
-                ...(submit?.data ?? {}),
-            };
-        } catch (error) {
-            wrapActionError('orch_submit_failed', 'Failed to submit orchestrator run', error);
-        }
-    });
-
-    actions.set('orch.exec', async (rawArgs, { client, signal }) => {
+    const handleExec: SessionBridgeActionHandler = async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(ORCHESTRATOR_EXEC_INPUT_SCHEMA, rawArgs);
         const machineIds = args.allOnline ? ('all_online' as const) : args.machineIds;
         if (!machineIds) {
@@ -202,11 +188,12 @@ export function registerPlatformSessionBridgeActions(
             settleShownRun(client, result, signal);
             return result?.data ?? result;
         } catch (error) {
-            wrapActionError('orch_exec_failed', 'Failed to run the command', error);
+            wrapActionError('exec_failed', 'Failed to run the command', error);
         }
-    });
+    };
+    actions.set('exec', handleExec);
 
-    actions.set('orch.transfer', async (rawArgs, { client, signal }) => {
+    const handleTransfer: SessionBridgeActionHandler = async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(ORCHESTRATOR_TRANSFER_INPUT_SCHEMA, rawArgs);
         const toMachineIds = args.allOnline ? ('all_online' as const) : args.toMachineIds;
         if (!toMachineIds) {
@@ -216,7 +203,7 @@ export function registerPlatformSessionBridgeActions(
         if (!currentMachineId && [args.fromMachineId, ...(args.toMachineIds ?? [])].includes('current')) {
             throw new SessionBridgeActionError(
                 'invalid_arguments',
-                'This session does not know its machine, so "current" cannot be used; pass machine IDs from `happy orch context`',
+                'This session does not know its machine, so "current" cannot be used; pass machine IDs from `happy context`',
                 { statusCode: 400 },
             );
         }
@@ -237,12 +224,14 @@ export function registerPlatformSessionBridgeActions(
             settleShownRun(client, response, signal);
             return response?.data ?? response;
         } catch (error) {
-            wrapActionError('orch_transfer_failed', 'Failed to transfer', error);
+            wrapActionError('transfer_failed', 'Failed to transfer', error);
         }
-    });
+    };
+    actions.set('transfer', handleTransfer);
 
-    actions.set('orch.pend', async (rawArgs, { client, signal }) => {
-        const args = parseActionArgs(ORCHESTRATOR_PEND_INPUT_SCHEMA, rawArgs);
+    // ─── Async Exec / Transfer Runs (`happy run`) ──────────────────────────
+    actions.set('run.read', async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs(RUN_READ_INPUT_SCHEMA, rawArgs);
         try {
             const { cursor: _cursor, changed: _changed, ...data } = (await client.orchestratorPend(args.runId)).data;
             const wrapped = compactTasksResponse({
@@ -257,12 +246,12 @@ export function registerPlatformSessionBridgeActions(
             settleShownRun(client, wrapped, signal);
             return wrapped.data;
         } catch (error) {
-            wrapActionError('orch_pend_failed', 'Failed to pend orchestrator run', error);
+            wrapActionError('run_read_failed', 'Failed to read run status', error);
         }
     });
 
-    actions.set('orch.list', async (rawArgs, { client }) => {
-        const args = parseActionArgs(ORCHESTRATOR_LIST_INPUT_SCHEMA, rawArgs);
+    actions.set('run.list', async (rawArgs, { client }) => {
+        const args = parseActionArgs(RUN_LIST_INPUT_SCHEMA, rawArgs);
         try {
             const response = await client.orchestratorListRuns({
                 status: args.status,
@@ -271,31 +260,17 @@ export function registerPlatformSessionBridgeActions(
             });
             return response?.data ?? response;
         } catch (error) {
-            wrapActionError('orch_list_failed', 'Failed to list orchestrator runs', error);
+            wrapActionError('run_list_failed', 'Failed to list runs', error);
         }
     });
 
-    actions.set('orch.cancel', async (rawArgs, { client }) => {
-        const args = parseActionArgs(ORCHESTRATOR_CANCEL_INPUT_SCHEMA, rawArgs);
+    actions.set('run.cancel', async (rawArgs, { client }) => {
+        const args = parseActionArgs(RUN_CANCEL_INPUT_SCHEMA, rawArgs);
         try {
             const response = await client.orchestratorCancel(args.runId, { reason: args.reason });
             return response?.data ?? response;
         } catch (error) {
-            wrapActionError('orch_cancel_failed', 'Failed to cancel orchestrator run', error);
-        }
-    });
-
-    actions.set('orch.send', async (rawArgs, { client }) => {
-        const args = parseActionArgs(ORCHESTRATOR_SEND_MESSAGE_INPUT_SCHEMA, rawArgs);
-        try {
-            const response = await client.orchestratorSendMessage({
-                taskId: args.taskId,
-                message: args.message,
-                controllerSessionId: args.controllerSessionId ?? client.sessionId,
-            });
-            return response?.data ?? response;
-        } catch (error) {
-            wrapActionError('orch_send_failed', 'Failed to send message to orchestrator task', error);
+            wrapActionError('run_cancel_failed', 'Failed to cancel run', error);
         }
     });
 
@@ -469,6 +444,95 @@ export function registerPlatformSessionBridgeActions(
             };
         } catch (error) {
             wrapActionError('session_privacy_failed', 'Failed to update session privacy', error);
+        }
+    });
+
+    // ─── First-Class Subsessions (`happy subsession`) ─────────────────────
+    const subsessionTaskSchema = z.object({
+        machineId: z.string().min(1).optional(),
+        directory: z.string().min(1).optional(),
+        agent: z.enum(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder', 'qodercn']).optional(),
+        qoderBuild: z.enum(['intl', 'cn']).optional(),
+        title: z.string().min(1).max(160).optional(),
+        createDirectory: z.boolean().optional(),
+        useWorktree: z.boolean().optional(),
+        prompt: z.string().min(1).max(65_536),
+        modelMode: z.string().min(1).max(128).optional(),
+        permissionMode: PermissionModeSchema.optional(),
+    });
+
+    actions.set('subsession.create', async (rawArgs, { client }) => {
+        const normalized = Array.isArray((rawArgs as any).tasks)
+            ? rawArgs
+            : { tasks: [rawArgs] };
+        const args = parseActionArgs({
+            tasks: z.array(subsessionTaskSchema).min(1).max(32),
+        }, normalized);
+        try {
+            return await client.subsessionCreate(args.tasks);
+        } catch (error) {
+            wrapActionError('subsession_create_failed', 'Failed to create subsession', error);
+        }
+    });
+
+    actions.set('subsession.list', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            activeOnly: z.boolean().optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        }, rawArgs);
+        try {
+            return await client.subsessionList(args);
+        } catch (error) {
+            wrapActionError('subsession_list_failed', 'Failed to list subsessions', error);
+        }
+    });
+
+    actions.set('subsession.read', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1),
+            limit: z.number().int().min(1).max(100).optional(),
+            afterSeq: z.number().int().min(0).optional(),
+        }, rawArgs);
+        try {
+            return await client.subsessionRead(args);
+        } catch (error) {
+            wrapActionError('subsession_read_failed', 'Failed to read subsession messages', error);
+        }
+    });
+
+    actions.set('subsession.send', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1),
+            message: z.string().min(1).max(65_536),
+            modelMode: z.string().min(1).max(128).optional(),
+            permissionMode: PermissionModeSchema.optional(),
+        }, rawArgs);
+        try {
+            return await client.subsessionSend(args);
+        } catch (error) {
+            wrapActionError('subsession_send_failed', 'Failed to send message to subsession', error);
+        }
+    });
+
+    actions.set('subsession.stop', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1),
+        }, rawArgs);
+        try {
+            return await client.subsessionControl(args.subsessionId, 'stop');
+        } catch (error) {
+            wrapActionError('subsession_stop_failed', 'Failed to stop subsession', error);
+        }
+    });
+
+    actions.set('subsession.archive', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1),
+        }, rawArgs);
+        try {
+            return await client.subsessionControl(args.subsessionId, 'archive');
+        } catch (error) {
+            wrapActionError('subsession_archive_failed', 'Failed to archive subsession', error);
         }
     });
 }

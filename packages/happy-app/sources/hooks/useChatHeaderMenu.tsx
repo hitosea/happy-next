@@ -18,14 +18,12 @@ import { canArchiveSession } from '@/utils/sessionLifecycle';
 
 export function useChatHeaderMenu(session: Session | null | undefined, actions: {
     onDetails?: () => void;
-    /** Set while the session has delegations. */
-    onOpenRuns?: () => void;
     /** Set where a new session can start on this one's machine (not a session shared with me). */
     onNewSessionHere?: () => void;
     /** The CLI version the session can be upgraded to, while it can. */
     cliUpgrade?: string | null;
 }) {
-    const { onDetails, onOpenRuns, onNewSessionHere, cliUpgrade } = actions;
+    const { onDetails, onNewSessionHere, cliUpgrade } = actions;
     const router = useRouter();
     const sessionRef = React.useRef(session);
     sessionRef.current = session;
@@ -49,9 +47,6 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
         if (onDetails) {
             items.push({ label: t('sessionInfo.title'), icon: { ionicon: 'information-circle-outline', sfSymbol: 'info.circle' }, onPress: onDetails });
         }
-        if (onOpenRuns) {
-            items.push({ label: t('sessionInfo.delegationHistory'), icon: { ionicon: 'layers-outline', sfSymbol: 'square.3.layers.3d' }, onPress: onOpenRuns });
-        }
         if (cliUpgrade) {
             items.push({ label: t('sessionInfo.menuUpgradeSession', { version: cliUpgrade }), icon: { ionicon: 'arrow-up-circle-outline', sfSymbol: 'arrow.up.circle' }, onPress: handleUpgrade });
         }
@@ -68,7 +63,7 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
             items.push({ label: t('sessionInfo.archiveSession'), icon: { ionicon: 'archive-outline', sfSymbol: 'archivebox' }, destructive: true, onPress: archive, startsSection: true });
         }
         return items.length > 1 ? items : null;
-    }, [onDetails, onOpenRuns, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, canArchive, archive]);
+    }, [onDetails, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, canArchive, archive]);
 
     return { items, archiveMenu };
 }

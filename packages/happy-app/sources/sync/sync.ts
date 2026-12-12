@@ -2533,6 +2533,10 @@ class Sync {
         active: boolean;
         activeAt: number;
         lastMessageAt?: number | null;
+        parentSessionId?: string | null;
+        subsessionDepth?: number;
+        subsessionBatchId?: string | null;
+        subsessionStatus?: string | null;
         createdAt: number;
         updatedAt: number;
         lastMessage?: ApiMessage | null;

@@ -12,6 +12,7 @@ import { fetchSessionBridgeStatus, HappyCliError, invokeSessionBridgeAction } fr
 import {
     parsePlatformArgs,
     readStructuredJsonInput,
+    readStructuredJsonValue,
     wantsHelp,
     writeCliError,
     writeCliJsonSuccess,
@@ -84,64 +85,98 @@ Inspect or update this session's cross-session privacy boundary.
 Private sessions are hidden from \`happy session list\` and reject \`read\` and \`send\`.`,
 };
 
-const ORCH_HELP = `Usage: happy orch <subcommand> [options]
+const SUBSESSION_HELP = `Usage: happy subsession <subcommand> [options]
 
-Multi-agent orchestrator commands.
+Delegate work to first-class child sessions owned by this session.
+Subsessions appear in a tree under this session in the App and automatically deliver a
+<subsession-callback> when each turn finishes, fails, or is stopped — do not poll.
 
 Subcommands:
-  context   Discover available providers, models, and machines
-  submit    Submit parallel or dependency-ordered AI tasks
-  exec      Run a shell command across one, several, or all online machines
-  transfer  Copy a file or directory between machines ("current" = this machine)
-  list      List orchestrator runs
-  pend      Fetch run status and task results
-  send      Send a follow-up message to a completed/failed task
-  cancel    Cancel an orchestrator run
+  create    Spawn one or more parallel first-class subsessions (alias: spawn)
+  list      List subsessions owned by this session and their live status
+  read      Read recent messages from a subsession (alias: show)
+  send      Send a follow-up task to an idle subsession (auto-callbacks when done)
+  stop      Abort a running subsession turn (alias: cancel)
+  archive   Stop and archive a subsession
 
-Run \`happy orch <subcommand> --help\` for detailed flags and JSON payload examples.`;
+Run \`happy subsession <subcommand> --help\` for detailed flags and JSON examples.`;
 
-const ORCH_SUBCOMMAND_HELP: Record<string, string> = {
-    context: `Usage: happy orch context [--pretty]
+const SUBSESSION_SUBCOMMAND_HELP: Record<string, string> = {
+    create: `Usage: happy subsession create --prompt <text> [options] [--pretty]
+   or: happy subsession create (--input '<json-object-or-array>' | --input - | --input-file <path>)
 
-Discover available providers, modelModes, and online machines.`,
-    submit: `Usage: happy orch submit (--input '<json>' | --input - | --input-file <path>) [--pretty]
+Spawn one or more parallel first-class subsessions (max nesting depth: 2).
+Run \`happy context\` first to discover available machines, providers, modelModes, and permissionModesByAgent.
 
-Submit a multi-agent orchestrator run (returns immediately; wait for <orchestrator-callback>).
+Single-subsession options:
+  --prompt <text>              Required initial task prompt (alias: --message)
+  --agent <provider>           claude | codex | gemini | antigravity | deepseek | qoder | qodercn
+  --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn)
+  --model <mode>               Model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode)
+  --permission-mode <mode>     Permission mode (defaults to autonomous mode for the chosen agent)
+  --machine <id>               Target machine ID (defaults to current session machine)
+  --directory <dir>            Working directory (defaults to current session directory; alias: --cwd)
+  --create-dir                 Create the target directory automatically if it does not exist
+  --use-worktree               Create an isolated Git worktree branch for this subsession
+  --title <title>              Optional initial subsession title
 
-JSON payload fields:
-  title?: string
-  maxConcurrency?: number (1-16)
-  idempotencyKey?: string
-  tasks: Array<{
-    taskKey?: string,
-    title?: string,
-    provider: "claude" | "codex" | "gemini" | "antigravity" | "deepseek" | "qoder" | "qodercn",
-    prompt: string,
-    machineId?: string,
-    workingDirectory?: string,
-    modelMode?: string,
-    permissionMode?: string,
-    dependsOn?: string[],
-    timeoutMs?: number
-  }>`,
-    exec: `Usage: happy orch exec --command <cmd> (--machine <id> ... | --all-online) [options]
-   or: happy orch exec (--input '<json>' | --input - | --input-file <path>)
+Parallel batch JSON (via --input / --input-file):
+  Pass either an array [{ "title": "...", "agent": "codex", "prompt": "...", "useWorktree": true }, ...]
+  or { "tasks": [ ... ] } (up to 32 parallel subsessions).`,
+    spawn: `Alias for \`happy subsession create\`. Run \`happy subsession create --help\` for options.`,
+    list: `Usage: happy subsession list [--active-only] [--limit <n>] [--pretty]
+
+List subsessions owned by this session (including online/busy status and title).`,
+    read: `Usage: happy subsession read <subsessionId> [--limit <n>] [--after-seq <n>] [--pretty]
+   or: happy subsession read --subsession-id <subsessionId> [--limit <n>] [--after-seq <n>]
+
+Read recent decrypted messages from a subsession owned by this session.`,
+    show: `Alias for \`happy subsession read\`.`,
+    send: `Usage: happy subsession send <subsessionId> --message <text> [--model <mode>] [--permission-mode <mode>] [--pretty]
+   or: happy subsession send (--input '<json>' | --input - | --input-file <path>)
+
+Send a follow-up task to an idle subsession (reuses its context and auto-callbacks when done).`,
+    stop: `Usage: happy subsession stop <subsessionId> [--pretty]
+
+Abort the currently running turn in a subsession (keeps the session intact for inspection or follow-up).`,
+    cancel: `Alias for \`happy subsession stop\`.`,
+    archive: `Usage: happy subsession archive <subsessionId> [--pretty]
+
+Stop (if running) and archive a subsession.`,
+};
+
+const CONTEXT_HELP = `Usage: happy context [--machine <id>] [--pretty]
+
+Discover current session environment, online machines, installed AI providers,
+available model/effort modes, and valid permission modes.
+
+Shared discovery command for \`happy session\`, \`happy schedule\`, \`happy exec\`, and \`happy transfer\`.
+
+Options:
+  --machine <id>  Optional machine ID filter
+  --pretty        Pretty-print JSON output
+  -h, --help      Show this help`;
+
+const EXEC_HELP = `Usage: happy exec --command <cmd> (--machine <id> ... | --all-online) [options]
+   or: happy exec (--input '<json>' | --input - | --input-file <path>)
 
 Run a shell command directly on one, several, or all online machines.
 
 Options:
-  --command <cmd>           Shell command to run (required unless passed in JSON)
+  --command <cmd>           Shell command to run (required unless passed in JSON; alias: --cmd)
   --machine <id>            Target machine ID (repeatable, or comma-separated)
   --all-online              Run on every online machine
   --cwd <dir>               Working directory on target machines
   --title <title>           Optional display title
   --wait-ms <ms>            Wait up to ms for completion (default 15000)
   --timeout-ms <ms>         Optional hard command timeout
-  --max-concurrency <n>     Max concurrent machines (1-16)`,
-    transfer: `Usage: happy orch transfer --from-machine <id|current> --from-path <path> (--to-machine <id|current> ... | --all-online) --to-path <path> [options]
-   or: happy orch transfer (--input '<json>' | --input - | --input-file <path>)
+  --max-concurrency <n>     Max concurrent machines (1-16)
+  --pretty                  Pretty-print JSON output`;
 
-Copy a file or directory (up to 2 GiB) between machines.
+const TRANSFER_HELP = `Usage: happy transfer --from-machine <id|current> --from-path <path> (--to-machine <id|current> ... | --all-online) --to-path <path> [options]
+   or: happy transfer (--input '<json>' | --input - | --input-file <path>)
+
+Copy a file or directory (up to 2 GiB) between machines ("current" = this machine).
 
 Options:
   --from-machine <id>       Source machine ID or "current"
@@ -152,22 +187,36 @@ Options:
   --overwrite               Overwrite existing destination
   --title <title>           Optional display title
   --wait-ms <ms>            Wait up to ms for completion (default 30000)
-  --timeout-ms <ms>         Optional hard timeout`,
-    list: `Usage: happy orch list [--status <status>] [--limit <n>] [--cursor <cursor>] [--pretty]
+  --timeout-ms <ms>         Optional hard timeout
+  --pretty                  Pretty-print JSON output`;
 
-List orchestrator runs for this account.`,
-    pend: `Usage: happy orch pend <runId> [--task-id <taskId>] [--pretty]
-   or: happy orch pend --run-id <runId> [--task-id <taskId>]
+const RUN_HELP = `Usage: happy run <subcommand> [options]
 
-Fetch current status and task outputs for an orchestrator run.`,
-    send: `Usage: happy orch send <taskId> --message <text> [--pretty]
-   or: happy orch send (--input '<json>' | --input - | --input-file <path>)
+Inspect or cancel asynchronous \`happy exec\` / \`happy transfer\` runs.
 
-Send a follow-up message to continue a completed or failed task in its existing child session.`,
-    cancel: `Usage: happy orch cancel <runId> [--reason <text>] [--pretty]
-   or: happy orch cancel --run-id <runId> [--reason <text>]
+Subcommands:
+  read      Fetch status and outputs for an exec/transfer run (aliases: show, status)
+  list      List recent exec/transfer runs for this account
+  cancel    Cancel an active exec/transfer run (alias: stop)
 
-Cancel an orchestrator run and its active tasks.`,
+Run \`happy run <subcommand> --help\` for detailed options.`;
+
+const RUN_SUBCOMMAND_HELP: Record<string, string> = {
+    read: `Usage: happy run read <runId> [--task <taskId>] [--pretty]
+   or: happy run read --run-id <runId> [--task-id <taskId>]
+
+Fetch current status and outputs for an asynchronous \`happy exec\` or \`happy transfer\` run.
+Pass \`--task <taskId>\` to read full uncompacted output for one specific machine task.`,
+    show: `Alias for \`happy run read\`.`,
+    status: `Alias for \`happy run read\`.`,
+    list: `Usage: happy run list [--status <status>] [--limit <n>] [--cursor <cursor>] [--pretty]
+
+List recent \`happy exec\` / \`happy transfer\` runs for this account.`,
+    cancel: `Usage: happy run cancel <runId> [--reason <text>] [--pretty]
+   or: happy run cancel --run-id <runId> [--reason <text>]
+
+Cancel a running \`happy exec\` or \`happy transfer\` run.`,
+    stop: `Alias for \`happy run cancel\`.`,
 };
 
 const SCHEDULE_HELP = `Usage: happy schedule <subcommand> [options]
@@ -343,19 +392,10 @@ export async function handleStatusCommand(argv: readonly string[]): Promise<numb
     }
 }
 
-export async function handleOrchCommand(argv: readonly string[]): Promise<number> {
-    const subcommand = argv[0];
-    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
-        process.stdout.write(`${ORCH_HELP}\n`);
-        return 0;
-    }
-
-    const rest = argv.slice(1);
-    const booleanFlags = new Set(['all-online', 'overwrite']);
-    const repeatableFlags = new Set(['machine', 'machine-id', 'to-machine', 'to-machine-id']);
+export async function handleContextCommand(argv: readonly string[]): Promise<number> {
     let parsed: ParsedPlatformArgs;
     try {
-        parsed = parsePlatformArgs(rest, { booleanFlags, repeatableFlags });
+        parsed = parsePlatformArgs(argv);
     } catch (error) {
         return writeCliError(error, { json: true });
     }
@@ -364,144 +404,110 @@ export async function handleOrchCommand(argv: readonly string[]): Promise<number
     const human = parsed.flags.human === true && parsed.flags.json !== true;
 
     if (wantsHelp(parsed)) {
-        const subHelp = ORCH_SUBCOMMAND_HELP[subcommand];
-        if (subHelp) {
-            process.stdout.write(`${subHelp}\n`);
-            return 0;
-        }
-        process.stdout.write(`${ORCH_HELP}\n`);
+        process.stdout.write(`${CONTEXT_HELP}\n`);
         return 0;
     }
 
     try {
         const jsonInput = await readStructuredJsonInput(parsed.flags);
+        const args = {
+            ...(jsonInput ?? {}),
+            ...pickDefined({
+                machineId: getStringFlag(parsed.flags, 'machine', 'machine-id'),
+            }),
+        };
+        const data = await invokeSessionBridgeAction('context', args, { timeoutMs: 30_000 });
+        writeCliJsonSuccess(data, { pretty });
+        return 0;
+    } catch (error) {
+        return writeCliError(error, { json: !human });
+    }
+}
 
-        switch (subcommand) {
-            case 'context': {
-                const data = await invokeSessionBridgeAction('orch.context', jsonInput ?? {}, { timeoutMs: 30_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'submit': {
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        title: getStringFlag(parsed.flags, 'title'),
-                        maxConcurrency: getIntFlag(parsed.flags, 'max-concurrency'),
-                        idempotencyKey: getStringFlag(parsed.flags, 'idempotency-key'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.submit', args, { timeoutMs: 30_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'exec': {
-                const waitMs = getIntFlag(parsed.flags, 'wait-ms') ?? (typeof jsonInput?.waitMs === 'number' ? jsonInput.waitMs : 15_000);
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        command: getStringFlag(parsed.flags, 'command', 'cmd'),
-                        machineIds: getStringListFlag(parsed.flags, 'machine', 'machine-id'),
-                        allOnline: parsed.flags['all-online'] === true ? true : undefined,
-                        workingDirectory: getStringFlag(parsed.flags, 'cwd', 'working-directory', 'directory'),
-                        timeoutMs: getIntFlag(parsed.flags, 'timeout-ms'),
-                        waitMs: getIntFlag(parsed.flags, 'wait-ms'),
-                        maxConcurrency: getIntFlag(parsed.flags, 'max-concurrency'),
-                        title: getStringFlag(parsed.flags, 'title'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.exec', args, {
-                    timeoutMs: Math.max(30_000, waitMs + 20_000),
-                });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'transfer': {
-                const waitMs = getIntFlag(parsed.flags, 'wait-ms') ?? (typeof jsonInput?.waitMs === 'number' ? jsonInput.waitMs : 30_000);
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        fromMachineId: getStringFlag(parsed.flags, 'from-machine', 'from-machine-id'),
-                        fromPath: getStringFlag(parsed.flags, 'from-path'),
-                        toMachineIds: getStringListFlag(parsed.flags, 'to-machine', 'to-machine-id'),
-                        allOnline: parsed.flags['all-online'] === true ? true : undefined,
-                        toPath: getStringFlag(parsed.flags, 'to-path'),
-                        overwrite: parsed.flags.overwrite === true ? true : undefined,
-                        timeoutMs: getIntFlag(parsed.flags, 'timeout-ms'),
-                        waitMs: getIntFlag(parsed.flags, 'wait-ms'),
-                        title: getStringFlag(parsed.flags, 'title'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.transfer', args, {
-                    timeoutMs: Math.max(45_000, waitMs + 20_000),
-                });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'list': {
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        status: getStringFlag(parsed.flags, 'status'),
-                        limit: getIntFlag(parsed.flags, 'limit'),
-                        cursor: getStringFlag(parsed.flags, 'cursor'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.list', args, { timeoutMs: 20_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'pend':
-            case 'status': {
-                const runId = getStringFlag(parsed.flags, 'run-id') ?? parsed.positionals[0];
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        runId,
-                        taskId: getStringFlag(parsed.flags, 'task-id'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.pend', args, { timeoutMs: 20_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'send': {
-                const taskId = getStringFlag(parsed.flags, 'task-id') ?? parsed.positionals[0];
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        taskId,
-                        message: getStringFlag(parsed.flags, 'message', 'msg'),
-                        controllerSessionId: getStringFlag(parsed.flags, 'controller-session-id'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.send', args, { timeoutMs: 20_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            case 'cancel': {
-                const runId = getStringFlag(parsed.flags, 'run-id') ?? parsed.positionals[0];
-                const args = {
-                    ...(jsonInput ?? {}),
-                    ...pickDefined({
-                        runId,
-                        reason: getStringFlag(parsed.flags, 'reason'),
-                    }),
-                };
-                const data = await invokeSessionBridgeAction('orch.cancel', args, { timeoutMs: 20_000 });
-                writeCliJsonSuccess(data, { pretty });
-                return 0;
-            }
-            default:
-                throw new HappyCliError(
-                    'unknown_subcommand',
-                    `Unknown subcommand "happy orch ${subcommand}".`,
-                    {
-                        exitCode: 2,
-                        nextSteps: ['Run `happy orch --help` to see supported subcommands.'],
-                    },
-                );
-        }
+export async function handleExecCommand(argv: readonly string[]): Promise<number> {
+    const booleanFlags = new Set(['all-online']);
+    const repeatableFlags = new Set(['machine', 'machine-id']);
+    let parsed: ParsedPlatformArgs;
+    try {
+        parsed = parsePlatformArgs(argv, { booleanFlags, repeatableFlags });
+    } catch (error) {
+        return writeCliError(error, { json: true });
+    }
+
+    const pretty = parsed.flags.pretty === true;
+    const human = parsed.flags.human === true && parsed.flags.json !== true;
+
+    if (wantsHelp(parsed) || argv.length === 0) {
+        process.stdout.write(`${EXEC_HELP}\n`);
+        return 0;
+    }
+
+    try {
+        const jsonInput = await readStructuredJsonInput(parsed.flags);
+        const waitMs = getIntFlag(parsed.flags, 'wait-ms') ?? (typeof jsonInput?.waitMs === 'number' ? jsonInput.waitMs : 15_000);
+        const args = {
+            ...(jsonInput ?? {}),
+            ...pickDefined({
+                command: getStringFlag(parsed.flags, 'command', 'cmd'),
+                machineIds: getStringListFlag(parsed.flags, 'machine', 'machine-id'),
+                allOnline: parsed.flags['all-online'] === true ? true : undefined,
+                workingDirectory: getStringFlag(parsed.flags, 'cwd', 'working-directory', 'directory'),
+                timeoutMs: getIntFlag(parsed.flags, 'timeout-ms'),
+                waitMs: getIntFlag(parsed.flags, 'wait-ms'),
+                maxConcurrency: getIntFlag(parsed.flags, 'max-concurrency'),
+                title: getStringFlag(parsed.flags, 'title'),
+            }),
+        };
+        const data = await invokeSessionBridgeAction('exec', args, {
+            timeoutMs: Math.max(30_000, waitMs + 20_000),
+        });
+        writeCliJsonSuccess(data, { pretty });
+        return 0;
+    } catch (error) {
+        return writeCliError(error, { json: !human });
+    }
+}
+
+export async function handleTransferCommand(argv: readonly string[]): Promise<number> {
+    const booleanFlags = new Set(['all-online', 'overwrite']);
+    const repeatableFlags = new Set(['to-machine', 'to-machine-id']);
+    let parsed: ParsedPlatformArgs;
+    try {
+        parsed = parsePlatformArgs(argv, { booleanFlags, repeatableFlags });
+    } catch (error) {
+        return writeCliError(error, { json: true });
+    }
+
+    const pretty = parsed.flags.pretty === true;
+    const human = parsed.flags.human === true && parsed.flags.json !== true;
+
+    if (wantsHelp(parsed) || argv.length === 0) {
+        process.stdout.write(`${TRANSFER_HELP}\n`);
+        return 0;
+    }
+
+    try {
+        const jsonInput = await readStructuredJsonInput(parsed.flags);
+        const waitMs = getIntFlag(parsed.flags, 'wait-ms') ?? (typeof jsonInput?.waitMs === 'number' ? jsonInput.waitMs : 30_000);
+        const args = {
+            ...(jsonInput ?? {}),
+            ...pickDefined({
+                fromMachineId: getStringFlag(parsed.flags, 'from-machine', 'from-machine-id'),
+                fromPath: getStringFlag(parsed.flags, 'from-path'),
+                toMachineIds: getStringListFlag(parsed.flags, 'to-machine', 'to-machine-id'),
+                allOnline: parsed.flags['all-online'] === true ? true : undefined,
+                toPath: getStringFlag(parsed.flags, 'to-path'),
+                overwrite: parsed.flags.overwrite === true ? true : undefined,
+                timeoutMs: getIntFlag(parsed.flags, 'timeout-ms'),
+                waitMs: getIntFlag(parsed.flags, 'wait-ms'),
+                title: getStringFlag(parsed.flags, 'title'),
+            }),
+        };
+        const data = await invokeSessionBridgeAction('transfer', args, {
+            timeoutMs: Math.max(45_000, waitMs + 20_000),
+        });
+        writeCliJsonSuccess(data, { pretty });
+        return 0;
     } catch (error) {
         return writeCliError(error, { json: !human });
     }
@@ -784,18 +790,266 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
     }
 }
 
+export async function handleSubsessionCommand(argv: readonly string[]): Promise<number> {
+    const subcommand = argv[0];
+    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+        process.stdout.write(`${SUBSESSION_HELP}\n`);
+        return 0;
+    }
+
+    const rest = argv.slice(1);
+    const booleanFlags = new Set(['active-only', 'create-dir', 'create-directory', 'use-worktree']);
+    let parsed: ParsedPlatformArgs;
+    try {
+        parsed = parsePlatformArgs(rest, { booleanFlags });
+    } catch (error) {
+        return writeCliError(error, { json: true });
+    }
+
+    const pretty = parsed.flags.pretty === true;
+    const human = parsed.flags.human === true && parsed.flags.json !== true;
+
+    if (wantsHelp(parsed)) {
+        const subHelp = SUBSESSION_SUBCOMMAND_HELP[subcommand];
+        if (subHelp) {
+            process.stdout.write(`${subHelp}\n`);
+            return 0;
+        }
+        process.stdout.write(`${SUBSESSION_HELP}\n`);
+        return 0;
+    }
+
+    try {
+        switch (subcommand) {
+            case 'create':
+            case 'spawn': {
+                const jsonValue = await readStructuredJsonValue(parsed.flags);
+                let payload: Record<string, unknown>;
+                if (Array.isArray(jsonValue)) {
+                    payload = { tasks: jsonValue };
+                } else if (jsonValue && Array.isArray((jsonValue as any).tasks)) {
+                    payload = jsonValue;
+                } else {
+                    const base = (jsonValue ?? {}) as Record<string, unknown>;
+                    const rawAgent = getStringFlag(parsed.flags, 'agent', 'provider') ?? (typeof base.provider === 'string' ? base.provider : undefined);
+                    const rawDir = getStringFlag(parsed.flags, 'directory', 'cwd', 'working-directory')
+                        ?? (typeof base.workingDirectory === 'string' ? base.workingDirectory : undefined);
+                    const rawModel = getStringFlag(parsed.flags, 'model-mode', 'model')
+                        ?? (typeof base.model === 'string' ? base.model : undefined);
+                    payload = {
+                        ...base,
+                        ...pickDefined({
+                            machineId: getStringFlag(parsed.flags, 'machine', 'machine-id'),
+                            directory: rawDir,
+                            agent: rawAgent,
+                            qoderBuild: getStringFlag(parsed.flags, 'qoder-build'),
+                            title: getStringFlag(parsed.flags, 'title'),
+                            createDirectory: getBoolFlag(parsed.flags, 'create-dir', 'create-directory'),
+                            useWorktree: getBoolFlag(parsed.flags, 'use-worktree'),
+                            prompt: getStringFlag(parsed.flags, 'prompt', 'message', 'msg'),
+                            modelMode: rawModel,
+                            permissionMode: getStringFlag(parsed.flags, 'permission-mode'),
+                        }),
+                    };
+                }
+                const data = await invokeSessionBridgeAction('subsession.create', payload, { timeoutMs: 90_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'list': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        activeOnly: parsed.flags['active-only'] === true ? true : undefined,
+                        limit: getIntFlag(parsed.flags, 'limit'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.list', args, { timeoutMs: 25_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'read':
+            case 'show': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const subsessionId = getStringFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        subsessionId,
+                        limit: getIntFlag(parsed.flags, 'limit'),
+                        afterSeq: getIntFlag(parsed.flags, 'after-seq'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.read', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'send': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const subsessionId = getStringFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? parsed.positionals[0];
+                const message = getStringFlag(parsed.flags, 'message', 'msg', 'prompt')
+                    ?? (parsed.positionals.length > 1 ? parsed.positionals.slice(1).join(' ') : undefined);
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        subsessionId,
+                        message,
+                        modelMode: getStringFlag(parsed.flags, 'model-mode', 'model'),
+                        permissionMode: getStringFlag(parsed.flags, 'permission-mode'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.send', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'stop':
+            case 'cancel': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const subsessionId = getStringFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ subsessionId }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.stop', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'archive': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const subsessionId = getStringFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ subsessionId }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.archive', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            default:
+                throw new HappyCliError(
+                    'unknown_subcommand',
+                    `Unknown subcommand "happy subsession ${subcommand}".`,
+                    {
+                        exitCode: 2,
+                        nextSteps: ['Run `happy subsession --help` to see supported subcommands.'],
+                    },
+                );
+        }
+    } catch (error) {
+        return writeCliError(error, { json: !human });
+    }
+}
+
+export async function handleRunCommand(argv: readonly string[]): Promise<number> {
+    const subcommand = argv[0];
+    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+        process.stdout.write(`${RUN_HELP}\n`);
+        return 0;
+    }
+
+    const rest = argv.slice(1);
+    let parsed: ParsedPlatformArgs;
+    try {
+        parsed = parsePlatformArgs(rest);
+    } catch (error) {
+        return writeCliError(error, { json: true });
+    }
+
+    const pretty = parsed.flags.pretty === true;
+    const human = parsed.flags.human === true && parsed.flags.json !== true;
+
+    if (wantsHelp(parsed)) {
+        const subHelp = RUN_SUBCOMMAND_HELP[subcommand];
+        if (subHelp) {
+            process.stdout.write(`${subHelp}\n`);
+            return 0;
+        }
+        process.stdout.write(`${RUN_HELP}\n`);
+        return 0;
+    }
+
+    try {
+        const jsonInput = await readStructuredJsonInput(parsed.flags);
+
+        switch (subcommand) {
+            case 'read':
+            case 'show':
+            case 'status': {
+                const runId = getStringFlag(parsed.flags, 'run-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        runId,
+                        taskId: getStringFlag(parsed.flags, 'task', 'task-id'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('run.read', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'list': {
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        status: getStringFlag(parsed.flags, 'status'),
+                        limit: getIntFlag(parsed.flags, 'limit'),
+                        cursor: getStringFlag(parsed.flags, 'cursor'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('run.list', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'cancel':
+            case 'stop': {
+                const runId = getStringFlag(parsed.flags, 'run-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        runId,
+                        reason: getStringFlag(parsed.flags, 'reason'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('run.cancel', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            default:
+                throw new HappyCliError(
+                    'unknown_subcommand',
+                    `Unknown subcommand "happy run ${subcommand}".`,
+                    {
+                        exitCode: 2,
+                        nextSteps: ['Run `happy run --help` to see supported subcommands.'],
+                    },
+                );
+        }
+    } catch (error) {
+        return writeCliError(error, { json: !human });
+    }
+}
+
 export async function handlePlatformCommand(
-    command: 'status' | 'session' | 'orch' | 'schedule',
+    command: 'status' | 'context' | 'exec' | 'transfer' | 'run' | 'session' | 'subsession' | 'schedule',
     argv: readonly string[],
 ): Promise<number> {
     switch (command) {
         case 'status':
             return handleStatusCommand(argv);
-        case 'orch':
-            return handleOrchCommand(argv);
+        case 'context':
+            return handleContextCommand(argv);
+        case 'exec':
+            return handleExecCommand(argv);
+        case 'transfer':
+            return handleTransferCommand(argv);
+        case 'run':
+            return handleRunCommand(argv);
         case 'schedule':
             return handleScheduleCommand(argv);
         case 'session':
             return handleSessionCommand(argv);
+        case 'subsession':
+            return handleSubsessionCommand(argv);
     }
 }

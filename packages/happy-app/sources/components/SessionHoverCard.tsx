@@ -8,7 +8,7 @@ import { Text } from '@/components/StyledText';
 import { Modal } from '@/modal';
 import { sessionUpdateSummary } from '@/sync/ops';
 import { Typography } from '@/constants/Typography';
-import { useLocalSetting, useMachine, useOrchestratorRunningTaskCount, useSession, useSessionHasDraft, useSessionNextScheduledAt, useSessionPinned } from '@/sync/storage';
+import { useLocalSetting, useMachine, useSession, useSessionHasDraft, useSessionNextScheduledAt, useSessionPinned } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import type { Session } from '@/sync/storageTypes';
 import { t } from '@/text';
@@ -247,7 +247,6 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
         const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
     }, [nextScheduledAt]);
-    const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const machineId = session.metadata?.machineId;
     // A pinned session is out of the list below; this finds where it would sit there.
     const locatable = canLocateSessionProject(session.id);
@@ -310,7 +309,6 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
             title: t('pendingQueue.scheduledAt', { time: getPendingScheduleInfo(nextScheduledAt, now)!.time }),
         });
     }
-    if (runningTaskCount > 0) badges.push({ key: 'runningTasks', text: t('sessionHoverCard.runningTasks', { count: runningTaskCount }) });
 
     return (
         <View

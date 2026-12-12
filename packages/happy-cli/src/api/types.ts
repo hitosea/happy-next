@@ -11,8 +11,10 @@ import {
   createEnvelope,
   messageAttachmentSchema,
   peerMessageSourceSchema,
+  subsessionCallbackMetaSchema,
   type PendingSteerAck,
   type PendingSteerResult,
+  type SessionSubsessionMetadata,
 } from 'happy-wire'
 import type {
   ApiUpdateMachineState as WireApiUpdateMachineState,
@@ -294,6 +296,7 @@ export const MessageMetaSchema = z.object({
   suppressThinking: z.boolean().optional(), // The sending device asked this turn's thinking stay off the server; absent = upload it
   turn: z.string().optional(), // The Claude turn an agent message went out under (see ApiSession.turn)
   peerSource: peerMessageSourceSchema.optional(), // Provenance metadata when delivered from another Happy session via CLI
+  subsessionCallback: subsessionCallbackMetaSchema.optional(), // Provenance metadata when parent receives a subsession callback
 })
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>
@@ -497,6 +500,7 @@ export type Metadata = {
     runId: string;
     taskTitle?: string;
   },
+  subsession?: SessionSubsessionMetadata,
 };
 
 export type AgentState = {

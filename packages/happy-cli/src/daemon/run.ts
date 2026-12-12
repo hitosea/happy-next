@@ -27,23 +27,16 @@ import { startDaemonControlServer } from './controlServer';
 import { startLocalTerminalServer } from '@/modules/terminal/localTerminalServer';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
-import { execSync, exec, type ChildProcess } from 'child_process';
+import { execSync, exec } from 'child_process';
 import { join } from 'path';
 import { projectPath } from '@/projectPath';
 import { getTmuxUtilities, isTmuxAvailable, parseTmuxSessionIdentifier, formatTmuxSessionIdentifier } from '@/utils/tmux';
 import { expandEnvironmentVariables } from '@/utils/expandEnvVars';
 import {
-  appendOutputChunk,
-  buildOrchestratorEnv,
-  buildExecutionOutputText,
-  buildOutputSummary,
-  mapFinishStatus,
   type OrchestratorCancelPayload,
   type OrchestratorDispatchPayload,
-  type OrchestratorFinishStatus,
 } from '@/orchestrator/common';
 import { createOrchestratorEnvelopeOpener, type OrchestratorEnvelopeOpener } from '@/orchestrator/seal';
-import { extractCodexSessionId, extractGeminiSessionId, extractGeminiSessionIdFromJsonLine, normalizeAntigravityOutputText, normalizeDeepSeekOutputText, normalizeGeminiOutputText } from './orchestratorOutput';
 import { createOrchestratorShellExecutor, reportWithRetry } from './orchestratorShell';
 import { createOrchestratorTransferExecutor } from './orchestratorTransfer';
 import { createScheduledTaskEnvelopeOpener } from '@/scheduledTasks/seal';
@@ -54,17 +47,7 @@ import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import { UsageSyncer } from '@/usage/syncer';
 import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
 
-const ORCHESTRATOR_WATCHDOG_GRACE_MS = 5_000;
-const ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT = 64_000;
-const ORCHESTRATOR_SHUTDOWN_WAIT_MS = 8_000;
 const ORCHESTRATOR_RECONCILE_DEADLINE_MS = 5 * 60_000;
-// Providers run in a JSON output mode: they report their own session id, and the answer is read out of the JSON
-const JSON_OUTPUT_NORMALIZERS: Readonly<Record<string, (stdout: string) => string>> = {
-  gemini: normalizeGeminiOutputText,
-  antigravity: normalizeAntigravityOutputText,
-  deepseek: normalizeDeepSeekOutputText,
-};
-const JSON_OUTPUT_PROVIDERS: ReadonlySet<string> = new Set(Object.keys(JSON_OUTPUT_NORMALIZERS));
 
 // Prepare initial metadata
 export const initialMachineMetadata: MachineMetadata = {
@@ -199,303 +182,13 @@ export async function startDaemon(): Promise<void> {
     // Helper functions
     const getCurrentChildren = () => Array.from(pidToTrackedSession.values());
 
-    type ManagedOrchestratorExecution = {
-      payload: OrchestratorDispatchPayload;
-      child: ChildProcess;
-      startedAtIso: string;
-      cancelRequested: boolean;
-      watchdogTriggered: boolean;
-      detectedChildSessionId: string | null;
-      startReportPromise: Promise<void>;
-      finishReportPromise: Promise<void> | null;
-      stdout: string;
-      stderr: string;
-      stdoutLineBuffer: string;
-      watchdogTimer: NodeJS.Timeout | null;
-      killTimer: NodeJS.Timeout | null;
-    };
-
-    const executionIdToManagedExecution = new Map<string, ManagedOrchestratorExecution>();
-
-    const clearExecutionTimers = (execution: ManagedOrchestratorExecution) => {
-      if (execution.watchdogTimer) {
-        clearTimeout(execution.watchdogTimer);
-        execution.watchdogTimer = null;
-      }
-      if (execution.killTimer) {
-        clearTimeout(execution.killTimer);
-        execution.killTimer = null;
-      }
-    };
-
-    const requestExecutionTermination = (execution: ManagedOrchestratorExecution) => {
-      if (execution.child.killed) {
-        return;
-      }
-
-      try {
-        execution.child.kill('SIGTERM');
-      } catch (error) {
-        logger.debug(`[ORCHESTRATOR] Failed to send SIGTERM for execution ${execution.payload.executionId}`, error);
-      }
-
-      if (execution.killTimer) {
-        return;
-      }
-      execution.killTimer = setTimeout(() => {
-        execution.killTimer = null;
-        if (execution.child.exitCode !== null || execution.child.signalCode !== null) {
-          return;
-        }
-        try {
-          execution.child.kill('SIGKILL');
-        } catch (error) {
-          logger.debug(`[ORCHESTRATOR] Failed to send SIGKILL for execution ${execution.payload.executionId}`, error);
-        }
-      }, ORCHESTRATOR_WATCHDOG_GRACE_MS);
-    };
-
-    const reportExecutionFinish = async (execution: ManagedOrchestratorExecution, opts: {
-      status: OrchestratorFinishStatus;
-      exitCode: number | null;
-      signal: string | null;
-      errorCode?: string | null;
-      errorMessage?: string | null;
-    }) => {
-      if (execution.finishReportPromise) {
-        await execution.finishReportPromise;
-        return;
-      }
-      execution.finishReportPromise = (async () => {
-        const normalizeOutput = JSON_OUTPUT_NORMALIZERS[execution.payload.provider];
-        const normalizedStdout = normalizeOutput ? normalizeOutput(execution.stdout) : execution.stdout.trim();
-        const outputText = buildExecutionOutputText({ status: opts.status, stdout: normalizedStdout, stderr: execution.stderr });
-        const outputSummary = buildOutputSummary(normalizedStdout, execution.stderr);
-        const normalizedChildSessionId = execution.detectedChildSessionId?.trim();
-
-        clearExecutionTimers(execution);
-        // Retried until the server has it (the execution counts as live for reconciling until
-        // then), so a run whose last task ends while the server is restarting still ends
-        await reportWithRetry(`finish of execution ${execution.payload.executionId}`, () => api.reportOrchestratorExecutionFinish({
-          executionId: execution.payload.executionId,
-          taskId: execution.payload.taskId,
-          dispatchToken: execution.payload.dispatchToken,
-          status: opts.status,
-          finishedAt: new Date().toISOString(),
-          exitCode: opts.exitCode,
-          signal: opts.signal,
-          outputSummary: outputSummary ?? undefined,
-          outputText: outputText || undefined,
-          childSessionId: normalizedChildSessionId ? normalizedChildSessionId : undefined,
-          errorCode: opts.errorCode,
-          errorMessage: opts.errorMessage,
-        }), Infinity);
-        executionIdToManagedExecution.delete(execution.payload.executionId);
-      })();
-      await execution.finishReportPromise;
-    };
-
-    const finalizeExecution = async (executionId: string, exitCode: number | null, signal: string | null) => {
-      const execution = executionIdToManagedExecution.get(executionId);
-      if (!execution) {
-        return;
-      }
-
-      if (!execution.detectedChildSessionId && JSON_OUTPUT_PROVIDERS.has(execution.payload.provider) && execution.payload.executionType === 'initial') {
-        const parsed = extractGeminiSessionId(execution.stdout);
-        if (parsed) {
-          execution.detectedChildSessionId = parsed;
-        }
-      }
-
-      const status = mapFinishStatus({
-        watchdogTriggered: execution.watchdogTriggered,
-        cancelRequested: execution.cancelRequested,
-        exitCode,
-      });
-
-      await execution.startReportPromise;
-      await reportExecutionFinish(execution, {
-        status,
-        exitCode,
-        signal,
-        errorCode: status === 'timeout'
-          ? 'WATCHDOG_TIMEOUT'
-          : status === 'failed'
-            ? 'PROCESS_EXIT_NON_ZERO'
-            : undefined,
-        errorMessage: status === 'timeout'
-          ? `Execution exceeded timeout (${execution.payload.timeoutMs}ms)`
-          : status === 'failed'
-            ? `Process exited with code ${exitCode ?? 'unknown'}${signal ? ` (signal ${signal})` : ''}`
-            : undefined,
-      });
-    };
-
-    // The provider session id is known long before the execution finishes (Codex prints it in its
-    // header). Report it right away so clients can read the live conversation of a running task.
-    const recordDetectedChildSessionId = (execution: ManagedOrchestratorExecution, childSessionId: string) => {
-      execution.detectedChildSessionId = childSessionId;
-      void execution.startReportPromise
-        .then(() => api.reportOrchestratorExecutionChildSession({
-          executionId: execution.payload.executionId,
-          dispatchToken: execution.payload.dispatchToken,
-          childSessionId,
-        }))
-        .catch((error) => {
-          logger.debug(`[ORCHESTRATOR] Failed to report child session for execution ${execution.payload.executionId}`, error);
-        });
-    };
-
-    const handleOrchestratorDispatch = async (dispatched: OrchestratorDispatchPayload): Promise<{ accepted: boolean; duplicate?: boolean }> => {
-      // The task runs as its sealed envelope says, not as the server does. Opened first: from the
-      // check below to spawning nothing waits, so a dispatch the server repeated cannot run twice.
-      const { envelope, resumeMessage } = await opener.open('task', dispatched);
-      const payload: OrchestratorDispatchPayload = {
-        ...dispatched,
-        provider: envelope.provider,
-        model: envelope.model,
-        prompt: resumeMessage ?? envelope.prompt,
-        workingDirectory: envelope.workingDirectory,
-      };
-      const existing = executionIdToManagedExecution.get(payload.executionId);
-      if (existing) {
-        if (existing.payload.dispatchToken !== payload.dispatchToken) {
-          throw new Error(`Execution ${payload.executionId} already running with different dispatchToken`);
-        }
-        return { accepted: true, duplicate: true };
-      }
-
-      const oneshotEnv = buildOrchestratorEnv(payload);
-      const child = spawnHappyCLI(['orchestrator-oneshot', '--provider', payload.provider], {
-        cwd: os.homedir(),
-        detached: false,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          ...oneshotEnv,
-        },
-      });
-
-      const execution: ManagedOrchestratorExecution = {
-        payload,
-        child,
-        startedAtIso: new Date().toISOString(),
-        cancelRequested: false,
-        watchdogTriggered: false,
-        detectedChildSessionId: payload.childSessionId ?? null,
-        startReportPromise: Promise.resolve(),
-        finishReportPromise: null,
-        stdout: '',
-        stderr: '',
-        stdoutLineBuffer: '',
-        watchdogTimer: null,
-        killTimer: null,
-      };
-      execution.startReportPromise = api.reportOrchestratorExecutionStart({
-        executionId: payload.executionId,
-        dispatchToken: payload.dispatchToken,
-        startedAt: execution.startedAtIso,
-        pid: child.pid,
-      }).catch((error) => {
-        logger.debug(`[ORCHESTRATOR] Failed to report start for execution ${payload.executionId}`, error);
-      });
-      executionIdToManagedExecution.set(payload.executionId, execution);
-
-      child.stdout?.on('data', (chunk: Buffer | string) => {
-        const text = chunk.toString();
-        execution.stdout = appendOutputChunk(execution.stdout, text, ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT);
-
-        if (!execution.detectedChildSessionId) {
-          if (payload.provider === 'codex' && payload.executionType === 'initial') {
-            const probe = `${execution.stdoutLineBuffer}${text}`;
-            const parsed = extractCodexSessionId(probe);
-            if (parsed) {
-              recordDetectedChildSessionId(execution, parsed);
-            }
-            execution.stdoutLineBuffer = probe.slice(-256);
-          } else if (JSON_OUTPUT_PROVIDERS.has(payload.provider) && payload.executionType === 'initial') {
-            execution.stdoutLineBuffer += text;
-            const lines = execution.stdoutLineBuffer.split(/\r?\n/);
-            execution.stdoutLineBuffer = lines.pop() ?? '';
-            for (const line of lines) {
-              const parsed = extractGeminiSessionIdFromJsonLine(line);
-              if (parsed) {
-                recordDetectedChildSessionId(execution, parsed);
-                break;
-              }
-            }
-          }
-        }
-      });
-      child.stderr?.on('data', (chunk: Buffer | string) => {
-        const text = chunk.toString();
-        execution.stderr = appendOutputChunk(execution.stderr, text, ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT);
-        if (!execution.detectedChildSessionId && payload.provider === 'codex' && payload.executionType === 'initial') {
-          const probe = `${execution.stdoutLineBuffer}${text}`;
-          const parsed = extractCodexSessionId(probe);
-          if (parsed) {
-            recordDetectedChildSessionId(execution, parsed);
-          }
-          execution.stdoutLineBuffer = probe.slice(-256);
-        }
-      });
-
-      child.once('error', async (error) => {
-        execution.stderr = appendOutputChunk(execution.stderr, `\n${error.message}\n`, ORCHESTRATOR_OUTPUT_CAPTURE_LIMIT);
-        await execution.startReportPromise;
-        await reportExecutionFinish(execution, {
-          status: execution.watchdogTriggered ? 'timeout' : (execution.cancelRequested ? 'cancelled' : 'failed'),
-          exitCode: execution.child.exitCode,
-          signal: execution.child.signalCode,
-          errorCode: 'SPAWN_ERROR',
-          errorMessage: error.message,
-        });
-      });
-
-      child.once('exit', async (code, signal) => {
-        await finalizeExecution(payload.executionId, code, signal);
-      });
-
-      execution.watchdogTimer = setTimeout(() => {
-        execution.watchdogTimer = null;
-        execution.watchdogTriggered = true;
-        requestExecutionTermination(execution);
-      }, payload.timeoutMs);
-
-      return { accepted: true };
+    // Legacy one-shot AI orchestration has been replaced by first-class `happy subsession`.
+    const handleOrchestratorDispatch = async (_dispatched: OrchestratorDispatchPayload): Promise<{ accepted: boolean; duplicate?: boolean }> => {
+      throw new Error('Legacy one-shot orchestrator dispatch is no longer supported; use `happy subsession create` instead.');
     };
 
     const handleOrchestratorCancel = async (payload: OrchestratorCancelPayload): Promise<{ accepted: boolean; notFound?: boolean }> => {
-      const execution = executionIdToManagedExecution.get(payload.executionId);
-      if (!execution) {
-        return shellExecutor?.cancel(payload) ?? transferExecutor?.cancel(payload) ?? { accepted: true, notFound: true };
-      }
-      if (execution.payload.dispatchToken !== payload.dispatchToken) {
-        throw new Error(`dispatchToken mismatch for execution ${payload.executionId}`);
-      }
-
-      execution.cancelRequested = true;
-      requestExecutionTermination(execution);
-      return { accepted: true };
-    };
-
-    const stopAllOrchestratorExecutions = async (): Promise<void> => {
-      const executions = Array.from(executionIdToManagedExecution.values());
-      if (executions.length === 0) {
-        return;
-      }
-
-      logger.debug(`[ORCHESTRATOR] Stopping ${executions.length} running orchestrator execution(s)`);
-      for (const execution of executions) {
-        execution.cancelRequested = true;
-        requestExecutionTermination(execution);
-      }
-
-      const deadline = Date.now() + ORCHESTRATOR_SHUTDOWN_WAIT_MS;
-      while (executionIdToManagedExecution.size > 0 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      return shellExecutor?.cancel(payload) ?? transferExecutor?.cancel(payload) ?? { accepted: true, notFound: true };
     };
 
     // Handle webhook from happy session reporting itself
@@ -1192,7 +885,7 @@ export async function startDaemon(): Promise<void> {
       getActivity: () => ({
         sessions: pidToTrackedSession.size,
         terminals: apiMachine.terminalsLostOnRestart,
-        executions: executionIdToManagedExecution.size + (shellExecutor?.liveExecutionIds().length ?? 0) + (transferExecutor?.liveExecutionIds().length ?? 0),
+        executions: (shellExecutor?.liveExecutionIds().length ?? 0) + (transferExecutor?.liveExecutionIds().length ?? 0),
       }),
       reportStatus: (cliUpdate) => {
         apiMachine.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', cliUpdate })).catch((error) => {
@@ -1224,7 +917,6 @@ export async function startDaemon(): Promise<void> {
       orchestratorReconcile: () => reportWithRetry('orchestrator reconcile', () => api.reconcileOrchestratorMachine({
         machineId: machine.id,
         liveExecutionIds: [
-          ...executionIdToManagedExecution.keys(),
           ...(shellExecutor?.liveExecutionIds() ?? []),
           ...(transferExecutor?.liveExecutionIds() ?? []),
         ],
@@ -1376,7 +1068,7 @@ export async function startDaemon(): Promise<void> {
       // Give time for metadata update to send
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      await Promise.all([stopAllOrchestratorExecutions(), shellExecutor?.stopAll(), transferExecutor?.stopAll()]);
+      await Promise.all([shellExecutor?.stopAll(), transferExecutor?.stopAll()]);
 
       localTerminalServer.stop();
       apiMachine.shutdown();

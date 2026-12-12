@@ -54,36 +54,31 @@ function extractRunTitle(tool: ToolCall): string | null {
     );
 }
 
+// Legacy AI orchestrator cards whose standalone `/orchestrator` detail pages were removed.
+// Keep rendering them inline in old session transcripts, but disallow click-through navigation.
+const LEGACY_NON_NAVIGABLE_ORCHESTRATOR_TOOLS = new Set([
+    'orchestrator_submit',
+    'orchestrator_list',
+    'orchestrator_pend',
+    'orchestrator_send_message',
+    'orchestrator_cancel',
+]);
+
+export function isLegacyOrchestratorTool(tool: ToolCall): boolean {
+    const effective = asVirtualHappyPlatformTool(tool) ?? tool;
+    return LEGACY_NON_NAVIGABLE_ORCHESTRATOR_TOOLS.has(normalizeOrchestratorToolName(effective.name));
+}
+
 export type OrchestratorToolNavigationTarget =
     | { type: 'run'; runId: string; title: string | null; }
     | { type: 'list'; };
 
-export function getOrchestratorToolNavigationTarget(tool: ToolCall): OrchestratorToolNavigationTarget | null {
-    const effective = asVirtualHappyPlatformTool(tool) ?? tool;
-    const toolName = normalizeOrchestratorToolName(effective.name);
-
-    if (toolName === 'orchestrator_list') {
-        return { type: 'list' };
-    }
-
-    let runId: string | null = null;
-    if (RUN_STARTING_TOOL_NAMES.has(toolName) || toolName === 'orchestrator_send_message') {
-        runId = extractRunIdFromResult(effective.result);
-    } else if (toolName === 'orchestrator_pend' || toolName === 'orchestrator_cancel') {
-        runId = asString(effective.input?.runId);
-    } else {
-        return null;
-    }
-
-    if (!runId) {
-        return null;
-    }
-
-    return {
-        type: 'run',
-        runId,
-        title: extractRunTitle(effective),
-    };
+/**
+ * Legacy `/orchestrator` pages have been retired; no tool card navigates there anymore.
+ * `happy context`, `happy exec`, and `happy transfer` open inline tool output detail instead.
+ */
+export function getOrchestratorToolNavigationTarget(_tool: ToolCall): OrchestratorToolNavigationTarget | null {
+    return null;
 }
 
 /** The run an `orchestrator_submit`, `orchestrator_exec` or `orchestrator_transfer` call started, or null for any other call. */

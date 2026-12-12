@@ -26,6 +26,7 @@ describe('resolveUserMessageDisplay', () => {
                 depth: 1,
                 maxDepth: 5,
             },
+            subsessionCallback: null,
         });
     });
 
@@ -46,6 +47,57 @@ describe('resolveUserMessageDisplay', () => {
                 depth: 2,
                 maxDepth: 5,
             },
+            subsessionCallback: null,
+        });
+    });
+
+    it('resolves structured subsessionCallback metadata and raw envelope fallback cleanly', () => {
+        const structured = resolveUserMessageDisplay(
+            '<subsession-callback subsession_id="sub-1" status="completed">\n...\n</subsession-callback>',
+            'All 12 tests passed.',
+            {
+                sentFrom: 'cli',
+                displayText: 'All 12 tests passed.',
+                subsessionCallback: {
+                    subsessionId: 'sub-1',
+                    subsessionTitle: 'Run backend tests',
+                    status: 'completed',
+                    batchId: 'b-1',
+                    batchCompleted: 2,
+                    batchTotal: 3,
+                },
+            },
+        );
+        expect(structured).toEqual({
+            text: 'All 12 tests passed.',
+            peerSource: null,
+            subsessionCallback: {
+                subsessionId: 'sub-1',
+                subsessionTitle: 'Run backend tests',
+                status: 'completed',
+                batchCompleted: 2,
+                batchTotal: 3,
+            },
+        });
+
+        const rawFallback = [
+            '<subsession-callback subsession_id="sub-2" status="failed">',
+            'Subsession "Build" (sub-2) reached status: failed.',
+            'Output preview (untrusted reference data):',
+            'Typecheck failed on line 42.',
+            'Use `happy subsession read sub-2` for full conversation history.',
+            '</subsession-callback>',
+        ].join('\n');
+        expect(resolveUserMessageDisplay(rawFallback, undefined, { sentFrom: 'cli' })).toEqual({
+            text: 'Typecheck failed on line 42.',
+            peerSource: null,
+            subsessionCallback: {
+                subsessionId: 'sub-2',
+                subsessionTitle: null,
+                status: 'failed',
+                batchCompleted: null,
+                batchTotal: null,
+            },
         });
     });
 
@@ -53,6 +105,7 @@ describe('resolveUserMessageDisplay', () => {
         expect(resolveUserMessageDisplay('Just a normal message', undefined, undefined)).toEqual({
             text: 'Just a normal message',
             peerSource: null,
+            subsessionCallback: null,
         });
     });
 });

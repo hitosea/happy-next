@@ -97,6 +97,13 @@ export interface PeerSpawnRequestPayload {
     sessionTitle?: string;
     createDirectory?: boolean;
     useWorktree?: boolean;
+    subsession?: {
+        parentSessionId: string;
+        rootSessionId?: string;
+        depth: number;
+        batchId?: string;
+        batchSize?: number;
+    };
     issuedAt: number;
 }
 
@@ -105,6 +112,7 @@ export type PeerRpcPurpose =
     | 'session-peer-read'
     | 'session-peer-send'
     | 'session-peer-spawn'
+    | 'session-peer-control'
     | 'session-peer-response'
     | 'peer-directory-cache';
 

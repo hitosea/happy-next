@@ -2,7 +2,8 @@ import React from 'react';
 import { View, Pressable, FlatList, Platform, RefreshControl, NativeScrollEvent, NativeSyntheticEvent, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
 import { usePathname } from 'expo-router';
-import { SessionListViewItem, storage, useOrchestratorRunningTaskCount, useSessionAppearanceLoaded, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
+import { SessionListViewItem, storage, useSessionAppearanceLoaded, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
+import { buildSubsessionTree, isSubsessionBusy } from './subsessionTree';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
 import { Ionicons } from '@expo/vector-icons';
 import { getSessionName, useSessionStatus, getSessionAvatarId, hasUnreadCompletion } from '@/utils/sessionUtils';
@@ -640,6 +641,17 @@ export function SessionsList() {
         [machineGroups, activeTab],
     );
 
+    // Build first-class subsession tree across active + disconnected own sessions so subsessions
+    // stay anchored under their parent regardless of worktree path, remote machine, or offline state.
+    const subsessionTree = React.useMemo(
+        () => buildSubsessionTree([...allActiveSessions, ...disconnectedSessions]),
+        [allActiveSessions, disconnectedSessions],
+    );
+    const excludeNestedSubsessions = React.useCallback(
+        (sessions: Session[]) => sessions.filter((s) => !subsessionTree.nestedIds.has(s.id)),
+        [subsessionTree.nestedIds],
+    );
+
     // Every view leads with the pinned sessions it lists, taken out of the projects, machines or
     // dates below them. The sharing views list offline sessions too, so theirs pin as well.
     const tabData = React.useMemo<ListItem[] | null>(() => {
@@ -651,7 +663,8 @@ export function SessionsList() {
         }
         const pinned: Session[] = [];
         const unpinned = (sessions: Session[]) => {
-            const split = splitPinnedSessions(sessions, pins);
+            const rootsOnly = excludeNestedSubsessions(sessions);
+            const split = splitPinnedSessions(rootsOnly, pins);
             pinned.push(...split.pinned);
             return split.rest;
         };
@@ -695,7 +708,7 @@ export function SessionsList() {
                 { type: 'machine-sessions', section, ...splitDisconnected(section.sessions) },
             ] : [];
         }));
-    }, [activeTab, sharedData, sharedByMeData, data, selectedGroup, groupByMachine, sections, sharedSection, disconnectedSessions, pins]);
+    }, [activeTab, sharedData, sharedByMeData, data, selectedGroup, groupByMachine, sections, sharedSection, disconnectedSessions, pins, excludeNestedSubsessions]);
     const tabSessions = React.useMemo(() => (tabData ?? []).flatMap(listItemSessions), [tabData]);
     const projectLabel = useSessionProjectLabels(tabSessions);
 
@@ -912,9 +925,10 @@ export function SessionsList() {
         const state = storage.getState();
         const candidates: { id: string; priority: number }[] = [];
         for (const session of tabSessions) {
+            const childSubsessions = subsessionTree.childrenByParentId.get(session.id) ?? [];
             const priority = getSessionJumpPriority(session, {
                 unread: hasUnreadCompletion(session),
-                delegating: Object.values(state.orchestratorActivity[session.id] ?? {}).some(taskIds => taskIds.length > 0),
+                delegating: childSubsessions.some(isSubsessionBusy),
                 hasDraft: !!state.drafts[session.id],
             });
             if (priority !== null) candidates.push({ id: session.id, priority });
@@ -1058,6 +1072,7 @@ export function SessionsList() {
                     registerSessionRowRef={registerSessionRowRef}
                     byMachine={byMachine}
                     disconnected
+                    subsessionChildrenByParentId={subsessionTree.childrenByParentId}
                 />
             </>
         );
@@ -1078,6 +1093,7 @@ export function SessionsList() {
                         selectedSessionId={selectedId}
                         registerSessionRowRef={registerSessionRowRef}
                         byMachine={projectsByMachine}
+                        subsessionChildrenByParentId={subsessionTree.childrenByParentId}
                     />
                 );
 
@@ -1098,6 +1114,7 @@ export function SessionsList() {
                         selectedSessionId={selectedId}
                         registerSessionRowRef={registerSessionRowRef}
                         pinned
+                        subsessionChildrenByParentId={subsessionTree.childrenByParentId}
                     />
                 );
 
@@ -1119,6 +1136,7 @@ export function SessionsList() {
                                 sessions={item.live}
                                 selectedSessionId={selectedId}
                                 registerSessionRowRef={registerSessionRowRef}
+                                subsessionChildrenByParentId={subsessionTree.childrenByParentId}
                             />
                         )}
                         {item.disconnected.length > 0 && disconnectedBlock(item.disconnected)}
@@ -1160,7 +1178,7 @@ export function SessionsList() {
                     />
                 );
         }
-    }, [isTablet, selectedSessionId, dataWithSelected, compactSessionView, registerSessionRowRef, collapsedMachineSections, toggleMachineSection, projectsByMachine]);
+    }, [isTablet, selectedSessionId, dataWithSelected, compactSessionView, registerSessionRowRef, collapsedMachineSections, toggleMachineSection, projectsByMachine, subsessionTree.childrenByParentId]);
 
     const isDisconnected = socketStatus.status === 'disconnected' || socketStatus.status === 'error';
     const canStartAnywhere = !isDisconnected && scope.hasOnlineMachine;
@@ -1289,7 +1307,6 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const sessionName = getSessionName(session);
     const sessionSubtitle = useSessionProjectLabel(session);
     const compactSessionView = useCompactSessionView();
-    const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const navigateToSession = useNavigateToSession();
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
@@ -1411,22 +1428,8 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                                 </Text>
                             </View>
 
-                            {(runningTaskCount > 0 || session.ownerProfile || session.isShared) && (
+                            {(session.ownerProfile || session.isShared) && (
                                 <View style={styles.statusIndicatorsRight}>
-                                    {runningTaskCount > 0 && !compactSessionView && (
-                                        <View style={styles.taskStatusContainer}>
-                                            <Ionicons
-                                                name="layers-outline"
-                                                size={15}
-                                                color={styles.taskStatusText.color}
-                                                style={{ marginRight: 2 }}
-                                            />
-                                            <Text style={styles.taskStatusText}>
-                                                {runningTaskCount > 99 ? '99+' : runningTaskCount}
-                                            </Text>
-                                        </View>
-                                    )}
-
                                     {/* Shared status indicator */}
                                     {session.ownerProfile ? (
                                         <Avatar id={session.ownerProfile.id} size={20} imageUrl={session.ownerProfile.avatar ?? undefined} />

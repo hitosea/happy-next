@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractOrchestratorSubmitRunId, getOrchestratorToolNavigationTarget } from './orchestratorRunId';
-import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
+import { extractOrchestratorSubmitRunId, getOrchestratorToolNavigationTarget, isLegacyOrchestratorTool } from './orchestratorRunId';
+import { asVirtualHappyPlatformTool, extractSubsessionToolIds } from './happyCliToolAdapter';
 import { extractShellContentText, parseMcpResult } from './parseMcpResult';
 import { formatToolOutputContent } from './toolOutputContent';
 import { ToolCall } from '@/sync/typesMessage';
@@ -48,75 +48,40 @@ describe('extractOrchestratorSubmitRunId', () => {
 });
 
 describe('getOrchestratorToolNavigationTarget', () => {
-    it.each([
-        'orchestrator_submit',
-        'mcp__happy__orchestrator_submit',
-        'mcp:happy:orchestrator_submit',
-    ])('routes %s result to its run', (name) => {
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name,
-            input: { title: 'Run title' },
-            result: { data: { runId: 'run-submit' } },
-        }))).toEqual({ type: 'run', runId: 'run-submit', title: 'Run title' });
+    it('disables /orchestrator navigation for all legacy orchestrator tools while keeping exec/context/subsession navigable via message detail', () => {
+        for (const name of [
+            'orchestrator_submit',
+            'mcp__happy__orchestrator_submit',
+            'mcp:happy:orchestrator_submit',
+            'mcp__happy__orchestrator_pend',
+            'mcp__happy__orchestrator_cancel',
+            'mcp__happy__orchestrator_send_message',
+            'mcp:happy:orchestrator_list',
+        ]) {
+            const tool = createTool({
+                name,
+                input: { title: 'Run title', runId: 'run-input', taskId: 'task-1' },
+                result: { data: { runId: 'run-submit' } },
+            });
+            expect(isLegacyOrchestratorTool(tool), name).toBe(true);
+            expect(getOrchestratorToolNavigationTarget(tool), name).toBeNull();
+        }
+
+        // `happy context`, `happy exec`, `happy transfer` are NOT legacy-blocked
+        expect(isLegacyOrchestratorTool(createTool({ name: 'mcp__happy__orchestrator_get_context' }))).toBe(false);
+        expect(isLegacyOrchestratorTool(createTool({ name: 'mcp__happy__orchestrator_exec' }))).toBe(false);
+        expect(isLegacyOrchestratorTool(createTool({ name: 'mcp__happy__orchestrator_transfer' }))).toBe(false);
     });
 
-    it.each(['orchestrator_pend', 'orchestrator_cancel'])('routes %s input to its run', (name) => {
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: `mcp__happy__${name}`,
-            input: { runId: 'run-input' },
-        }))).toEqual({ type: 'run', runId: 'run-input', title: null });
-    });
-
-    it('routes send_message result to its run', () => {
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp__happy__orchestrator_send_message',
-            input: { taskId: 'task-1' },
-            result: [{ type: 'text', text: JSON.stringify({ data: { runId: 'run-message' } }) }],
-        }))).toEqual({ type: 'run', runId: 'run-message', title: null });
-    });
-
-    it('routes orchestrator_exec to its run, named after the command unless titled', () => {
-        const result = { data: { runId: 'run-exec' } };
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp__happy__orchestrator_exec',
-            input: { command: '  df -h\nuptime', allOnline: true },
-            result,
-        }))).toEqual({ type: 'run', runId: 'run-exec', title: '$ df -h' });
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp__happy__orchestrator_exec',
-            input: { command: 'df -h', title: 'Disk check' },
-            result,
-        }))).toEqual({ type: 'run', runId: 'run-exec', title: 'Disk check' });
-    });
-
-    it('routes list to the orchestrator list', () => {
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp:happy:orchestrator_list',
-        }))).toEqual({ type: 'list' });
-    });
-
-    it('keeps get_context and missing run ids on message detail', () => {
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp__happy__orchestrator_get_context',
-        }))).toBeNull();
-        expect(getOrchestratorToolNavigationTarget(createTool({
-            name: 'mcp__happy__orchestrator_submit',
-            result: { data: {} },
-        }))).toBeNull();
-    });
-
-    it('adapts Bash / CodexBash `happy orch` and `happy schedule` CLI invocations into native cards and navigation targets', () => {
+    it('adapts Bash / CodexBash platform CLI invocations into native cards', () => {
         const cliSubmit = createTool({
             name: 'Bash',
             input: { command: 'happy orch submit --title "Parallel review" --input-file /tmp/plan.json' },
             result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-cli-1', title: 'Parallel review' } }), stderr: '' },
         });
         expect(extractOrchestratorSubmitRunId(cliSubmit)).toBe('run-cli-1');
-        expect(getOrchestratorToolNavigationTarget(cliSubmit)).toEqual({
-            type: 'run',
-            runId: 'run-cli-1',
-            title: 'Parallel review',
-        });
+        expect(isLegacyOrchestratorTool(cliSubmit)).toBe(true);
+        expect(getOrchestratorToolNavigationTarget(cliSubmit)).toBeNull();
 
         const codexExec = createTool({
             name: 'CodexBash',
@@ -124,27 +89,22 @@ describe('getOrchestratorToolNavigationTarget', () => {
             result: JSON.stringify({ ok: true, data: { runId: 'run-cli-exec' } }),
         });
         expect(extractOrchestratorSubmitRunId(codexExec)).toBe('run-cli-exec');
-        expect(getOrchestratorToolNavigationTarget(codexExec)).toEqual({
-            type: 'run',
-            runId: 'run-cli-exec',
-            title: '$ df -h',
-        });
+        expect(isLegacyOrchestratorTool(codexExec)).toBe(false);
+        expect(getOrchestratorToolNavigationTarget(codexExec)).toBeNull();
 
         const cliPend = createTool({
             name: 'execute',
             input: { command: 'happy orch pend run-cli-2' },
         });
-        expect(getOrchestratorToolNavigationTarget(cliPend)).toEqual({
-            type: 'run',
-            runId: 'run-cli-2',
-            title: null,
-        });
+        expect(isLegacyOrchestratorTool(cliPend)).toBe(true);
+        expect(getOrchestratorToolNavigationTarget(cliPend)).toBeNull();
 
         const cliList = createTool({
             name: 'Bash',
             input: { command: 'happy orch list --json' },
         });
-        expect(getOrchestratorToolNavigationTarget(cliList)).toEqual({ type: 'list' });
+        expect(isLegacyOrchestratorTool(cliList)).toBe(true);
+        expect(getOrchestratorToolNavigationTarget(cliList)).toBeNull();
 
         const cliSchedule = createTool({
             name: 'Bash',
@@ -172,7 +132,74 @@ describe('getOrchestratorToolNavigationTarget', () => {
         expect(virtualSessionSend?.name).toBe('mcp__happy__session_send');
         expect(virtualSessionSend?.input?.sessionId).toBe('sess-other-2');
 
+        // Top-level shared commands (`happy context`, `happy exec`, `happy transfer`)
+        const virtualContext = asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy context --pretty' },
+            result: { stdout: JSON.stringify({ ok: true, data: { machines: [] } }), stderr: '' },
+        }));
+        expect(virtualContext?.name).toBe('mcp__happy__orchestrator_get_context');
+
+        const virtualExec = asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy exec --command "uptime" --all-online --title "Uptime check"' },
+            result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-exec-top' } }), stderr: '' },
+        }));
+        expect(virtualExec?.name).toBe('mcp__happy__orchestrator_exec');
+        expect(virtualExec?.input).toEqual({ command: 'uptime', title: 'Uptime check' });
+
+        const virtualTransfer = asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy transfer --from-machine current --from-path /a.txt --to-machine m2 --to-path /b.txt' },
+            result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-transfer-top' } }), stderr: '' },
+        }));
+        expect(virtualTransfer?.name).toBe('mcp__happy__orchestrator_transfer');
+        expect(virtualTransfer?.input).toEqual({ fromPath: '/a.txt', toPath: '/b.txt' });
+
+        // First-class subsession CLI commands (`happy subsession ...`)
+        const subCreateTool = createTool({
+            name: 'Bash',
+            input: { command: 'happy subsession create --title "Audit API" --prompt "Check routes" --use-worktree' },
+            result: {
+                stdout: JSON.stringify({
+                    ok: true,
+                    data: {
+                        parentSessionId: 'p-1',
+                        batchId: null,
+                        subsessions: [{ sessionId: 'sub-42', title: 'Audit API' }],
+                    },
+                }),
+                stderr: '',
+            },
+        });
+        const virtualSubCreate = asVirtualHappyPlatformTool(subCreateTool);
+        expect(virtualSubCreate?.name).toBe('mcp__happy__subsession_create');
+        expect(virtualSubCreate?.input?.subsessionId).toBe('sub-42');
+        expect(extractSubsessionToolIds(subCreateTool)).toEqual(['sub-42']);
+
+        // Async exec/transfer run inspection (`happy run read / list / cancel`)
+        const runReadTool = createTool({
+            name: 'Bash',
+            input: { command: 'happy run read run-99 --task task-3' },
+            result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-99', terminal: true } }), stderr: '' },
+        });
+        const virtualRunRead = asVirtualHappyPlatformTool(runReadTool);
+        expect(virtualRunRead?.name).toBe('mcp__happy__run_read');
+        expect(virtualRunRead?.input).toEqual({ runId: 'run-99', taskId: 'task-3' });
+        expect(isLegacyOrchestratorTool(runReadTool)).toBe(false);
+
+        const virtualRunCancel = asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy run cancel run-99 --reason "done"' },
+        }));
+        expect(virtualRunCancel?.name).toBe('mcp__happy__run_cancel');
+        expect(virtualRunCancel?.input?.runId).toBe('run-99');
+
         // Help or chained bash commands stay plain Bash
+        expect(asVirtualHappyPlatformTool(createTool({
+            name: 'Bash',
+            input: { command: 'happy context --help' },
+        }))).toBeNull();
         expect(asVirtualHappyPlatformTool(createTool({
             name: 'Bash',
             input: { command: 'happy orch submit --help' },

@@ -7,7 +7,8 @@ import { Typography } from '@/constants/Typography';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useOrchestratorHasRuns, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
@@ -66,7 +67,14 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const devModeEnabled = __DEV__;
     const sessionName = getSessionName(session);
     const sessionStatus = useSessionStatus(session);
-    const hasOrchestratorRuns = useOrchestratorHasRuns(session.id);
+    const parentSessionId = getSessionParentId(session);
+    const parentSession = useSession(parentSessionId ?? '');
+    const allSessionsMap = storage((state) => state.sessions);
+    const childSubsessions = React.useMemo(() => {
+        return Object.values(allSessionsMap)
+            .filter((s) => getSessionParentId(s) === session.id)
+            .sort(compareSubsessions);
+    }, [allSessionsMap, session.id]);
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
     const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
@@ -141,10 +149,6 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const handleOpenTerminal = useCallback(() => {
         openSession(session);
     }, [openSession, session]);
-
-    const handleOpenOrchestratorRuns = useCallback(() => {
-        router.push(`/orchestrator?controllerSessionId=${encodeURIComponent(session.id)}`);
-    }, [router, session.id]);
 
     const handleCopyMetadata = useCallback(async () => {
         if (!session?.metadata) return;
@@ -818,12 +822,12 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             onPress={handleOpenTerminal}
                         />
                     )}
-                    {hasOrchestratorRuns && (
+                    {parentSessionId && (
                         <Item
-                            title={t('sessionInfo.delegationHistory')}
-                            subtitle={t('sessionInfo.delegationHistorySubtitle')}
-                            icon={<Ionicons name="layers-outline" size={29} color="#007AFF" />}
-                            onPress={handleOpenOrchestratorRuns}
+                            title={t('subsession.parentSession')}
+                            subtitle={parentSession ? getSessionName(parentSession) : parentSessionId}
+                            icon={<Ionicons name="return-up-back-outline" size={26} color="#007AFF" />}
+                            onPress={() => router.push(`/session/${parentSessionId}`)}
                         />
                     )}
                     {isAdmin && (
@@ -885,6 +889,27 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             />
                         )}
                 </ItemGroup>
+
+                {/* Subsessions owned by this session */}
+                {childSubsessions.length > 0 && (
+                    <ItemGroup title={t('subsession.subsessionsCount', { count: childSubsessions.length })}>
+                        {childSubsessions.map((child) => (
+                            <Item
+                                key={child.id}
+                                title={getSessionName(child)}
+                                subtitle={child.metadata?.flavor || (child.active ? t('status.online') : t('status.offline'))}
+                                icon={
+                                    <Ionicons
+                                        name={child.active ? 'git-branch-outline' : 'checkmark-circle-outline'}
+                                        size={24}
+                                        color={child.active ? '#007AFF' : theme.colors.textSecondary}
+                                    />
+                                }
+                                onPress={() => router.push(`/session/${child.id}`)}
+                            />
+                        ))}
+                    </ItemGroup>
+                )}
 
                 {/* Worktree Info & Actions */}
                 {isMultiRepo && (

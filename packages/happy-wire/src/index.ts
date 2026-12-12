@@ -16,4 +16,5 @@ export * from './messageKind';
 export * from './messageLandmark';
 export * from './pendingSteer';
 export * from './scheduledTasks';
+export * from './subsessions';
 export * from './usage';

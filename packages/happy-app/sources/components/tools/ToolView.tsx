@@ -19,7 +19,9 @@ import { t } from '@/text';
 import { useOrchestratorActiveRunIds } from '@/sync/storage';
 import { shouldShowOrchestratorSubmitActivityIndicator } from './toolStatusIconRules';
 import { extractOrchestratorSubmitRunId } from './orchestratorRunId';
-import { asVirtualHappyPlatformTool } from './happyCliToolAdapter';
+import { asVirtualHappyPlatformTool, extractSubsessionToolIds } from './happyCliToolAdapter';
+import { storage } from '@/sync/storage';
+import { isSubsessionBusy } from '@/components/subsessionTree';
 import { useOpenHtmlPreview } from './previewHtml';
 import { resolveToolViewInteraction } from './toolViewInteraction';
 
@@ -80,26 +82,24 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         }
     }, [canOpenMessageDetail, sessionId, messageId, router]);
 
+    const subsessionToolIds = React.useMemo(() => extractSubsessionToolIds(tool), [tool]);
+    const singleSubsessionNavId = subsessionToolIds.length === 1 ? subsessionToolIds[0] : null;
+    const hasRunningSubsession = storage((state) => {
+        if (subsessionToolIds.length === 0) return false;
+        return subsessionToolIds.some((id) => {
+            const s = state.sessions[id];
+            return Boolean(s && isSubsessionBusy(s));
+        });
+    });
+
     // Create default onPress handler for navigation
     const handlePress = React.useCallback(() => {
         if (onPress) {
             onPress();
             return;
         }
-        if (orchestratorNavigationTarget?.type === 'list') {
-            router.push('/orchestrator');
-            return;
-        }
-        if (orchestratorNavigationTarget?.type === 'run') {
-            router.push({
-                pathname: '/orchestrator/[runId]',
-                params: {
-                    runId: orchestratorNavigationTarget.runId,
-                    ...(orchestratorNavigationTarget.title
-                        ? { initialTitle: orchestratorNavigationTarget.title }
-                        : {}),
-                },
-            });
+        if (singleSubsessionNavId) {
+            router.push(`/session/${singleSubsessionNavId}`);
             return;
         }
         if (previewHtmlInput) {
@@ -107,7 +107,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
             return;
         }
         openMessageDetail();
-    }, [onPress, openHtmlPreview, openMessageDetail, orchestratorNavigationTarget, previewHtmlInput, router]);
+    }, [onPress, openHtmlPreview, openMessageDetail, previewHtmlInput, router, singleSubsessionNavId]);
 
     let knownTool = knownTools[tool.name as keyof typeof knownTools] as any;
 
@@ -195,7 +195,11 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
         hideDefaultError = knownTool.hideDefaultError;
     }
 
-    const showOrchestratorSubmitCompletedSpinner = shouldShowOrchestratorSubmitActivityIndicator({
+    const showSubsessionActivitySpinner = !noStatus
+        && tool.state === 'completed'
+        && (displayTool.name === 'mcp__happy__subsession_create' || displayTool.name === 'mcp__happy__subsession_send')
+        && hasRunningSubsession;
+    const showOrchestratorSubmitCompletedSpinner = showSubsessionActivitySpinner || shouldShowOrchestratorSubmitActivityIndicator({
         toolName: displayTool.name,
         toolState: tool.state,
         hasSessionId: !!childSessionId,

@@ -281,7 +281,6 @@ export function buildCommandPaletteCommands(options: CommandPaletteCommandOption
         { id: 'agent-history', title: t('agentHistory.title'), subtitle: t('settings.agentHistorySubtitle'), icon: 'albums-outline', path: '/session/history', priority: 850 },
         { id: 'scheduled-tasks', title: t('scheduledTasks.title'), subtitle: t('scheduledTasks.subtitle'), icon: 'alarm-outline', path: '/scheduled-tasks', priority: 825 },
         { id: 'new-scheduled-task', title: t('scheduledTasks.newTask'), subtitle: t('scheduledTasks.newTaskSubtitle'), icon: 'add-circle-outline', path: '/new?mode=schedule', priority: 810 },
-        { id: 'orchestrator', title: t('settings.orchestratorRuns'), subtitle: t('settings.orchestratorRunsSubtitle'), icon: 'layers-outline', path: '/orchestrator', priority: 800 },
         { id: 'connect-device', title: t('commandPalette.connectDevice'), subtitle: t('settingsAccount.linkNewDeviceSubtitle'), icon: 'link-outline', path: '/terminal/connect', priority: 600 },
         { id: 'server', title: t('server.serverConfiguration'), icon: 'server-outline', path: '/server', priority: 550 },
         { id: 'changelog', title: t('settings.whatsNew'), subtitle: t('settings.whatsNewSubtitle'), icon: 'sparkles-outline', path: '/changelog', priority: 500 },
@@ -299,8 +298,6 @@ export function buildCommandPaletteCommands(options: CommandPaletteCommandOption
         ...command,
         category: navigationCategory,
         categoryOrder: CATEGORY_ORDER.navigation,
-        showWhenIdle: command.id === 'orchestrator',
-        ...(command.id === 'orchestrator' ? { tile: true, idleCategory: quickCategory } : {}),
     })));
 
     const settingsCommands: Array<Omit<Command, 'action'> & { path: string }> = [

@@ -1,5 +1,5 @@
 import type { ToolCall } from '@/sync/typesMessage';
-import { getOrchestratorToolNavigationTarget, type OrchestratorToolNavigationTarget } from './orchestratorRunId';
+import { getOrchestratorToolNavigationTarget, isLegacyOrchestratorTool, type OrchestratorToolNavigationTarget } from './orchestratorRunId';
 import { getPreviewHtmlInput, type PreviewHtmlInput } from './previewHtmlInput';
 
 export type ToolViewInteraction = {
@@ -15,10 +15,11 @@ export type ToolViewInteraction = {
 /**
  * Resolves what a `ToolView` may navigate to or act on.
  *
- * In `readOnly` mode (public share pages), session-scoped routes (`/session/:id/message/:messageId`,
- * `/session/:id/tool-diff`, `/orchestrator/...`) and permission buttons are unavailable because the
- * viewer has no local session state or auth. Self-contained HTML previews (`preview_html`) remain
- * clickable since their payload lives inside the tool call itself.
+ * - In `readOnly` mode (public share pages), session-scoped routes and permission buttons are unavailable.
+ * - Legacy AI orchestrator cards (`orchestrator_submit`, `pend`, `list`, `send_message`, `cancel`) stay
+ *   visible inline for old session transcripts, but click-through navigation is disabled now that the
+ *   standalone `/orchestrator` pages have been retired.
+ * - Self-contained HTML previews (`preview_html`) remain clickable since their payload lives inside the tool call.
  */
 export function resolveToolViewInteraction(params: {
     tool: ToolCall;
@@ -28,16 +29,17 @@ export function resolveToolViewInteraction(params: {
     readOnly?: boolean;
 }): ToolViewInteraction {
     const { tool, sessionId, messageId, hasCustomOnPress, readOnly = false } = params;
+    const isLegacyOrch = isLegacyOrchestratorTool(tool);
     const orchestratorNavigationTarget = readOnly ? null : getOrchestratorToolNavigationTarget(tool);
     const previewHtmlInput = getPreviewHtmlInput(tool);
-    const canOpenMessageDetail = !readOnly && !!(sessionId && messageId);
+    const canOpenMessageDetail = !readOnly && !isLegacyOrch && !!(sessionId && messageId);
     const primaryNavigationTarget = orchestratorNavigationTarget || previewHtmlInput;
 
     return {
         orchestratorNavigationTarget,
         previewHtmlInput,
         canOpenMessageDetail,
-        isPressable: !!(hasCustomOnPress || primaryNavigationTarget || canOpenMessageDetail),
+        isPressable: isLegacyOrch ? false : !!(hasCustomOnPress || primaryNavigationTarget || canOpenMessageDetail),
         showMessageDetailButton: !!(primaryNavigationTarget && canOpenMessageDetail),
         showPermissionFooter: !readOnly && !!(tool.permission && sessionId && tool.name !== 'AskUserQuestion'),
         childSessionId: readOnly ? undefined : sessionId,

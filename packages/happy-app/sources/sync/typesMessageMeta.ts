@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { messageAttachmentSchema, peerMessageSourceSchema, sharedImageSchema } from 'happy-wire';
+import { messageAttachmentSchema, peerMessageSourceSchema, sharedImageSchema, subsessionCallbackMetaSchema } from 'happy-wire';
 
 // Shared message metadata schema
 export const MessageMetaSchema = z.object({
@@ -20,6 +20,7 @@ export const MessageMetaSchema = z.object({
     suppressThinking: z.boolean().optional(), // Tells the CLI to keep this turn's thinking off the server; absent = upload it
     turn: z.string().optional(), // The Claude turn an agent message went out under; a new one with no prompt is Claude resuming on its own
     peerSource: peerMessageSourceSchema.optional().catch(undefined), // Provenance metadata when delivered from another Happy session via CLI
+    subsessionCallback: subsessionCallbackMetaSchema.optional().catch(undefined), // Provenance metadata when parent receives a subsession callback
 });
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>;

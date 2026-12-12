@@ -9,7 +9,8 @@ import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useOrchestratorRunningTaskCount, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { SubsessionTreeBranch } from './SubsessionTreeBranch';
 import { t } from '@/text';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { ProjectGitStatus } from './ProjectGitStatus';
@@ -299,6 +300,8 @@ interface ActiveSessionsGroupProps {
     byMachine?: boolean;
     // Sessions cut off by their machine: their projects fold apart from the same live ones.
     disconnected?: boolean;
+    // First-class subsession tree lookup (always expanded under each parent row).
+    subsessionChildrenByParentId?: ReadonlyMap<string, Session[]>;
 }
 
 function PinnedSessionsHeader() {
@@ -450,7 +453,7 @@ function ProjectSectionHeader({
 }
 
 
-export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected }: ActiveSessionsGroupProps) {
+export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
     const styles = stylesheet;
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
     const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(projectGroups, selectedSessionId);
@@ -464,13 +467,21 @@ export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, regist
             <View style={styles.pinnedSection}>
                 <PinnedSessionsHeader />
                 {sessions.map((session) => (
-                    <CompactSessionRow
-                        key={session.id}
-                        session={session}
-                        selected={selectedSessionId === session.id}
-                        registerSessionRowRef={registerSessionRowRef}
-                        unindented
-                    />
+                    <React.Fragment key={session.id}>
+                        <CompactSessionRow
+                            session={session}
+                            selected={selectedSessionId === session.id}
+                            registerSessionRowRef={registerSessionRowRef}
+                            unindented
+                        />
+                        <SubsessionTreeBranch
+                            parentSession={session}
+                            childrenByParentId={subsessionChildrenByParentId}
+                            selectedSessionId={selectedSessionId}
+                            registerSessionRowRef={registerSessionRowRef}
+                            compact
+                        />
+                    </React.Fragment>
                 ))}
             </View>
         );
@@ -487,6 +498,7 @@ export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, regist
                     selectedSessionId={selectedSessionId}
                     registerSessionRowRef={registerSessionRowRef}
                     shared={shared}
+                    subsessionChildrenByParentId={subsessionChildrenByParentId}
                 />
             ))}
         </View>
@@ -500,11 +512,12 @@ type ProjectSectionProps = {
     selectedSessionId?: string;
     registerSessionRowRef?: ActiveSessionsGroupProps['registerSessionRowRef'];
     shared?: boolean;
+    subsessionChildrenByParentId?: ReadonlyMap<string, Session[]>;
 };
 
 // One project's header and card. The groups are rebuilt whenever any listed session changes, so
 // a project re-renders only when its own sessions, machines or label do — see `sameProjectSection`.
-const ProjectSection = React.memo(function ProjectSection({ projectGroup, collapsed, onToggle, selectedSessionId, registerSessionRowRef, shared }: ProjectSectionProps) {
+const ProjectSection = React.memo(function ProjectSection({ projectGroup, collapsed, onToggle, selectedSessionId, registerSessionRowRef, shared, subsessionChildrenByParentId }: ProjectSectionProps) {
     const styles = stylesheet;
     const router = useRouter();
     const collapseKey = projectGroup.collapseKey;
@@ -572,13 +585,21 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
                 return (
                     <View>
                         {flatSessions.map((session, index) => (
-                            <CompactSessionRow
-                                key={session.id}
-                                session={session}
-                                selected={selectedSessionId === session.id}
-                                registerSessionRowRef={registerSessionRowRef}
-                                isLastInProject={index === flatSessions.length - 1}
-                            />
+                            <React.Fragment key={session.id}>
+                                <CompactSessionRow
+                                    session={session}
+                                    selected={selectedSessionId === session.id}
+                                    registerSessionRowRef={registerSessionRowRef}
+                                    isLastInProject={index === flatSessions.length - 1}
+                                />
+                                <SubsessionTreeBranch
+                                    parentSession={session}
+                                    childrenByParentId={subsessionChildrenByParentId}
+                                    selectedSessionId={selectedSessionId}
+                                    registerSessionRowRef={registerSessionRowRef}
+                                    compact
+                                />
+                            </React.Fragment>
                         ))}
                     </View>
                 );
@@ -609,9 +630,11 @@ function sameProjectGroup(a: SessionProjectGroup, b: SessionProjectGroup): boole
 }
 
 function sameProjectSection(prev: ProjectSectionProps, next: ProjectSectionProps): boolean {
-    // The selection only matters to the projects it leaves or enters.
-    const selectionMoved = prev.selectedSessionId !== next.selectedSessionId
-        && [prev.selectedSessionId, next.selectedSessionId].some(id => id && next.projectGroup.sessions.some(session => session.id === id));
+    if (prev.subsessionChildrenByParentId !== next.subsessionChildrenByParentId) {
+        return false;
+    }
+    // The selection only matters to the projects it leaves or enters (or its nested subsessions).
+    const selectionMoved = prev.selectedSessionId !== next.selectedSessionId;
     return !selectionMoved
         && prev.collapsed === next.collapsed
         && prev.onToggle === next.onToggle
@@ -639,7 +662,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
-    const runningTaskCount = useOrchestratorRunningTaskCount(session.id);
     const sessionName = getSessionName(session);
     const navigateToSession = useNavigateToSession();
     const setRowRef = React.useCallback((ref: View | null) => {
@@ -714,15 +736,6 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                     >
                         {sessionName}
                     </Text>
-                    {/* Delegated tasks running under this session, before the status mark. */}
-                    {runningTaskCount > 0 && (
-                        <View style={styles.taskMark}>
-                            <Ionicons name="layers-outline" size={12} color={theme.colors.textSecondary} style={styles.taskMarkIcon} />
-                            <Text style={styles.taskMarkText}>
-                                {runningTaskCount > 99 ? '99+' : runningTaskCount}
-                            </Text>
-                        </View>
-                    )}
                     {/* Right-hand status indicators:
                         - Unindented (pinned) rows keep all marks here (unread dot, active dot, draft).
                         - Project-grouped rows moved unread/busy dots onto the left tree rail, while

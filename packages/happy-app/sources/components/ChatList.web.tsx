@@ -18,6 +18,7 @@ import { turnHeaderProps, useTurnAnalysis } from './messageTurnTiming';
 import { useTurnInFlight } from '@/hooks/useTurnInFlight';
 import { newestFoldStepIcon, newestFoldTodoProgress, newestRowSnapshot, newestRowSnapshotEntry } from './rowSnapshot';
 import { foldHidesRunningDelegatedTask, delegatedLabel } from './foldDelegated';
+import { getSessionParentId, isSubsessionBusy } from './subsessionTree';
 import { toolTitle } from './tools/toolTitle';
 import { useTurnFolding } from '@/hooks/useTurnFolding';
 import { useWatchedTurns } from '@/hooks/useWatchedTurns';
@@ -663,8 +664,17 @@ const ChatListInternal = React.memo((props: {
         keepsWatchedOpen: false,
         enabled: foldTurnProcess,
     });
-    // Runs of this session with a delegated task still going, for the folded lines that hide their submit.
+    // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
+    const allSessionsMap = storage((state) => state.sessions);
+    const activeDelegatedIds = React.useMemo(() => {
+        const busySubIds = Object.values(allSessionsMap)
+            .filter((s) => getSessionParentId(s) === props.sessionId && isSubsessionBusy(s))
+            .map((s) => s.id);
+        return busySubIds.length > 0
+            ? [...activeOrchestratorRunIds, ...busySubIds]
+            : activeOrchestratorRunIds;
+    }, [allSessionsMap, props.sessionId, activeOrchestratorRunIds]);
     const delegatedMore = (title: string, count: number) => t('message.delegatedMore', { title, count });
     // The height animation a fold plays, and the rows it is playing on. Owns no layout of its own:
     // it writes heights onto the elements it is given and reads them back, nothing else. Its frames
@@ -2655,7 +2665,7 @@ const ChatListInternal = React.memo((props: {
                 hiddenIds: process?.hiddenIds ?? [],
                 lineRow: foldKeepsRow ? null : item,
                 messageById,
-                activeRunIds: activeOrchestratorRunIds,
+                activeRunIds: activeDelegatedIds,
             }), delegatedMore)
             : undefined;
         // Present only on the row that opens a run of steps inside a turn the agent's words split. A
@@ -2694,7 +2704,7 @@ const ChatListInternal = React.memo((props: {
                 hiddenIds: segment.hiddenIds,
                 lineRow: item,
                 messageById,
-                activeRunIds: activeOrchestratorRunIds,
+                activeRunIds: activeDelegatedIds,
             }), delegatedMore)
             : undefined;
         // The line divides the turn from its answer, so a folded turn with no answer to show — one

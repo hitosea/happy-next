@@ -31,6 +31,7 @@ import { buildChatRowModels, chatRowModelsAreEqual, distanceFromEnd, listIndexFr
 import { CHAT_END_THRESHOLD_PX, CHAT_HISTORY_THRESHOLD, CHAT_MAINTAIN_SCROLL_AT_END, chatEndThreshold, chatScrollToEndOptions, createChatHistoryPager, waitForChatHistoryLayout } from './chatListScrollController';
 import { buildChatKeyIndex, buildChatLandmarkRows, selectChatLandmarkMessages } from './chatListDerivedData';
 import { t } from '@/text';
+import { getSessionParentId, isSubsessionBusy } from './subsessionTree';
 
 // Does a loaded list message correspond to the given minimap target (whose id may come from the
 // throwaway reducer and therefore not match the store's id)?
@@ -315,17 +316,26 @@ const ChatListInternal = React.memo((props: {
         for (const message of props.messages) map.set(message.id, message);
         return map;
     }, [props.messages]);
-    // Runs of this session with a delegated task still going, for the folded lines that hide their submit.
+    // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
+    const allSessionsMap = storage((state) => state.sessions);
+    const activeDelegatedIds = React.useMemo(() => {
+        const busySubIds = Object.values(allSessionsMap)
+            .filter((s) => getSessionParentId(s) === props.sessionId && isSubsessionBusy(s))
+            .map((s) => s.id);
+        return busySubIds.length > 0
+            ? [...activeOrchestratorRunIds, ...busySubIds]
+            : activeOrchestratorRunIds;
+    }, [allSessionsMap, props.sessionId, activeOrchestratorRunIds]);
     const rowFolds = React.useMemo(() => buildChatRowFolds({
         folding,
         foldById: turns.foldById,
         headerById: turns.headerById,
         messageById,
-        activeRunIds: activeOrchestratorRunIds,
+        activeRunIds: activeDelegatedIds,
         headlineOf: (tool) => toolTitle(tool, props.metadata),
         delegatedMore: (title, count) => t('message.delegatedMore', { title, count }),
-    }), [folding.hiddenIds, folding.controlByHeaderId, folding.segmentControlByStartId, turns, messageById, activeOrchestratorRunIds, props.metadata]);
+    }), [folding.hiddenIds, folding.controlByHeaderId, folding.segmentControlByStartId, turns, messageById, activeDelegatedIds, props.metadata]);
 
     // Track if scroll-to-bottom button should be visible
     const [showScrollButton, setShowScrollButton] = useState(false);

@@ -74,23 +74,19 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   if (!args.includes('--version')) {
   }
 
-  if (subcommand === 'status' || subcommand === 'session' || subcommand === 'orch' || subcommand === 'schedule') {
+  if (
+    subcommand === 'status'
+    || subcommand === 'context'
+    || subcommand === 'exec'
+    || subcommand === 'transfer'
+    || subcommand === 'run'
+    || subcommand === 'session'
+    || subcommand === 'subsession'
+    || subcommand === 'schedule'
+  ) {
     const { handlePlatformCommand } = await import('@/cli/platformCommands');
     const exitCode = await handlePlatformCommand(subcommand, args.slice(1));
     process.exit(exitCode);
-  } else if (subcommand === 'orchestrator-oneshot') {
-    try {
-      const { runOrchestratorOneShot } = await import('@/orchestrator/runOneShot');
-      const exitCode = await runOrchestratorOneShot(args.slice(1));
-      process.exit(exitCode);
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error');
-      if (isDebug()) {
-        console.error(error);
-      }
-      process.exit(1);
-    }
-    return;
   } else if (subcommand === 'doctor') {
     // Check for clean subcommand
     if (args[1] === 'clean') {

@@ -4,6 +4,7 @@ import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, Mac
 import { ApiSessionClient } from './apiSession';
 import { ApiMachineClient } from './apiMachine';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
+import { readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
 import chalk from 'chalk';
@@ -57,15 +58,28 @@ export class ApiClient {
       encryptionVariant = 'legacy';
     }
 
+    // Attach first-class subsession metadata when spawned as a child session
+    const subsessionEnv = readSubsessionEnv();
+    const effectiveMetadata: Metadata = subsessionEnv && !opts.metadata.subsession
+      ? {
+          ...opts.metadata,
+          subsession: toInitialSubsessionMetadata(subsessionEnv),
+        }
+      : opts.metadata;
+
     // Create session
     try {
       const response = await axios.post<CreateSessionResponse>(
         `${configuration.serverUrl}/v1/sessions`,
         {
           tag: opts.tag,
-          metadata: encodeBase64(encrypt(encryptionKey, encryptionVariant, opts.metadata)),
+          metadata: encodeBase64(encrypt(encryptionKey, encryptionVariant, effectiveMetadata)),
           agentState: opts.state ? encodeBase64(encrypt(encryptionKey, encryptionVariant, opts.state)) : null,
           dataEncryptionKey: dataEncryptionKey ? encodeBase64(dataEncryptionKey) : null,
+          ...(subsessionEnv ? {
+            parentSessionId: subsessionEnv.parentSessionId,
+            ...(subsessionEnv.batchId ? { subsessionBatchId: subsessionEnv.batchId } : {}),
+          } : {}),
         },
         {
           headers: {

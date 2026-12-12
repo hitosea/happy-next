@@ -429,30 +429,6 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
-                name="orchestrator/index"
-                options={{
-                    ...softHeaderOptions,
-                    headerShown: true,
-                    headerTitle: t('settings.orchestratorRuns'),
-                }}
-            />
-            <Stack.Screen
-                name="orchestrator/[runId]"
-                options={{
-                    ...softHeaderOptions,
-                    headerShown: true,
-                    headerTitle: t('settings.orchestratorRunDetails'),
-                }}
-            />
-            <Stack.Screen
-                name="orchestrator/[runId]/task/[taskId]"
-                options={{
-                    ...softHeaderOptions,
-                    headerShown: true,
-                    headerTitle: t('settings.orchestratorTaskDetails'),
-                }}
-            />
-            <Stack.Screen
                 name="text-selection"
                 options={{
                     ...softHeaderOptions,

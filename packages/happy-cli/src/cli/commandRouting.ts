@@ -4,16 +4,20 @@ export const PUBLIC_HAPPY_COMMANDS = [
   'claude',
   'codex',
   'connect',
+  'context',
   'daemon',
   'deepseek',
   'doctor',
+  'exec',
   'gemini',
   'notify',
-  'orch',
   'qoder',
+  'run',
   'schedule',
   'session',
   'status',
+  'subsession',
+  'transfer',
   'update',
 ] as const;
 
@@ -32,7 +36,6 @@ export const PUBLIC_DAEMON_SUBCOMMANDS = [
 const HAPPY_COMMANDS = new Set<string>([
   ...PUBLIC_HAPPY_COMMANDS,
   'logout',
-  'orchestrator-oneshot',
 ]);
 
 export type CliInvocation =

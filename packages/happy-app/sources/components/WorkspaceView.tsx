@@ -85,12 +85,6 @@ export const WorkspaceView = React.memo(function WorkspaceView() {
                     icon={<Ionicons name="albums-outline" size={28} color="#007AFF" />}
                     onPress={() => router.push('/session/history')}
                 />
-                <Item
-                    title={t('settings.orchestratorRuns')}
-                    subtitle={t('settings.orchestratorRunsSubtitle')}
-                    icon={<Ionicons name="layers-outline" size={28} color="#34C759" />}
-                    onPress={() => router.push('/orchestrator')}
-                />
                 {experiments && (
                     <Item
                         title={t('settings.usage')}

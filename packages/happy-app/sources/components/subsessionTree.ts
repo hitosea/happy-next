@@ -1,0 +1,178 @@
+import type { Session } from '@/sync/storageTypes';
+import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
+
+/**
+ * Maximum number of subsessions shown inline under a parent before displaying
+ * the "Show more (N more)" / "Show less" pagination toggle.
+ * Subsession trees are always expanded (no fold/collapse toggle on the parent row).
+ */
+export const SUBSESSION_VISIBLE_LIMIT = 5;
+
+export function getSessionParentId(session: Session): string | null {
+    const raw = session.metadata?.subsession?.parentSessionId ?? session.parentSessionId ?? null;
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === session.id) return null;
+    return trimmed;
+}
+
+export function isSubsessionAwaitingPermission(session: Session): boolean {
+    if (!session.active) return false;
+    return Object.keys(session.agentState?.requests ?? {}).length > 0;
+}
+
+export function isSubsessionBusy(session: Session): boolean {
+    if (!session.active) return false;
+    return Boolean(session.thinking) || isSubsessionAwaitingPermission(session);
+}
+
+/**
+ * Priority order for subsessions under a parent:
+ * 1. Active & awaiting permission approval
+ * 2. Active & thinking/running
+ * 3. Active & idle
+ * 4. Offline / disconnected
+ * Tie-breaker within each tier: newest message / activity first.
+ */
+function subsessionSortTier(session: Session): number {
+    if (isSubsessionAwaitingPermission(session)) return 0;
+    if (session.active && session.thinking) return 1;
+    if (session.active) return 2;
+    return 3;
+}
+
+export function compareSubsessions(a: Session, b: Session): number {
+    const tierDiff = subsessionSortTier(a) - subsessionSortTier(b);
+    if (tierDiff !== 0) return tierDiff;
+    return compareSessionsByLastMessage(a, b);
+}
+
+export interface SubsessionTree {
+    /** Sessions that do not have a visible parent in this scope (rendered at top level). */
+    rootSessions: Session[];
+    /** Direct children keyed by parentSessionId, sorted with active/attention-needed first. */
+    childrenByParentId: Map<string, Session[]>;
+    /** IDs of all sessions nested under a visible parent in this tree. */
+    nestedIds: Set<string>;
+}
+
+/**
+ * Partitions a list of visible sessions into root sessions + parent->children map.
+ * Any child whose parent is NOT present in `visibleSessions` stays at root level so it is never hidden.
+ * Guards against cycles defensively.
+ */
+export function buildSubsessionTree(visibleSessions: readonly Session[]): SubsessionTree {
+    const byId = new Map<string, Session>();
+    for (const s of visibleSessions) {
+        byId.set(s.id, s);
+    }
+
+    // Resolve each session's effective parent only if it exists in `byId` and does not form a cycle
+    const effectiveParent = new Map<string, string>();
+    for (const s of visibleSessions) {
+        const directParentId = getSessionParentId(s);
+        if (!directParentId || !byId.has(directParentId)) continue;
+
+        // Walk up to ensure no cycle
+        const seen = new Set<string>([s.id]);
+        let cursor: string | null = directParentId;
+        let hasCycle = false;
+        while (cursor) {
+            if (seen.has(cursor)) {
+                hasCycle = true;
+                break;
+            }
+            seen.add(cursor);
+            const parentSession = byId.get(cursor);
+            cursor = parentSession ? getSessionParentId(parentSession) : null;
+            if (cursor && !byId.has(cursor)) break;
+        }
+        if (!hasCycle) {
+            effectiveParent.set(s.id, directParentId);
+        }
+    }
+
+    const childrenByParentId = new Map<string, Session[]>();
+    const rootSessions: Session[] = [];
+    const nestedIds = new Set<string>();
+
+    for (const s of visibleSessions) {
+        const parentId = effectiveParent.get(s.id);
+        if (parentId) {
+            nestedIds.add(s.id);
+            const bucket = childrenByParentId.get(parentId);
+            if (bucket) bucket.push(s);
+            else childrenByParentId.set(parentId, [s]);
+        } else {
+            rootSessions.push(s);
+        }
+    }
+
+    for (const [parentId, bucket] of childrenByParentId.entries()) {
+        bucket.sort(compareSubsessions);
+        childrenByParentId.set(parentId, bucket);
+    }
+
+    return { rootSessions, childrenByParentId, nestedIds };
+}
+
+export interface SubsessionSlice {
+    visible: Session[];
+    hiddenCount: number;
+    hasOverflow: boolean;
+}
+
+/**
+ * Slices a parent's subsessions according to the "> 5 shows 5 + Expand more / Collapse" rule.
+ */
+export function sliceVisibleSubsessions(
+    children: readonly Session[],
+    expanded: boolean,
+    limit: number = SUBSESSION_VISIBLE_LIMIT,
+): SubsessionSlice {
+    if (children.length <= limit) {
+        return {
+            visible: [...children],
+            hiddenCount: 0,
+            hasOverflow: false,
+        };
+    }
+    if (expanded) {
+        return {
+            visible: [...children],
+            hiddenCount: 0,
+            hasOverflow: true,
+        };
+    }
+    return {
+        visible: children.slice(0, limit),
+        hiddenCount: children.length - limit,
+        hasOverflow: true,
+    };
+}
+
+/**
+ * Collects all descendant sessions of `parentId` from the given sessions map.
+ */
+export function collectDescendantSubsessions(
+    parentId: string,
+    allSessions: Readonly<Record<string, Session>>,
+): Session[] {
+    const descendants: Session[] = [];
+    const visited = new Set<string>([parentId]);
+    const queue = [parentId];
+    const sessions = Object.values(allSessions);
+
+    while (queue.length > 0) {
+        const currentParentId = queue.shift()!;
+        for (const s of sessions) {
+            if (visited.has(s.id)) continue;
+            if (getSessionParentId(s) === currentParentId) {
+                visited.add(s.id);
+                descendants.push(s);
+                queue.push(s.id);
+            }
+        }
+    }
+    return descendants;
+}

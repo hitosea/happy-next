@@ -1,3 +1,4 @@
+import { SUBSESSION_MAX_DEPTH } from "happy-wire";
 import { isSessionThinking } from "@/app/presence/sessionTurnRuntime";
 import { eventRouter, buildNewSessionUpdate } from "@/app/events/eventRouter";
 import { type Fastify } from "../types";
@@ -25,6 +26,10 @@ type SessionListRow = {
     active: boolean;
     lastActiveAt: Date;
     lastMessageAt: Date | null;
+    parentSessionId?: string | null;
+    subsessionDepth?: number;
+    subsessionBatchId?: string | null;
+    subsessionStatus?: string | null;
     _count: { shares: number };
     publicShare: { id: string } | null;
 };
@@ -44,7 +49,13 @@ function serializeSessionRow(v: SessionListRow) {
         agentStateVersion: v.agentStateVersion,
         dataEncryptionKey: v.dataEncryptionKey ? Buffer.from(v.dataEncryptionKey).toString('base64') : null,
         lastMessage: null,
-        isShared: (v._count.shares > 0) || (v.publicShare !== null)
+        isShared: (v._count.shares > 0) || (v.publicShare !== null),
+        ...(v.parentSessionId ? {
+            parentSessionId: v.parentSessionId,
+            subsessionDepth: v.subsessionDepth ?? 1,
+            subsessionBatchId: v.subsessionBatchId ?? null,
+            subsessionStatus: v.subsessionStatus ?? null,
+        } : {}),
     };
 }
 
@@ -61,6 +72,10 @@ const sessionListSelect = {
     active: true,
     lastActiveAt: true,
     lastMessageAt: true,
+    parentSessionId: true,
+    subsessionDepth: true,
+    subsessionBatchId: true,
+    subsessionStatus: true,
     _count: { select: { shares: true } },
     publicShare: { select: { id: true } },
 } satisfies Prisma.SessionSelect;
@@ -448,13 +463,15 @@ export function sessionRoutes(app: Fastify) {
                 tag: z.string(),
                 metadata: z.string(),
                 agentState: z.string().nullish(),
-                dataEncryptionKey: z.string().nullish()
+                dataEncryptionKey: z.string().nullish(),
+                parentSessionId: z.string().min(1).max(128).nullish(),
+                subsessionBatchId: z.string().min(1).max(128).nullish(),
             })
         },
         preHandler: app.authenticate
     }, async (request, reply) => {
         const userId = request.userId;
-        const { tag, metadata, dataEncryptionKey } = request.body;
+        const { tag, metadata, dataEncryptionKey, parentSessionId, subsessionBatchId } = request.body;
 
         const session = await db.session.findFirst({
             where: {
@@ -478,22 +495,69 @@ export function sessionRoutes(app: Fastify) {
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
                     createdAt: session.createdAt.getTime(),
                     updatedAt: session.updatedAt.getTime(),
-                    lastMessage: null
+                    lastMessage: null,
+                    ...(session.parentSessionId ? {
+                        parentSessionId: session.parentSessionId,
+                        subsessionDepth: session.subsessionDepth,
+                        subsessionBatchId: session.subsessionBatchId ?? null,
+                        subsessionStatus: session.subsessionStatus ?? null,
+                    } : {}),
                 }
             });
         } else {
+            let resolvedParentSessionId: string | undefined;
+            let resolvedDepth = 0;
+            let resolvedBatchId: string | undefined;
+            let resolvedStatus: string | undefined;
+
+            if (parentSessionId) {
+                const parent = await db.session.findFirst({
+                    where: {
+                        id: parentSessionId,
+                        accountId: userId,
+                    },
+                    select: {
+                        id: true,
+                        subsessionDepth: true,
+                    },
+                });
+                if (!parent) {
+                    return reply.code(404).send({
+                        error: 'parent_session_not_found',
+                        message: `Parent session ${parentSessionId} was not found`,
+                    });
+                }
+                const nextDepth = (parent.subsessionDepth ?? 0) + 1;
+                if (nextDepth > SUBSESSION_MAX_DEPTH) {
+                    return reply.code(409).send({
+                        error: 'subsession_depth_limit_reached',
+                        message: `Subsession nesting depth limit (${SUBSESSION_MAX_DEPTH}) exceeded`,
+                        maxDepth: SUBSESSION_MAX_DEPTH,
+                    });
+                }
+                resolvedParentSessionId = parent.id;
+                resolvedDepth = nextDepth;
+                resolvedBatchId = subsessionBatchId ?? undefined;
+                resolvedStatus = 'running';
+            }
 
             // Resolve seq
             const updSeq = await allocateUserSeq(userId);
 
             // Create session
-            log({ module: 'session-create', userId, tag }, `Creating new session for user ${userId} with tag ${tag}`);
+            log({ module: 'session-create', userId, tag, parentSessionId: resolvedParentSessionId }, `Creating new session for user ${userId} with tag ${tag}`);
             const session = await db.session.create({
                 data: {
                     accountId: userId,
                     tag: tag,
                     metadata: metadata,
-                    dataEncryptionKey: dataEncryptionKey ? new Uint8Array(Buffer.from(dataEncryptionKey, 'base64')) : undefined
+                    dataEncryptionKey: dataEncryptionKey ? new Uint8Array(Buffer.from(dataEncryptionKey, 'base64')) : undefined,
+                    ...(resolvedParentSessionId ? {
+                        parentSessionId: resolvedParentSessionId,
+                        subsessionDepth: resolvedDepth,
+                        subsessionBatchId: resolvedBatchId,
+                        subsessionStatus: resolvedStatus,
+                    } : {}),
                 }
             });
             log({ module: 'session-create', sessionId: session.id, userId }, `Session created: ${session.id}`);
@@ -527,7 +591,13 @@ export function sessionRoutes(app: Fastify) {
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
                     createdAt: session.createdAt.getTime(),
                     updatedAt: session.updatedAt.getTime(),
-                    lastMessage: null
+                    lastMessage: null,
+                    ...(session.parentSessionId ? {
+                        parentSessionId: session.parentSessionId,
+                        subsessionDepth: session.subsessionDepth,
+                        subsessionBatchId: session.subsessionBatchId ?? null,
+                        subsessionStatus: session.subsessionStatus ?? null,
+                    } : {}),
                 }
             });
         }

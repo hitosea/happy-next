@@ -5,6 +5,12 @@ const SHELL_TOOL_NAMES = new Set(['Bash', 'CodexBash', 'execute', 'shell', 'run_
 const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh']);
 const SHELL_WRAPPER_FLAGS = new Set(['-c', '-lc', '-cl']);
 
+const TOP_LEVEL_COMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
+    context: 'mcp__happy__orchestrator_get_context',
+    exec: 'mcp__happy__orchestrator_exec',
+    transfer: 'mcp__happy__orchestrator_transfer',
+};
+
 const ORCH_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
     context: 'mcp__happy__orchestrator_get_context',
     submit: 'mcp__happy__orchestrator_submit',
@@ -31,6 +37,27 @@ const SESSION_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
     send: 'mcp__happy__session_send',
     create: 'mcp__happy__session_create',
     privacy: 'mcp__happy__session_privacy',
+};
+
+const SUBSESSION_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
+    create: 'mcp__happy__subsession_create',
+    spawn: 'mcp__happy__subsession_create',
+    list: 'mcp__happy__subsession_list',
+    read: 'mcp__happy__subsession_read',
+    show: 'mcp__happy__subsession_read',
+    send: 'mcp__happy__subsession_send',
+    stop: 'mcp__happy__subsession_stop',
+    cancel: 'mcp__happy__subsession_stop',
+    archive: 'mcp__happy__subsession_archive',
+};
+
+const RUN_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
+    read: 'mcp__happy__run_read',
+    show: 'mcp__happy__run_read',
+    status: 'mcp__happy__run_read',
+    list: 'mcp__happy__run_list',
+    cancel: 'mcp__happy__run_cancel',
+    stop: 'mcp__happy__run_cancel',
 };
 
 function basenameLite(token: string): string {
@@ -172,16 +199,17 @@ function tryParseInlineJsonInput(args: readonly string[]): Record<string, any> |
 }
 
 /**
- * Recognizes a shell tool call invoking `happy orch <subcommand>` or `happy schedule <subcommand>`
- * and adapts it into a virtual Happy platform `ToolCall` so existing Orchestrator / Scheduled Task
- * cards, run navigation, activity spinners, and delegation folding work identically to legacy MCP calls.
+ * Recognizes a shell tool call invoking Happy platform CLI commands (`happy context`,
+ * `happy exec`, `happy transfer`, `happy session <subcommand>`, `happy schedule <subcommand>`,
+ * or legacy `happy orch <subcommand>`) and adapts it into a virtual Happy platform `ToolCall`
+ * so native cards, detail views, and status indicators render cleanly.
  */
 export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
     if (!SHELL_TOOL_NAMES.has(tool.name)) {
         return null;
     }
     const tokens = extractShellTokens(tool.input);
-    if (!tokens || tokens.length < 3) {
+    if (!tokens || tokens.length < 2) {
         return null;
     }
     const prog = basenameLite(tokens[0]);
@@ -190,19 +218,36 @@ export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
     }
 
     const group = tokens[1];
-    const subcommand = tokens[2];
-    const args = tokens.slice(3);
-    if (args.includes('--help') || args.includes('-h') || subcommand === '--help' || subcommand === '-h') {
-        return null;
+    let virtualName: string | undefined;
+    let args: string[];
+
+    if (TOP_LEVEL_COMMAND_TO_VIRTUAL_TOOL[group]) {
+        virtualName = TOP_LEVEL_COMMAND_TO_VIRTUAL_TOOL[group];
+        args = tokens.slice(2);
+    } else {
+        if (tokens.length < 3) {
+            return null;
+        }
+        const subcommand = tokens[2];
+        if (subcommand === '--help' || subcommand === '-h') {
+            return null;
+        }
+        args = tokens.slice(3);
+        if (group === 'orch') {
+            virtualName = ORCH_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+        } else if (group === 'schedule') {
+            virtualName = SCHEDULE_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+        } else if (group === 'session') {
+            virtualName = SESSION_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+        } else if (group === 'subsession') {
+            virtualName = SUBSESSION_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+        } else if (group === 'run') {
+            virtualName = RUN_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+        }
     }
 
-    let virtualName: string | undefined;
-    if (group === 'orch') {
-        virtualName = ORCH_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
-    } else if (group === 'schedule') {
-        virtualName = SCHEDULE_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
-    } else if (group === 'session') {
-        virtualName = SESSION_SUBCOMMAND_TO_VIRTUAL_TOOL[subcommand];
+    if (args.includes('--help') || args.includes('-h')) {
+        return null;
     }
     if (!virtualName) {
         return null;
@@ -213,9 +258,9 @@ export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
     const resultData = parsedResult && typeof parsedResult === 'object' ? (parsedResult as Record<string, any>).data : undefined;
 
     const valueFlags = new Set([
-        'title', 'run-id', 'task-id', 'session-id', 'id', 'command', 'cmd', 'from-path', 'to-path',
+        'title', 'run-id', 'task', 'task-id', 'session-id', 'subsession-id', 'id', 'command', 'cmd', 'from-path', 'to-path',
         'from-machine', 'from-machine-id', 'to-machine', 'to-machine-id',
-        'machine', 'machine-id', 'cwd', 'working-directory', 'directory', 'agent', 'qoder-build',
+        'machine', 'machine-id', 'cwd', 'working-directory', 'directory', 'agent', 'provider', 'qoder-build',
         'model', 'model-mode', 'permission-mode', 'prompt',
         'reason', 'message', 'msg', 'input', 'input-file', 'status', 'limit', 'cursor', 'after-seq',
         'wait-ms', 'timeout-ms', 'max-concurrency',
@@ -299,11 +344,46 @@ export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
         if (typeof createdId === 'string' && createdId.length > 0) {
             syntheticInput.sessionId = createdId;
         }
+    } else if (
+        virtualName === 'mcp__happy__subsession_read'
+        || virtualName === 'mcp__happy__subsession_send'
+        || virtualName === 'mcp__happy__subsession_stop'
+        || virtualName === 'mcp__happy__subsession_archive'
+    ) {
+        const targetSubId = extractFlagValue(args, 'subsession-id', 'session-id', 'id')
+            ?? inlineJson?.subsessionId
+            ?? positional
+            ?? resultData?.sessionId;
+        if (typeof targetSubId === 'string' && targetSubId.length > 0) {
+            syntheticInput.subsessionId = targetSubId;
+        }
+    } else if (virtualName === 'mcp__happy__subsession_create') {
+        if (Array.isArray(resultData?.subsessions)) {
+            const ids = resultData.subsessions
+                .map((s: any) => (typeof s?.sessionId === 'string' ? s.sessionId : null))
+                .filter((id: string | null): id is string => Boolean(id));
+            if (ids.length > 0) {
+                syntheticInput.subsessionIds = ids;
+                if (ids.length === 1) {
+                    syntheticInput.subsessionId = ids[0];
+                }
+            }
+            if (!syntheticInput.title && resultData.subsessions.length === 1 && typeof resultData.subsessions[0]?.title === 'string') {
+                syntheticInput.title = resultData.subsessions[0].title;
+            }
+        }
     }
 
-    if (virtualName === 'mcp__happy__orchestrator_pend' || virtualName === 'mcp__happy__orchestrator_cancel') {
-        const runId = extractFlagValue(args, 'run-id') ?? inlineJson?.runId ?? positional ?? resultData?.runId;
+    if (
+        virtualName === 'mcp__happy__orchestrator_pend'
+        || virtualName === 'mcp__happy__orchestrator_cancel'
+        || virtualName === 'mcp__happy__run_read'
+        || virtualName === 'mcp__happy__run_cancel'
+    ) {
+        const runId = extractFlagValue(args, 'run-id', 'id') ?? inlineJson?.runId ?? positional ?? resultData?.runId;
         if (typeof runId === 'string' && runId.length > 0) syntheticInput.runId = runId;
+        const taskId = extractFlagValue(args, 'task', 'task-id') ?? inlineJson?.taskId;
+        if (typeof taskId === 'string' && taskId.length > 0) syntheticInput.taskId = taskId;
     } else if (virtualName === 'mcp__happy__orchestrator_send_message') {
         const taskId = extractFlagValue(args, 'task-id') ?? inlineJson?.taskId ?? positional;
         if (typeof taskId === 'string' && taskId.length > 0) syntheticInput.taskId = taskId;
@@ -322,4 +402,38 @@ export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
         name: virtualName,
         input: syntheticInput,
     };
+}
+
+/**
+ * Extracts spawned or targeted subsession IDs from a `happy subsession ...` shell tool call.
+ */
+export function extractSubsessionToolIds(tool: ToolCall): string[] {
+    const virtual = asVirtualHappyPlatformTool(tool);
+    if (!virtual || !virtual.name.startsWith('mcp__happy__subsession_')) {
+        return [];
+    }
+    const input = virtual.input as Record<string, any> | undefined;
+    if (Array.isArray(input?.subsessionIds)) {
+        return input.subsessionIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+    }
+    if (typeof input?.subsessionId === 'string' && input.subsessionId.length > 0) {
+        return [input.subsessionId];
+    }
+    return [];
+}
+
+export function extractSubsessionToolTitle(tool: ToolCall): string | null {
+    const virtual = asVirtualHappyPlatformTool(tool);
+    if (!virtual || !virtual.name.startsWith('mcp__happy__subsession_')) {
+        return null;
+    }
+    const input = virtual.input as Record<string, any> | undefined;
+    if (typeof input?.title === 'string' && input.title.trim()) {
+        return input.title.trim();
+    }
+    if (typeof input?.prompt === 'string' && input.prompt.trim()) {
+        const firstLine = input.prompt.trim().split('\n')[0];
+        return firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine;
+    }
+    return null;
 }

@@ -1,0 +1,480 @@
+import fastify from "fastify";
+import { serializerCompiler, validatorCompiler, ZodTypeProvider } from "fastify-type-provider-zod";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Fastify } from "../api/types";
+
+type MockSession = {
+    id: string;
+    accountId: string;
+    tag: string;
+    seq: number;
+    metadata: string;
+    metadataVersion: number;
+    agentState: string | null;
+    agentStateVersion: number;
+    dataEncryptionKey: Uint8Array | null;
+    active: boolean;
+    lastActiveAt: Date;
+    lastMessageAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    predecessorSessionId: string | null;
+    parentSessionId: string | null;
+    subsessionDepth: number;
+    subsessionBatchId: string | null;
+    subsessionStatus: string | null;
+};
+
+type MockCallback = {
+    subsessionId: string;
+    parentSessionId: string;
+    accountId: string;
+    batchId: string | null;
+    status: string;
+    sealedSummary: string | null;
+    endedAt: Date;
+    createdAt: Date;
+};
+
+const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
+    const state = {
+        sessions: [] as MockSession[],
+        callbacks: [] as MockCallback[],
+        onlineSessionIds: new Set<string>(),
+        emittedEphemerals: [] as Array<{ userId: string; payload: any; recipientFilter: any }>,
+        nextSessionSeq: 1,
+    };
+
+    const resetState = () => {
+        state.sessions = [];
+        state.callbacks = [];
+        state.onlineSessionIds.clear();
+        state.emittedEphemerals = [];
+        state.nextSessionSeq = 1;
+    };
+
+    const matchesSessionWhere = (row: MockSession, where: any): boolean => {
+        if (!where) return true;
+        if (where.id !== undefined) {
+            if (typeof where.id === 'string' && row.id !== where.id) return false;
+            if (where.id?.in && !where.id.in.includes(row.id)) return false;
+        }
+        if (where.accountId !== undefined && row.accountId !== where.accountId) return false;
+        if (where.tag !== undefined && row.tag !== where.tag) return false;
+        if (where.active !== undefined && row.active !== where.active) return false;
+        if (where.predecessorSessionId !== undefined) {
+            if (where.predecessorSessionId === null && row.predecessorSessionId !== null) return false;
+            if (typeof where.predecessorSessionId === 'string' && row.predecessorSessionId !== where.predecessorSessionId) return false;
+            if (where.predecessorSessionId?.in && !where.predecessorSessionId.in.includes(row.predecessorSessionId)) return false;
+        }
+        if (where.parentSessionId !== undefined) {
+            if (where.parentSessionId?.not === null && row.parentSessionId === null) return false;
+            if (typeof where.parentSessionId === 'string' && row.parentSessionId !== where.parentSessionId) return false;
+            if (where.parentSessionId?.in && !where.parentSessionId.in.includes(row.parentSessionId)) return false;
+        }
+        if (where.subsessionBatchId !== undefined) {
+            if (typeof where.subsessionBatchId === 'string' && row.subsessionBatchId !== where.subsessionBatchId) return false;
+            if (where.subsessionBatchId?.in && !where.subsessionBatchId.in.includes(row.subsessionBatchId)) return false;
+        }
+        return true;
+    };
+
+    const dbMock = {
+        session: {
+            findFirst: vi.fn(async (args: any) => {
+                const found = state.sessions.find((s) => matchesSessionWhere(s, args?.where));
+                return found ? { ...found, _count: { shares: 0 }, publicShare: null } : null;
+            }),
+            findMany: vi.fn(async (args: any) => {
+                let rows = state.sessions.filter((s) => matchesSessionWhere(s, args?.where));
+                if (args?.take) rows = rows.slice(0, args.take);
+                return rows.map((s) => ({ ...s, _count: { shares: 0 }, publicShare: null }));
+            }),
+            create: vi.fn(async (args: any) => {
+                const now = new Date();
+                const created: MockSession = {
+                    id: `sess-${state.nextSessionSeq++}`,
+                    accountId: args.data.accountId,
+                    tag: args.data.tag,
+                    seq: 0,
+                    metadata: args.data.metadata,
+                    metadataVersion: 0,
+                    agentState: null,
+                    agentStateVersion: 0,
+                    dataEncryptionKey: args.data.dataEncryptionKey ?? null,
+                    active: true,
+                    lastActiveAt: now,
+                    lastMessageAt: null,
+                    createdAt: now,
+                    updatedAt: now,
+                    predecessorSessionId: args.data.predecessorSessionId ?? null,
+                    parentSessionId: args.data.parentSessionId ?? null,
+                    subsessionDepth: args.data.subsessionDepth ?? 0,
+                    subsessionBatchId: args.data.subsessionBatchId ?? null,
+                    subsessionStatus: args.data.subsessionStatus ?? null,
+                };
+                state.sessions.push(created);
+                return { ...created };
+            }),
+            update: vi.fn(async (args: any) => {
+                const target = state.sessions.find((s) => s.id === args.where.id);
+                if (!target) throw new Error('Not found');
+                Object.assign(target, args.data, { updatedAt: new Date() });
+                return { ...target };
+            }),
+            updateMany: vi.fn(async (args: any) => {
+                let count = 0;
+                for (const row of state.sessions) {
+                    if (matchesSessionWhere(row, args?.where)) {
+                        Object.assign(row, args.data, { updatedAt: new Date() });
+                        count += 1;
+                    }
+                }
+                return { count };
+            }),
+        },
+        subsessionCallback: {
+            upsert: vi.fn(async (args: any) => {
+                const key = args.where.subsessionId_parentSessionId;
+                const existing = state.callbacks.find(
+                    (c) => c.subsessionId === key.subsessionId && c.parentSessionId === key.parentSessionId,
+                );
+                if (existing) {
+                    Object.assign(existing, args.update);
+                    return { ...existing };
+                }
+                const created: MockCallback = {
+                    ...args.create,
+                    createdAt: new Date(),
+                };
+                state.callbacks.push(created);
+                return { ...created };
+            }),
+            findMany: vi.fn(async (args: any) => {
+                let rows = state.callbacks.filter((c) => {
+                    if (args?.where?.accountId && c.accountId !== args.where.accountId) return false;
+                    if (args?.where?.parentSessionId?.in && !args.where.parentSessionId.in.includes(c.parentSessionId)) return false;
+                    return true;
+                });
+                rows.sort((a, b) => a.endedAt.getTime() - b.endedAt.getTime());
+                if (args?.take) rows = rows.slice(0, args.take);
+                return rows.map((c) => ({ ...c }));
+            }),
+            deleteMany: vi.fn(async (args: any) => {
+                const before = state.callbacks.length;
+                state.callbacks = state.callbacks.filter((c) => {
+                    if (args?.where?.accountId && c.accountId !== args.where.accountId) return true;
+                    if (args?.where?.parentSessionId?.in && !args.where.parentSessionId.in.includes(c.parentSessionId)) return true;
+                    const orClauses = args?.where?.OR as Array<{ subsessionId: string; endedAt: { lte: Date } }> | undefined;
+                    if (!orClauses) return false;
+                    const matched = orClauses.some(
+                        (clause) => c.subsessionId === clause.subsessionId && c.endedAt.getTime() <= clause.endedAt.lte.getTime(),
+                    );
+                    return !matched;
+                });
+                return { count: before - state.callbacks.length };
+            }),
+        },
+        sessionDeletion: {
+            findMany: vi.fn(async () => []),
+        },
+    };
+
+    const eventRouterMock = {
+        getConnections: vi.fn((userId: string) => {
+            if (userId !== 'user-1') return undefined;
+            return new Set(
+                [...state.onlineSessionIds].map((sessionId) => ({
+                    connectionType: 'session-scoped' as const,
+                    sessionId,
+                    userId,
+                    socket: { emit: vi.fn() },
+                })),
+            );
+        }),
+        emitUpdate: vi.fn(() => ({ total: 0, sessionScoped: 0 })),
+        emitEphemeral: vi.fn((params: any) => {
+            state.emittedEphemerals.push(params);
+            return { total: 1, sessionScoped: 1 };
+        }),
+    };
+
+    return { state, dbMock, eventRouterMock, resetState };
+});
+
+vi.mock("@/storage/db", () => ({ db: dbMock }));
+vi.mock("@/storage/seq", () => ({ allocateUserSeq: vi.fn(async () => 1) }));
+vi.mock("@/app/events/eventRouter", () => ({
+    eventRouter: eventRouterMock,
+    buildNewSessionUpdate: vi.fn((session: any, seq: number, id: string) => ({
+        id,
+        seq,
+        body: { t: 'new-session', id: session.id, parentSessionId: session.parentSessionId ?? null },
+        createdAt: Date.now(),
+    })),
+    buildSubsessionCallbackEphemeral: (
+        subsessionId: string,
+        parentSessionId: string,
+        status: string,
+        endedAt: string,
+    ) => ({
+        type: 'subsession-callback',
+        subsessionId,
+        parentSessionId,
+        status,
+        endedAt,
+    }),
+}));
+
+import { sessionRoutes } from "../api/routes/sessionRoutes";
+import { subsessionRoutes } from "../api/routes/subsessionRoutes";
+
+function createTestApp() {
+    const app = fastify();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.decorate('authenticate', async (request: any) => {
+        request.userId = 'user-1';
+    });
+    const typed = app.withTypeProvider<ZodTypeProvider>() as unknown as Fastify;
+    sessionRoutes(typed);
+    subsessionRoutes(typed);
+    return app;
+}
+
+describe('first-class subsessions server routes', () => {
+    let app: ReturnType<typeof createTestApp>;
+
+    beforeEach(async () => {
+        resetState();
+        app = createTestApp();
+        await app.ready();
+    });
+
+    afterEach(async () => {
+        await app.close();
+    });
+
+    it('enforces max subsession nesting depth of 2 and rejects unknown parent', async () => {
+        // Missing parent -> 404
+        const missing = await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'orphan', metadata: '{}', parentSessionId: 'does-not-exist' },
+        });
+        expect(missing.statusCode).toBe(404);
+        expect(missing.json().error).toBe('parent_session_not_found');
+
+        // Depth 0 (root)
+        const rootRes = await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root', metadata: '{}' },
+        });
+        expect(rootRes.statusCode).toBe(200);
+        const rootId = rootRes.json().session.id;
+
+        // Depth 1 (child)
+        const childRes = await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'child', metadata: '{}', parentSessionId: rootId, subsessionBatchId: 'batch-1' },
+        });
+        expect(childRes.statusCode).toBe(200);
+        expect(childRes.json().session).toMatchObject({
+            parentSessionId: rootId,
+            subsessionDepth: 1,
+            subsessionBatchId: 'batch-1',
+            subsessionStatus: 'running',
+        });
+        const childId = childRes.json().session.id;
+
+        // Depth 2 (grandchild)
+        const grandRes = await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'grandchild', metadata: '{}', parentSessionId: childId },
+        });
+        expect(grandRes.statusCode).toBe(200);
+        expect(grandRes.json().session.subsessionDepth).toBe(2);
+        const grandId = grandRes.json().session.id;
+
+        // Depth 3 -> rejected with 409
+        const tooDeep = await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'great-grandchild', metadata: '{}', parentSessionId: grandId },
+        });
+        expect(tooDeep.statusCode).toBe(409);
+        expect(tooDeep.json().error).toBe('subsession_depth_limit_reached');
+    });
+
+    it('reports outcomes with batch sibling progress, wakes parent, pulls, and acks', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root', metadata: '{}' },
+        })).json().session;
+        state.onlineSessionIds.add(root.id);
+
+        const c1 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c1', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-alpha' },
+        })).json().session;
+        const c2 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c2', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-alpha' },
+        })).json().session;
+        const c3 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c3', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-alpha' },
+        })).json().session;
+
+        // List subsessions under root
+        const listRes = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions?parentSessionId=${encodeURIComponent(root.id)}`,
+        });
+        expect(listRes.statusCode).toBe(200);
+        expect(listRes.json().data.subsessions.map((s: any) => s.id)).toEqual([c1.id, c2.id, c3.id]);
+
+        // c1 finishes
+        const endedAt = '2026-12-12T10:55:00.000Z';
+        const reportRes = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${c1.id}/report`,
+            payload: {
+                status: 'completed',
+                sealedSummary: 'sealed-v1',
+                endedAt,
+            },
+        });
+        expect(reportRes.statusCode).toBe(200);
+        expect(reportRes.json().data.batchProgress).toEqual({
+            batchId: 'batch-alpha',
+            total: 3,
+            completed: 1,
+            failed: 0,
+            stopped: 0,
+            running: 2,
+        });
+        expect(state.emittedEphemerals).toHaveLength(1);
+        expect(state.emittedEphemerals[0].payload).toEqual({
+            type: 'subsession-callback',
+            subsessionId: c1.id,
+            parentSessionId: root.id,
+            status: 'completed',
+            endedAt,
+        });
+
+        // Parent pulls owed callbacks
+        const pullRes = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks`,
+            payload: {},
+        });
+        expect(pullRes.statusCode).toBe(200);
+        expect(pullRes.json().data.callbacks).toEqual([
+            {
+                subsessionId: c1.id,
+                parentSessionId: root.id,
+                batchId: 'batch-alpha',
+                status: 'completed',
+                sealedSummary: 'sealed-v1',
+                endedAt,
+                batchProgress: {
+                    batchId: 'batch-alpha',
+                    total: 3,
+                    completed: 1,
+                    failed: 0,
+                    stopped: 0,
+                    running: 2,
+                },
+            },
+        ]);
+
+        // Parent acks c1
+        const ackRes = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks/ack`,
+            payload: {
+                callbacks: [{ subsessionId: c1.id, knownAt: endedAt }],
+            },
+        });
+        expect(ackRes.statusCode).toBe(200);
+
+        const afterAck = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks`,
+            payload: {},
+        });
+        expect(afterAck.json().data.callbacks).toEqual([]);
+
+        // Reopen c1 for a follow-up turn
+        const reopenRes = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${c1.id}/reopen`,
+        });
+        expect(reopenRes.statusCode).toBe(200);
+        expect(state.sessions.find((s) => s.id === c1.id)?.subsessionStatus).toBe('running');
+    });
+
+    it('delivers callbacks and lists subsessions to a restarted parent while predecessor is offline, but not while online', async () => {
+        const oldParent = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'old-parent', metadata: '{}' },
+        })).json().session;
+        const newParent = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'new-parent', metadata: '{}' },
+        })).json().session;
+        const child = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'child', metadata: '{}', parentSessionId: oldParent.id },
+        })).json().session;
+
+        // While oldParent is still online, newParent cannot steal its callbacks
+        state.onlineSessionIds.add(oldParent.id);
+        state.onlineSessionIds.add(newParent.id);
+
+        await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'failed', sealedSummary: 'sealed-err' },
+        });
+
+        const blockedPull = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${newParent.id}/subsession-callbacks`,
+            payload: { predecessorSessionId: oldParent.id },
+        });
+        expect(blockedPull.json().data.callbacks).toEqual([]);
+
+        // Once oldParent goes offline, newParent inherits the callback AND can list the subsession
+        state.onlineSessionIds.delete(oldParent.id);
+
+        const inheritedPull = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${newParent.id}/subsession-callbacks`,
+            payload: {},
+        });
+        expect(inheritedPull.json().data.callbacks).toHaveLength(1);
+        expect(inheritedPull.json().data.callbacks[0]).toMatchObject({
+            subsessionId: child.id,
+            status: 'failed',
+            sealedSummary: 'sealed-err',
+        });
+
+        const inheritedList = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions?parentSessionId=${encodeURIComponent(newParent.id)}`,
+        });
+        expect(inheritedList.json().data.subsessions.map((s: any) => s.id)).toEqual([child.id]);
+    });
+});

@@ -68,10 +68,10 @@ describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
         expect(sched.tasks).toEqual([{ id: 'sched-1', title: 'Daily check' }]);
     });
 
-    it('orch.pend fetches the run as it is now, and settles its callback when every task is shown', async () => {
+    it('run.read fetches the run as it is now, and settles its callback when every task is shown', async () => {
         api.orchestratorPend.mockResolvedValue({ ok: true, data: { ...ended([task('a'), task('b')], 2), changed: true, cursor: 'c1' } });
 
-        const data = await invoke('orch.pend', { runId: 'run-1' });
+        const data = await invoke('run.read', { runId: 'run-1' });
         expect(api.orchestratorPend).toHaveBeenCalledWith('run-1');
         expect(data).not.toHaveProperty('cursor');
         expect(data).not.toHaveProperty('next');
@@ -79,18 +79,18 @@ describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
         expect(api.orchestratorCallbacksAck).toHaveBeenCalledWith([{ runId: 'run-1', knownAt: endedAt }]);
     });
 
-    it('orch.pend of one task leaves the callback owed, as does a run still going, which it says to await', async () => {
+    it('run.read of one task leaves the callback owed, as does a run still going, which it says to await', async () => {
         api.orchestratorPend.mockResolvedValueOnce({ ok: true, data: ended([task('a'), task('b')], 2) });
-        expect((await invoke('orch.pend', { runId: 'run-1', taskId: 'b' })).tasks).toEqual([expect.objectContaining({ taskId: 'b' })]);
+        expect((await invoke('run.read', { runId: 'run-1', taskId: 'b' })).tasks).toEqual([expect.objectContaining({ taskId: 'b' })]);
 
         api.orchestratorPend.mockResolvedValueOnce({ ok: true, data: { ...ended([task('a')], 1), terminal: false, run: { status: 'running', updatedAt: endedAt, summary: { total: 1 } } } });
-        expect((await invoke('orch.pend', { runId: 'run-1' })).next.hint).toContain('<orchestrator-callback>');
+        expect((await invoke('run.read', { runId: 'run-1' })).next.hint).toContain('<orchestrator-callback>');
         expect(api.orchestratorCallbacksAck).not.toHaveBeenCalled();
     });
 
-    it('orch.exec settles the callback of a run it returns finished', async () => {
+    it('exec settles the callback of a run it returns finished', async () => {
         api.orchestratorExec.mockResolvedValue({ ok: true, data: ended([task('a')], 1) });
-        await invoke('orch.exec', { command: 'true', machineIds: ['machine-1'] });
+        await invoke('exec', { command: 'true', machineIds: ['machine-1'] });
         expect(api.orchestratorCallbacksAck).toHaveBeenCalledWith([{ runId: 'run-1', knownAt: endedAt }]);
     });
 });

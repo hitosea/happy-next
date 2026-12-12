@@ -2805,6 +2805,23 @@ export const es: TranslationStructure = {
         fieldFeishuAppSecret: "Feishu / Lark App Secret",
     },
 
+    subsession: {
+        expandMore: ({ count }: { count: number }) => `Mostrar más (${count} más)`,
+        collapse: 'Mostrar menos',
+        parentSession: 'Sesión principal',
+        parentSessionBadge: ({ name }: { name: string }) => `Principal: ${name}`,
+        subsessionsTitle: 'Subsesiones',
+        subsessionsCount: ({ count }: { count: number }) => `Subsesiones (${count})`,
+        callbackCompleted: ({ name }: { name: string }) => `Subsesión completada: ${name}`,
+        callbackFailed: ({ name }: { name: string }) => `Subsesión fallida: ${name}`,
+        callbackStopped: ({ name }: { name: string }) => `Subsesión detenida: ${name}`,
+        batchProgress: ({ completed, total }: { completed: number; total: number }) => `Lote ${completed}/${total}`,
+        archiveWithChildrenTitle: 'Archivar sesión con subsesiones',
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `Esta sesión tiene ${count} subsesión${count === 1 ? '' : 'es'} activa${count === 1 ? '' : 's'}. ¿Archivarlas juntas?`,
+        archiveAll: 'Archivar todo',
+        archiveParentOnly: 'Solo principal',
+    },
+
 } as const;
 
 export type TranslationsEs = typeof es;

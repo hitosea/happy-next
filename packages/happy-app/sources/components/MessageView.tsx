@@ -562,8 +562,29 @@ function UserTextBlock(props: {
     navigateToSession(peerSource.sessionId);
   }, [navigateToSession, peerSource?.sessionId]);
 
+  const subsessionCallback = resolvedDisplay.subsessionCallback;
+  const subsessionCallbackSession = useSession(subsessionCallback?.subsessionId ?? '');
+  const subsessionCallbackLabel = React.useMemo(() => {
+    if (!subsessionCallback) return null;
+    const name = subsessionCallbackSession
+      ? getSessionName(subsessionCallbackSession)
+      : (subsessionCallback.subsessionTitle || subsessionCallback.subsessionId.slice(0, 8));
+    if (subsessionCallback.status === 'failed') {
+      return t('subsession.callbackFailed', { name });
+    }
+    if (subsessionCallback.status === 'stopped') {
+      return t('subsession.callbackStopped', { name });
+    }
+    return t('subsession.callbackCompleted', { name });
+  }, [subsessionCallback, subsessionCallbackSession]);
+  const handleSubsessionCallbackPress = React.useCallback(() => {
+    if (!subsessionCallback?.subsessionId) return;
+    hapticsLight();
+    navigateToSession(subsessionCallback.subsessionId);
+  }, [navigateToSession, subsessionCallback?.subsessionId]);
+
   const renderedText = resolvedDisplay.text;
-  const messageText = peerSource ? renderedText : props.message.text;
+  const messageText = (peerSource || subsessionCallback) ? renderedText : props.message.text;
   const handleCopy = React.useCallback(() => {
     copyMessageText(messageText);
   }, [messageText]);
@@ -583,6 +604,44 @@ function UserTextBlock(props: {
     <View style={styles.userMessageContainer} {...hoverHandlers}>
       {senderLabel && (
         <Text style={styles.senderLabel}>{senderLabel}</Text>
+      )}
+      {subsessionCallback && subsessionCallbackLabel && (
+        <Pressable
+          onPress={handleSubsessionCallbackPress}
+          style={({ pressed }) => [styles.peerSourceChip, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={subsessionCallbackLabel}
+        >
+          <Ionicons
+            name={
+              subsessionCallback.status === 'failed'
+                ? 'alert-circle-outline'
+                : subsessionCallback.status === 'stopped'
+                  ? 'stop-circle-outline'
+                  : 'checkmark-circle-outline'
+            }
+            size={13}
+            color={
+              subsessionCallback.status === 'failed'
+                ? '#FF3B30'
+                : subsessionCallback.status === 'stopped'
+                  ? theme.colors.textSecondary
+                  : '#34C759'
+            }
+          />
+          <Text style={styles.peerSourceChipText} numberOfLines={1} ellipsizeMode="tail">
+            {subsessionCallbackLabel}
+          </Text>
+          {subsessionCallback.batchCompleted !== null && subsessionCallback.batchTotal !== null && (
+            <Text style={styles.peerSourceHopText}>
+              {t('subsession.batchProgress', {
+                completed: subsessionCallback.batchCompleted,
+                total: subsessionCallback.batchTotal,
+              })}
+            </Text>
+          )}
+          <Ionicons name="chevron-forward" size={11} color={theme.colors.textSecondary} />
+        </Pressable>
       )}
       {peerSource && peerSourceLabel && (
         <Pressable

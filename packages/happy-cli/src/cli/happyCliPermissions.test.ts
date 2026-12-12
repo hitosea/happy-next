@@ -12,15 +12,27 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'happy --help',
             'happy status',
             'happy status --json',
+            'happy context',
+            'happy context --pretty',
+            'happy context --machine m1',
+            'happy exec --help',
+            'happy transfer --help',
+            'happy run --help',
+            'happy run read run-1 --task task-2',
+            'happy run show run-1',
+            'happy run status run-1',
+            'happy run list --status running',
             'happy session --help',
             'happy session list',
             'happy session list --active-only --json',
             'happy session read sess-123 --limit 20',
             'happy session show sess-123',
-            'happy orch context',
-            'happy orch list --status running',
-            'happy orch pend run-1',
-            'happy orch submit --help',
+            'happy subsession --help',
+            'happy subsession list',
+            'happy subsession list --active-only',
+            'happy subsession read sub-123 --limit 20',
+            'happy subsession show sub-123',
+            'happy subsession create --help',
             'happy schedule list',
             'happy schedule show task-1',
             '/usr/local/bin/happy status --json',
@@ -34,8 +46,8 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
     it('unwraps single-command POSIX shell wrappers used by Codex and ACP executors', () => {
         expect(isAutoApprovedHappyCliCommand(['/bin/bash', '-lc', 'happy status --json'])).toBe(true);
         expect(isAutoApprovedHappyCliCommand(['bash', '-c', 'happy session list --json'])).toBe(true);
-        expect(isAutoApprovedHappyCliCommand('/bin/bash -lc "happy orch list --json"')).toBe(true);
-        expect(isAutoApprovedHappyCliCommand(["happy", "orch", "pend", "run-1"])).toBe(true);
+        expect(isAutoApprovedHappyCliCommand('/bin/bash -lc "happy subsession list --json"')).toBe(true);
+        expect(isAutoApprovedHappyCliCommand(["happy", "context", "--pretty"])).toBe(true);
 
         // Wrapped write or chained commands remain blocked
         expect(isAutoApprovedHappyCliCommand(['/bin/bash', '-lc', 'happy session send s1 "hi"'])).toBe(false);
@@ -45,14 +57,18 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
     it('refuses write/mutating Happy CLI subcommands', () => {
         const writes = [
             'happy',
+            'happy exec --command "ls" --all-online',
+            'happy transfer --from-machine current --from-path /a --to-machine m2 --to-path /b',
+            'happy run cancel run-1 --reason "abort"',
+            'happy run stop run-1',
             'happy session create --directory /tmp',
             'happy session send sess-1 "hello"',
             'happy session abort sess-1',
-            'happy orch submit --input-file plan.json',
-            'happy orch exec --command "ls"',
-            'happy orch transfer --from a --to b',
-            'happy orch send task-1 "continue"',
-            'happy orch cancel run-1',
+            'happy subsession create --prompt "fix tests"',
+            'happy subsession spawn --input-file batch.json',
+            'happy subsession send sub-1 --message "continue"',
+            'happy subsession stop sub-1',
+            'happy subsession archive sub-1',
             'happy schedule create --title daily',
             'happy schedule update task-1 --enabled false',
             'happy schedule delete task-1',
@@ -97,10 +113,10 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
 
         // Codex V1 & V2 CodexBash
         expect(isAutoApprovedHappyCliToolCall('CodexBash', {
-            command: ['/bin/bash', '-lc', 'happy orch context --json'],
+            command: ['/bin/bash', '-lc', 'happy context --json'],
         })).toBe(true);
         expect(isAutoApprovedHappyCliToolCall('CodexBash', {
-            command: ['happy orch submit --input "{}"'],
+            command: ['happy subsession create --prompt "run checks"'],
         })).toBe(false);
 
         // ACP execute (Gemini / Qoder / Antigravity)

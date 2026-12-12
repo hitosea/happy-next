@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SessionSubsessionMetadataSchema } from "happy-wire";
 
 //
 // Agent states
@@ -137,6 +138,7 @@ export const MetadataSchema = z.object({
         permissionMode: z.string().optional(),
         modelMode: z.string().optional(),
     }).optional(),
+    subsession: SessionSubsessionMetadataSchema.optional().catch(undefined),
 });
 
 export type Metadata = z.infer<typeof MetadataSchema>;
@@ -224,6 +226,11 @@ export interface Session {
     activeAt: number,
     // Newest message time; null until the session has a message
     lastMessageAt?: number | null,
+    // First-class subsession hierarchy fields from server
+    parentSessionId?: string | null,
+    subsessionDepth?: number,
+    subsessionBatchId?: string | null,
+    subsessionStatus?: string | null,
     metadata: Metadata | null,
     metadataVersion: number,
     agentState: AgentState | null,

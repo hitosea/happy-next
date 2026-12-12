@@ -274,6 +274,12 @@ export type EphemeralEvent = {
     runId: string;
     status: string;
     sessionId?: string | null;
+} | {
+    type: 'subsession-callback';
+    subsessionId: string;
+    parentSessionId: string;
+    status: string;
+    endedAt: string;
 };
 
 // === EVENT PAYLOAD TYPES ===
@@ -519,6 +525,10 @@ export function buildNewSessionUpdate(session: {
     lastActiveAt: Date;
     createdAt: Date;
     updatedAt: Date;
+    parentSessionId?: string | null;
+    subsessionDepth?: number;
+    subsessionBatchId?: string | null;
+    subsessionStatus?: string | null;
 }, updateSeq: number, updateId: string): UpdatePayload {
     return {
         id: updateId,
@@ -535,7 +545,13 @@ export function buildNewSessionUpdate(session: {
             active: session.active,
             activeAt: session.lastActiveAt.getTime(),
             createdAt: session.createdAt.getTime(),
-            updatedAt: session.updatedAt.getTime()
+            updatedAt: session.updatedAt.getTime(),
+            ...(session.parentSessionId ? {
+                parentSessionId: session.parentSessionId,
+                subsessionDepth: session.subsessionDepth ?? 1,
+                subsessionBatchId: session.subsessionBatchId ?? null,
+                subsessionStatus: session.subsessionStatus ?? null,
+            } : {}),
         },
         createdAt: Date.now()
     };
@@ -809,6 +825,21 @@ export function buildOrchestratorRunTerminalEphemeral(
         runId,
         status,
         title,
+    };
+}
+
+export function buildSubsessionCallbackEphemeral(
+    subsessionId: string,
+    parentSessionId: string,
+    status: string,
+    endedAt: string,
+): EphemeralPayload {
+    return {
+        type: 'subsession-callback',
+        subsessionId,
+        parentSessionId,
+        status,
+        endedAt,
     };
 }
 

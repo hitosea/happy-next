@@ -2815,6 +2815,23 @@ export const ru: TranslationStructure = {
         fieldFeishuAppSecret: "Feishu / Lark App Secret",
     },
 
+    subsession: {
+        expandMore: ({ count }: { count: number }) => `Показать ещё (${count})`,
+        collapse: 'Свернуть',
+        parentSession: 'Родительская сессия',
+        parentSessionBadge: ({ name }: { name: string }) => `Родитель: ${name}`,
+        subsessionsTitle: 'Подсессии',
+        subsessionsCount: ({ count }: { count: number }) => `Подсессии (${count})`,
+        callbackCompleted: ({ name }: { name: string }) => `Подсессия завершена: ${name}`,
+        callbackFailed: ({ name }: { name: string }) => `Ошибка подсессии: ${name}`,
+        callbackStopped: ({ name }: { name: string }) => `Подсессия остановлена: ${name}`,
+        batchProgress: ({ completed, total }: { completed: number; total: number }) => `Пакет ${completed}/${total}`,
+        archiveWithChildrenTitle: 'Архивировать с подсессиями',
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `У этой сессии есть активные подсессии (${count}). Архивировать их вместе?`,
+        archiveAll: 'Архивировать все',
+        archiveParentOnly: 'Только родительскую',
+    },
+
 } as const;
 
 export type TranslationsRu = typeof ru;

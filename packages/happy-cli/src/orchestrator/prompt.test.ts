@@ -23,9 +23,11 @@ describe('orchestrator prompt helpers', () => {
 
   it('only returns orchestrator instructions for controller sessions', () => {
     const controller = getOrchestratorToolsInstruction({} as NodeJS.ProcessEnv);
-    expect(controller).toContain('# Orchestrator');
-    expect(controller).toContain('orchestrator_');
-    expect(controller).toContain('get_context');
+    expect(controller).toContain('# Delegation & Multi-Machine Ops');
+    expect(controller).toContain('happy context');
+    expect(controller).toContain('happy subsession');
+    expect(controller).toContain('happy exec');
+    expect(controller).toContain('happy transfer');
 
     const worker = getOrchestratorToolsInstruction({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
     expect(worker).toBeNull();
@@ -34,16 +36,16 @@ describe('orchestrator prompt helpers', () => {
   it('returns chat-title base for controllers; orchestrator only when requested', () => {
     const controller = getBaseSystemPrompt({} as NodeJS.ProcessEnv);
     expect(controller).toContain('# Chat title');
-    expect(controller).not.toContain('# Orchestrator');
+    expect(controller).not.toContain('# Delegation & Multi-Machine Ops');
 
     const withOrchestrator = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeOrchestrator: true });
     expect(withOrchestrator).toContain('# Chat title');
-    expect(withOrchestrator).toContain('# Orchestrator');
+    expect(withOrchestrator).toContain('# Delegation & Multi-Machine Ops');
 
     const withoutTitle = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeOrchestrator: true, includeChatTitle: false });
     expect(withoutTitle).not.toContain('# Chat title');
     expect(withoutTitle).toContain('# Showing images and files');
-    expect(withoutTitle).toContain('# Orchestrator');
+    expect(withoutTitle).toContain('# Delegation & Multi-Machine Ops');
 
     const worker = getBaseSystemPrompt({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
     expect(worker).toBeNull();
@@ -52,8 +54,8 @@ describe('orchestrator prompt helpers', () => {
   it('appends orchestrator instructions onto first-turn base instruction', () => {
     const combined = buildFirstTurnToolingInstruction('change_title', {} as NodeJS.ProcessEnv);
     expect(combined).toContain('change_title');
-    expect(combined).toContain('# Orchestrator');
-    expect(combined).toContain('orchestrator_');
+    expect(combined).toContain('# Delegation & Multi-Machine Ops');
+    expect(combined).toContain('happy context');
 
     const workerCombined = buildFirstTurnToolingInstruction('change_title', { HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
     expect(workerCombined).toBe('change_title');

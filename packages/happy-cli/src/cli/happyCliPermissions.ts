@@ -28,32 +28,41 @@ export interface HappyCliCommandClassification {
     reason?: string;
 }
 
-const KNOWN_PLATFORM_GROUPS = new Set(['status', 'session', 'orch', 'schedule']);
+const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']);
 
 const READ_ONLY_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['status'],
+    ['context'],
+    ['run', 'read'],
+    ['run', 'show'],
+    ['run', 'status'],
+    ['run', 'list'],
     ['session', 'list'],
     ['session', 'read'],
     ['session', 'show'],
-    ['orch', 'context'],
-    ['orch', 'list'],
-    ['orch', 'pend'],
-    ['orch', 'status'],
+    ['subsession', 'list'],
+    ['subsession', 'read'],
+    ['subsession', 'show'],
     ['schedule', 'list'],
     ['schedule', 'show'],
 ];
 
 const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
+    ['exec'],
+    ['transfer'],
+    ['run', 'cancel'],
+    ['run', 'stop'],
     ['session', 'create'],
     ['session', 'send'],
     ['session', 'control'],
     ['session', 'abort'],
     ['session', 'privacy'],
-    ['orch', 'submit'],
-    ['orch', 'exec'],
-    ['orch', 'transfer'],
-    ['orch', 'send'],
-    ['orch', 'cancel'],
+    ['subsession', 'create'],
+    ['subsession', 'spawn'],
+    ['subsession', 'send'],
+    ['subsession', 'stop'],
+    ['subsession', 'cancel'],
+    ['subsession', 'archive'],
     ['schedule', 'create'],
     ['schedule', 'update'],
     ['schedule', 'delete'],

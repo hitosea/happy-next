@@ -101,7 +101,14 @@ export function formatMCPTitle(tool: ToolCall): string {
     const withoutPrefix = stripMCPPrefix(tool.name);
 
     let prefix = "MCP: ";
-    if (/^orchestrator_/.test(withoutPrefix) || /^scheduled_task_/.test(withoutPrefix) || /^session_/.test(withoutPrefix) || /^preview_html$/.test(withoutPrefix)) {
+    if (
+        /^orchestrator_/.test(withoutPrefix)
+        || /^scheduled_task_/.test(withoutPrefix)
+        || /^session_/.test(withoutPrefix)
+        || /^subsession_/.test(withoutPrefix)
+        || /^run_/.test(withoutPrefix)
+        || /^preview_html$/.test(withoutPrefix)
+    ) {
         prefix = "";
     }
 
@@ -159,12 +166,15 @@ export function useMCPSubtitle(tool: ToolCall): string {
         if (execTitle && typeof execRunId === 'string') cacheTitle(execRunId, execTitle);
     }, [execTitle, execRunId]);
 
-    // Subscribe to cached title for pend/cancel/send_message
+    // Subscribe to cached title for pend/cancel/send_message and happy run read/cancel
     const lookupId =
-        toolName === 'orchestrator_pend' || toolName === 'orchestrator_cancel'
-            ? tool.input?.runId
+        toolName === 'orchestrator_pend' ||
+        toolName === 'orchestrator_cancel' ||
+        toolName === 'run_read' ||
+        toolName === 'run_cancel'
+            ? (typeof tool.input?.runId === 'string' ? tool.input.runId : undefined)
             : toolName === 'orchestrator_send_message'
-              ? tool.input?.taskId
+              ? (typeof tool.input?.taskId === 'string' ? tool.input.taskId : undefined)
               : undefined;
 
     const cachedTitle = useOrchestratorTitleStore((state) => lookupId ? state.titles[lookupId] : undefined);
@@ -198,6 +208,27 @@ export function useMCPSubtitle(tool: ToolCall): string {
         }
     }
 
+    if (/^subsession_/.test(toolName)) {
+        if (typeof tool.input?.title === 'string' && tool.input.title) {
+            return tool.input.title;
+        }
+        if (Array.isArray(tool.input?.subsessionIds) && tool.input.subsessionIds.length > 1) {
+            return `${tool.input.subsessionIds.length} subsessions`;
+        }
+        if (typeof tool.input?.subsessionId === 'string' && tool.input.subsessionId) {
+            return tool.input.subsessionId;
+        }
+    }
+
+    if (/^run_/.test(toolName)) {
+        if (cachedTitle) {
+            return cachedTitle;
+        }
+        if (typeof tool.input?.runId === 'string' && tool.input.runId) {
+            return `Run ID: ${tool.input.runId}`;
+        }
+    }
+
     return '';
 }
 
@@ -222,6 +253,14 @@ export function formatMCPIcon(tool: ToolCall, size: number = 18, color: string =
 
     if (/^session_/.test(withoutPrefix)) {
         return <Ionicons name="chatbubbles-outline" size={size} color={color} />;
+    }
+
+    if (/^subsession_/.test(withoutPrefix)) {
+        return <Ionicons name="git-branch-outline" size={size} color={color} />;
+    }
+
+    if (/^run_/.test(withoutPrefix)) {
+        return <Ionicons name="terminal-outline" size={size} color={color} />;
     }
 
     if (withoutPrefix === "preview_html") {

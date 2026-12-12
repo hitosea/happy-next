@@ -43,7 +43,7 @@ describe('resolveCliInvocation', () => {
       kind: 'happy-command',
       command: 'daemon',
     });
-    for (const cmd of ['status', 'session', 'orch', 'schedule']) {
+    for (const cmd of ['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']) {
       expect(resolveCliInvocation([cmd, '--help'])).toEqual({
         kind: 'happy-command',
         command: cmd,

@@ -2822,6 +2822,23 @@ export const en: TranslationStructure = {
         fieldFeishuAppSecret: "Feishu / Lark App Secret",
     },
 
+    subsession: {
+        expandMore: ({ count }: { count: number }) => `Show more (${count} more)`,
+        collapse: 'Show less',
+        parentSession: 'Parent session',
+        parentSessionBadge: ({ name }: { name: string }) => `Parent: ${name}`,
+        subsessionsTitle: 'Subsessions',
+        subsessionsCount: ({ count }: { count: number }) => `Subsessions (${count})`,
+        callbackCompleted: ({ name }: { name: string }) => `Subsession completed: ${name}`,
+        callbackFailed: ({ name }: { name: string }) => `Subsession failed: ${name}`,
+        callbackStopped: ({ name }: { name: string }) => `Subsession stopped: ${name}`,
+        batchProgress: ({ completed, total }: { completed: number; total: number }) => `Batch ${completed}/${total}`,
+        archiveWithChildrenTitle: 'Archive session with subsessions',
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `This session still has ${count} active subsession${count === 1 ? '' : 's'}. Archive them together?`,
+        archiveAll: 'Archive all',
+        archiveParentOnly: 'Parent only',
+    },
+
 } as const;
 
 export type TranslationsEn = typeof en;

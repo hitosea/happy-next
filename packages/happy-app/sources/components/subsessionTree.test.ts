@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import type { Session } from '@/sync/storageTypes';
+import {
+    buildSubsessionTree,
+    collectDescendantSubsessions,
+    sliceVisibleSubsessions,
+    SUBSESSION_VISIBLE_LIMIT,
+} from './subsessionTree';
+
+function makeSession(overrides: Partial<Session> & { id: string }): Session {
+    return {
+        seq: 1,
+        createdAt: 1000,
+        updatedAt: 1000,
+        active: true,
+        activeAt: 1000,
+        lastMessageAt: 1000,
+        metadata: null,
+        metadataVersion: 0,
+        agentState: null,
+        agentStateVersion: 0,
+        thinking: false,
+        thinkingAt: 0,
+        presence: 'online',
+        ...overrides,
+    };
+}
+
+describe('subsessionTree', () => {
+    it('nests direct children and depth-2 grandchildren under their parents while keeping orphans at root', () => {
+        const parent = makeSession({ id: 'parent-1' });
+        const child = makeSession({ id: 'child-1', parentSessionId: 'parent-1' });
+        const grandchild = makeSession({
+            id: 'grand-1',
+            metadata: { path: '/repo', host: 'h', subsession: { parentSessionId: 'child-1', depth: 2, autoCallback: true } } as any,
+        });
+        const orphan = makeSession({ id: 'orphan-1', parentSessionId: 'archived-parent' });
+
+        const tree = buildSubsessionTree([parent, child, grandchild, orphan]);
+        expect(tree.rootSessions.map((s) => s.id)).toEqual(['parent-1', 'orphan-1']);
+        expect(tree.childrenByParentId.get('parent-1')?.map((s) => s.id)).toEqual(['child-1']);
+        expect(tree.childrenByParentId.get('child-1')?.map((s) => s.id)).toEqual(['grand-1']);
+        expect(tree.nestedIds.has('child-1')).toBe(true);
+        expect(tree.nestedIds.has('grand-1')).toBe(true);
+    });
+
+    it('sorts subsessions with awaiting-permission and thinking first, then active idle, then offline', () => {
+        const parent = makeSession({ id: 'p' });
+        const offline = makeSession({ id: 'offline', parentSessionId: 'p', active: false, lastMessageAt: 9999 });
+        const idleOld = makeSession({ id: 'idle-old', parentSessionId: 'p', active: true, lastMessageAt: 2000 });
+        const idleNew = makeSession({ id: 'idle-new', parentSessionId: 'p', active: true, lastMessageAt: 5000 });
+        const thinking = makeSession({ id: 'thinking', parentSessionId: 'p', active: true, thinking: true, lastMessageAt: 1000 });
+        const permission = makeSession({
+            id: 'permission',
+            parentSessionId: 'p',
+            active: true,
+            agentState: { requests: { r1: { tool: 'Bash', arguments: {}, createdAt: 100 } } },
+            lastMessageAt: 500,
+        });
+
+        const tree = buildSubsessionTree([parent, offline, idleOld, idleNew, thinking, permission]);
+        expect(tree.childrenByParentId.get('p')?.map((s) => s.id)).toEqual([
+            'permission',
+            'thinking',
+            'idle-new',
+            'idle-old',
+            'offline',
+        ]);
+    });
+
+    it('shows up to 5 subsessions without overflow toggle, and slices to 5 + expand/collapse when > 5', () => {
+        expect(SUBSESSION_VISIBLE_LIMIT).toBe(5);
+        const five = Array.from({ length: 5 }, (_, i) => makeSession({ id: `s-${i}` }));
+        expect(sliceVisibleSubsessions(five, false)).toEqual({
+            visible: five,
+            hiddenCount: 0,
+            hasOverflow: false,
+        });
+
+        const seven = Array.from({ length: 7 }, (_, i) => makeSession({ id: `s-${i}` }));
+        const collapsed = sliceVisibleSubsessions(seven, false);
+        expect(collapsed.visible).toHaveLength(5);
+        expect(collapsed.hiddenCount).toBe(2);
+        expect(collapsed.hasOverflow).toBe(true);
+
+        const expanded = sliceVisibleSubsessions(seven, true);
+        expect(expanded.visible).toHaveLength(7);
+        expect(expanded.hiddenCount).toBe(0);
+        expect(expanded.hasOverflow).toBe(true);
+    });
+
+    it('collects descendant subsessions recursively for parent archive cascade', () => {
+        const sessions = {
+            p: makeSession({ id: 'p' }),
+            c1: makeSession({ id: 'c1', parentSessionId: 'p' }),
+            c2: makeSession({ id: 'c2', parentSessionId: 'p', active: false }),
+            g1: makeSession({ id: 'g1', parentSessionId: 'c1' }),
+            other: makeSession({ id: 'other' }),
+        };
+        const descendants = collectDescendantSubsessions('p', sessions);
+        expect(descendants.map((s) => s.id).sort()).toEqual(['c1', 'c2', 'g1']);
+    });
+});

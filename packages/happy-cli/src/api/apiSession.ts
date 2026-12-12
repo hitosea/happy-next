@@ -69,6 +69,7 @@ import {
     ScheduledTaskCancelPayloadSchema,
     ScheduledTaskDispatchPayloadSchema,
     ScheduledTaskEnvelopeSchema,
+    SUBSESSION_MAX_DEPTH,
     resolveModelSelectionForFlavor,
     type MessageKind,
     type MessageLandmark,
@@ -80,8 +81,20 @@ import {
     type ScheduledTaskOverlapPolicy,
     type ScheduledTaskSessionMode,
     type ScheduleSpec,
+    type SessionSubsessionMetadata,
     type SharedImage,
+    type SubsessionCallbackItem,
+    type SubsessionCallbackStatus,
 } from 'happy-wire';
+import {
+    formatSubsessionCallbackPrompt,
+    openSubsessionSummary,
+    readSubsessionEnv,
+    resolveDefaultSubsessionPermissionMode,
+    sealSubsessionSummary,
+    SESSION_PEER_CONTROL_RPC,
+    toInitialSubsessionMetadata,
+} from '@/cli/subsession';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
 import {
     buildScheduledEffectivePrompt,
@@ -309,6 +322,11 @@ export class ApiSessionClient extends EventEmitter {
     private peerCallChain: PeerCallChainState | null = null;
     /** In-flight privacy toggle override so concurrent peer requests and callers see the new state immediately. */
     private peerPrivateOverride: boolean | null = null;
+    /** Tracks whether a subsession turn is in progress and has not yet reported its outcome to the parent. */
+    private subsessionTurnActive = false;
+    private subsessionLastText = '';
+    private handedSubsessionCallbacks = new Map<string, string>();
+    private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
 
@@ -355,6 +373,9 @@ export class ApiSessionClient extends EventEmitter {
         this.rpcHandlerManager.registerHandler(SESSION_PEER_SEND_RPC, async (params: unknown) => {
             return this.handleSessionPeerSend(params);
         });
+        this.rpcHandlerManager.registerHandler(SESSION_PEER_CONTROL_RPC, async (params: unknown) => {
+            return this.handleSessionPeerControl(params);
+        });
 
         // Initialize HTTP outbox sync for reliable message delivery
         this.sendSync = new InvalidateSync(() => this.flushOutbox());
@@ -398,6 +419,7 @@ export class ApiSessionClient extends EventEmitter {
             this.rpcHandlerManager.onSocketConnect(this.socket);
             // A run that ended while the session was offline, or before it started (a copy's)
             this.pullOrchestratorCallbacks();
+            this.pullSubsessionCallbacks();
             // An archive written while it was offline: the update that carried it is gone
             void this.pullMetadata();
         })
@@ -417,10 +439,12 @@ export class ApiSessionClient extends EventEmitter {
             this.rpcHandlerManager.onSocketDisconnect();
         })
 
-        // The server's word that a run has ended: its callback is in the ledger
+        // The server's word that a run or subsession has ended: its callback is in the ledger
         this.socket.on('ephemeral', (payload: any) => {
             if (payload?.type === 'orchestrator-run-terminal') {
                 this.pullOrchestratorCallbacks();
+            } else if (payload?.type === 'subsession-callback') {
+                this.pullSubsessionCallbacks();
             }
         });
 
@@ -950,11 +974,16 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private recordScheduledTaskAgentText(text: unknown) {
-        if (!this.scheduledTaskBootstrap || this.scheduledTaskCompleted) return;
         if (typeof text !== 'string') return;
         const trimmed = text.trim();
         if (!trimmed) return;
-        this.scheduledTaskLastText = trimmed.length > 2000 ? trimmed.slice(0, 2000) : trimmed;
+        const capped = trimmed.length > 2000 ? trimmed.slice(0, 2000) : trimmed;
+        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted) {
+            this.scheduledTaskLastText = capped;
+        }
+        if (this.getSubsessionMetadata() && this.subsessionTurnActive) {
+            this.subsessionLastText = capped;
+        }
     }
 
     /**
@@ -1480,7 +1509,7 @@ export class ApiSessionClient extends EventEmitter {
                 const text = [
                     '<orchestrator-callback>',
                     `Run "${title}" (${callback.runId}) reached terminal state: ${callback.status}.`,
-                    `Run \`happy orch pend ${callback.runId}\` (or \`happy orch list\`) to fetch its results.`,
+                    `Run \`happy run read ${callback.runId}\` (or \`happy run list\`) to fetch its results.`,
                     '</orchestrator-callback>',
                 ].join('\n');
                 const message = { role: 'user' as const, content: { type: 'text' as const, text }, meta: {} };
@@ -2190,13 +2219,19 @@ export class ApiSessionClient extends EventEmitter {
      */
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
         const turnEnded = this.thinking && !thinking;
-        if (thinking && !this.thinking && this.scheduledTaskCompleted) {
-            this.scheduledTaskUserIntervened = true;
-            setScheduledTaskCompletionPushPolicy(null);
+        if (thinking && !this.thinking) {
+            if (this.scheduledTaskCompleted) {
+                this.scheduledTaskUserIntervened = true;
+                setScheduledTaskCompletionPushPolicy(null);
+            }
+            if (this.getSubsessionMetadata()) {
+                this.subsessionTurnActive = true;
+            }
         }
         this.thinking = thinking;
         if (turnEnded) {
             this.pullOrchestratorCallbacks();
+            this.pullSubsessionCallbacks();
         }
         if (thinking || !this.reportedThinking) {
             this.idleDrain = null;
@@ -2218,6 +2253,7 @@ export class ApiSessionClient extends EventEmitter {
             this.emitAlive(false, mode);
             if (turnEnded) {
                 this.reportScheduledTaskCompleted();
+                this.reportSubsessionOutcome('completed');
             }
         });
     }
@@ -2562,13 +2598,254 @@ export class ApiSessionClient extends EventEmitter {
         return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info }, accountKey);
     }
 
+    private getSubsessionMetadata(): SessionSubsessionMetadata | null {
+        if (this.metadata?.subsession?.parentSessionId) {
+            return this.metadata.subsession;
+        }
+        const envCfg = readSubsessionEnv();
+        return envCfg ? toInitialSubsessionMetadata(envCfg) : null;
+    }
+
+    private isParentCaller(fromSessionId: string | undefined, asParent?: boolean): boolean {
+        const subMeta = this.getSubsessionMetadata();
+        if (!subMeta || !fromSessionId) return false;
+        if (subMeta.parentSessionId === fromSessionId) return true;
+        // Same-account sealed peer envelope explicitly marked as parent (e.g. restarted parent successor)
+        return Boolean(asParent);
+    }
+
+    private reportSubsessionOutcome(status: SubsessionCallbackStatus, errorText?: string): void {
+        const subMeta = this.getSubsessionMetadata();
+        if (!subMeta || subMeta.autoCallback === false) {
+            return;
+        }
+        if (status === 'completed' && !this.subsessionTurnActive) {
+            return;
+        }
+        this.subsessionTurnActive = false;
+        const summary = this.subsessionLastText.trim() || null;
+        const endedAt = new Date();
+
+        // Persist latest status into encrypted session metadata for App display
+        this.updateMetadata((meta) => ({
+            ...meta,
+            subsession: {
+                ...(meta.subsession ?? subMeta),
+                status,
+                lastEndedAt: endedAt.getTime(),
+                ...(errorText ? { lastError: errorText.slice(0, 1000) } : {}),
+            },
+        }));
+
+        void (async () => {
+            try {
+                const accountKey = await this.loadOrchestratorKey();
+                const sealedSummary = sealSubsessionSummary({
+                    title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+                    summary,
+                    error: errorText ?? null,
+                    flavor: this.metadata?.flavor ?? null,
+                    machineId: this.metadata?.machineId ?? null,
+                    path: this.metadata?.path ?? null,
+                }, accountKey);
+
+                await reportWithRetry(`subsession outcome (${status}) for ${this.sessionId}`, () => axios.post(
+                    `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(this.sessionId)}/report`,
+                    {
+                        status,
+                        sealedSummary,
+                        endedAt: endedAt.toISOString(),
+                    },
+                    {
+                        headers: {
+                            Authorization: `Bearer ${this.token}`,
+                            'Content-Type': 'application/json',
+                        },
+                        timeout: 30_000,
+                    },
+                ).then(() => undefined), Date.now() + 2 * 60_000);
+            } catch (error) {
+                logger.debug(`[SUBSESSION] Failed to report outcome (${status}) for ${this.sessionId}:`, error);
+            }
+        })();
+    }
+
+    private pullSubsessionCallbacks(): void {
+        this.subsessionCallbackSync = this.subsessionCallbackSync.then(async () => {
+            const response = await axios.post(
+                `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(this.sessionId)}/subsession-callbacks`,
+                { predecessorSessionId: process.env.HAPPY_FORKED_FROM_SESSION_ID?.trim() || undefined },
+                {
+                    headers: {
+                        Authorization: `Bearer ${this.token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    timeout: 30_000,
+                },
+            );
+            const callbacks: SubsessionCallbackItem[] = Array.isArray(response.data?.data?.callbacks)
+                ? response.data.data.callbacks
+                : [];
+            const due = callbacks.filter((cb) => !this.thinking
+                && !(Date.parse(cb.endedAt) <= Date.parse(this.handedSubsessionCallbacks.get(cb.subsessionId) ?? '')));
+            if (due.length === 0) return;
+
+            const accountKey = await this.loadOrchestratorKey();
+            for (const cb of due) {
+                const opened = openSubsessionSummary(cb.sealedSummary, accountKey);
+                const text = formatSubsessionCallbackPrompt(cb, opened);
+                const subsessionTitle = opened?.title?.trim() || null;
+                const displaySummary = opened?.error
+                    ? `Error: ${opened.error}`
+                    : opened?.summary || `Subsession "${subsessionTitle ?? cb.subsessionId}" ${cb.status}.`;
+                const bp = cb.batchProgress;
+                const message: UserMessage = {
+                    role: 'user',
+                    content: { type: 'text', text },
+                    localKey: `subsession-cb-${cb.subsessionId}-${Date.parse(cb.endedAt) || Date.now()}`,
+                    meta: {
+                        sentFrom: 'cli',
+                        displayText: displaySummary,
+                        subsessionCallback: {
+                            subsessionId: cb.subsessionId,
+                            subsessionTitle,
+                            status: cb.status,
+                            ...(cb.batchId ? { batchId: cb.batchId } : {}),
+                            ...(bp ? {
+                                batchCompleted: bp.completed + bp.failed + bp.stopped,
+                                batchTotal: bp.total,
+                            } : {}),
+                        },
+                    },
+                };
+                const hooks: MessageQueueItemHooks = {
+                    taken: () => void this.ackSubsessionCallbacks([{ subsessionId: cb.subsessionId, knownAt: cb.endedAt }]),
+                    dropped: () => {
+                        this.handedSubsessionCallbacks.delete(cb.subsessionId);
+                        this.pullSubsessionCallbacks();
+                    },
+                };
+                this.handedSubsessionCallbacks.set(cb.subsessionId, cb.endedAt);
+                logger.debug(`[SUBSESSION] Handing parent agent callback for subsession ${cb.subsessionId} (${cb.status})`);
+                if (this.pendingMessageCallback) {
+                    this.pendingMessageCallback(message, hooks);
+                } else {
+                    this.pendingMessages.push({ message, hooks });
+                }
+            }
+        }).catch((error) => logger.debug('[SUBSESSION] Pulling subsession callbacks failed:', error));
+    }
+
+    private ackSubsessionCallbacks(callbacks: Array<{ subsessionId: string; knownAt: string }>): Promise<void> {
+        for (const { subsessionId, knownAt } of callbacks) {
+            const known = this.handedSubsessionCallbacks.get(subsessionId) ?? knownAt;
+            this.handedSubsessionCallbacks.set(
+                subsessionId,
+                Date.parse(known) > Date.parse(knownAt) ? known : knownAt,
+            );
+        }
+        this.subsessionCallbackSync = this.subsessionCallbackSync.then(async () => {
+            await axios.post(
+                `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(this.sessionId)}/subsession-callbacks/ack`,
+                { callbacks },
+                {
+                    headers: {
+                        Authorization: `Bearer ${this.token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    timeout: 30_000,
+                },
+            );
+            const settled = callbacks.filter(
+                ({ subsessionId, knownAt }) =>
+                    Date.parse(this.handedSubsessionCallbacks.get(subsessionId) ?? knownAt) <= Date.parse(knownAt),
+            );
+            for (const { subsessionId } of settled) {
+                this.handedSubsessionCallbacks.delete(subsessionId);
+            }
+        }).catch((error) => logger.debug('[SUBSESSION] Acking subsession callbacks failed:', error));
+        return this.subsessionCallbackSync;
+    }
+
+    private async handleSessionPeerControl(rawParams: unknown) {
+        const accountKey = await this.loadOrchestratorKey();
+        const req = openPeerPayload<{
+            fromSessionId: string;
+            action: 'stop' | 'archive';
+        }>(rawParams, accountKey, {
+            purpose: 'session-peer-control',
+            targetSessionId: this.sessionId,
+        });
+
+        const subMeta = this.getSubsessionMetadata();
+        if (!subMeta) {
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: false,
+                code: 'not_a_subsession',
+                error: 'Target session is not a subsession and cannot be controlled via subsession commands.',
+            }, accountKey);
+        }
+
+        if (req.action === 'stop') {
+            if (this.thinking) {
+                await this.rpcHandlerManager.invokeLocal('abort').catch(() => {});
+            }
+            this.reportSubsessionOutcome('stopped');
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: this.sessionId,
+                action: 'stop',
+                status: 'stopped',
+            }, accountKey);
+        }
+
+        if (req.action === 'archive') {
+            if (this.thinking) {
+                await this.rpcHandlerManager.invokeLocal('abort').catch(() => {});
+            }
+            if (this.subsessionTurnActive) {
+                this.reportSubsessionOutcome('stopped');
+            }
+            // Delay process shutdown slightly so the RPC reply reaches the caller cleanly
+            setTimeout(() => {
+                void (async () => {
+                    const killed = await this.rpcHandlerManager.invokeLocal('killSession').catch(() => false);
+                    if (!killed) {
+                        await stopDaemonSession(this.sessionId).catch(() => {});
+                    }
+                })();
+            }, 150).unref();
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: this.sessionId,
+                action: 'archive',
+                status: 'archived',
+            }, accountKey);
+        }
+
+        return sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-response',
+            ok: false,
+            code: 'invalid_action',
+            error: `Unsupported control action: ${String(req.action)}`,
+        }, accountKey);
+    }
+
     private async handleSessionPeerRead(rawParams: unknown) {
         const accountKey = await this.loadOrchestratorKey();
-        const req = openPeerPayload<{ limit?: number; afterSeq?: number }>(rawParams, accountKey, {
+        const req = openPeerPayload<{ fromSessionId?: string; asParent?: boolean; limit?: number; afterSeq?: number }>(rawParams, accountKey, {
             purpose: 'session-peer-read',
             targetSessionId: this.sessionId,
         });
-        if (this.isPeerPrivate()) {
+        const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
+        if (!isParent && this.isPeerPrivate()) {
             return sealPeerPayload({
                 v: 1,
                 purpose: 'session-peer-response',
@@ -2629,6 +2906,7 @@ export class ApiSessionClient extends EventEmitter {
             fromSessionId: string;
             fromTitle?: string | null;
             fromMachineId?: string | null;
+            asParent?: boolean;
             message: string;
             modelMode?: string;
             permissionMode?: string;
@@ -2640,6 +2918,7 @@ export class ApiSessionClient extends EventEmitter {
             targetSessionId: this.sessionId,
         });
 
+        const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
         const maxDepth = resolveMaxPeerCallDepth();
 
         if (req.fromSessionId === this.sessionId) {
@@ -2653,7 +2932,7 @@ export class ApiSessionClient extends EventEmitter {
             return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
         }
 
-        if (this.isPeerPrivate()) {
+        if (!isParent && this.isPeerPrivate()) {
             const refused: PeerSendResult = {
                 ok: false,
                 accepted: false,
@@ -2677,7 +2956,7 @@ export class ApiSessionClient extends EventEmitter {
         }
 
         const incomingDepth = typeof req.depth === 'number' && Number.isFinite(req.depth) ? req.depth : 1;
-        if (incomingDepth > maxDepth) {
+        if (!isParent && incomingDepth > maxDepth) {
             const refused: PeerSendResult = {
                 ok: false,
                 accepted: false,
@@ -2690,21 +2969,37 @@ export class ApiSessionClient extends EventEmitter {
             return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...refused }, accountKey);
         }
 
-        this.peerCallChain = {
-            chainId: req.chainId,
-            depth: incomingDepth,
-            visited: Array.isArray(req.visited) ? req.visited.slice(-20) : [req.fromSessionId, this.sessionId],
-            updatedAt: Date.now(),
-        };
+        if (!isParent) {
+            this.peerCallChain = {
+                chainId: req.chainId,
+                depth: incomingDepth,
+                visited: Array.isArray(req.visited) ? req.visited.slice(-20) : [req.fromSessionId, this.sessionId],
+                updatedAt: Date.now(),
+            };
+        } else {
+            // Prepare fresh turn tracking for automatic completion callback to parent
+            this.subsessionLastText = '';
+            this.subsessionTurnActive = true;
+            this.updateMetadata((meta) => (meta.subsession ? {
+                ...meta,
+                subsession: {
+                    ...meta.subsession,
+                    status: 'running',
+                },
+            } : meta));
+            this.maybeSetInitialTitleFromUserText(req.message);
+        }
 
-        const formattedText = formatIncomingPeerMessage({
-            fromSessionId: req.fromSessionId,
-            fromTitle: req.fromTitle,
-            fromMachineId: req.fromMachineId,
-            message: req.message,
-            depth: incomingDepth,
-            maxDepth,
-        });
+        const formattedText = isParent
+            ? req.message.trim()
+            : formatIncomingPeerMessage({
+                fromSessionId: req.fromSessionId,
+                fromTitle: req.fromTitle,
+                fromMachineId: req.fromMachineId,
+                message: req.message,
+                depth: incomingDepth,
+                maxDepth,
+            });
 
         const modelOverride = typeof req.modelMode === 'string' && req.modelMode.trim()
             ? resolveModelSelectionForFlavor(this.metadata?.flavor, req.modelMode.trim())
@@ -2976,6 +3271,7 @@ export class ApiSessionClient extends EventEmitter {
         sessionId: string;
         limit?: number;
         afterSeq?: number;
+        asParent?: boolean;
     }): Promise<{
         sessionId: string;
         title: string | null;
@@ -2993,6 +3289,7 @@ export class ApiSessionClient extends EventEmitter {
             purpose: 'session-peer-read',
             fromSessionId: this.sessionId,
             targetSessionId: opts.sessionId,
+            ...(opts.asParent ? { asParent: true } : {}),
             limit: opts.limit ?? 20,
             ...(opts.afterSeq !== undefined ? { afterSeq: opts.afterSeq } : {}),
             issuedAt: Date.now(),
@@ -3031,18 +3328,30 @@ export class ApiSessionClient extends EventEmitter {
         message: string;
         modelMode?: string;
         permissionMode?: string;
+        asParent?: boolean;
     }): Promise<PeerSendResult> {
-        const nextChain = computeNextPeerCallChain(
-            this.peerCallChain,
-            this.sessionId,
-            opts.sessionId,
-            resolveMaxPeerCallDepth(),
-        );
-        if (!nextChain.ok) {
-            const err = new Error(nextChain.reason);
-            (err as any).code = nextChain.code;
-            (err as any).details = { depth: nextChain.depth, maxDepth: nextChain.maxDepth };
-            throw err;
+        let chainId: string = randomUUID();
+        let depth = 1;
+        let visited = [this.sessionId, opts.sessionId];
+        let nextChainState: PeerCallChainState | null = null;
+
+        if (!opts.asParent) {
+            const nextChain = computeNextPeerCallChain(
+                this.peerCallChain,
+                this.sessionId,
+                opts.sessionId,
+                resolveMaxPeerCallDepth(),
+            );
+            if (!nextChain.ok) {
+                const err = new Error(nextChain.reason);
+                (err as any).code = nextChain.code;
+                (err as any).details = { depth: nextChain.depth, maxDepth: nextChain.maxDepth };
+                throw err;
+            }
+            chainId = nextChain.next.chainId;
+            depth = nextChain.next.depth;
+            visited = nextChain.next.visited;
+            nextChainState = nextChain.next;
         }
 
         const accountKey = await this.loadOrchestratorKey();
@@ -3053,12 +3362,13 @@ export class ApiSessionClient extends EventEmitter {
             fromTitle: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
             fromMachineId: this.metadata?.machineId ?? null,
             targetSessionId: opts.sessionId,
+            ...(opts.asParent ? { asParent: true } : {}),
             message: opts.message,
             ...(opts.modelMode ? { modelMode: opts.modelMode } : {}),
             ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
-            chainId: nextChain.next.chainId,
-            depth: nextChain.next.depth,
-            visited: nextChain.next.visited,
+            chainId,
+            depth,
+            visited,
             issuedAt: Date.now(),
         }, accountKey);
 
@@ -3086,8 +3396,10 @@ export class ApiSessionClient extends EventEmitter {
             throw err;
         }
 
-        // Update caller's chain state too so a single session cannot fan out infinite autonomous hops
-        this.peerCallChain = nextChain.next;
+        // Update caller's chain state for peer-to-peer calls (not parent->subsession ownership)
+        if (nextChainState) {
+            this.peerCallChain = nextChainState;
+        }
         return result;
     }
 
@@ -3102,6 +3414,13 @@ export class ApiSessionClient extends EventEmitter {
         prompt?: string;
         modelMode?: string;
         permissionMode?: string;
+        subsession?: {
+            parentSessionId: string;
+            rootSessionId?: string;
+            depth: number;
+            batchId?: string;
+            batchSize?: number;
+        };
     }): Promise<{
         sessionId: string;
         machineId: string;
@@ -3132,6 +3451,7 @@ export class ApiSessionClient extends EventEmitter {
             ...(opts.title ? { sessionTitle: opts.title } : {}),
             ...(opts.createDirectory ? { createDirectory: true } : {}),
             ...(opts.useWorktree ? { useWorktree: true } : {}),
+            ...(opts.subsession ? { subsession: opts.subsession } : {}),
             issuedAt: Date.now(),
         }, accountKey);
 
@@ -3173,6 +3493,7 @@ export class ApiSessionClient extends EventEmitter {
                         message: initialPrompt,
                         modelMode: opts.modelMode,
                         permissionMode: opts.permissionMode,
+                        asParent: Boolean(opts.subsession),
                     });
                     return {
                         ...baseResult,
@@ -3204,8 +3525,360 @@ export class ApiSessionClient extends EventEmitter {
         return baseResult;
     }
 
+    // ─── First-Class Subsessions ──────────────────────────────────────────
+
+    async subsessionCreate(tasks: Array<{
+        machineId?: string;
+        directory?: string;
+        agent?: string;
+        qoderBuild?: 'intl' | 'cn';
+        title?: string;
+        createDirectory?: boolean;
+        useWorktree?: boolean;
+        prompt: string;
+        modelMode?: string;
+        permissionMode?: string;
+    }>): Promise<{
+        parentSessionId: string;
+        batchId: string | null;
+        subsessions: Array<{
+            sessionId: string;
+            machineId: string;
+            directory: string;
+            title?: string;
+            agent?: string;
+            permissionMode: string;
+            worktreeBasePath?: string;
+            worktreeBranchName?: string;
+            status: 'running';
+        }>;
+        failed?: Array<{
+            index: number;
+            title?: string;
+            error: string;
+            code?: string;
+        }>;
+    }> {
+        const ownSubMeta = this.getSubsessionMetadata();
+        const currentDepth = ownSubMeta?.depth ?? 0;
+        const nextDepth = currentDepth + 1;
+        if (nextDepth > SUBSESSION_MAX_DEPTH) {
+            const err = new Error(`Subsession nesting depth limit (${SUBSESSION_MAX_DEPTH}) reached; cannot spawn deeper subsessions.`);
+            (err as any).code = 'subsession_depth_limit_reached';
+            (err as any).details = { currentDepth, maxDepth: SUBSESSION_MAX_DEPTH };
+            throw err;
+        }
+
+        const rootSessionId = ownSubMeta?.rootSessionId ?? ownSubMeta?.parentSessionId ?? this.sessionId;
+        const batchId = tasks.length > 1 ? randomUUID() : null;
+        const batchSize = tasks.length > 1 ? tasks.length : undefined;
+
+        const settled = await Promise.allSettled(tasks.map(async (task) => {
+            const effectiveAgent = task.agent ?? this.metadata?.flavor ?? 'claude';
+            const permissionMode = task.permissionMode ?? resolveDefaultSubsessionPermissionMode(effectiveAgent);
+            const created = await this.peerCreateSession({
+                machineId: task.machineId,
+                directory: task.directory,
+                agent: task.agent,
+                qoderBuild: task.qoderBuild,
+                title: task.title,
+                createDirectory: task.createDirectory,
+                useWorktree: task.useWorktree,
+                prompt: task.prompt,
+                modelMode: task.modelMode,
+                permissionMode,
+                subsession: {
+                    parentSessionId: this.sessionId,
+                    rootSessionId,
+                    depth: nextDepth,
+                    ...(batchId ? { batchId, batchSize } : {}),
+                },
+            });
+            return {
+                sessionId: created.sessionId,
+                machineId: created.machineId,
+                directory: created.directory,
+                ...(task.title ? { title: task.title } : {}),
+                agent: effectiveAgent,
+                permissionMode,
+                ...(created.worktreeBasePath ? { worktreeBasePath: created.worktreeBasePath } : {}),
+                ...(created.worktreeBranchName ? { worktreeBranchName: created.worktreeBranchName } : {}),
+                status: 'running' as const,
+            };
+        }));
+
+        const subsessions: Array<{
+            sessionId: string;
+            machineId: string;
+            directory: string;
+            title?: string;
+            agent?: string;
+            permissionMode: string;
+            worktreeBasePath?: string;
+            worktreeBranchName?: string;
+            status: 'running';
+        }> = [];
+        const failed: Array<{ index: number; title?: string; error: string; code?: string }> = [];
+
+        settled.forEach((entry, index) => {
+            if (entry.status === 'fulfilled') {
+                subsessions.push(entry.value);
+            } else {
+                const reason = entry.reason;
+                failed.push({
+                    index,
+                    ...(tasks[index]?.title ? { title: tasks[index].title } : {}),
+                    error: reason instanceof Error ? reason.message : String(reason),
+                    ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                });
+            }
+        });
+
+        if (subsessions.length === 0 && failed.length > 0) {
+            const first = failed[0];
+            const err = new Error(first.error);
+            if (first.code) (err as any).code = first.code;
+            throw err;
+        }
+
+        return {
+            parentSessionId: this.sessionId,
+            batchId,
+            subsessions,
+            ...(failed.length > 0 ? { failed } : {}),
+        };
+    }
+
+    async subsessionList(opts?: {
+        activeOnly?: boolean;
+        limit?: number;
+    }): Promise<{
+        parentSessionId: string;
+        subsessions: Array<{
+            sessionId: string;
+            parentSessionId: string;
+            depth: number;
+            batchId: string | null;
+            status: string;
+            active: boolean;
+            online: boolean;
+            busy: boolean | null;
+            busyReason: string | null;
+            title: string | null;
+            flavor: string | null;
+            machineId: string | null;
+            host: string | null;
+            path: string | null;
+            createdAt: number;
+            updatedAt: number;
+            lastMessageAt: number | null;
+        }>;
+    }> {
+        const res = await axios.get(`${configuration.serverUrl}/v1/subsessions`, {
+            headers: { Authorization: `Bearer ${this.token}` },
+            params: {
+                parentSessionId: this.sessionId,
+                includeArchived: opts?.activeOnly ? false : true,
+                limit: Math.min(200, Math.max(1, opts?.limit ?? 50)),
+            },
+            timeout: 15_000,
+        });
+        const rows: Array<{
+            id: string;
+            parentSessionId: string;
+            depth: number;
+            batchId: string | null;
+            status: string;
+            active: boolean;
+            createdAt: number;
+            updatedAt: number;
+            lastMessageAt: number | null;
+            metadata?: string;
+        }> = Array.isArray(res.data?.data?.subsessions) ? res.data.data.subsessions : [];
+
+        const accountKey = await this.loadOrchestratorKey();
+        const cachedDirectory = readPeerDirectoryCache(accountKey);
+        const cacheUpserts: PeerDirectoryEntry[] = [];
+        const localMachineId = this.metadata?.machineId ?? null;
+        const localHost = this.metadata?.host ?? hostname();
+
+        const subsessions = await Promise.all(rows.map(async (row) => {
+            let peerInfo: PeerSessionInfo | null = null;
+            if (row.active) {
+                try {
+                    const sealedReq = sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-info',
+                        fromSessionId: this.sessionId,
+                        targetSessionId: row.id,
+                        issuedAt: Date.now(),
+                    }, accountKey);
+                    const sealedRes = await this.callMachineRpc(`${row.id}:${SESSION_PEER_INFO_RPC}`, sealedReq, 2_000);
+                    const opened = openPeerPayload<{ info: PeerSessionInfo }>(sealedRes, accountKey, {
+                        purpose: 'session-peer-response',
+                    });
+                    peerInfo = opened.info;
+                } catch {
+                    // Offline or not answering RPC
+                }
+            }
+
+            if (peerInfo && !peerInfo.peerPrivate) {
+                cacheUpserts.push({
+                    sessionId: row.id,
+                    title: peerInfo.title ?? null,
+                    flavor: peerInfo.flavor ?? null,
+                    machineId: peerInfo.machineId ?? null,
+                    host: peerInfo.host ?? null,
+                    path: peerInfo.path ?? null,
+                    updatedAt: row.updatedAt,
+                });
+            }
+
+            let fallbackMeta: Metadata | null = null;
+            if (!peerInfo && this.encryptionVariant === 'legacy' && typeof row.metadata === 'string' && row.metadata) {
+                try {
+                    const dec = decrypt(this.encryptionKey, 'legacy', decodeBase64(row.metadata));
+                    if (dec && typeof dec === 'object') fallbackMeta = dec as Metadata;
+                } catch {
+                    // ignore
+                }
+            }
+            const cached = !peerInfo ? cachedDirectory[row.id] ?? null : null;
+            let localBinding: { provider?: string; cwd?: string } | null = null;
+            if (!peerInfo) {
+                try {
+                    localBinding = readSessionBinding(row.id);
+                } catch {
+                    localBinding = null;
+                }
+            }
+
+            return {
+                sessionId: row.id,
+                parentSessionId: row.parentSessionId,
+                depth: row.depth,
+                batchId: row.batchId,
+                status: row.status,
+                active: row.active,
+                online: peerInfo !== null,
+                busy: peerInfo ? Boolean(peerInfo.busy) : null,
+                busyReason: peerInfo?.busyReason ?? null,
+                title: peerInfo?.title ?? fallbackMeta?.summary?.text ?? fallbackMeta?.name ?? cached?.title ?? null,
+                flavor: peerInfo?.flavor ?? fallbackMeta?.flavor ?? cached?.flavor ?? localBinding?.provider ?? null,
+                machineId: peerInfo?.machineId ?? fallbackMeta?.machineId ?? cached?.machineId ?? (localBinding ? localMachineId : null),
+                host: peerInfo?.host ?? fallbackMeta?.host ?? cached?.host ?? (localBinding ? localHost : null),
+                path: peerInfo?.path ?? fallbackMeta?.path ?? cached?.path ?? localBinding?.cwd ?? null,
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt,
+                lastMessageAt: row.lastMessageAt ?? null,
+            };
+        }));
+
+        if (cacheUpserts.length > 0) {
+            updatePeerDirectoryCache(accountKey, { upsert: cacheUpserts });
+        }
+
+        return {
+            parentSessionId: this.sessionId,
+            subsessions,
+        };
+    }
+
+    async subsessionRead(opts: {
+        subsessionId: string;
+        limit?: number;
+        afterSeq?: number;
+    }) {
+        return this.peerReadSession({
+            sessionId: opts.subsessionId,
+            limit: opts.limit,
+            afterSeq: opts.afterSeq,
+            asParent: true,
+        });
+    }
+
+    async subsessionSend(opts: {
+        subsessionId: string;
+        message: string;
+        modelMode?: string;
+        permissionMode?: string;
+    }) {
+        // Mark subsession back to running on server before dispatching follow-up turn
+        await axios.post(
+            `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(opts.subsessionId)}/reopen`,
+            {},
+            {
+                headers: { Authorization: `Bearer ${this.token}` },
+                timeout: 15_000,
+            },
+        ).catch((error) => {
+            if (axios.isAxiosError(error) && error.response?.status === 404) {
+                const err = new Error(`Subsession "${opts.subsessionId}" was not found.`);
+                (err as any).code = 'subsession_not_found';
+                throw err;
+            }
+        });
+
+        return this.peerSendToSession({
+            sessionId: opts.subsessionId,
+            message: opts.message,
+            modelMode: opts.modelMode,
+            permissionMode: opts.permissionMode,
+            asParent: true,
+        });
+    }
+
+    async subsessionControl(subsessionId: string, action: 'stop' | 'archive'): Promise<{
+        ok: true;
+        sessionId: string;
+        action: 'stop' | 'archive';
+        status: string;
+    }> {
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: this.sessionId,
+            targetSessionId: subsessionId,
+            action,
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        try {
+            const sealedRes = await this.callMachineRpc(`${subsessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            const opened = openPeerPayload<
+                | { ok: true; sessionId: string; action: 'stop' | 'archive'; status: string }
+                | { ok: false; code?: string; error?: string }
+            >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+            if (!opened.ok) {
+                const err = new Error(opened.error || `Failed to ${action} subsession ${subsessionId}`);
+                (err as any).code = opened.code || 'subsession_control_failed';
+                throw err;
+            }
+            return opened;
+        } catch (error: any) {
+            if (error?.code === 'not_a_subsession' || error?.code === 'subsession_control_failed') {
+                throw error;
+            }
+            // If offline: mark stopped on server for `stop`, or report already offline for `archive`
+            if (action === 'stop') {
+                await axios.post(
+                    `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(subsessionId)}/report`,
+                    { status: 'stopped' },
+                    { headers: { Authorization: `Bearer ${this.token}` }, timeout: 15_000 },
+                ).catch(() => {});
+                return { ok: true, sessionId: subsessionId, action, status: 'stopped' };
+            }
+            return { ok: true, sessionId: subsessionId, action, status: 'archived_offline' };
+        }
+    }
+
     async close() {
         logger.debug('[API] socket.close() called');
+        if (this.subsessionTurnActive) {
+            this.reportSubsessionOutcome('stopped');
+        }
         this.releaseHeldText(false);
         // Drain pending outbox through sendSync (serialized — avoids concurrent
         // flushOutbox() calls that could splice the wrong messages).

@@ -2807,4 +2807,21 @@ export const ja: TranslationStructure = {
         fieldFeishuAppSecret: "Feishu / Lark App Secret",
     },
 
+    subsession: {
+        expandMore: ({ count }: { count: number }) => `さらに表示（残り ${count} 件）`,
+        collapse: '折りたたむ',
+        parentSession: '親セッション',
+        parentSessionBadge: ({ name }: { name: string }) => `親：${name}`,
+        subsessionsTitle: 'サブセッション',
+        subsessionsCount: ({ count }: { count: number }) => `サブセッション（${count}）`,
+        callbackCompleted: ({ name }: { name: string }) => `サブセッション完了：${name}`,
+        callbackFailed: ({ name }: { name: string }) => `サブセッション失敗：${name}`,
+        callbackStopped: ({ name }: { name: string }) => `サブセッション停止：${name}`,
+        batchProgress: ({ completed, total }: { completed: number; total: number }) => `バッチ ${completed}/${total}`,
+        archiveWithChildrenTitle: 'サブセッションと一緒にアーカイブ',
+        archiveWithChildrenMessage: ({ count }: { count: number }) => `このセッションにはアクティブなサブセッションが ${count} 件あります。一緒にアーカイブしますか？`,
+        archiveAll: 'すべてアーカイブ',
+        archiveParentOnly: '親のみアーカイブ',
+    },
+
 } as const;

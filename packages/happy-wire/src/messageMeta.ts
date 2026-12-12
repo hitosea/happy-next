@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { PermissionModeSchema } from './permissionModes';
 import { messageAttachmentSchema } from './fileUpload';
 import { sharedImageSchema } from './sharedFile';
+import { subsessionCallbackMetaSchema } from './subsessions';
 
 export const peerMessageSourceSchema = z.object({
   sessionId: z.string(),
@@ -29,5 +30,7 @@ export const MessageMetaSchema = z.object({
   sharedImages: z.array(sharedImageSchema).optional(),
   /** Provenance metadata when a user message was delivered from another Happy session via CLI. */
   peerSource: peerMessageSourceSchema.optional(),
+  /** Provenance metadata when a parent session receives an automatic subsession completion callback. */
+  subsessionCallback: subsessionCallbackMetaSchema.optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMetaSchema>;

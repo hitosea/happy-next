@@ -136,6 +136,14 @@ model Session {
   /// The session this one continues (a restart, resume or copy of it, named by its CLI). While
   /// that session is offline, this one takes the orchestrator callbacks owed to it
   predecessorSessionId String?
+  /// Parent session id when this session is a first-class subsession spawned by another session.
+  parentSessionId      String?
+  /// Nesting depth: 0 for root sessions, 1 for direct subsessions, 2 for nested subsessions.
+  subsessionDepth      Int                     @default(0)
+  /// Opaque batch identifier shared by parallel subsessions created in one batch call.
+  subsessionBatchId    String?
+  /// Current subsession lifecycle status reported by its CLI ("running" | "completed" | "failed" | "stopped").
+  subsessionStatus     String?
   /// The seq range whose records have their resource landmarks: a client that holds the key read
   /// every record in it and marked those carrying an image, file or preview, so a reader lists the
   /// range by its landmarks alone. Null until some client has read any of it
@@ -146,6 +154,8 @@ model Session {
   @@index([accountId, updatedAt(sort: Desc)])
   @@index([accountId, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([predecessorSessionId])
+  @@index([accountId, parentSessionId])
+  @@index([accountId, subsessionBatchId])
 }
 
 model SessionDeletion {
@@ -305,6 +315,23 @@ model OrchestratorRunCallback {
 
   @@id([runId, sessionId])
   @@index([sessionId])
+}
+
+/// A finished subsession turn's callback owed to its parent session: written when the
+/// subsession reports completion/failure/stop, and deleted once the parent's CLI acks it.
+/// Plain session ids let callbacks outlive restarted parent sessions via `predecessorSessionId`.
+model SubsessionCallback {
+  subsessionId    String
+  parentSessionId String
+  accountId       String
+  batchId         String?
+  status          String
+  sealedSummary   String?
+  endedAt         DateTime
+  createdAt       DateTime @default(now())
+
+  @@id([subsessionId, parentSessionId])
+  @@index([accountId, parentSessionId, endedAt(sort: Asc)])
 }
 
 model SessionCapabilities {
