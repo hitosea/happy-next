@@ -64,7 +64,6 @@ import {
     MODEL_MODE_DEFAULT,
     PENDING_STEER_HANDSHAKE_FLAG,
     PendingSteerRequestSchema,
-    PermissionModeSchema,
     ScheduledTaskAgentSchema,
     ScheduledTaskCancelPayloadSchema,
     ScheduledTaskDispatchPayloadSchema,
@@ -75,6 +74,7 @@ import {
     type MessageLandmark,
     type MessageSearchRole,
     type PendingSteerAck,
+    type PermissionMode,
     type ScheduledTaskAgent,
     type ScheduledTaskEnvelope,
     type ScheduledTaskOfflinePolicy,
@@ -90,10 +90,11 @@ import {
     formatSubsessionCallbackPrompt,
     openSubsessionSummary,
     readSubsessionEnv,
-    resolveDefaultSubsessionPermissionMode,
+    resolveInheritedSubsessionPermissionMode,
     sealSubsessionSummary,
     SESSION_PEER_CONTROL_RPC,
     toInitialSubsessionMetadata,
+    validatePermissionModeForAgent,
 } from '@/cli/subsession';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
 import {
@@ -357,7 +358,17 @@ export class ApiSessionClient extends EventEmitter {
             scopePrefix: this.sessionId,
             encryptionKey: this.encryptionKey,
             encryptionVariant: this.encryptionVariant,
-            logger: (msg, data) => logger.debug(msg, data)
+            logger: (msg, data) => logger.debug(msg, data),
+            onResult: (method, params, result) => {
+                if (
+                    method === 'permission-mode-changed'
+                    && result === true
+                    && typeof params?.mode === 'string'
+                    && params.mode.trim()
+                ) {
+                    this.lastObservedPermissionMode = params.mode.trim();
+                }
+            },
         });
         registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, this.sessionId);
         this.rpcHandlerManager.registerHandler('scheduled-task-followup', async (params: unknown) => {
@@ -524,6 +535,10 @@ export class ApiSessionClient extends EventEmitter {
                         }
                         // A real human message from the app resets the autonomous cross-session hop counter
                         this.peerCallChain = null;
+                        const incomingPermissionMode = userResult.data.meta?.permissionMode;
+                        if (typeof incomingPermissionMode === 'string' && incomingPermissionMode.trim()) {
+                            this.lastObservedPermissionMode = incomingPermissionMode.trim();
+                        }
                         // Sent from the app, so it never passed through the outbox — archive it here
                         const searchable = extractSearchableMessage(body);
                         if (searchable) {
@@ -951,6 +966,9 @@ export class ApiSessionClient extends EventEmitter {
             return;
         }
         this.scheduledTaskPromptDispatched = true;
+        if (bootstrap.permissionMode?.trim()) {
+            this.lastObservedPermissionMode = bootstrap.permissionMode.trim();
+        }
         const modelSelection = bootstrap.modelMode
             ? resolveModelSelectionForFlavor(this.metadata?.flavor, bootstrap.modelMode)
             : null;
@@ -2035,7 +2053,7 @@ export class ApiSessionClient extends EventEmitter {
         // Deliver via v3 HTTP outbox (sole delivery path — no socket emit to avoid duplicates)
         this.enqueueMessage(content);
 
-        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted && body?.type === 'message' && typeof body?.message === 'string') {
+        if (body?.type === 'message' && typeof body?.message === 'string') {
             this.recordScheduledTaskAgentText(body.message);
         }
     }
@@ -2111,7 +2129,7 @@ export class ApiSessionClient extends EventEmitter {
         // Deliver via v3 HTTP outbox (sole delivery path — no socket emit to avoid duplicates)
         this.enqueueMessage(content);
 
-        if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted && body?.type === 'message' && typeof body?.message === 'string') {
+        if (body?.type === 'message' && typeof body?.message === 'string') {
             this.recordScheduledTaskAgentText(body.message);
         }
 
@@ -2186,6 +2204,9 @@ export class ApiSessionClient extends EventEmitter {
     } | {
         type: 'ready'
     }, id?: string) {
+        if (event.type === 'permission-mode-changed' && typeof event.mode === 'string' && event.mode.trim()) {
+            this.lastObservedPermissionMode = event.mode.trim();
+        }
         let content = {
             role: 'agent',
             content: {
@@ -2866,11 +2887,11 @@ export class ApiSessionClient extends EventEmitter {
         }
 
         if (req.action === 'archive') {
+            // Suppress any in-flight or close()-time 'stopped' outcome report so it cannot race
+            // and overwrite the server's subsessionStatus='archived' back to 'stopped'.
+            this.subsessionTurnActive = false;
             if (this.thinking) {
                 await this.rpcHandlerManager.invokeLocal('abort').catch(() => {});
-            }
-            if (this.subsessionTurnActive) {
-                this.reportSubsessionOutcome('stopped');
             }
             // Delay process shutdown slightly so the RPC reply reaches the caller cleanly
             setTimeout(() => {
@@ -3143,10 +3164,20 @@ export class ApiSessionClient extends EventEmitter {
         const modelOverride = typeof req.modelMode === 'string' && req.modelMode.trim()
             ? resolveModelSelectionForFlavor(this.metadata?.flavor, req.modelMode.trim())
             : null;
-        const parsedPermissionMode = req.permissionMode !== undefined
-            ? PermissionModeSchema.safeParse(req.permissionMode)
-            : null;
-        const permissionMode = parsedPermissionMode?.success ? parsedPermissionMode.data : undefined;
+        let permissionMode: PermissionMode | undefined;
+        if (req.permissionMode !== undefined) {
+            try {
+                permissionMode = validatePermissionModeForAgent(this.metadata?.flavor, req.permissionMode);
+            } catch (error: any) {
+                return sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: false,
+                    code: error?.code || 'invalid_permission_mode',
+                    error: error instanceof Error ? error.message : String(error),
+                }, accountKey);
+            }
+        }
         if (permissionMode) {
             this.lastObservedPermissionMode = permissionMode;
         }
@@ -3579,6 +3610,9 @@ export class ApiSessionClient extends EventEmitter {
         if (!targetMachineId) {
             throw new Error('Pass --machine <machineId> (current session has no machineId metadata).');
         }
+        const validatedPermissionMode = opts.permissionMode !== undefined
+            ? validatePermissionModeForAgent(opts.agent ?? this.metadata?.flavor, opts.permissionMode)
+            : undefined;
         const isSameMachine = !this.metadata?.machineId || targetMachineId === this.metadata.machineId;
         const explicitDirectory = opts.directory?.trim();
         // When targeting a remote machine without an explicit directory, omit it so the remote
@@ -3647,7 +3681,7 @@ export class ApiSessionClient extends EventEmitter {
                         sessionId: opened.sessionId,
                         message: initialPrompt,
                         modelMode: opts.modelMode,
-                        permissionMode: opts.permissionMode,
+                        permissionMode: validatedPermissionMode,
                         asParent: Boolean(opts.subsession),
                     });
                     return {
@@ -3734,7 +3768,9 @@ export class ApiSessionClient extends EventEmitter {
 
         const settled = await Promise.allSettled(tasks.map(async (task) => {
             const effectiveAgent = task.agent ?? this.metadata?.flavor ?? 'claude';
-            const permissionMode = task.permissionMode ?? resolveDefaultSubsessionPermissionMode(effectiveAgent);
+            const permissionMode = task.permissionMode !== undefined
+                ? validatePermissionModeForAgent(effectiveAgent, task.permissionMode)
+                : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, effectiveAgent);
             const created = await this.peerCreateSession({
                 machineId: task.machineId,
                 directory: task.directory,
@@ -4238,9 +4274,9 @@ export class ApiSessionClient extends EventEmitter {
 
         const ownSubMeta = this.getSubsessionMetadata();
         const rootSessionId = ownSubMeta?.rootSessionId ?? ownSubMeta?.parentSessionId ?? this.sessionId;
-        const effectivePermissionMode = opts.permissionMode
-            ?? snap.permissionMode
-            ?? resolveDefaultSubsessionPermissionMode(snap.flavor);
+        const effectivePermissionMode = opts.permissionMode !== undefined
+            ? validatePermissionModeForAgent(snap.flavor, opts.permissionMode)
+            : (snap.permissionMode ?? resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, snap.flavor));
         const effectiveModelMode = opts.modelMode ?? snap.modelMode ?? undefined;
 
         const woken = await this.peerCreateSession({
@@ -4379,6 +4415,17 @@ export class ApiSessionClient extends EventEmitter {
                 const err = new Error(opened.error || `Failed to ${action} subsession ${subsessionId}`);
                 (err as any).code = opened.code || 'subsession_control_failed';
                 throw err;
+            }
+            if (action === 'archive') {
+                // Persist server-side subsessionStatus='archived' for online archives too so
+                // dataKey list filtering and 409 subsession_archived wake guards stay consistent.
+                await axios.post(
+                    `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(subsessionId)}/archive`,
+                    {},
+                    { headers: { Authorization: `Bearer ${this.token}` }, timeout: 15_000 },
+                ).catch((archiveError: any) => {
+                    logger.debug(`[SUBSESSION] Failed to persist server archived status after online archive of ${subsessionId}:`, archiveError);
+                });
             }
             return opened;
         } catch (error: any) {

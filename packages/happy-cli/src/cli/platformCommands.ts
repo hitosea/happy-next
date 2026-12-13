@@ -114,7 +114,7 @@ Single-subsession options:
   --agent <provider>           claude | codex | gemini | antigravity | deepseek | qoder | qodercn
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn)
   --model <mode>               Model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode)
-  --permission-mode <mode>     Permission mode (defaults to autonomous mode for the chosen agent)
+  --permission-mode <mode>     Permission mode (defaults to inheriting the parent session's permission mode, mapped across agents)
   --machine <id>               Target machine ID (defaults to current session machine)
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)
   --create-dir                 Create the target directory automatically if it does not exist

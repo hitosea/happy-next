@@ -37,6 +37,8 @@ export interface RpcHandlerConfig {
     encryptionKey: Uint8Array;
     encryptionVariant: 'legacy' | 'dataKey';
     logger?: (message: string, data?: any) => void;
+    /** Optional observer invoked after a registered RPC handler finishes (method name is unprefixed). */
+    onResult?: (method: string, params: any, result: any) => void;
 }
 
 /**

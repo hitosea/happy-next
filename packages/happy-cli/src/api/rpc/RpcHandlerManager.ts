@@ -45,6 +45,7 @@ export class RpcHandlerManager {
     private readonly encryptionKey: Uint8Array;
     private readonly encryptionVariant: 'legacy' | 'dataKey';
     private readonly logger: (message: string, data?: any) => void;
+    private readonly onResult?: (method: string, params: any, result: any) => void;
     private socket: Socket | null = null;
 
     constructor(config: RpcHandlerConfig) {
@@ -52,6 +53,7 @@ export class RpcHandlerManager {
         this.encryptionKey = config.encryptionKey;
         this.encryptionVariant = config.encryptionVariant;
         this.logger = config.logger || ((msg, data) => defaultLogger.debug(msg, data));
+        this.onResult = config.onResult;
     }
 
     /**
@@ -106,6 +108,14 @@ export class RpcHandlerManager {
             this.logger('[RPC] Calling handler', { method: request.method });
             const result = await handler(decryptedParams);
             this.logger('[RPC] Handler returned', { method: request.method, hasResult: result !== undefined });
+            const unprefixedMethod = request.method.startsWith(`${this.scopePrefix}:`)
+                ? request.method.slice(this.scopePrefix.length + 1)
+                : request.method;
+            try {
+                this.onResult?.(unprefixedMethod, decryptedParams, result);
+            } catch {
+                // Observer errors must never break RPC responses
+            }
 
             // Plaintext requests get plaintext responses
             if (isPlaintext) {

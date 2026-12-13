@@ -8,7 +8,10 @@
 import { decodeBase64, decryptWithDataKey, encodeBase64, encryptWithDataKey } from '@/api/encryption';
 import {
     SUBSESSION_MAX_DEPTH,
+    getPermissionModesForAgent,
+    isPermissionModeForAgent,
     type PermissionMode,
+    type PermissionModeAgent,
     type SessionSubsessionMetadata,
     type SubsessionCallbackItem,
 } from 'happy-wire';
@@ -104,9 +107,118 @@ export function toInitialSubsessionMetadata(config: SubsessionEnvConfig): Sessio
     };
 }
 
+export function normalizePermissionModeAgent(agent?: string | null): PermissionModeAgent {
+    switch ((agent ?? 'claude').toLowerCase()) {
+        case 'codex':
+            return 'codex';
+        case 'gemini':
+            return 'gemini';
+        case 'antigravity':
+            return 'antigravity';
+        case 'deepseek':
+            return 'deepseek';
+        case 'qoder':
+        case 'qodercn':
+            return 'qoder';
+        case 'claude':
+        default:
+            return 'claude';
+    }
+}
+
+/**
+ * Validates that an explicitly requested permission mode is supported by the target agent.
+ * Throws a structured `invalid_permission_mode` error listing allowed modes when mismatched.
+ */
+export function validatePermissionModeForAgent(
+    agent: string | null | undefined,
+    mode: string,
+): PermissionMode {
+    const normalizedAgent = normalizePermissionModeAgent(agent);
+    const trimmed = mode.trim();
+    if (isPermissionModeForAgent(normalizedAgent, trimmed)) {
+        return trimmed;
+    }
+    const allowed = getPermissionModesForAgent(normalizedAgent);
+    const displayAgent = agent?.trim() || normalizedAgent;
+    const err = new Error(
+        `Invalid permission mode "${mode}" for agent "${displayAgent}". Allowed modes: ${allowed.join(', ')}.`,
+    );
+    (err as any).code = 'invalid_permission_mode';
+    (err as any).details = {
+        agent: displayAgent,
+        permissionMode: mode,
+        allowedModes: [...allowed],
+    };
+    throw err;
+}
+
+/**
+ * Resolves the inherited permission mode for a newly spawned subsession based on the
+ * parent session's current permission mode, with upward-relaxed cross-agent mapping when
+ * the target agent lacks an exact intermediate tier (while never escalating explicit
+ * `default`, `plan`, or `read-only` modes).
+ */
+export function resolveInheritedSubsessionPermissionMode(
+    parentPermissionMode: string | null | undefined,
+    targetAgent?: string | null,
+): PermissionMode {
+    const normalizedAgent = normalizePermissionModeAgent(targetAgent);
+    const raw = typeof parentPermissionMode === 'string' ? parentPermissionMode.trim() : '';
+    if (!raw) {
+        return 'default';
+    }
+    if (isPermissionModeForAgent(normalizedAgent, raw)) {
+        return raw;
+    }
+
+    switch (raw) {
+        case 'bypassPermissions':
+        case 'full-auto':
+        case 'yolo':
+            if (normalizedAgent === 'claude') return 'bypassPermissions';
+            if (normalizedAgent === 'codex') return 'full-auto';
+            return 'yolo';
+
+        case 'auto':
+        case 'on-failure':
+            if (normalizedAgent === 'claude' || normalizedAgent === 'antigravity' || normalizedAgent === 'qoder') {
+                return 'auto';
+            }
+            if (normalizedAgent === 'codex') return 'full-auto';
+            return 'yolo';
+
+        case 'acceptEdits':
+        case 'auto_edit':
+            if (normalizedAgent === 'claude' || normalizedAgent === 'antigravity' || normalizedAgent === 'qoder') {
+                return 'acceptEdits';
+            }
+            if (normalizedAgent === 'gemini') return 'auto_edit';
+            if (normalizedAgent === 'codex') return 'full-auto';
+            return 'yolo';
+
+        case 'plan':
+        case 'read-only':
+            if (normalizedAgent === 'codex') return 'read-only';
+            if (
+                normalizedAgent === 'claude'
+                || normalizedAgent === 'antigravity'
+                || normalizedAgent === 'gemini'
+                || normalizedAgent === 'deepseek'
+            ) {
+                return 'plan';
+            }
+            return 'default';
+
+        case 'default':
+        default:
+            return 'default';
+    }
+}
+
 /**
  * Resolves the default autonomous permission mode for a newly spawned subsession
- * when the caller did not explicitly pass `--permission-mode`.
+ * when an explicit autonomous fallback is requested.
  */
 export function resolveDefaultSubsessionPermissionMode(agent?: string | null): PermissionMode {
     switch ((agent ?? 'claude').toLowerCase()) {

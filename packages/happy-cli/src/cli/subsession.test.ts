@@ -6,8 +6,10 @@ import {
     openSubsessionSummary,
     readSubsessionEnv,
     resolveDefaultSubsessionPermissionMode,
+    resolveInheritedSubsessionPermissionMode,
     sealSubsessionSummary,
     toInitialSubsessionMetadata,
+    validatePermissionModeForAgent,
 } from './subsession';
 
 describe('subsession helpers', () => {
@@ -51,6 +53,70 @@ describe('subsession helpers', () => {
         expect(resolveDefaultSubsessionPermissionMode('deepseek')).toBe('yolo');
         expect(resolveDefaultSubsessionPermissionMode('qoder')).toBe('yolo');
         expect(resolveDefaultSubsessionPermissionMode('qodercn')).toBe('yolo');
+    });
+
+    it('inherits parent permission mode with upward-relaxed cross-agent mapping and never escalates default/plan/read-only', () => {
+        // Unset or default -> default everywhere
+        expect(resolveInheritedSubsessionPermissionMode(null, 'claude')).toBe('default');
+        expect(resolveInheritedSubsessionPermissionMode(undefined, 'codex')).toBe('default');
+        expect(resolveInheritedSubsessionPermissionMode('default', 'antigravity')).toBe('default');
+
+        // Full-auto tier across all agents
+        for (const fullAuto of ['bypassPermissions', 'full-auto', 'yolo']) {
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'claude')).toBe('bypassPermissions');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'codex')).toBe('full-auto');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'antigravity')).toBe('yolo');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'gemini')).toBe('yolo');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'deepseek')).toBe('yolo');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'qoder')).toBe('yolo');
+            expect(resolveInheritedSubsessionPermissionMode(fullAuto, 'qodercn')).toBe('yolo');
+        }
+
+        // Auto / auto-review tier (preserves same-agent on-failure, relaxes missing tiers upward)
+        expect(resolveInheritedSubsessionPermissionMode('on-failure', 'codex')).toBe('on-failure');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'claude')).toBe('auto');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'codex')).toBe('full-auto');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'antigravity')).toBe('auto');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'gemini')).toBe('yolo');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'deepseek')).toBe('yolo');
+        expect(resolveInheritedSubsessionPermissionMode('auto', 'qoder')).toBe('auto');
+        expect(resolveInheritedSubsessionPermissionMode('on-failure', 'claude')).toBe('auto');
+        expect(resolveInheritedSubsessionPermissionMode('on-failure', 'gemini')).toBe('yolo');
+
+        // Auto-edit tier (relaxes codex/deepseek upward to full-auto/yolo)
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'claude')).toBe('acceptEdits');
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'codex')).toBe('full-auto');
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'antigravity')).toBe('acceptEdits');
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'gemini')).toBe('auto_edit');
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'deepseek')).toBe('yolo');
+        expect(resolveInheritedSubsessionPermissionMode('acceptEdits', 'qoder')).toBe('acceptEdits');
+        expect(resolveInheritedSubsessionPermissionMode('auto_edit', 'claude')).toBe('acceptEdits');
+        expect(resolveInheritedSubsessionPermissionMode('auto_edit', 'codex')).toBe('full-auto');
+
+        // Plan / read-only tier (never escalates to writable)
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'claude')).toBe('plan');
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'codex')).toBe('read-only');
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'antigravity')).toBe('plan');
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'gemini')).toBe('plan');
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'deepseek')).toBe('plan');
+        expect(resolveInheritedSubsessionPermissionMode('read-only', 'deepseek')).toBe('read-only');
+        expect(resolveInheritedSubsessionPermissionMode('read-only', 'claude')).toBe('plan');
+        expect(resolveInheritedSubsessionPermissionMode('plan', 'qoder')).toBe('default');
+        expect(resolveInheritedSubsessionPermissionMode('read-only', 'qodercn')).toBe('default');
+    });
+
+    it('validates explicit permission modes strictly per agent', () => {
+        expect(validatePermissionModeForAgent('codex', 'full-auto')).toBe('full-auto');
+        expect(validatePermissionModeForAgent('qodercn', 'acceptEdits')).toBe('acceptEdits');
+        expect(validatePermissionModeForAgent('claude', 'bypassPermissions')).toBe('bypassPermissions');
+
+        expect(() => validatePermissionModeForAgent('codex', 'bypassPermissions')).toThrow(/Invalid permission mode/);
+        try {
+            validatePermissionModeForAgent('codex', 'bypassPermissions');
+        } catch (err: any) {
+            expect(err.code).toBe('invalid_permission_mode');
+            expect(err.details.allowedModes).toEqual(['default', 'read-only', 'on-failure', 'full-auto']);
+        }
     });
 
     it('seals and opens E2EE callback summaries and formats structured callbacks with batch progress', () => {

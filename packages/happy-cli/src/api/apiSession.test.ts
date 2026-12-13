@@ -1723,4 +1723,126 @@ describe('ApiSessionClient subsessionControl', () => {
             emitWithAck.mock.calls.find(([, payload]) => payload?.method?.endsWith(':session-peer-spawn')),
         ).toBeUndefined();
     });
+
+    it('persists server archived status on online subsession archive', async () => {
+        const { sealPeerPayload } = await import('@/cli/sessionPeer');
+        emitWithAck.mockResolvedValue({
+            ok: true,
+            result: sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: 'sub-online-arch',
+                action: 'archive',
+                status: 'archived',
+            }, key),
+        });
+        const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
+
+        const client = createClient('dataKey');
+        const res = await client.subsessionControl('sub-online-arch', 'archive');
+
+        expect(res).toMatchObject({ ok: true, sessionId: 'sub-online-arch', action: 'archive', status: 'archived' });
+        expect(postSpy).toHaveBeenCalledWith(
+            expect.stringContaining('/v1/subsessions/sub-online-arch/archive'),
+            {},
+            expect.objectContaining({ headers: expect.any(Object) }),
+        );
+    });
+
+    it('records subsession output text for Codex and ACP agent messages without scheduledTaskBootstrap', async () => {
+        const client = createClient('dataKey');
+        (client as any).metadata = {
+            ...(client as any).metadata,
+            flavor: 'codex',
+            subsession: {
+                parentSessionId: 'parent-1',
+                depth: 1,
+                autoCallback: true,
+                status: 'running',
+            },
+        };
+        (client as any).subsessionTurnActive = true;
+
+        client.sendAgentMessage('codex', { type: 'message', message: 'CODEX-ACP-RESULT-42' });
+        expect((client as any).subsessionLastText).toBe('CODEX-ACP-RESULT-42');
+
+        client.sendCodexMessage({ type: 'message', message: 'CODEX-DIRECT-RESULT-99' });
+        expect((client as any).subsessionLastText).toBe('CODEX-DIRECT-RESULT-99');
+    });
+
+    it('tracks live permission-mode-changed RPC and inherits mapped permissionMode in subsessionCreate while rejecting invalid explicit modes', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const client = createClient('dataKey');
+        (client as any).metadata = {
+            ...(client as any).metadata,
+            flavor: 'claude',
+            machineId: 'm-1',
+            path: '/workspace',
+        };
+
+        // Simulate live permission-mode-changed RPC accepted by the session
+        const { encodeBase64, encrypt } = await import('@/api/encryption');
+        client.rpcHandlerManager.registerHandler('permission-mode-changed', async () => true);
+        const encryptedParams = encodeBase64(encrypt(key, 'dataKey', { mode: 'acceptEdits' }));
+        await client.rpcHandlerManager.handleRequest({
+            method: `${client.sessionId}:permission-mode-changed`,
+            params: encryptedParams,
+        });
+        expect((client as any).lastObservedPermissionMode).toBe('acceptEdits');
+
+        let sentToCodex: any = null;
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event !== 'rpc-call') return { ok: true };
+            if (payload.method === 'm-1:session-peer-spawn') {
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'sub-codex-inherited',
+                        machineId: 'm-1',
+                        directory: '/workspace',
+                    }, key),
+                };
+            }
+            if (payload.method === 'sub-codex-inherited:session-peer-send') {
+                sentToCodex = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-send' });
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        accepted: true,
+                        sessionId: 'sub-codex-inherited',
+                        chainId: 'chain-1',
+                        depth: 1,
+                        maxDepth: 6,
+                    }, key),
+                };
+            }
+            return { ok: false, error: 'unexpected' };
+        });
+
+        const created = await client.subsessionCreate([{
+            agent: 'codex',
+            prompt: 'Run tests',
+        }]);
+        // Parent claude acceptEdits maps upward to codex full-auto
+        expect(created.subsessions[0].permissionMode).toBe('full-auto');
+        expect(sentToCodex?.permissionMode).toBe('full-auto');
+
+        // Explicit invalid permissionMode for codex is rejected before spawn
+        await expect(
+            client.subsessionCreate([{
+                agent: 'codex',
+                permissionMode: 'bypassPermissions',
+                prompt: 'Should fail',
+            }]),
+        ).rejects.toMatchObject({
+            code: 'invalid_permission_mode',
+        });
+    });
 });
