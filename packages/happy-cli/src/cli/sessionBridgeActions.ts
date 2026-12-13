@@ -29,6 +29,7 @@ import {
     SessionBridgeActionError,
     type SessionBridgeActionHandler,
 } from './sessionBridge';
+import { MAX_PEER_READ_MAX_CHARS } from './sessionPeer';
 
 function describeRequestError(error: unknown): string {
     const serverData = (error as any)?.response?.data;
@@ -101,12 +102,13 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'subsession_depth_limit_reached'
         || explicitCode === 'subsession_not_found'
         || explicitCode === 'subsession_archived'
-        || explicitCode === 'not_a_subsession';
+        || explicitCode === 'not_a_subsession'
+        || explicitCode === 'invalid_arguments';
     throw new SessionBridgeActionError(
         explicitCode,
         isClientRefusal ? describeRequestError(error) : `${prefix}: ${describeRequestError(error)}`,
         {
-            statusCode: isClientRefusal ? 409 : 500,
+            statusCode: explicitCode === 'invalid_arguments' ? 400 : (isClientRefusal ? 409 : 500),
             ...(details !== undefined ? { details } : {}),
         },
     );
@@ -126,8 +128,12 @@ export function registerPlatformSessionBridgeActions(
             const filterMachineId = typeof rawArgs.machineId === 'string' && rawArgs.machineId.trim().length > 0
                 ? rawArgs.machineId.trim()
                 : undefined;
+            const currentAgent = metadata?.flavor === 'qoder' && metadata?.qoderBuild === 'cn'
+                ? 'qodercn'
+                : (metadata?.flavor ?? null);
             const fallback = {
                 controllerSessionId: client.sessionId,
+                currentAgent,
                 machineId: metadata?.machineId ?? null,
                 workingDirectory: metadata?.path ?? null,
                 defaults: {
@@ -388,13 +394,35 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
+    const assertValidReadRange = (args: { afterSeq?: number; beforeSeq?: number; seq?: number }) => {
+        if (args.afterSeq !== undefined && args.beforeSeq !== undefined) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Cannot specify both afterSeq and beforeSeq.',
+                { statusCode: 400 },
+            );
+        }
+        if (args.seq !== undefined && (args.afterSeq !== undefined || args.beforeSeq !== undefined)) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Cannot combine seq with afterSeq or beforeSeq.',
+                { statusCode: 400 },
+            );
+        }
+    };
+
     actions.set('session.read', async (rawArgs, { client }) => {
         const args = parseActionArgs({
             sessionId: z.string().min(1),
             limit: z.number().int().min(1).max(100).optional(),
             afterSeq: z.number().int().min(0).optional(),
+            beforeSeq: z.number().int().min(1).optional(),
+            seq: z.number().int().min(0).optional(),
+            charOffset: z.number().int().min(0).optional(),
+            maxChars: z.number().int().min(1).max(MAX_PEER_READ_MAX_CHARS).optional(),
             includeMessages: z.boolean().optional(),
         }, rawArgs);
+        assertValidReadRange(args);
         try {
             return await client.peerReadSession(args);
         } catch (error) {
@@ -546,8 +574,13 @@ export function registerPlatformSessionBridgeActions(
             subsessionId: z.string().min(1),
             limit: z.number().int().min(1).max(100).optional(),
             afterSeq: z.number().int().min(0).optional(),
+            beforeSeq: z.number().int().min(1).optional(),
+            seq: z.number().int().min(0).optional(),
+            charOffset: z.number().int().min(0).optional(),
+            maxChars: z.number().int().min(1).max(MAX_PEER_READ_MAX_CHARS).optional(),
             includeMessages: z.boolean().optional(),
         }, rawArgs);
+        assertValidReadRange(args);
         try {
             return await client.subsessionRead(args);
         } catch (error) {

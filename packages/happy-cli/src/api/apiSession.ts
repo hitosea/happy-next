@@ -31,6 +31,7 @@ import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { getCliRuntimeFeatureFlags, type CliRuntimeFeatureFlags } from './accountFeatureFlags';
 import {
+    applyPeerReadBudget,
     computeNextPeerCallChain,
     extractReadablePeerMessage,
     formatIncomingPeerMessage,
@@ -335,7 +336,7 @@ export class ApiSessionClient extends EventEmitter {
     private lastUserContextWindow: number | null = null;
     private lastObservedPermissionMode: string | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
-    private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 16_000;
+    private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 64_000;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
         super()
@@ -2941,14 +2942,102 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    private validatePeerReadRange(opts: { afterSeq?: number; beforeSeq?: number; seq?: number }): void {
+        if (opts.afterSeq !== undefined && opts.beforeSeq !== undefined) {
+            const err = new Error('Cannot specify both afterSeq and beforeSeq.');
+            (err as any).code = 'invalid_arguments';
+            throw err;
+        }
+        if (opts.seq !== undefined && (opts.afterSeq !== undefined || opts.beforeSeq !== undefined)) {
+            const err = new Error('Cannot combine seq with afterSeq or beforeSeq.');
+            (err as any).code = 'invalid_arguments';
+            throw err;
+        }
+    }
+
     private async fetchReadableSessionMessages(
         sessionId: string,
-        opts: { limit?: number; afterSeq?: number; variant: 'legacy' | 'dataKey' },
-    ): Promise<{ messages: PeerReadableMessage[]; hasMore: boolean }> {
+        opts: {
+            limit?: number;
+            afterSeq?: number;
+            beforeSeq?: number;
+            seq?: number;
+            charOffset?: number;
+            maxChars?: number;
+            variant: 'legacy' | 'dataKey';
+        },
+    ): Promise<{
+        messages: PeerReadableMessage[];
+        hasMore: boolean;
+        oldestSeq: number | null;
+        newestSeq: number | null;
+        totalReturnedChars: number;
+    }> {
+        this.validatePeerReadRange(opts);
+
+        if (typeof opts.seq === 'number') {
+            const targetSeq = Math.floor(opts.seq);
+            if (targetSeq < 1) {
+                return {
+                    messages: [],
+                    hasMore: false,
+                    oldestSeq: null,
+                    newestSeq: null,
+                    totalReturnedChars: 0,
+                };
+            }
+            const response = await axios.get(
+                `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(sessionId)}/messages`,
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    params: {
+                        after_seq: targetSeq - 1,
+                        limit: 1,
+                        kind: 'text',
+                    },
+                    timeout: 15_000,
+                },
+            );
+            const rawMessages: Array<{ seq: number; createdAt: number; content?: { t?: string; c?: string } }> =
+                Array.isArray(response.data?.messages) ? response.data.messages : [];
+            const extracted: PeerReadableMessage[] = [];
+            for (const msg of rawMessages) {
+                if (msg.seq !== targetSeq || !msg?.content?.c) continue;
+                try {
+                    const decrypted = decrypt(this.encryptionKey, opts.variant, decodeBase64(msg.content.c));
+                    const readable = extractReadablePeerMessage(decrypted, {
+                        seq: msg.seq,
+                        createdAt: msg.createdAt,
+                    }, { maxChars: null });
+                    if (readable) extracted.push(readable);
+                } catch {
+                    // Skip undecryptable or malformed frames
+                }
+            }
+            const budgeted = applyPeerReadBudget(extracted, {
+                maxTotalChars: opts.maxChars,
+                charOffset: opts.charOffset,
+                priority: 'newest',
+            });
+            return {
+                messages: budgeted.messages,
+                hasMore: false,
+                oldestSeq: budgeted.oldestSeq,
+                newestSeq: budgeted.newestSeq,
+                totalReturnedChars: budgeted.totalReturnedChars,
+            };
+        }
+
         const limit = Math.min(100, Math.max(1, typeof opts.limit === 'number' ? Math.floor(opts.limit) : 20));
-        const params: Record<string, string | number> = { limit: Math.min(100, limit * 3) };
-        if (typeof opts.afterSeq === 'number' && opts.afterSeq >= 0) {
-            params.after_seq = Math.floor(opts.afterSeq);
+        const isForward = typeof opts.afterSeq === 'number' && opts.afterSeq >= 0;
+        const params: Record<string, string | number> = {
+            limit: Math.min(300, limit * 3),
+            kind: 'text',
+        };
+        if (isForward) {
+            params.after_seq = Math.floor(opts.afterSeq!);
+        } else if (typeof opts.beforeSeq === 'number' && opts.beforeSeq >= 1) {
+            params.before_seq = Math.floor(opts.beforeSeq);
         }
 
         const response = await axios.get(
@@ -2961,8 +3050,8 @@ export class ApiSessionClient extends EventEmitter {
         );
         const rawMessages: Array<{ seq: number; createdAt: number; content?: { t?: string; c?: string } }> =
             Array.isArray(response.data?.messages) ? response.data.messages : [];
-        // When querying latest messages (no after_seq), server returns newest-first; reverse to chronological order
-        const ordered = params.after_seq !== undefined ? rawMessages : [...rawMessages].reverse();
+        // Server returns ascending when after_seq is set, and descending otherwise; normalize to chronological order.
+        const ordered = isForward ? rawMessages : [...rawMessages].reverse();
         const extracted: PeerReadableMessage[] = [];
         for (const msg of ordered) {
             if (!msg?.content?.c) continue;
@@ -2971,16 +3060,27 @@ export class ApiSessionClient extends EventEmitter {
                 const readable = extractReadablePeerMessage(decrypted, {
                     seq: msg.seq,
                     createdAt: msg.createdAt,
-                });
+                }, { maxChars: null });
                 if (readable) extracted.push(readable);
             } catch {
                 // Skip undecryptable or malformed frames
             }
         }
-        const trimmed = extracted.slice(-limit);
+        // Forward pagination (afterSeq) keeps the earliest `limit` messages so nothing is skipped;
+        // latest/backward reads keep the most recent `limit` messages in the window.
+        const pageByLimit = isForward ? extracted.slice(0, limit) : extracted.slice(-limit);
+        const droppedByLimit = extracted.length > pageByLimit.length;
+        const budgeted = applyPeerReadBudget(pageByLimit, {
+            maxTotalChars: opts.maxChars,
+            charOffset: opts.charOffset,
+            priority: isForward ? 'oldest' : 'newest',
+        });
         return {
-            messages: trimmed,
-            hasMore: Boolean(response.data?.hasMore) || extracted.length > trimmed.length,
+            messages: budgeted.messages,
+            hasMore: Boolean(response.data?.hasMore) || droppedByLimit || budgeted.omittedByBudget,
+            oldestSeq: budgeted.oldestSeq,
+            newestSeq: budgeted.newestSeq,
+            totalReturnedChars: budgeted.totalReturnedChars,
         };
     }
 
@@ -3031,7 +3131,16 @@ export class ApiSessionClient extends EventEmitter {
 
     private async handleSessionPeerRead(rawParams: unknown) {
         const accountKey = await this.loadOrchestratorKey();
-        const req = openPeerPayload<{ fromSessionId?: string; asParent?: boolean; limit?: number; afterSeq?: number }>(rawParams, accountKey, {
+        const req = openPeerPayload<{
+            fromSessionId?: string;
+            asParent?: boolean;
+            limit?: number;
+            afterSeq?: number;
+            beforeSeq?: number;
+            seq?: number;
+            charOffset?: number;
+            maxChars?: number;
+        }>(rawParams, accountKey, {
             purpose: 'session-peer-read',
             targetSessionId: this.sessionId,
         });
@@ -3046,9 +3155,31 @@ export class ApiSessionClient extends EventEmitter {
             }, accountKey);
         }
 
-        const { messages: trimmed, hasMore } = await this.fetchReadableSessionMessages(this.sessionId, {
+        try {
+            this.validatePeerReadRange(req);
+        } catch (error) {
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: false,
+                code: 'invalid_arguments',
+                error: error instanceof Error ? error.message : String(error),
+            }, accountKey);
+        }
+
+        const {
+            messages: trimmed,
+            hasMore,
+            oldestSeq,
+            newestSeq,
+            totalReturnedChars,
+        } = await this.fetchReadableSessionMessages(this.sessionId, {
             limit: req.limit,
             afterSeq: req.afterSeq,
+            beforeSeq: req.beforeSeq,
+            seq: req.seq,
+            charOffset: req.charOffset,
+            maxChars: req.maxChars,
             variant: this.encryptionVariant,
         });
         const busyState = this.getPeerBusyState();
@@ -3062,6 +3193,9 @@ export class ApiSessionClient extends EventEmitter {
             busyReason: busyState.reason,
             messages: trimmed,
             hasMore,
+            oldestSeq,
+            newestSeq,
+            totalReturnedChars,
         };
         return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...result }, accountKey);
     }
@@ -3447,6 +3581,10 @@ export class ApiSessionClient extends EventEmitter {
         sessionId: string;
         limit?: number;
         afterSeq?: number;
+        beforeSeq?: number;
+        seq?: number;
+        charOffset?: number;
+        maxChars?: number;
         asParent?: boolean;
         includeMessages?: boolean;
     }): Promise<{
@@ -3456,6 +3594,9 @@ export class ApiSessionClient extends EventEmitter {
         busy: boolean | null;
         busyReason: string | null;
         hasMore: boolean;
+        oldestSeq: number | null;
+        newestSeq: number | null;
+        totalReturnedChars: number;
         messageCount: number;
         quotedData: string;
         messages?: PeerReadableMessage[];
@@ -3463,6 +3604,7 @@ export class ApiSessionClient extends EventEmitter {
         if (opts.sessionId === this.sessionId) {
             throw new Error('Cannot use cross-session read on the current session itself.');
         }
+        this.validatePeerReadRange(opts);
         const accountKey = await this.loadOrchestratorKey();
         const sealedReq = sealPeerPayload({
             v: 1,
@@ -3472,6 +3614,10 @@ export class ApiSessionClient extends EventEmitter {
             ...(opts.asParent ? { asParent: true } : {}),
             limit: opts.limit ?? 20,
             ...(opts.afterSeq !== undefined ? { afterSeq: opts.afterSeq } : {}),
+            ...(opts.beforeSeq !== undefined ? { beforeSeq: opts.beforeSeq } : {}),
+            ...(opts.seq !== undefined ? { seq: opts.seq } : {}),
+            ...(opts.charOffset !== undefined ? { charOffset: opts.charOffset } : {}),
+            ...(opts.maxChars !== undefined ? { maxChars: opts.maxChars } : {}),
             issuedAt: Date.now(),
         }, accountKey);
 
@@ -3495,6 +3641,17 @@ export class ApiSessionClient extends EventEmitter {
             throw err;
         }
 
+        const messages = Array.isArray(opened.messages) ? opened.messages : [];
+        const oldestSeq = opened.oldestSeq !== undefined
+            ? opened.oldestSeq
+            : (messages.length > 0 ? messages[0].seq : null);
+        const newestSeq = opened.newestSeq !== undefined
+            ? opened.newestSeq
+            : (messages.length > 0 ? messages[messages.length - 1].seq : null);
+        const totalReturnedChars = typeof opened.totalReturnedChars === 'number'
+            ? opened.totalReturnedChars
+            : messages.reduce((sum, m) => sum + (typeof m.text === 'string' ? m.text.length : 0), 0);
+
         return {
             sessionId: opened.sessionId,
             title: opened.title,
@@ -3502,9 +3659,14 @@ export class ApiSessionClient extends EventEmitter {
             busy: opened.busy ?? null,
             busyReason: opened.busyReason ?? null,
             hasMore: opened.hasMore,
-            messageCount: opened.messages.length,
-            quotedData: formatQuotedSessionData(opened.sessionId, opened.messages),
-            ...(opts.includeMessages ? { messages: opened.messages } : {}),
+            oldestSeq,
+            newestSeq,
+            totalReturnedChars,
+            messageCount: messages.length,
+            quotedData: formatQuotedSessionData(opened.sessionId, messages, {
+                commandPrefix: opts.asParent ? 'happy subsession read' : 'happy session read',
+            }),
+            ...(opts.includeMessages ? { messages } : {}),
         };
     }
 
@@ -3588,6 +3750,32 @@ export class ApiSessionClient extends EventEmitter {
         return result;
     }
 
+    private resolvePeerSpawnAgent(opts: {
+        agent?: string;
+        qoderBuild?: 'intl' | 'cn';
+        resumeSubsessionId?: string;
+    }): {
+        effectiveAgent: string;
+        displayAgent: string;
+        spawnAgent: string | undefined;
+        qoderBuild: 'intl' | 'cn' | undefined;
+    } {
+        const inheritedFromParent = !opts.agent && !opts.resumeSubsessionId;
+        const requestedOrInherited = opts.agent ?? (opts.resumeSubsessionId ? undefined : (this.metadata?.flavor ?? 'claude'));
+        const isQoderCn = requestedOrInherited === 'qodercn';
+        const spawnAgent = isQoderCn ? 'qoder' : requestedOrInherited;
+        const effectiveAgent = requestedOrInherited ?? this.metadata?.flavor ?? 'claude';
+        const qoderBuild: 'intl' | 'cn' | undefined = isQoderCn
+            ? 'cn'
+            : (spawnAgent === 'qoder' || !spawnAgent)
+                ? (opts.qoderBuild ?? (inheritedFromParent && spawnAgent === 'qoder' ? this.metadata?.qoderBuild : undefined))
+                : undefined;
+        const displayAgent = isQoderCn || (inheritedFromParent && spawnAgent === 'qoder' && qoderBuild === 'cn')
+            ? 'qodercn'
+            : effectiveAgent;
+        return { effectiveAgent, displayAgent, spawnAgent, qoderBuild };
+    }
+
     async peerCreateSession(opts: {
         machineId?: string;
         directory?: string;
@@ -3624,10 +3812,10 @@ export class ApiSessionClient extends EventEmitter {
         if (!targetMachineId) {
             throw new Error('Pass --machine <machineId> (current session has no machineId metadata).');
         }
-        const effectiveAgent = opts.agent ?? this.metadata?.flavor ?? 'claude';
+        const resolvedAgent = this.resolvePeerSpawnAgent(opts);
         const effectivePermissionMode = opts.permissionMode !== undefined
-            ? validatePermissionModeForAgent(effectiveAgent, opts.permissionMode)
-            : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, effectiveAgent);
+            ? validatePermissionModeForAgent(resolvedAgent.effectiveAgent, opts.permissionMode)
+            : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, resolvedAgent.effectiveAgent);
         const isSameMachine = !this.metadata?.machineId || targetMachineId === this.metadata.machineId;
         const explicitDirectory = opts.directory?.trim();
         // When targeting a remote machine without an explicit directory, omit it so the remote
@@ -3645,8 +3833,8 @@ export class ApiSessionClient extends EventEmitter {
             fromSessionId: this.sessionId,
             targetMachineId,
             ...(directory ? { directory } : {}),
-            ...(opts.agent ? { agent: opts.agent } : {}),
-            ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
+            ...(resolvedAgent.spawnAgent ? { agent: resolvedAgent.spawnAgent } : {}),
+            ...(resolvedAgent.qoderBuild ? { qoderBuild: resolvedAgent.qoderBuild } : {}),
             permissionMode: effectivePermissionMode,
             ...(opts.title ? { sessionTitle: opts.title } : {}),
             ...(opts.createDirectory ? { createDirectory: true } : {}),
@@ -3784,10 +3972,13 @@ export class ApiSessionClient extends EventEmitter {
         const batchSize = tasks.length > 1 ? tasks.length : undefined;
 
         const settled = await Promise.allSettled(tasks.map(async (task) => {
-            const effectiveAgent = task.agent ?? this.metadata?.flavor ?? 'claude';
+            const resolvedAgent = this.resolvePeerSpawnAgent({
+                agent: task.agent,
+                qoderBuild: task.qoderBuild,
+            });
             const permissionMode = resolveSubsessionPermissionModeForAgent(
                 task.permissionMode,
-                effectiveAgent,
+                resolvedAgent.effectiveAgent,
                 this.lastObservedPermissionMode,
             );
             const created = await this.peerCreateSession({
@@ -3813,13 +4004,13 @@ export class ApiSessionClient extends EventEmitter {
                 machineId: created.machineId,
                 directory: created.directory,
                 ...(task.title ? { title: task.title } : {}),
-                agent: effectiveAgent,
+                agent: resolvedAgent.displayAgent,
                 ...(task.modelMode ? { modelMode: task.modelMode } : {}),
                 permissionMode,
                 ...(created.worktreeBasePath ? { worktreeBasePath: created.worktreeBasePath } : {}),
                 ...(created.worktreeBranchName ? { worktreeBranchName: created.worktreeBranchName } : {}),
                 status: 'running' as const,
-                qoderBuild: task.qoderBuild ?? (effectiveAgent === 'qodercn' ? 'cn' : undefined),
+                qoderBuild: resolvedAgent.qoderBuild,
             };
         }));
 
@@ -4130,6 +4321,10 @@ export class ApiSessionClient extends EventEmitter {
         subsessionId: string;
         limit?: number;
         afterSeq?: number;
+        beforeSeq?: number;
+        seq?: number;
+        charOffset?: number;
+        maxChars?: number;
         includeMessages?: boolean;
     }): Promise<{
         sessionId: string;
@@ -4140,17 +4335,25 @@ export class ApiSessionClient extends EventEmitter {
         offline?: boolean;
         source?: 'live_rpc' | 'server_history' | 'callback_summary';
         hasMore: boolean;
+        oldestSeq: number | null;
+        newestSeq: number | null;
+        totalReturnedChars: number;
         messageCount: number;
         quotedData: string;
         messages?: PeerReadableMessage[];
         lastError?: string | null;
         note?: string;
     }> {
+        this.validatePeerReadRange(opts);
         try {
             return await this.peerReadSession({
                 sessionId: opts.subsessionId,
                 limit: opts.limit,
                 afterSeq: opts.afterSeq,
+                beforeSeq: opts.beforeSeq,
+                seq: opts.seq,
+                charOffset: opts.charOffset,
+                maxChars: opts.maxChars,
                 asParent: true,
                 includeMessages: opts.includeMessages,
             });
@@ -4172,9 +4375,19 @@ export class ApiSessionClient extends EventEmitter {
 
         if (this.encryptionVariant === 'legacy') {
             try {
-                const { messages: trimmed, hasMore } = await this.fetchReadableSessionMessages(opts.subsessionId, {
+                const {
+                    messages: trimmed,
+                    hasMore,
+                    oldestSeq,
+                    newestSeq,
+                    totalReturnedChars,
+                } = await this.fetchReadableSessionMessages(opts.subsessionId, {
                     limit: opts.limit,
                     afterSeq: opts.afterSeq,
+                    beforeSeq: opts.beforeSeq,
+                    seq: opts.seq,
+                    charOffset: opts.charOffset,
+                    maxChars: opts.maxChars,
                     variant: 'legacy',
                 });
                 if (trimmed.length > 0) {
@@ -4187,8 +4400,13 @@ export class ApiSessionClient extends EventEmitter {
                         offline: true,
                         source: 'server_history',
                         hasMore,
+                        oldestSeq,
+                        newestSeq,
+                        totalReturnedChars,
                         messageCount: trimmed.length,
-                        quotedData: formatQuotedSessionData(opts.subsessionId, trimmed),
+                        quotedData: formatQuotedSessionData(opts.subsessionId, trimmed, {
+                            commandPrefix: 'happy subsession read',
+                        }),
                         ...(opts.includeMessages ? { messages: trimmed } : {}),
                         ...(snap.lastError ? { lastError: snap.lastError } : {}),
                     };
@@ -4198,10 +4416,10 @@ export class ApiSessionClient extends EventEmitter {
             }
         }
 
-        const summaryMessages: PeerReadableMessage[] = [];
+        const rawSummaryMessages: PeerReadableMessage[] = [];
         const createdAt = record.lastEndedAt ?? record.updatedAt;
         if (snap.lastSummary) {
-            summaryMessages.push({
+            rawSummaryMessages.push({
                 seq: 0,
                 createdAt,
                 role: 'assistant',
@@ -4209,13 +4427,30 @@ export class ApiSessionClient extends EventEmitter {
             });
         }
         if (snap.lastError) {
-            summaryMessages.push({
-                seq: summaryMessages.length,
+            rawSummaryMessages.push({
+                seq: rawSummaryMessages.length,
                 createdAt,
                 role: 'event',
                 text: `Error: ${snap.lastError}`,
             });
         }
+
+        const filteredSummary = opts.seq !== undefined
+            ? rawSummaryMessages.filter((m) => m.seq === Math.floor(opts.seq!))
+            : opts.afterSeq !== undefined
+                ? rawSummaryMessages.filter((m) => m.seq > Math.floor(opts.afterSeq!))
+                : opts.beforeSeq !== undefined
+                    ? rawSummaryMessages.filter((m) => m.seq < Math.floor(opts.beforeSeq!))
+                    : rawSummaryMessages;
+
+        const isForward = opts.afterSeq !== undefined;
+        const limit = Math.min(100, Math.max(1, typeof opts.limit === 'number' ? Math.floor(opts.limit) : 20));
+        const limitedSummary = isForward ? filteredSummary.slice(0, limit) : filteredSummary.slice(-limit);
+        const budgetedSummary = applyPeerReadBudget(limitedSummary, {
+            maxTotalChars: opts.maxChars,
+            charOffset: opts.charOffset,
+            priority: isForward ? 'oldest' : 'newest',
+        });
 
         return {
             sessionId: opts.subsessionId,
@@ -4225,12 +4460,19 @@ export class ApiSessionClient extends EventEmitter {
             busyReason: null,
             offline: true,
             source: 'callback_summary',
-            hasMore: false,
-            messageCount: summaryMessages.length,
-            quotedData: formatQuotedSessionData(opts.subsessionId, summaryMessages),
-            ...(opts.includeMessages ? { messages: summaryMessages } : {}),
+            hasMore: opts.seq !== undefined
+                ? false
+                : filteredSummary.length > limitedSummary.length || budgetedSummary.omittedByBudget,
+            oldestSeq: budgetedSummary.oldestSeq,
+            newestSeq: budgetedSummary.newestSeq,
+            totalReturnedChars: budgetedSummary.totalReturnedChars,
+            messageCount: budgetedSummary.messages.length,
+            quotedData: formatQuotedSessionData(opts.subsessionId, budgetedSummary.messages, {
+                commandPrefix: 'happy subsession read',
+            }),
+            ...(opts.includeMessages ? { messages: budgetedSummary.messages } : {}),
             ...(snap.lastError ? { lastError: snap.lastError } : {}),
-            note: summaryMessages.length > 0
+            note: rawSummaryMessages.length > 0
                 ? 'Subsession is offline; returning its persisted last-turn summary. Run `happy subsession send` to wake and resume it if needed.'
                 : 'Subsession is offline and has no persisted summary yet. Run `happy subsession send` to wake and resume it.',
         };

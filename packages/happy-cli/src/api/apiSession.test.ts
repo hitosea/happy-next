@@ -1281,8 +1281,11 @@ describe('ApiSessionClient subsessionControl', () => {
         encryptionModule.encodeBase64(encryptionModule.encrypt(key, 'legacy', metadata));
 
     let emitWithAck: ReturnType<typeof vi.fn>;
+    let savedInitialPermissionMode: string | undefined;
 
     beforeEach(() => {
+        savedInitialPermissionMode = process.env.HAPPY_INITIAL_PERMISSION_MODE;
+        delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
         emitWithAck = vi.fn();
         mockIo.mockReturnValue({
             connect: vi.fn(),
@@ -1298,6 +1301,11 @@ describe('ApiSessionClient subsessionControl', () => {
     });
 
     afterEach(() => {
+        if (savedInitialPermissionMode === undefined) {
+            delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
+        } else {
+            process.env.HAPPY_INITIAL_PERMISSION_MODE = savedInitialPermissionMode;
+        }
         vi.restoreAllMocks();
     });
 
@@ -1949,5 +1957,335 @@ describe('ApiSessionClient subsessionControl', () => {
             },
         });
         expect(snap.lastSummary).toBe('ONLINE-CACHED-SUMMARY-123');
+    });
+
+    it('passes kind=text, fixes forward afterSeq pagination, supports beforeSeq/seq/charOffset/maxChars, and stays compatible with older peer CLIs', async () => {
+        const { encodeBase64, encrypt } = await import('@/api/encryption');
+        const { openPeerPayload, sealPeerPayload, SESSION_PEER_READ_RPC } = await import('@/cli/sessionPeer');
+
+        const encMsg = (seq: number, text: string) => ({
+            seq,
+            createdAt: seq * 1000,
+            content: {
+                t: 'encrypted',
+                c: encodeBase64(encrypt(key, 'dataKey', {
+                    role: 'agent',
+                    content: { type: 'acp', data: { type: 'message', message: text } },
+                })),
+            },
+        });
+
+        const client = createClient('dataKey');
+        const rpcManager = (client as any).rpcHandlerManager;
+
+        // 1. Forward pagination (afterSeq): returns head slice(0, limit) without skipping intermediate messages
+        const getSpy = vi.spyOn(axios, 'get').mockResolvedValueOnce({
+            data: {
+                messages: [
+                    encMsg(11, 'msg-11'),
+                    encMsg(12, 'msg-12'),
+                    encMsg(13, 'msg-13'),
+                    encMsg(14, 'msg-14'),
+                ],
+                hasMore: false,
+            },
+        });
+
+        const forwardSealed = await rpcManager.invokeLocal(
+            SESSION_PEER_READ_RPC,
+            sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-read',
+                fromSessionId: 'parent-1',
+                targetSessionId: client.sessionId,
+                afterSeq: 10,
+                limit: 2,
+                issuedAt: Date.now(),
+            }, key),
+        );
+        const forwardRes = openPeerPayload<any>(forwardSealed, key, { purpose: 'session-peer-response' });
+        expect(getSpy).toHaveBeenLastCalledWith(
+            expect.stringContaining(`/v3/sessions/${client.sessionId}/messages`),
+            expect.objectContaining({
+                params: expect.objectContaining({
+                    kind: 'text',
+                    after_seq: 10,
+                }),
+            }),
+        );
+        expect(forwardRes.messages.map((m: any) => m.seq)).toEqual([11, 12]);
+        expect(forwardRes.hasMore).toBe(true);
+        expect(forwardRes.oldestSeq).toBe(11);
+        expect(forwardRes.newestSeq).toBe(12);
+        expect(forwardRes.totalReturnedChars).toBe('msg-11'.length + 'msg-12'.length);
+
+        // 2. Backward pagination (beforeSeq): server returns newest-first, client reverses and prioritizes newest
+        getSpy.mockResolvedValueOnce({
+            data: {
+                messages: [
+                    encMsg(9, 'N'.repeat(400)),
+                    encMsg(8, 'E'.repeat(500)),
+                    encMsg(7, 'O'.repeat(500)),
+                ],
+                hasMore: false,
+            },
+        });
+        const backwardSealed = await rpcManager.invokeLocal(
+            SESSION_PEER_READ_RPC,
+            sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-read',
+                fromSessionId: 'parent-1',
+                targetSessionId: client.sessionId,
+                beforeSeq: 10,
+                limit: 3,
+                maxChars: 600,
+                issuedAt: Date.now(),
+            }, key),
+        );
+        const backwardRes = openPeerPayload<any>(backwardSealed, key, { purpose: 'session-peer-response' });
+        expect(getSpy).toHaveBeenLastCalledWith(
+            expect.stringContaining(`/v3/sessions/${client.sessionId}/messages`),
+            expect.objectContaining({
+                params: expect.objectContaining({
+                    kind: 'text',
+                    before_seq: 10,
+                }),
+            }),
+        );
+        expect(backwardRes.messages.map((m: any) => m.seq)).toEqual([8, 9]);
+        expect(backwardRes.messages[1].text).toBe('N'.repeat(400));
+        expect(backwardRes.messages[0]).toMatchObject({
+            seq: 8,
+            text: 'E'.repeat(200),
+            totalChars: 500,
+            charOffset: 0,
+            truncated: true,
+            nextCharOffset: 200,
+        });
+        expect(backwardRes.hasMore).toBe(true);
+        expect(backwardRes.oldestSeq).toBe(8);
+        expect(backwardRes.newestSeq).toBe(9);
+        expect(backwardRes.totalReturnedChars).toBe(600);
+
+        // 3. Exact seq + charOffset + maxChars lossless continuation
+        const fullText = '0123456789'.repeat(10); // 100 chars
+        getSpy.mockResolvedValueOnce({
+            data: {
+                messages: [encMsg(42, fullText)],
+                hasMore: true,
+            },
+        });
+        const exactSealed = await rpcManager.invokeLocal(
+            SESSION_PEER_READ_RPC,
+            sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-read',
+                fromSessionId: 'parent-1',
+                targetSessionId: client.sessionId,
+                seq: 42,
+                charOffset: 60,
+                maxChars: 25,
+                issuedAt: Date.now(),
+            }, key),
+        );
+        const exactRes = openPeerPayload<any>(exactSealed, key, { purpose: 'session-peer-response' });
+        expect(getSpy).toHaveBeenLastCalledWith(
+            expect.stringContaining(`/v3/sessions/${client.sessionId}/messages`),
+            expect.objectContaining({
+                params: {
+                    after_seq: 41,
+                    limit: 1,
+                    kind: 'text',
+                },
+            }),
+        );
+        expect(exactRes.hasMore).toBe(false);
+        expect(exactRes.messages).toEqual([{
+            seq: 42,
+            createdAt: 42_000,
+            role: 'assistant',
+            text: fullText.slice(60, 85),
+            totalChars: 100,
+            charOffset: 60,
+            truncated: true,
+            nextCharOffset: 85,
+        }]);
+
+        // 4. Backward compatibility: caller computes oldestSeq/newestSeq/totalReturnedChars when target CLI omits them
+        emitWithAck.mockResolvedValueOnce({
+            ok: true,
+            result: sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: 'legacy-peer-1',
+                title: 'Old CLI',
+                messages: [
+                    { seq: 3, createdAt: 300, role: 'user', text: 'hello' },
+                    { seq: 4, createdAt: 400, role: 'assistant', text: 'world!' },
+                ],
+                hasMore: false,
+            }, key),
+        });
+        const legacyRead = await client.peerReadSession({ sessionId: 'legacy-peer-1', includeMessages: true });
+        expect(legacyRead).toMatchObject({
+            sessionId: 'legacy-peer-1',
+            oldestSeq: 3,
+            newestSeq: 4,
+            totalReturnedChars: 11,
+            messageCount: 2,
+        });
+    });
+
+    it('records up to 64_000 chars for offline subsession summaries and supports lossless continuation via subsessionRead', async () => {
+        const { sealSubsessionSummary } = await import('@/cli/subsession');
+
+        // Verify SUBSESSION_LAST_TEXT_MAX_CHARS >= 40_000 (64_000)
+        const worker = createClient('dataKey');
+        (worker as any).metadata = {
+            ...(worker as any).metadata,
+            subsession: { parentSessionId: 'parent-1', depth: 1, autoCallback: true, status: 'running' },
+        };
+        (worker as any).subsessionTurnActive = true;
+        const longOutput = `${'X'.repeat(32_000)}${'Y'.repeat(8_000)}`; // 40,000 chars
+        worker.sendAgentMessage('codex', { type: 'message', message: longOutput });
+        expect((worker as any).subsessionLastText).toHaveLength(40_000);
+
+        // Verify offline subsessionRead truncates at 32_000 by default and continues losslessly with --seq 0 --char-offset 32000
+        emitWithAck.mockResolvedValue({ ok: false, error: 'RPC method not available' });
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                ok: true,
+                data: {
+                    subsession: {
+                        id: 'sub-long-offline',
+                        parentSessionId: 'parent-1',
+                        depth: 1,
+                        batchId: null,
+                        status: 'completed',
+                        active: false,
+                        createdAt: 100,
+                        updatedAt: 250,
+                        lastMessageAt: 240,
+                        sealedSummary: sealSubsessionSummary({
+                            title: 'Long Offline Worker',
+                            summary: longOutput,
+                            flavor: 'codex',
+                            machineId: 'm-1',
+                            path: '/repo',
+                        }, key),
+                        lastEndedAt: 250,
+                    },
+                },
+            },
+        });
+
+        const parent = createClient('dataKey');
+        const firstPage = await parent.subsessionRead({ subsessionId: 'sub-long-offline', includeMessages: true });
+        expect(firstPage.totalReturnedChars).toBe(32_000);
+        expect(firstPage.messages?.[0]).toMatchObject({
+            seq: 0,
+            totalChars: 40_000,
+            charOffset: 0,
+            truncated: true,
+            nextCharOffset: 32_000,
+        });
+        expect(firstPage.quotedData).toContain('happy subsession read sub-long-offline --seq 0 --char-offset 32000');
+
+        const secondPage = await parent.subsessionRead({
+            subsessionId: 'sub-long-offline',
+            seq: 0,
+            charOffset: 32_000,
+            includeMessages: true,
+        });
+        expect(secondPage.totalReturnedChars).toBe(8_000);
+        expect(secondPage.messages?.[0]).toMatchObject({
+            seq: 0,
+            totalChars: 40_000,
+            charOffset: 32_000,
+            truncated: false,
+        });
+        expect(`${firstPage.messages?.[0].text}${secondPage.messages?.[0].text}`).toBe(longOutput);
+    });
+
+    it('inherits parent agent and qoderBuild when --agent is omitted in peerCreateSession and subsessionCreate', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const capturedSpawns: any[] = [];
+
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event !== 'rpc-call') return { ok: true };
+            if (payload.method === 'm-1:session-peer-spawn') {
+                const opened = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-spawn' });
+                capturedSpawns.push(opened);
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: `spawned-${capturedSpawns.length}`,
+                        machineId: 'm-1',
+                        directory: '/workspace',
+                    }, key),
+                };
+            }
+            if (payload.method.endsWith(':session-peer-send')) {
+                const targetId = payload.method.split(':')[0];
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        accepted: true,
+                        sessionId: targetId,
+                        chainId: 'chain-1',
+                        depth: 1,
+                        maxDepth: 6,
+                    }, key),
+                };
+            }
+            return { ok: false, error: 'unexpected' };
+        });
+
+        // 1. Parent is antigravity -> omitting agent passes agent='antigravity' to daemon
+        const agyParent = createClient('dataKey');
+        (agyParent as any).metadata = {
+            ...(agyParent as any).metadata,
+            flavor: 'antigravity',
+            machineId: 'm-1',
+            path: '/workspace',
+        };
+        const agySub = await agyParent.subsessionCreate([{ prompt: 'Investigate bug' }]);
+        expect(agySub.subsessions[0].agent).toBe('antigravity');
+        expect(capturedSpawns[0]).toMatchObject({ agent: 'antigravity' });
+        expect(capturedSpawns[0].qoderBuild).toBeUndefined();
+
+        // 2. Parent is qoder (qoderBuild='cn') -> omitting agent passes agent='qoder', qoderBuild='cn' and reports agent='qodercn'
+        const qcnParent = createClient('dataKey');
+        (qcnParent as any).metadata = {
+            ...(qcnParent as any).metadata,
+            flavor: 'qoder',
+            qoderBuild: 'cn',
+            machineId: 'm-1',
+            path: '/workspace',
+        };
+        const qcnSub = await qcnParent.subsessionCreate([{ prompt: 'Check CN build' }]);
+        expect(qcnSub.subsessions[0].agent).toBe('qodercn');
+        expect(capturedSpawns[1]).toMatchObject({ agent: 'qoder', qoderBuild: 'cn' });
+
+        // 3. Explicit agent='codex' on a Qoder CN parent must NOT leak qoderBuild='cn'
+        await qcnParent.peerCreateSession({ agent: 'codex' });
+        expect(capturedSpawns[2]).toMatchObject({ agent: 'codex' });
+        expect(capturedSpawns[2].qoderBuild).toBeUndefined();
+
+        // 4. Explicit agent='qodercn' normalizes consistently to agent='qoder', qoderBuild='cn'
+        await agyParent.peerCreateSession({ agent: 'qodercn' });
+        expect(capturedSpawns[3]).toMatchObject({ agent: 'qoder', qoderBuild: 'cn' });
+
+        // 5. Offline resume with unknown agent leaves req.agent undefined so daemon can resolve from local binding
+        await agyParent.peerCreateSession({ resumeSubsessionId: 'sub-old-unknown' });
+        expect(capturedSpawns[4].agent).toBeUndefined();
     });
 });

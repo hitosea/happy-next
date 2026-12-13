@@ -420,8 +420,14 @@ export class ApiMachineClient {
                             if (!targetDirectory && binding.cwd && existsSync(binding.cwd)) {
                                 targetDirectory = binding.cwd;
                             }
-                            if (!agent && allowedAgents.has(binding.provider)) {
-                                agent = binding.provider as SpawnSessionOptions['agent'];
+                            if (!agent) {
+                                const bindingProvider: string = binding.provider;
+                                if (bindingProvider === 'qodercn') {
+                                    agent = 'qoder';
+                                    qoderBuild = qoderBuild ?? 'cn';
+                                } else if (allowedAgents.has(bindingProvider)) {
+                                    agent = bindingProvider as SpawnSessionOptions['agent'];
+                                }
                             }
                         }
                     } catch {

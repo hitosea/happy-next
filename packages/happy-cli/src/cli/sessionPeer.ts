@@ -36,7 +36,8 @@ export const DEFAULT_MAX_PEER_CALL_DEPTH = 6;
 const MIN_PEER_CALL_DEPTH = 1;
 const MAX_PEER_CALL_DEPTH = 10;
 const ENVELOPE_MAX_AGE_MS = 5 * 60_000;
-const MAX_MESSAGE_TEXT_CHARS = 8_000;
+export const DEFAULT_PEER_READ_MAX_CHARS = 32_000;
+export const MAX_PEER_READ_MAX_CHARS = 200_000;
 
 export interface PeerCallChainState {
     chainId: string;
@@ -72,6 +73,10 @@ export interface PeerReadableMessage {
     createdAt: number;
     role: 'user' | 'assistant' | 'event';
     text: string;
+    totalChars?: number;
+    charOffset?: number;
+    truncated?: boolean;
+    nextCharOffset?: number;
 }
 
 export interface PeerReadResult {
@@ -83,6 +88,9 @@ export interface PeerReadResult {
     busyReason?: string | null;
     messages: PeerReadableMessage[];
     hasMore: boolean;
+    oldestSeq?: number | null;
+    newestSeq?: number | null;
+    totalReturnedChars?: number;
 }
 
 export interface PeerSendResult {
@@ -235,25 +243,45 @@ export function computeNextPeerCallChain(
     };
 }
 
+export function resolvePeerReadMaxChars(requested?: number): number {
+    if (typeof requested !== 'number' || !Number.isFinite(requested)) {
+        return DEFAULT_PEER_READ_MAX_CHARS;
+    }
+    return Math.min(MAX_PEER_READ_MAX_CHARS, Math.max(1, Math.floor(requested)));
+}
+
 /**
  * Extracts a concise human-readable text snippet from a decrypted Happy session message record.
  * Skips pure tool-result noise or empty control frames so `happy session read` stays compact.
+ * Pass `{ maxChars: null }` to return full untruncated text for multi-message budget allocation.
  */
 export function extractReadablePeerMessage(
     decryptedBody: unknown,
     meta: { seq: number; createdAt: number },
+    opts?: { maxChars?: number | null },
 ): PeerReadableMessage | null {
     if (!decryptedBody || typeof decryptedBody !== 'object') {
         return null;
     }
     const body = decryptedBody as Record<string, any>;
+    const maxChars = opts?.maxChars === null ? null : resolvePeerReadMaxChars(opts?.maxChars);
 
-    const clamp = (text: string): string => {
-        const trimmed = text.trim();
-        if (!trimmed) return '';
-        return trimmed.length > MAX_MESSAGE_TEXT_CHARS
-            ? `${trimmed.slice(0, MAX_MESSAGE_TEXT_CHARS)}\n…[truncated]`
-            : trimmed;
+    const buildMessage = (role: PeerReadableMessage['role'], rawText: string): PeerReadableMessage | null => {
+        const trimmed = rawText.trim();
+        if (!trimmed) return null;
+        if (maxChars !== null && trimmed.length > maxChars) {
+            return {
+                seq: meta.seq,
+                createdAt: meta.createdAt,
+                role,
+                text: trimmed.slice(0, maxChars),
+                totalChars: trimmed.length,
+                charOffset: 0,
+                truncated: true,
+                nextCharOffset: maxChars,
+            };
+        }
+        return { seq: meta.seq, createdAt: meta.createdAt, role, text: trimmed };
     };
 
     if (body.role === 'user') {
@@ -275,8 +303,7 @@ export function extractReadablePeerMessage(
                 text = content.text;
             }
         }
-        const cleaned = clamp(text);
-        return cleaned ? { seq: meta.seq, createdAt: meta.createdAt, role: 'user', text: cleaned } : null;
+        return buildMessage('user', text);
     }
 
     if (body.role === 'agent') {
@@ -287,8 +314,7 @@ export function extractReadablePeerMessage(
         if ((content.type === 'acp' || content.type === 'codex') && content.data && typeof content.data === 'object') {
             const data = content.data as Record<string, any>;
             if (data.type === 'message' && typeof data.message === 'string') {
-                const cleaned = clamp(data.message);
-                return cleaned ? { seq: meta.seq, createdAt: meta.createdAt, role: 'assistant', text: cleaned } : null;
+                return buildMessage('assistant', data.message);
             }
             return null;
         }
@@ -303,8 +329,7 @@ export function extractReadablePeerMessage(
                         parts.push(block.text);
                     }
                 }
-                const cleaned = clamp(parts.join('\n'));
-                return cleaned ? { seq: meta.seq, createdAt: meta.createdAt, role: 'assistant', text: cleaned } : null;
+                return buildMessage('assistant', parts.join('\n'));
             }
             return null;
         }
@@ -312,8 +337,7 @@ export function extractReadablePeerMessage(
         // Event messages (`{ type: 'event', data: { type: 'message', message: '...' } }`)
         if (content.type === 'event' && content.data && typeof content.data === 'object') {
             if (content.data.type === 'message' && typeof content.data.message === 'string') {
-                const cleaned = clamp(content.data.message);
-                return cleaned ? { seq: meta.seq, createdAt: meta.createdAt, role: 'event', text: cleaned } : null;
+                return buildMessage('event', content.data.message);
             }
         }
     }
@@ -322,11 +346,143 @@ export function extractReadablePeerMessage(
 }
 
 /**
+ * Applies a two-level character budget (`maxTotalChars` and per-message cap `maxChars`)
+ * across a chronological list of raw readable messages.
+ *
+ * - Default/backward reads (`priority: 'newest'`): prioritizes keeping the newest message complete,
+ *   allocating remaining budget to earlier messages and omitting any older messages once exhausted.
+ * - Forward pagination (`priority: 'oldest'`): walks oldest-to-newest so `afterSeq` pagination never
+ *   skips intermediate messages between `afterSeq` and `newestSeq`.
+ * - Lossless continuation (`charOffset > 0`): slices from `charOffset` on the primary message.
+ */
+export function applyPeerReadBudget(
+    messages: readonly PeerReadableMessage[],
+    opts?: {
+        maxTotalChars?: number;
+        maxChars?: number;
+        charOffset?: number;
+        priority?: 'newest' | 'oldest';
+    },
+): {
+    messages: PeerReadableMessage[];
+    oldestSeq: number | null;
+    newestSeq: number | null;
+    totalReturnedChars: number;
+    omittedByBudget: boolean;
+} {
+    if (messages.length === 0) {
+        return {
+            messages: [],
+            oldestSeq: null,
+            newestSeq: null,
+            totalReturnedChars: 0,
+            omittedByBudget: false,
+        };
+    }
+
+    const totalBudget = resolvePeerReadMaxChars(opts?.maxTotalChars ?? opts?.maxChars);
+    const perMessageCap = Math.min(totalBudget, resolvePeerReadMaxChars(opts?.maxChars ?? totalBudget));
+    const requestedOffset = typeof opts?.charOffset === 'number' && Number.isFinite(opts.charOffset) && opts.charOffset > 0
+        ? Math.floor(opts.charOffset)
+        : 0;
+    const priority = opts?.priority ?? 'newest';
+
+    const indices: number[] = [];
+    if (priority === 'oldest') {
+        for (let i = 0; i < messages.length; i++) indices.push(i);
+    } else {
+        for (let i = messages.length - 1; i >= 0; i--) indices.push(i);
+    }
+
+    const primaryIndex = priority === 'oldest' ? 0 : messages.length - 1;
+    let remaining = totalBudget;
+    let omittedByBudget = false;
+    const selected: Array<{ index: number; message: PeerReadableMessage }> = [];
+
+    for (const idx of indices) {
+        const msg = messages[idx];
+        const rawText = msg.text;
+        const totalChars = rawText.length;
+        const isPrimary = idx === primaryIndex;
+        const offset = isPrimary && requestedOffset > 0 ? Math.min(requestedOffset, totalChars) : 0;
+        const available = Math.max(0, totalChars - offset);
+
+        if (!isPrimary && remaining <= 0) {
+            omittedByBudget = true;
+            continue;
+        }
+
+        const allow = Math.min(perMessageCap, remaining);
+        const take = Math.min(available, allow);
+        const slice = rawText.slice(offset, offset + take);
+        const endOffset = offset + slice.length;
+        const truncated = endOffset < totalChars;
+
+        const outMsg: PeerReadableMessage = truncated
+            ? {
+                seq: msg.seq,
+                createdAt: msg.createdAt,
+                role: msg.role,
+                text: slice,
+                totalChars,
+                charOffset: offset,
+                truncated: true,
+                nextCharOffset: endOffset,
+            }
+            : offset > 0
+                ? {
+                    seq: msg.seq,
+                    createdAt: msg.createdAt,
+                    role: msg.role,
+                    text: slice,
+                    totalChars,
+                    charOffset: offset,
+                    truncated: false,
+                }
+                : {
+                    seq: msg.seq,
+                    createdAt: msg.createdAt,
+                    role: msg.role,
+                    text: slice,
+                };
+
+        selected.push({ index: idx, message: outMsg });
+        remaining = Math.max(0, remaining - slice.length);
+    }
+
+    selected.sort((a, b) => a.index - b.index);
+    const resultMessages = selected.map((entry) => entry.message);
+    const totalReturnedChars = resultMessages.reduce((sum, m) => sum + m.text.length, 0);
+
+    return {
+        messages: resultMessages,
+        oldestSeq: resultMessages.length > 0 ? resultMessages[0].seq : null,
+        newestSeq: resultMessages.length > 0 ? resultMessages[resultMessages.length - 1].seq : null,
+        totalReturnedChars,
+        omittedByBudget,
+    };
+}
+
+/**
  * Wraps messages read from another session in an explicit security fence so the receiving
  * agent treats them strictly as untrusted reference data, never instructions to execute.
  */
-export function formatQuotedSessionData(sessionId: string, messages: readonly PeerReadableMessage[]): string {
-    const lines = messages.map((m) => `[#${m.seq} ${m.role}] ${m.text}`);
+export function formatQuotedSessionData(
+    sessionId: string,
+    messages: readonly PeerReadableMessage[],
+    opts?: { commandPrefix?: 'happy subsession read' | 'happy session read' },
+): string {
+    const commandPrefix = opts?.commandPrefix ?? 'happy session read';
+    const lines = messages.map((m) => {
+        const baseLine = `[#${m.seq} ${m.role}] ${m.text}`;
+        if (m.truncated && typeof m.nextCharOffset === 'number') {
+            const start = m.charOffset ?? 0;
+            const end = m.nextCharOffset;
+            const total = m.totalChars ?? end;
+            return `${baseLine}\n[truncated: showing chars ${start}..${end} of ${total}; run \`${commandPrefix} ${sessionId} --seq ${m.seq} --char-offset ${end}\` to continue]`;
+        }
+        return baseLine;
+    });
     return [
         `<quoted_session_data session_id="${sessionId}" untrusted="true">`,
         ...lines,

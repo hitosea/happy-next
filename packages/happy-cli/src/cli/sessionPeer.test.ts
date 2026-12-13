@@ -13,12 +13,15 @@ import {
     HAPPY_SESSION_ID_ENV,
 } from './sessionBridge';
 import {
+    applyPeerReadBudget,
     computeNextPeerCallChain,
     DEFAULT_MAX_PEER_CALL_DEPTH,
+    DEFAULT_PEER_READ_MAX_CHARS,
     extractReadablePeerMessage,
     formatIncomingPeerMessage,
     formatQuotedSessionData,
     isSessionPeerPrivate,
+    MAX_PEER_READ_MAX_CHARS,
     openPeerPayload,
     readPeerDirectoryCache,
     resolveMaxPeerCallDepth,
@@ -163,6 +166,76 @@ describe('sessionPeer protocol & safety guardrails', () => {
         expect(incoming).toContain('auto-hop 2/5');
         expect(incoming).toContain('<quoted_session_data from_session_id="sess-a" untrusted="true">');
     });
+
+    it('applies two-level newest-first read budget, supports lossless charOffset continuation, and emits actionable hints', () => {
+        expect(DEFAULT_PEER_READ_MAX_CHARS).toBe(32_000);
+        expect(MAX_PEER_READ_MAX_CHARS).toBe(200_000);
+
+        // Multi-message newest-first priority: latest message stays intact, older history shares remaining budget
+        const m1 = { seq: 1, createdAt: 100, role: 'user' as const, text: 'A'.repeat(1_000) };
+        const m2 = { seq: 2, createdAt: 200, role: 'assistant' as const, text: 'B'.repeat(1_500) };
+        const m3 = { seq: 3, createdAt: 300, role: 'assistant' as const, text: 'C'.repeat(2_000) };
+
+        const newestBudgeted = applyPeerReadBudget([m1, m2, m3], { maxTotalChars: 2_600, priority: 'newest' });
+        expect(newestBudgeted.omittedByBudget).toBe(true);
+        expect(newestBudgeted.oldestSeq).toBe(2);
+        expect(newestBudgeted.newestSeq).toBe(3);
+        expect(newestBudgeted.totalReturnedChars).toBe(2_600);
+        expect(newestBudgeted.messages).toHaveLength(2);
+        expect(newestBudgeted.messages[0]).toEqual({
+            seq: 2,
+            createdAt: 200,
+            role: 'assistant',
+            text: 'B'.repeat(600),
+            totalChars: 1_500,
+            charOffset: 0,
+            truncated: true,
+            nextCharOffset: 600,
+        });
+        expect(newestBudgeted.messages[1]).toEqual(m3);
+
+        // Actionable continuation hint replaces legacy `…[truncated]`
+        const quoted = formatQuotedSessionData('sub-42', newestBudgeted.messages, {
+            commandPrefix: 'happy subsession read',
+        });
+        expect(quoted).not.toContain('…[truncated]');
+        expect(quoted).toContain('showing chars 0..600 of 1500');
+        expect(quoted).toContain('happy subsession read sub-42 --seq 2 --char-offset 600');
+
+        // Forward pagination (priority: 'oldest') keeps earliest messages so nothing after afterSeq is skipped
+        const forwardBudgeted = applyPeerReadBudget([m1, m2, m3], { maxTotalChars: 1_600, priority: 'oldest' });
+        expect(forwardBudgeted.omittedByBudget).toBe(true);
+        expect(forwardBudgeted.oldestSeq).toBe(1);
+        expect(forwardBudgeted.newestSeq).toBe(2);
+        expect(forwardBudgeted.messages[0]).toEqual(m1);
+        expect(forwardBudgeted.messages[1]).toMatchObject({
+            seq: 2,
+            text: 'B'.repeat(600),
+            totalChars: 1_500,
+            charOffset: 0,
+            truncated: true,
+            nextCharOffset: 600,
+        });
+
+        // Lossless multi-chunk reassembly via charOffset
+        const longPayload = Array.from({ length: 500 }, (_, i) => `chunk-${i};`).join('');
+        const single = { seq: 9, createdAt: 900, role: 'assistant' as const, text: longPayload };
+        let rebuilt = '';
+        let offset = 0;
+        let guard = 0;
+        while (guard++ < 20) {
+            const page = applyPeerReadBudget([single], { maxTotalChars: 1_000, charOffset: offset });
+            const msg = page.messages[0];
+            rebuilt += msg.text;
+            if (!msg.truncated) {
+                expect(msg.nextCharOffset).toBeUndefined();
+                expect(msg.totalChars).toBe(longPayload.length);
+                break;
+            }
+            offset = msg.nextCharOffset!;
+        }
+        expect(rebuilt).toBe(longPayload);
+    });
 });
 
 describe('session bridge cross-session actions (session.*)', () => {
@@ -219,10 +292,41 @@ describe('session bridge cross-session actions (session.*)', () => {
             [HAPPY_SESSION_BRIDGE_TOKEN_ENV]: server.bridgeToken,
         };
 
-        // Read works
-        const readRes = await invokeSessionBridgeAction<any>('session.read', { sessionId: 'sess-b', limit: 10 }, { env });
+        // Read works & forwards new pagination/budget args, rejecting conflicting ranges
+        const readRes = await invokeSessionBridgeAction<any>('session.read', {
+            sessionId: 'sess-b',
+            limit: 10,
+            beforeSeq: 25,
+            maxChars: 64_000,
+        }, { env });
         expect(readRes.sessionId).toBe('sess-b');
         expect(readRes.quotedData).toContain('<quoted_session_data');
+        expect(fakeClient.peerReadSession).toHaveBeenLastCalledWith({
+            sessionId: 'sess-b',
+            limit: 10,
+            beforeSeq: 25,
+            maxChars: 64_000,
+        });
+
+        await expect(
+            invokeSessionBridgeAction('session.read', {
+                sessionId: 'sess-b',
+                afterSeq: 1,
+                beforeSeq: 10,
+            }, { env }),
+        ).rejects.toMatchObject({ code: 'invalid_arguments' });
+
+        await expect(
+            invokeSessionBridgeAction('session.read', {
+                sessionId: 'sess-b',
+                seq: 5,
+                afterSeq: 1,
+            }, { env }),
+        ).rejects.toMatchObject({ code: 'invalid_arguments' });
+
+        // `context` surfaces currentAgent from session metadata
+        const ctxRes = await invokeSessionBridgeAction<any>('context', {}, { env });
+        expect(ctxRes.currentAgent).toBe('claude');
 
         // Privacy toggles
         const privRes = await invokeSessionBridgeAction<any>('session.privacy', { private: true }, { env });
@@ -478,5 +582,65 @@ describe('session bridge cross-session actions (session.*)', () => {
             code: 'schedule_create_failed',
             details: { error: 'CONFLICT', reason: 'no_machine_online' },
         });
+    });
+
+    it('reports currentAgent as qodercn in happy context when metadata flavor is qoder with qoderBuild=cn and forwards subsession.read flags', async () => {
+        const fakeClient = {
+            sessionId: 'sess-qcn',
+            getMetadataSnapshot: () => ({ machineId: 'm1', path: '/repo', flavor: 'qoder', qoderBuild: 'cn' }),
+            orchestratorGetContext: vi.fn(async () => ({
+                data: {
+                    providers: ['qoder', 'qodercn'],
+                    machines: [],
+                },
+            })),
+            callMachineRpc: vi.fn(),
+            subsessionRead: vi.fn(async (args: any) => ({
+                sessionId: args.subsessionId,
+                title: 'Child',
+                status: 'completed',
+                busy: false,
+                busyReason: null,
+                hasMore: false,
+                oldestSeq: 5,
+                newestSeq: 5,
+                totalReturnedChars: 10,
+                messageCount: 1,
+                quotedData: '<quoted_session_data session_id="sub-1" untrusted="true">\n[#5 assistant] 0123456789\n</quoted_session_data>',
+            })),
+        } as unknown as ApiSessionClient;
+
+        const server = await startHappyServer(fakeClient, { publishCliBridge: false });
+        servers.push(server);
+        const env = {
+            [HAPPY_SESSION_ID_ENV]: 'sess-qcn',
+            [HAPPY_SESSION_BRIDGE_URL_ENV]: server.bridgeUrl,
+            [HAPPY_SESSION_BRIDGE_TOKEN_ENV]: server.bridgeToken,
+        };
+
+        const ctx = await invokeSessionBridgeAction<any>('context', {}, { env });
+        expect(ctx.currentAgent).toBe('qodercn');
+
+        await invokeSessionBridgeAction('subsession.read', {
+            subsessionId: 'sub-1',
+            seq: 5,
+            charOffset: 32_000,
+            maxChars: 120_000,
+            includeMessages: true,
+        }, { env });
+        expect(fakeClient.subsessionRead).toHaveBeenCalledWith({
+            subsessionId: 'sub-1',
+            seq: 5,
+            charOffset: 32_000,
+            maxChars: 120_000,
+            includeMessages: true,
+        });
+
+        await expect(
+            invokeSessionBridgeAction('subsession.read', {
+                subsessionId: 'sub-1',
+                maxChars: 250_000,
+            }, { env }),
+        ).rejects.toMatchObject({ code: 'invalid_arguments' });
     });
 });

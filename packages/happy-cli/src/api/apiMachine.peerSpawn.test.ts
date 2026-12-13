@@ -166,4 +166,27 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
             },
         }));
     });
+
+    it('normalizes qodercn and forwards qoderBuild consistently on SESSION_PEER_SPAWN_RPC', async () => {
+        const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess-qoder' }));
+        const { invokeSpawn } = setupMachine(spawnSession);
+
+        await invokeSpawn({ agent: 'qodercn', directory: tempCodexHome });
+        expect(spawnSession).toHaveBeenLastCalledWith(expect.objectContaining({
+            agent: 'qoder',
+            qoderBuild: 'cn',
+        }));
+
+        await invokeSpawn({ agent: 'qoder', qoderBuild: 'cn', directory: tempCodexHome });
+        expect(spawnSession).toHaveBeenLastCalledWith(expect.objectContaining({
+            agent: 'qoder',
+            qoderBuild: 'cn',
+        }));
+
+        await invokeSpawn({ agent: 'qoder', qoderBuild: 'intl', directory: tempCodexHome });
+        expect(spawnSession).toHaveBeenLastCalledWith(expect.objectContaining({
+            agent: 'qoder',
+            qoderBuild: 'intl',
+        }));
+    });
 });

@@ -231,8 +231,12 @@ describe('orchestrator skill frontmatter and command prompt', () => {
     expect(prompt).toContain('review auth.ts in parallel');
     expect(prompt).toContain('Delegate AI work exclusively through `happy subsession`');
     expect(prompt).toContain('Run `happy context`');
+    expect(prompt).toContain('omit `--agent` and `--model`');
+    expect(prompt).toContain("inherits the parent session's agent");
     expect(prompt).toContain('Specify intent, not implementation');
     expect(prompt).toContain('--use-worktree');
     expect(prompt).not.toContain('If selected implicitly');
+    expect(ORCHESTRATOR_SKILL_MD).toContain('omit `--agent` and `--model`');
+    expect(ORCHESTRATOR_SKILL_MD).toContain("inherits the parent session's agent");
   });
 });

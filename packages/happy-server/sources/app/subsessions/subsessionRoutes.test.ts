@@ -666,4 +666,45 @@ describe('first-class subsessions server routes', () => {
         expect(c2Get.statusCode).toBe(200);
         expect(c2Get.json().data.subsession.sealedSummary).toBeNull();
     });
+
+    it('accepts large sealedSummary up to 300_000 chars and rejects payloads above the cap', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root-large-summary', metadata: '{}' },
+        })).json().session;
+        const child = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'child-large-summary', metadata: '{}', parentSessionId: root.id },
+        })).json().session;
+
+        const largeSealed = 'A'.repeat(250_000);
+        const okRes = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: {
+                status: 'completed',
+                sealedSummary: largeSealed,
+            },
+        });
+        expect(okRes.statusCode).toBe(200);
+
+        const fetched = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions/${child.id}`,
+        });
+        expect(fetched.statusCode).toBe(200);
+        expect(fetched.json().data.subsession.sealedSummary).toBe(largeSealed);
+
+        const oversizedRes = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: {
+                status: 'completed',
+                sealedSummary: 'B'.repeat(300_001),
+            },
+        });
+        expect(oversizedRes.statusCode).toBe(400);
+    });
 });

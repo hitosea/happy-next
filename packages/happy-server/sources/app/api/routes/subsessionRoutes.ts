@@ -201,7 +201,7 @@ export function subsessionRoutes(app: Fastify) {
             }),
             body: z.object({
                 status: SubsessionCallbackStatusSchema,
-                sealedSummary: z.string().max(65_536).nullable().optional(),
+                sealedSummary: z.string().max(300_000).nullable().optional(),
                 endedAt: z.string().datetime().optional(),
             }),
         },
