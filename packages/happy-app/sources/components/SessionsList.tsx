@@ -713,6 +713,8 @@ export function SessionsList() {
     const projectLabel = useSessionProjectLabels(tabSessions);
 
     // Disconnected sessions are listed on their machine too, so a jump to one goes there as well.
+    // Nested subsessions are rendered inside their top-level visible root ancestor's tree, so
+    // machine tab routing follows that root's machine rather than the subsession's own machineId.
     const pendingActiveSession = React.useMemo(
         () => {
             if (!pendingSessionNavigationId) return undefined;
@@ -721,10 +723,16 @@ export function SessionsList() {
         },
         [allActiveSessions, disconnectedSessions, pendingSessionNavigationId],
     );
+    const pendingSessionRoot = React.useMemo(
+        () => pendingActiveSession
+            ? (subsessionTree.rootBySessionId.get(pendingActiveSession.id) ?? pendingActiveSession)
+            : undefined,
+        [pendingActiveSession, subsessionTree.rootBySessionId],
+    );
     const pendingSessionTargetTab = React.useMemo<SessionTab | null>(() => {
         if (!pendingSessionNavigationId) return null;
-        if (pendingActiveSession) {
-            const machineId = pendingActiveSession.metadata?.machineId;
+        if (pendingSessionRoot) {
+            const machineId = pendingSessionRoot.metadata?.machineId;
             if (switchable && machineId && machineGroups.some(group => group.id === machineId)) {
                 return machineId;
             }
@@ -734,15 +742,17 @@ export function SessionsList() {
         if (sharedByMeSessions.some(session => session.id === pendingSessionNavigationId)) return 'sharedByMe';
         if (collectListSessions(data).some(session => session.id === pendingSessionNavigationId)) return 'all';
         return null;
-    }, [pendingSessionNavigationId, pendingActiveSession, switchable, machineGroups, sharedSessions, sharedByMeSessions, data]);
+    }, [pendingSessionNavigationId, pendingSessionRoot, switchable, machineGroups, sharedSessions, sharedByMeSessions, data]);
     const activeTabContainsPendingSession = React.useMemo(() => {
         if (!pendingSessionNavigationId) return false;
         if (activeTab === 'all') return collectListSessions(data).some(session => session.id === pendingSessionNavigationId)
             || disconnectedSessions.some(session => session.id === pendingSessionNavigationId);
         if (activeTab === 'shared') return sharedSessions.some(session => session.id === pendingSessionNavigationId);
         if (activeTab === 'sharedByMe') return sharedByMeSessions.some(session => session.id === pendingSessionNavigationId);
-        return selectedGroup?.sessions.some(session => session.id === pendingSessionNavigationId) ?? false;
-    }, [pendingSessionNavigationId, activeTab, data, disconnectedSessions, sharedSessions, sharedByMeSessions, selectedGroup]);
+        return selectedGroup?.sessions.some(session =>
+            session.id === pendingSessionNavigationId || (!!pendingSessionRoot && session.id === pendingSessionRoot.id)
+        ) ?? false;
+    }, [pendingSessionNavigationId, pendingSessionRoot, activeTab, data, disconnectedSessions, sharedSessions, sharedByMeSessions, selectedGroup]);
 
     const selectable = isTablet;
     const dataWithSelected = React.useMemo(() => {
@@ -866,10 +876,18 @@ export function SessionsList() {
     }, []);
     // With `flash`, the row flashes once it is in place.
     const scheduleRevealSelectedSession = React.useCallback((sessionId: string, align: RevealAlign = 'nearest', flash = false) => {
+        const anchorSessionId = subsessionTree.rootBySessionId.get(sessionId)?.id ?? sessionId;
         const reveal = () => {
             const revealed = revealSessionRow(sessionId, align);
             if (revealed && flash) flashRowWhenSettled(() => sessionRowRefs.current.get(sessionId), sessionId);
             return revealed;
+        };
+        const retryReveal = (remainingAttempts: number) => {
+            if (reveal() || remainingAttempts <= 0) return;
+            revealFrameRef.current = requestAnimationFrame(() => {
+                revealFrameRef.current = null;
+                retryReveal(remainingAttempts - 1);
+            });
         };
         if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current);
         revealFrameRef.current = requestAnimationFrame(() => {
@@ -877,17 +895,17 @@ export function SessionsList() {
             if (reveal()) return;
 
             const topLevelIndex = dataWithSelected?.findIndex(item =>
-                listItemSessions(item).some(session => session.id === sessionId)
+                listItemSessions(item).some(session => session.id === sessionId || session.id === anchorSessionId)
             ) ?? -1;
             if (topLevelIndex < 0) return;
 
             listRef.current?.scrollToIndex({ index: topLevelIndex, animated: false, viewPosition: 0.5 });
             revealFrameRef.current = requestAnimationFrame(() => {
                 revealFrameRef.current = null;
-                reveal();
+                retryReveal(3);
             });
         });
-    }, [dataWithSelected, revealSessionRow, flashRowWhenSettled]);
+    }, [dataWithSelected, revealSessionRow, flashRowWhenSettled, subsessionTree.rootBySessionId]);
 
     // The folded machine sections of the "All machines" view. Their sessions stay in the list's
     // data, so jumping and locating still find them, and unfold the section on the way.
@@ -899,8 +917,9 @@ export function SessionsList() {
         setCollapsedMachineSections(next);
     }, [collapsedMachineSections, setCollapsedMachineSections]);
     const unfoldMachineSectionOf = React.useCallback((sessionId: string) => {
+        const anchorSessionId = subsessionTree.rootBySessionId.get(sessionId)?.id ?? sessionId;
         const section = (tabData ?? []).find(item => item.type === 'machine-sessions'
-            && item.section.sessions.some(session => session.id === sessionId));
+            && item.section.sessions.some(session => session.id === sessionId || session.id === anchorSessionId));
         if (section?.type !== 'machine-sessions') return false;
         if (collapsedMachineSections[section.section.id]) {
             const next = { ...collapsedMachineSections };
@@ -908,7 +927,7 @@ export function SessionsList() {
             setCollapsedMachineSections(next);
         }
         return true;
-    }, [tabData, collapsedMachineSections, setCollapsedMachineSections]);
+    }, [tabData, collapsedMachineSections, setCollapsedMachineSections, subsessionTree.rootBySessionId]);
     // Opening a session unfolds its section, as it does its project group.
     const lastUnfoldedSessionIdRef = React.useRef<string | null>(null);
     React.useEffect(() => {

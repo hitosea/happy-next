@@ -1,6 +1,7 @@
 import type { Machine, Session } from '@/sync/storageTypes';
 import { applyMachineOrder } from '@/utils/machineOrder';
 import { hasUnreadCompletion } from '@/utils/sessionUtils';
+import { buildSubsessionTree } from './subsessionTree';
 
 // What the session list is showing: every machine, one machine (its id), or a sharing view.
 export type SessionListSelection = 'all' | 'shared' | 'sharedByMe' | (string & {});
@@ -89,9 +90,14 @@ export function buildSessionMachineGroups(
         if (machine.active && (!hideIdle || machine.id === keepMachineId)) ensure(machine.id);
     }
 
+    // Nested subsessions are always rendered inside their top-level visible root ancestor's tree,
+    // even when spawned on a remote machine. Group them under that root's machine so the rail's
+    // status dots, session counts, hideIdle filtering, and tab containment match what the list shows.
+    const subsessionTree = buildSubsessionTree(sessions);
     const unknownSessions: Session[] = [];
     for (const session of sessions) {
-        const machineId = session.metadata?.machineId;
+        const owner = subsessionTree.rootBySessionId.get(session.id) ?? session;
+        const machineId = owner.metadata?.machineId;
         if (machineId) ensure(machineId).sessions.push(session);
         else unknownSessions.push(session);
     }

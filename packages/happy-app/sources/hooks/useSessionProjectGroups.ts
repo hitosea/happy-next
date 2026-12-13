@@ -4,6 +4,7 @@ import { Machine, Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { projectLabels } from '@/utils/projectLabels';
 import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
+import { subtreeContainsSession } from '@/components/subsessionTree';
 import { SessionProjectLabel, useSessionProjectLabels } from './useSessionProjectLabel';
 
 export type SessionProjectMachineGroup = {
@@ -101,12 +102,17 @@ export function useSessionProjectGroups(
 export function useCollapsedSessionProjectGroups(
     projectGroups: SessionProjectGroup[],
     selectedSessionId?: string,
+    subsessionChildrenByParentId?: ReadonlyMap<string, Session[]>,
 ) {
     const [collapsedGroups, setCollapsedGroups] = useLocalSettingMutable('collapsedSessionProjectGroups');
     const selectedGroupPath = React.useMemo(() => {
         if (!selectedSessionId) return null;
-        return projectGroups.find(group => group.sessions.some(session => session.id === selectedSessionId))?.collapseKey ?? null;
-    }, [projectGroups, selectedSessionId]);
+        return projectGroups.find(group =>
+            group.sessions.some(session =>
+                subtreeContainsSession(session.id, selectedSessionId, subsessionChildrenByParentId)
+            )
+        )?.collapseKey ?? null;
+    }, [projectGroups, selectedSessionId, subsessionChildrenByParentId]);
     const lastRevealedSessionIdRef = React.useRef<string | null>(null);
 
     React.useEffect(() => {

@@ -321,7 +321,11 @@ function ProjectSectionHeader({
 export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
     const styles = stylesheet;
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
-    const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(projectGroups, selectedSessionId);
+    const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(
+        projectGroups,
+        selectedSessionId,
+        subsessionChildrenByParentId,
+    );
     // Stable, so folding one project does not re-render the others.
     const toggleGroupRef = React.useRef(toggleGroup);
     toggleGroupRef.current = toggleGroup;

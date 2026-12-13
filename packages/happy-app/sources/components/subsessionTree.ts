@@ -55,6 +55,8 @@ export interface SubsessionTree {
     childrenByParentId: Map<string, Session[]>;
     /** IDs of all sessions nested under a visible parent in this tree. */
     nestedIds: Set<string>;
+    /** Maps each visible session ID to its top-level visible root ancestor session (self for roots). */
+    rootBySessionId: Map<string, Session>;
 }
 
 /**
@@ -96,6 +98,7 @@ export function buildSubsessionTree(visibleSessions: readonly Session[]): Subses
     const childrenByParentId = new Map<string, Session[]>();
     const rootSessions: Session[] = [];
     const nestedIds = new Set<string>();
+    const rootBySessionId = new Map<string, Session>();
 
     for (const s of visibleSessions) {
         const parentId = effectiveParent.get(s.id);
@@ -107,6 +110,12 @@ export function buildSubsessionTree(visibleSessions: readonly Session[]): Subses
         } else {
             rootSessions.push(s);
         }
+
+        let rootId = s.id;
+        while (effectiveParent.has(rootId)) {
+            rootId = effectiveParent.get(rootId)!;
+        }
+        rootBySessionId.set(s.id, byId.get(rootId) ?? s);
     }
 
     for (const [parentId, bucket] of childrenByParentId.entries()) {
@@ -114,7 +123,37 @@ export function buildSubsessionTree(visibleSessions: readonly Session[]): Subses
         childrenByParentId.set(parentId, bucket);
     }
 
-    return { rootSessions, childrenByParentId, nestedIds };
+    return { rootSessions, childrenByParentId, nestedIds, rootBySessionId };
+}
+
+/**
+ * Returns true if `targetSessionId` is `sessionId` itself or any descendant of `sessionId`
+ * in `childrenByParentId`.
+ */
+export function subtreeContainsSession(
+    sessionId: string,
+    targetSessionId: string | undefined,
+    childrenByParentId: ReadonlyMap<string, Session[]> | undefined,
+): boolean {
+    if (!targetSessionId) return false;
+    if (sessionId === targetSessionId) return true;
+    if (!childrenByParentId) return false;
+
+    const visited = new Set<string>([sessionId]);
+    const queue = [sessionId];
+    while (queue.length > 0) {
+        const current = queue.shift()!;
+        const children = childrenByParentId.get(current);
+        if (!children) continue;
+        for (const child of children) {
+            if (child.id === targetSessionId) return true;
+            if (!visited.has(child.id)) {
+                visited.add(child.id);
+                queue.push(child.id);
+            }
+        }
+    }
+    return false;
 }
 
 export interface SubsessionSlice {

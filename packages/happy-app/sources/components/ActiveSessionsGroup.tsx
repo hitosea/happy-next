@@ -458,7 +458,11 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
     const styles = stylesheet;
     const router = useRouter();
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
-    const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(projectGroups, selectedSessionId);
+    const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(
+        projectGroups,
+        selectedSessionId,
+        subsessionChildrenByParentId,
+    );
 
     if (pinned) {
         return (

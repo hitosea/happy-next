@@ -132,4 +132,21 @@ describe('useSessionListScope', () => {
         expect(scope.groups.map(g => g.id)).toEqual(['a']);
         expect(scope.switchable).toBe(true);
     });
+
+    it('keeps a remote machine hidden under hideIdleMachines when it only hosts cross-machine subsessions', () => {
+        isTablet = true;
+        hideIdleMachines = true;
+        listData = [{
+            type: 'active-sessions',
+            sessions: [
+                makeSession('p1', 'a'),
+                { ...makeSession('c1', 'b'), parentSessionId: 'p1', thinking: true },
+            ],
+        }];
+
+        const scope = renderScope();
+        expect(scope.groups.map(g => g.id)).toEqual(['a']);
+        expect(scope.groups[0].sessions.map(s => s.id)).toEqual(['p1', 'c1']);
+        expect(scope.groups[0].dot).toBe('thinking');
+    });
 });

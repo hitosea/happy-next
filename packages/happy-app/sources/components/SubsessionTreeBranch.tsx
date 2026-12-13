@@ -19,7 +19,11 @@ import {
     type AncestorTreeRail,
     type CompactSessionRightTag,
 } from './CompactSessionRow';
-import { sliceVisibleSubsessions } from './subsessionTree';
+import {
+    sliceVisibleSubsessions,
+    SUBSESSION_VISIBLE_LIMIT,
+    subtreeContainsSession,
+} from './subsessionTree';
 import { t } from '@/text';
 
 const NORMAL_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
@@ -207,9 +211,29 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     const { theme } = useUnistyles();
     const machineNames = useMachineNameMap();
     const machineAvatars = useSetting('machineAvatars');
-    const [expanded, setExpanded] = React.useState(false);
-
     const children = childrenByParentId?.get(parentSession.id);
+    const selectedInOverflow = React.useMemo(() => {
+        if (!selectedSessionId || !children || children.length <= SUBSESSION_VISIBLE_LIMIT) {
+            return false;
+        }
+        return children
+            .slice(SUBSESSION_VISIBLE_LIMIT)
+            .some((child) => subtreeContainsSession(child.id, selectedSessionId, childrenByParentId));
+    }, [children, selectedSessionId, childrenByParentId]);
+    const [expanded, setExpanded] = React.useState(selectedInOverflow);
+    const lastAutoExpandedSelectionRef = React.useRef<string | null>(
+        selectedInOverflow ? (selectedSessionId ?? null) : null,
+    );
+    React.useEffect(() => {
+        if (!selectedSessionId || !selectedInOverflow) {
+            lastAutoExpandedSelectionRef.current = null;
+            return;
+        }
+        if (lastAutoExpandedSelectionRef.current === selectedSessionId) return;
+        lastAutoExpandedSelectionRef.current = selectedSessionId;
+        setExpanded(true);
+    }, [selectedSessionId, selectedInOverflow]);
+
     if (!children || children.length === 0) {
         return null;
     }

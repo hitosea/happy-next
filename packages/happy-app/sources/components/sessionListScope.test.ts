@@ -46,6 +46,60 @@ describe('buildSessionMachineGroups', () => {
         const groups = buildSessionMachineGroups([session('s1', 'm-x')], {}, { 'm-x': 'cached' });
         expect(groups[0].name).toBe('cached');
     });
+
+    it('attributes cross-machine subsessions and their status dots to the top-level root session machine', () => {
+        const machines = {
+            a: machine('a', true, 'Alpha'),
+            b: machine('b', true, 'Beta'),
+            c: machine('c', true, 'Gamma'),
+        };
+        const parent = session('p1', 'a');
+        const child = session('c1', 'b', { parentSessionId: 'p1', thinking: true });
+        const grandchild = session('g1', 'c', {
+            parentSessionId: 'c1',
+            agentState: { requests: { r1: {} } },
+        });
+        const orphan = session('o1', 'c', { parentSessionId: 'archived-parent' });
+
+        const groups = buildSessionMachineGroups([parent, child, grandchild, orphan], machines, {});
+        const groupA = groups.find(g => g.id === 'a')!;
+        const groupB = groups.find(g => g.id === 'b')!;
+        const groupC = groups.find(g => g.id === 'c')!;
+
+        expect(groupA.sessions.map(s => s.id)).toEqual(['p1', 'c1', 'g1']);
+        expect(groupA.dot).toBe('attention');
+        expect(groupB.sessions).toEqual([]);
+        expect(groupB.dot).toBe('none');
+        expect(groupC.sessions.map(s => s.id)).toEqual(['o1']);
+        expect(groupC.dot).toBe('none');
+    });
+
+    it('hides a remote machine when hideIdle is enabled and it only runs nested subsessions of another machine', () => {
+        const machines = {
+            a: machine('a', true, 'Alpha'),
+            b: machine('b', true, 'Beta'),
+        };
+        const parent = session('p1', 'a');
+        const remoteChild = session('c1', 'b', { parentSessionId: 'p1', thinking: true });
+
+        const groups = buildSessionMachineGroups([parent, remoteChild], machines, {}, [], { hideIdle: true });
+        expect(groups.map(g => g.id)).toEqual(['a']);
+        expect(groups[0].dot).toBe('thinking');
+    });
+
+    it('places a subsession in unknown machine group when its visible root parent has no machineId', () => {
+        const machines = { b: machine('b', true, 'Beta') };
+        const parent = session('p1', undefined);
+        const child = session('c1', 'b', { parentSessionId: 'p1', thinking: true });
+
+        const groups = buildSessionMachineGroups([parent, child], machines, {});
+        const groupB = groups.find(g => g.id === 'b')!;
+        const unknown = groups.find(g => g.id === UNKNOWN_MACHINE_GROUP_ID)!;
+
+        expect(groupB.sessions).toEqual([]);
+        expect(groupB.dot).toBe('none');
+        expect(unknown.sessions.map(s => s.id)).toEqual(['p1', 'c1']);
+    });
 });
 
 describe('getSessionScopeDot', () => {

@@ -6,6 +6,7 @@ import {
     collectDescendantSubsessions,
     sliceVisibleSubsessions,
     SUBSESSION_VISIBLE_LIMIT,
+    subtreeContainsSession,
 } from './subsessionTree';
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
@@ -43,6 +44,25 @@ describe('subsessionTree', () => {
         expect(tree.childrenByParentId.get('child-1')?.map((s) => s.id)).toEqual(['grand-1']);
         expect(tree.nestedIds.has('child-1')).toBe(true);
         expect(tree.nestedIds.has('grand-1')).toBe(true);
+        expect(tree.rootBySessionId.get('parent-1')?.id).toBe('parent-1');
+        expect(tree.rootBySessionId.get('child-1')?.id).toBe('parent-1');
+        expect(tree.rootBySessionId.get('grand-1')?.id).toBe('parent-1');
+        expect(tree.rootBySessionId.get('orphan-1')?.id).toBe('orphan-1');
+    });
+
+    it('detects self, direct children, and grandchildren with subtreeContainsSession', () => {
+        const parent = makeSession({ id: 'parent-1' });
+        const child = makeSession({ id: 'child-1', parentSessionId: 'parent-1' });
+        const grandchild = makeSession({ id: 'grand-1', parentSessionId: 'child-1' });
+        const other = makeSession({ id: 'other-1' });
+        const tree = buildSubsessionTree([parent, child, grandchild, other]);
+
+        expect(subtreeContainsSession('parent-1', 'parent-1', tree.childrenByParentId)).toBe(true);
+        expect(subtreeContainsSession('parent-1', 'child-1', tree.childrenByParentId)).toBe(true);
+        expect(subtreeContainsSession('parent-1', 'grand-1', tree.childrenByParentId)).toBe(true);
+        expect(subtreeContainsSession('parent-1', 'other-1', tree.childrenByParentId)).toBe(false);
+        expect(subtreeContainsSession('child-1', 'parent-1', tree.childrenByParentId)).toBe(false);
+        expect(subtreeContainsSession('parent-1', undefined, tree.childrenByParentId)).toBe(false);
     });
 
     it('sorts subsessions with awaiting-permission and thinking first, then active idle, then offline', () => {
