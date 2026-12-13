@@ -107,6 +107,7 @@ export interface PeerSpawnRequestPayload {
     directory?: string;
     agent?: string;
     qoderBuild?: 'intl' | 'cn';
+    permissionMode?: string;
     sessionTitle?: string;
     createDirectory?: boolean;
     useWorktree?: boolean;

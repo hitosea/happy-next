@@ -7,6 +7,7 @@
 
 import { decodeBase64, decryptWithDataKey, encodeBase64, encryptWithDataKey } from '@/api/encryption';
 import {
+    PermissionModeSchema,
     SUBSESSION_MAX_DEPTH,
     getPermissionModesForAgent,
     isPermissionModeForAgent,
@@ -24,7 +25,16 @@ export const SUBSESSION_ENV_KEYS = {
     batchSize: 'HAPPY_SUBSESSION_BATCH_SIZE',
 } as const;
 
+export const INITIAL_PERMISSION_MODE_ENV = 'HAPPY_INITIAL_PERMISSION_MODE';
+
 export const SESSION_PEER_CONTROL_RPC = 'session-peer-control';
+
+export function readInitialPermissionModeEnv(env: NodeJS.ProcessEnv = process.env): PermissionMode | null {
+    const raw = env[INITIAL_PERMISSION_MODE_ENV]?.trim();
+    if (!raw) return null;
+    const parsed = PermissionModeSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+}
 
 export interface SubsessionEnvConfig {
     parentSessionId: string;

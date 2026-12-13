@@ -501,6 +501,8 @@ export type Metadata = {
     taskTitle?: string;
   },
   subsession?: SessionSubsessionMetadata,
+  /** Initial or CLI-applied permission mode so App input controls stay in sync with spawned/peer sessions. */
+  permissionMode?: WirePermissionMode,
 };
 
 export type AgentState = {

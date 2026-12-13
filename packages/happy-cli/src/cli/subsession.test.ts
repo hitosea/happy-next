@@ -3,7 +3,9 @@ import { getRandomBytes } from '@/api/encryption';
 import {
     buildSubsessionEnvVars,
     formatSubsessionCallbackPrompt,
+    INITIAL_PERMISSION_MODE_ENV,
     openSubsessionSummary,
+    readInitialPermissionModeEnv,
     readSubsessionEnv,
     resolveDefaultSubsessionPermissionMode,
     resolveInheritedSubsessionPermissionMode,
@@ -42,6 +44,9 @@ describe('subsession helpers', () => {
         });
 
         expect(readSubsessionEnv({})).toBeNull();
+        expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'full-auto' })).toBe('full-auto');
+        expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'not-a-real-mode' })).toBeNull();
+        expect(readInitialPermissionModeEnv({})).toBeNull();
     });
 
     it('resolves the right default autonomous permission mode for every agent', () => {

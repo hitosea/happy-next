@@ -119,4 +119,24 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
             resumeSessionId: expect.anything(),
         }));
     });
+
+    it('forwards req.permissionMode into HAPPY_INITIAL_PERMISSION_MODE environment variable on peer spawn', async () => {
+        const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess-peer-perm' }));
+        const { invokeSpawn } = setupMachine(spawnSession);
+
+        const sealedRes = await invokeSpawn({
+            agent: 'codex',
+            directory: tempCodexHome,
+            permissionMode: 'full-auto',
+        });
+        const res = openPeerPayload<any>(sealedRes, accountKey, { purpose: 'session-peer-response' });
+
+        expect(res).toMatchObject({ ok: true, sessionId: 'sess-peer-perm' });
+        expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            agent: 'codex',
+            environmentVariables: expect.objectContaining({
+                HAPPY_INITIAL_PERMISSION_MODE: 'full-auto',
+            }),
+        }));
+    });
 });

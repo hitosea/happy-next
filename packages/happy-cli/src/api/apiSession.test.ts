@@ -1445,6 +1445,7 @@ describe('ApiSessionClient subsessionControl', () => {
             sessionId: 'sess-remote-1',
             machineId: 'm-remote',
             directory: '/home/remote',
+            permissionMode: 'default',
         });
 
         const { openPeerPayload } = await import('@/cli/sessionPeer');
@@ -1844,5 +1845,76 @@ describe('ApiSessionClient subsessionControl', () => {
         ).rejects.toMatchObject({
             code: 'invalid_permission_mode',
         });
+    });
+
+    it('inherits mapped permissionMode on peerCreateSession even without prompt and includes cached lastSummary for online subsessions', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const client = createClient('dataKey');
+        (client as any).metadata = {
+            ...(client as any).metadata,
+            flavor: 'antigravity',
+            machineId: 'm-1',
+            path: '/workspace',
+            permissionMode: 'yolo',
+        };
+        (client as any).lastObservedPermissionMode = 'yolo';
+
+        let spawnPayload: any = null;
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event !== 'rpc-call') return { ok: true };
+            if (payload.method === 'm-1:session-peer-spawn') {
+                spawnPayload = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-spawn' });
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'peer-codex-1',
+                        machineId: 'm-1',
+                        directory: '/workspace',
+                    }, key),
+                };
+            }
+            return { ok: false, error: 'unexpected' };
+        });
+
+        const peer = await client.peerCreateSession({ agent: 'codex' });
+        expect(peer.permissionMode).toBe('full-auto');
+        expect(peer.note).toBeUndefined();
+        expect(spawnPayload?.permissionMode).toBe('full-auto');
+
+        // Online subsession snapshot still picks up cached lastSummary from cachedDirectory
+        const snap = (client as any).resolveSubsessionSnapshot({
+            sessionId: 'sub-online-summary',
+            peerInfo: {
+                sessionId: 'sub-online-summary',
+                title: 'Online Codex',
+                flavor: 'codex',
+                machineId: 'm-1',
+                host: 'apang',
+                path: '/workspace',
+                active: true,
+                busy: false,
+                busyReason: null,
+                autoCallDepth: 0,
+                maxAutoCallDepth: 6,
+            },
+            sealedSummary: null,
+            accountKey: key,
+            cachedDirectory: {
+                'sub-online-summary': {
+                    sessionId: 'sub-online-summary',
+                    title: 'Online Codex',
+                    flavor: 'codex',
+                    machineId: 'm-1',
+                    host: 'apang',
+                    path: '/workspace',
+                    updatedAt: Date.now(),
+                    lastSummary: 'ONLINE-CACHED-SUMMARY-123',
+                },
+            },
+        });
+        expect(snap.lastSummary).toBe('ONLINE-CACHED-SUMMARY-123');
     });
 });

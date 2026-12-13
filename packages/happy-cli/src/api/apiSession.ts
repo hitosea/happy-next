@@ -89,6 +89,7 @@ import {
 import {
     formatSubsessionCallbackPrompt,
     openSubsessionSummary,
+    readInitialPermissionModeEnv,
     readSubsessionEnv,
     resolveInheritedSubsessionPermissionMode,
     sealSubsessionSummary,
@@ -344,6 +345,7 @@ export class ApiSessionClient extends EventEmitter {
         this.agentState = session.agentState;
         this.agentStateVersion = session.agentStateVersion;
         this.syncedModel = session.metadata?.model?.trim() || null;
+        this.lastObservedPermissionMode = session.metadata?.permissionMode ?? readInitialPermissionModeEnv() ?? null;
         this.encryptionKey = session.encryptionKey;
         this.encryptionVariant = session.encryptionVariant;
 
@@ -2989,9 +2991,7 @@ export class ApiSessionClient extends EventEmitter {
         const { sessionId, peerInfo = null, accountKey } = params;
         const openedSummary = openSubsessionSummary(params.sealedSummary, accountKey);
         const fallbackMeta = !peerInfo ? this.tryDecryptLegacyMetadata(params.rawMetadata) : null;
-        const cached = !peerInfo
-            ? (params.cachedDirectory ?? readPeerDirectoryCache(accountKey))[sessionId] ?? null
-            : null;
+        const cached = (params.cachedDirectory ?? (!peerInfo ? readPeerDirectoryCache(accountKey) : undefined))?.[sessionId] ?? null;
         let localBinding: ReturnType<typeof readSessionBinding> = null;
         if (!peerInfo) {
             try {
@@ -3180,6 +3180,9 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (permissionMode) {
             this.lastObservedPermissionMode = permissionMode;
+            if (this.metadata?.permissionMode !== permissionMode) {
+                this.updateMetadata((meta) => (meta.permissionMode === permissionMode ? meta : { ...meta, permissionMode }));
+            }
         }
 
         const userMessage: UserMessage = {
@@ -3601,6 +3604,7 @@ export class ApiSessionClient extends EventEmitter {
         sessionId: string;
         machineId: string;
         directory: string;
+        permissionMode: PermissionMode;
         worktreeBasePath?: string;
         worktreeBranchName?: string;
         initialMessage?: PeerSendResult;
@@ -3610,9 +3614,10 @@ export class ApiSessionClient extends EventEmitter {
         if (!targetMachineId) {
             throw new Error('Pass --machine <machineId> (current session has no machineId metadata).');
         }
-        const validatedPermissionMode = opts.permissionMode !== undefined
-            ? validatePermissionModeForAgent(opts.agent ?? this.metadata?.flavor, opts.permissionMode)
-            : undefined;
+        const effectiveAgent = opts.agent ?? this.metadata?.flavor ?? 'claude';
+        const effectivePermissionMode = opts.permissionMode !== undefined
+            ? validatePermissionModeForAgent(effectiveAgent, opts.permissionMode)
+            : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, effectiveAgent);
         const isSameMachine = !this.metadata?.machineId || targetMachineId === this.metadata.machineId;
         const explicitDirectory = opts.directory?.trim();
         // When targeting a remote machine without an explicit directory, omit it so the remote
@@ -3632,6 +3637,7 @@ export class ApiSessionClient extends EventEmitter {
             ...(directory ? { directory } : {}),
             ...(opts.agent ? { agent: opts.agent } : {}),
             ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
+            permissionMode: effectivePermissionMode,
             ...(opts.title ? { sessionTitle: opts.title } : {}),
             ...(opts.createDirectory ? { createDirectory: true } : {}),
             ...(opts.useWorktree ? { useWorktree: true } : {}),
@@ -3666,6 +3672,7 @@ export class ApiSessionClient extends EventEmitter {
             sessionId: opened.sessionId,
             machineId: opened.machineId,
             directory: opened.directory,
+            permissionMode: effectivePermissionMode,
             ...(opened.worktreeBasePath ? { worktreeBasePath: opened.worktreeBasePath } : {}),
             ...(opened.worktreeBranchName ? { worktreeBranchName: opened.worktreeBranchName } : {}),
         };
@@ -3681,7 +3688,7 @@ export class ApiSessionClient extends EventEmitter {
                         sessionId: opened.sessionId,
                         message: initialPrompt,
                         modelMode: opts.modelMode,
-                        permissionMode: validatedPermissionMode,
+                        permissionMode: effectivePermissionMode,
                         asParent: Boolean(opts.subsession),
                     });
                     return {
@@ -3704,10 +3711,10 @@ export class ApiSessionClient extends EventEmitter {
                 : new Error(`Session ${opened.sessionId} started, but initial prompt delivery timed out.`);
         }
 
-        if (opts.modelMode || opts.permissionMode) {
+        if (opts.modelMode) {
             return {
                 ...baseResult,
-                note: 'Session created without an initial prompt; pass --model / --permission-mode on your first `happy session send` (or pass --prompt on `happy session create`) so those settings take effect on the first turn.',
+                note: 'Session created without an initial prompt; pass --model on your first `happy session send` (or pass --prompt on `happy session create`) so the model setting takes effect on the first turn.',
             };
         }
 

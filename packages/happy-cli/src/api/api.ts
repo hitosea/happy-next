@@ -4,7 +4,7 @@ import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, Mac
 import { ApiSessionClient } from './apiSession';
 import { ApiMachineClient } from './apiMachine';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
-import { readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
+import { readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
 import chalk from 'chalk';
@@ -58,14 +58,18 @@ export class ApiClient {
       encryptionVariant = 'legacy';
     }
 
-    // Attach first-class subsession metadata when spawned as a child session
+    // Attach first-class subsession and initial permission metadata when spawned via daemon
     const subsessionEnv = readSubsessionEnv();
-    const effectiveMetadata: Metadata = subsessionEnv && !opts.metadata.subsession
-      ? {
-          ...opts.metadata,
-          subsession: toInitialSubsessionMetadata(subsessionEnv),
-        }
-      : opts.metadata;
+    const initialPermissionMode = readInitialPermissionModeEnv();
+    const effectiveMetadata: Metadata = {
+      ...opts.metadata,
+      ...(subsessionEnv && !opts.metadata.subsession
+        ? { subsession: toInitialSubsessionMetadata(subsessionEnv) }
+        : {}),
+      ...(initialPermissionMode && !opts.metadata.permissionMode
+        ? { permissionMode: initialPermissionMode }
+        : {}),
+    };
 
     // Create session
     try {

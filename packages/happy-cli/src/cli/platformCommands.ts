@@ -79,7 +79,7 @@ Options:
   --title <title>              Optional initial session title
   --prompt <text>              Optional initial message sent as soon as the session starts (alias: --message)
   --model <mode>               Model/effort mode for the initial prompt (e.g. "gpt-6.3-astra:high"; alias: --model-mode)
-  --permission-mode <mode>     Permission mode for the initial prompt (e.g. default, acceptEdits, yolo)`,
+  --permission-mode <mode>     Permission mode (defaults to inheriting the caller session's permission mode, mapped across agents)`,
     privacy: `Usage: happy session privacy [--private | --public] [--pretty]
 
 Inspect or update this session's cross-session privacy boundary.

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SessionSubsessionMetadataSchema } from "happy-wire";
+import { PermissionModeSchema, SessionSubsessionMetadataSchema } from "happy-wire";
 
 //
 // Agent states
@@ -139,6 +139,8 @@ export const MetadataSchema = z.object({
         modelMode: z.string().optional(),
     }).optional(),
     subsession: SessionSubsessionMetadataSchema.optional().catch(undefined),
+    /** Initial or CLI-applied permission mode for spawned/peer/subsession sessions. */
+    permissionMode: PermissionModeSchema.optional().catch(undefined),
 });
 
 export type Metadata = z.infer<typeof MetadataSchema>;
