@@ -1,9 +1,7 @@
 import { db } from "@/storage/db";
-import { inTx } from "@/storage/inTx";
-import { Context } from "@/context";
 import { orchestratorRunCallbackSessionIds } from "./sessions";
 import { orchestratorCallbackRecipients, orchestratorSessionConnections } from "./callbacks";
-import { addTaskCount, createEmptySummaryInternal, isRunTerminal, toPublicSummary } from "./state";
+import { isRunTerminal } from "./state";
 
 /**
  * Requests holding a run open to return its result themselves (`/exec` with `waitMs`), by run id.
@@ -55,7 +53,7 @@ export async function awaitOrchestratorRunTerminal(
  * made the run terminal (and wrote its callbacks, see callbacks.ts) commits. A request waiting on
  * the run gets it. Otherwise each session owed the callback gets an `orchestrator-run-terminal`
  * ephemeral, which prompts its CLI to pull it — as does each session continuing one that is
- * offline — and if none of them is connected, the user gets a notice in their feed.
+ * offline. If none is connected right now, the callback stays in the ledger until a CLI pulls it.
  *
  * A CLI older than the ledger takes the callback from the ephemeral or the waiting request and
  * never acks it, so its session's callback is settled here.
@@ -90,9 +88,8 @@ export async function notifyOrchestratorRunTerminal(userId: string, runId: strin
     }
 
     const { eventRouter, buildOrchestratorRunTerminalEphemeral } = await import("@/app/events/eventRouter");
-    let delivered = 0;
     for (const sessionId of await orchestratorCallbackRecipients(userId, callbackSessionIds, online)) {
-        const delivery = eventRouter.emitEphemeral({
+        eventRouter.emitEphemeral({
             userId,
             payload: buildOrchestratorRunTerminalEphemeral(run.id, run.status, run.title),
             recipientFilter: {
@@ -100,35 +97,5 @@ export async function notifyOrchestratorRunTerminal(userId: string, runId: strin
                 sessionId,
             },
         });
-        delivered += delivery.sessionScoped;
     }
-    if (delivered > 0) {
-        return;
-    }
-
-    const grouped = await db.orchestratorTask.groupBy({
-        by: ['status'],
-        where: { runId: run.id },
-        _count: { _all: true },
-    });
-    const internal = createEmptySummaryInternal();
-    for (const row of grouped) {
-        addTaskCount(internal, row.status, row._count._all);
-    }
-    const s = toPublicSummary(internal);
-    const { feedPost } = await import("@/app/feed/feedPost");
-    await inTx(async (tx) => {
-        await feedPost(tx, Context.create(userId), {
-            kind: 'notice',
-            // The run's own title is sealed for the app and the sessions, not readable here
-            title: `Orchestrator run ${run.status}`,
-            text: [
-                `Status: ${run.status}`,
-                `Tasks: ${s.total} total — ${s.completed} completed, ${s.failed} failed, ${s.cancelled} cancelled`,
-                `Run ID: ${run.id}`,
-            ].join('\n'),
-        }, null, true, {
-            links: [{ label: 'Run Details', url: `/orchestrator/${run.id}` }],
-        });
-    });
 }
