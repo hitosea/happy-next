@@ -7,6 +7,7 @@ Start a Qoder session with:
 
 ```bash
 happy qoder
+happy qodercn   # China build (alias: happy qoder-cn)
 ```
 
 ## Prerequisites
@@ -24,15 +25,17 @@ Then sign in once in a terminal:
 qodercli login    # or: qoderclicn login
 ```
 
-Qoder signs in with your Qoder account, so there is no `happy connect qoder` step. The two builds sign in separately.
+Qoder signs in with your Qoder account locally. The two builds sign in separately.
 
 ## Qoder or Qoder CN
 
 The new-session screen offers each build installed on the machine as its own agent, **Qoder** or **Qoder CN**. A session stays on the build it started with: copying, resuming, upgrading or duplicating it uses the same build.
 
-Happy looks for the executables on `PATH` and in `~/.local/bin`. From a terminal, `happy qoder` uses `qodercli`, or `qoderclicn` when only that is installed (when started from Qoder CN, it prefers `qoderclicn`). To pick one, set `HAPPY_QODER_BUILD` to `intl` or `cn`:
+Happy looks for the executables on `PATH` and in `~/.local/bin`. From a terminal, `happy qoder` uses `qodercli` (or `qoderclicn` when only that is installed, or when started from Qoder CN), while `happy qodercn` (alias: `happy qoder-cn`) always starts the China build (`qoderclicn`). You can also override the build via `HAPPY_QODER_BUILD=intl|cn`:
 
 ```bash
+happy qodercn
+# or:
 HAPPY_QODER_BUILD=cn happy qoder
 ```
 

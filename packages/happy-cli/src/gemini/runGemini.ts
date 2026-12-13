@@ -104,36 +104,9 @@ export async function runGemini(opts: {
     metadata: initialMachineMetadata
   });
 
-  //
-  // Fetch Gemini cloud token (from 'happy connect gemini')
-  //
-  let cloudToken: string | undefined = undefined;
-  let currentUserEmail: string | undefined = undefined;
-  try {
-    const vendorToken = await api.getVendorToken('gemini');
-    if (vendorToken?.oauth?.access_token) {
-      cloudToken = vendorToken.oauth.access_token;
-      logger.debug('[Gemini] Using OAuth token from Happy cloud');
-      
-      // Extract email from id_token for per-account project matching
-      if (vendorToken.oauth.id_token) {
-        try {
-          const parts = vendorToken.oauth.id_token.split('.');
-          if (parts.length === 3) {
-            const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-            if (payload.email) {
-              currentUserEmail = payload.email;
-              logger.debug(`[Gemini] Current user email: ${currentUserEmail}`);
-            }
-          }
-        } catch {
-          logger.debug('[Gemini] Failed to decode id_token for email');
-        }
-      }
-    }
-  } catch (error) {
-    logger.debug('[Gemini] Failed to fetch cloud token:', error);
-  }
+  // Gemini CLI authenticates locally via `~/.gemini/` credentials or GEMINI_API_KEY
+  const cloudToken: string | undefined = undefined;
+  const currentUserEmail: string | undefined = undefined;
 
   //
   // Create session
@@ -769,7 +742,7 @@ export async function runGemini(opts: {
           if (errorMessage.includes('Authentication required')) {
             errorMessage = `Authentication required.\n` +
               `For Google Workspace accounts, run: happy gemini project set <project-id>\n` +
-              `Or use a different Google account: happy connect gemini\n` +
+              `Or sign in with a different Google account by running: gemini\n` +
               `Guide: https://goo.gle/gemini-cli-auth-docs#workspace-gca`;
           }
           
@@ -1535,7 +1508,7 @@ export async function runGemini(opts: {
                      errorCode === -32000) {
               errorMsg = `Authentication required. For Google Workspace accounts, you need to set a Google Cloud Project:\n` +
                          `  happy gemini project set <your-project-id>\n` +
-                         `Or use a different Google account: happy connect gemini\n` +
+                         `Or sign in with a different Google account by running: gemini\n` +
                          `Guide: https://goo.gle/gemini-cli-auth-docs#workspace-gca`;
             }
             // Check for empty error (command not found)

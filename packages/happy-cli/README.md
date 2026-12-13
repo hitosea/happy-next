@@ -12,15 +12,15 @@ npm i -g happy-next-cli
 
 ## Usage
 
-### Claude (default)
+### Claude
 
 ```bash
-happy
+happy claude
 ```
 
 This will:
 1. Start a Claude Code session
-2. Display a QR code to connect from your mobile device
+2. Display a QR code to connect from your mobile device (if not logged in yet)
 3. Allow real-time session sharing between Claude Code and your mobile app
 
 ### Gemini
@@ -31,11 +31,7 @@ happy gemini
 
 Start a Gemini CLI session with remote control capabilities.
 
-**First time setup:**
-```bash
-# Authenticate with Google
-happy connect gemini
-```
+**First time setup:** run `gemini` once in a terminal to sign in with your Google account, or set `GEMINI_API_KEY`.
 
 ### Antigravity
 
@@ -45,7 +41,7 @@ happy antigravity
 
 Start an Antigravity CLI (`agy`) session with remote control capabilities.
 
-**First time setup:** install the Antigravity CLI and sign in once by running `agy`. Antigravity uses your Google account, so there is no `happy connect antigravity` step. Copying, forking and upgrading a session needs Node.js 22.5 or newer.
+**First time setup:** install the Antigravity CLI and sign in once by running `agy`. Copying, forking and upgrading a session needs Node.js 22.5 or newer.
 
 ### DeepSeek
 
@@ -57,45 +53,38 @@ Start a DeepSeek Harness (`dsh`) session with remote control capabilities.
 
 **First time setup:** install DeepSeek Harness (`npm install -g @deepseek-ai/dsh`) and give it an API key, either `DEEPSEEK_API_KEY` or `dsh web`. Copying, forking and upgrading a session needs Node.js 22.15 or newer.
 
-### Qoder
+### Qoder / Qoder CN
 
 ```bash
 happy qoder
+happy qodercn   # China build (alias: happy qoder-cn)
 ```
 
 Start a Qoder CLI session with remote control capabilities.
 
-**First time setup:** install [Qoder CLI](https://qoder.com) and sign in once with `qodercli login` (or `qoderclicn login` for the China build). Qoder uses your Qoder account, so there is no `happy connect qoder` step.
+**First time setup:** install [Qoder CLI](https://qoder.com) and sign in once with `qodercli login` (or `qoderclicn login` for the China build).
 
 ## Commands
 
 ### Main Commands
 
-- `happy` – Start Claude Code session (default)
-- `happy claude [args]` – Start Claude with explicit positional arguments
-- `happy -- <args>` – Pass positional arguments directly to Claude
+- `happy claude [args]` – Start Claude Code session (use `happy claude -- <args>` to pass arguments verbatim)
 - `happy codex` – Start Codex mode
 - `happy gemini` – Start Gemini CLI session
 - `happy antigravity` – Start Antigravity CLI session
 - `happy deepseek` – Start DeepSeek Harness session
 - `happy qoder` – Start Qoder CLI session
+- `happy qodercn` – Start Qoder CN CLI session (alias: `happy qoder-cn`)
 
 ### Utility Commands
 
-- `happy auth` – Manage authentication
-- `happy connect` – Store AI vendor API keys in Happy Next cloud
+- `happy login [--force]` – Authenticate with Happy (shortcut for `happy auth login`)
+- `happy logout` – Log out and clear local data (shortcut for `happy auth logout`)
+- `happy auth` – Manage authentication (`login` / `logout` / `status`)
 - `happy notify` – Send a push notification to your devices
 - `happy daemon` – Manage background service
 - `happy doctor` – System diagnostics & troubleshooting
-
-### Connect Subcommands
-
-```bash
-happy connect gemini     # Authenticate with Google for Gemini
-happy connect claude     # Authenticate with Anthropic
-happy connect codex      # Authenticate with OpenAI
-happy connect status     # Show connection status for all vendors
-```
+- `happy update` – Upgrade Happy CLI to the latest version
 
 ### Gemini Subcommands
 
@@ -142,10 +131,10 @@ happy gemini project get          # Show current Google Cloud Project ID
 
 ### Personal Google Account
 
-Personal Gmail accounts work out of the box:
+Personal Gmail accounts work out of the box once signed in with the Gemini CLI:
 
 ```bash
-happy connect gemini
+gemini
 happy gemini
 ```
 
@@ -183,7 +172,7 @@ Interested in contributing? See [CONTRIBUTING.md](CONTRIBUTING.md) for developme
 ### For Gemini
 
 - Gemini CLI installed (`npm install -g @google/gemini-cli`)
-- Google account authenticated via `happy connect gemini`
+- Google account signed in via `gemini` (or `GEMINI_API_KEY` set)
 
 ## License
 

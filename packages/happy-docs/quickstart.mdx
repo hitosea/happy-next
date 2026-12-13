@@ -21,27 +21,27 @@ Verify the installation:
 happy --version
 ```
 
-## Step 2: Start a session
+## Step 2: Sign in & start a session
 
-Start a Claude Code session (the default):
+Pair this machine with your Happy account (or jump straight into an agent command, which also prompts to sign in on first run):
 
 ```bash
-happy
+happy login
 ```
 
-<Info>
-You can also start sessions with other supported agents:
+Then start a session with any supported agent:
 
 ```bash
+happy claude       # Start a Claude Code session
 happy codex        # Start an OpenAI Codex session
 happy gemini       # Start a Google Gemini session
 happy antigravity  # Start an Antigravity session
 happy deepseek     # Start a DeepSeek Harness session
 happy qoder        # Start a Qoder session
+happy qodercn      # Start a Qoder CN session (alias: happy qoder-cn)
 ```
-</Info>
 
-On first run, Happy will display a **QR code** in your terminal.
+On first login, Happy will display a **QR code** in your terminal.
 
 ## Step 3: Pair your phone
 

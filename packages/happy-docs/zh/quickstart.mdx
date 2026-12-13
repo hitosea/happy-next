@@ -25,27 +25,27 @@ npm install -g happy-next-cli
 happy --version
 ```
 
-## 第 2 步：启动会话
+## 第 2 步：登录并启动会话
 
-启动一个 Claude Code 会话（默认）：
+先将本机与 Happy 账号配对（也可以直接运行任意代理命令，首次运行时同样会引导登录）：
 
 ```bash
-happy
+happy login
 ```
 
-<Info>
-你也可以启动其他受支持的代理会话：
+然后启动任意受支持的代理会话：
 
 ```bash
+happy claude       # 启动 Claude Code 会话
 happy codex        # 启动 OpenAI Codex 会话
 happy gemini       # 启动 Google Gemini 会话
 happy antigravity  # 启动 Antigravity 会话
 happy deepseek     # 启动 DeepSeek Harness 会话
 happy qoder        # 启动 Qoder 会话
+happy qodercn      # 启动 Qoder CN 会话（别名：happy qoder-cn）
 ```
-</Info>
 
-首次运行时，Happy 会在终端中显示一个**二维码**。
+首次登录时，Happy 会在终端中显示一个**二维码**。
 
 ## 第 3 步：配对手机
 

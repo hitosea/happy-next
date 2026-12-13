@@ -7,6 +7,7 @@ description: "将 Happy Next 与 Qoder CLI 配合使用，进行 AI 驱动的编
 
 ```bash
 happy qoder
+happy qodercn   # 中国版（别名：happy qoder-cn）
 ```
 
 ## 前置条件
@@ -24,15 +25,17 @@ happy qoder
 qodercli login    # 或：qoderclicn login
 ```
 
-Qoder 使用你的 Qoder 账号登录，因此没有 `happy connect qoder` 这一步。两个版本需要分别登录。
+Qoder 使用你的 Qoder 账号在本地登录，两个版本需要分别登录。
 
 ## Qoder 与 Qoder CN
 
 新建会话页会把机器上装了的每个版本列为单独的 Agent：**Qoder** 或 **Qoder CN**。会话始终使用启动时的版本，复制、恢复、升级或 duplicate 时沿用同一版本。
 
-Happy 会在 `PATH` 和 `~/.local/bin` 中查找可执行文件。在终端运行 `happy qoder` 时使用 `qodercli`，只装了 `qoderclicn` 时使用后者（从 Qoder CN 中启动时优先 `qoderclicn`）。如需指定版本，将 `HAPPY_QODER_BUILD` 设为 `intl` 或 `cn`：
+Happy 会在 `PATH` 和 `~/.local/bin` 中查找可执行文件。在终端中，`happy qoder` 默认使用 `qodercli`（仅安装了 `qoderclicn` 或在 Qoder CN 环境中则自动使用后者），而 `happy qodercn`（别名 `happy qoder-cn`）会直接启动中国版（`qoderclicn`）。也可以通过 `HAPPY_QODER_BUILD` 设为 `intl` 或 `cn` 指定版本：
 
 ```bash
+happy qodercn
+# 或：
 HAPPY_QODER_BUILD=cn happy qoder
 ```
 

@@ -6,42 +6,79 @@ import {
 } from './commandRouting';
 
 describe('resolveCliInvocation', () => {
-  it('starts Claude when no arguments are provided', () => {
-    expect(resolveCliInvocation([])).toEqual({
+  it('shows help when no arguments are provided', () => {
+    expect(resolveCliInvocation([])).toEqual({ kind: 'help' });
+  });
+
+  it('handles top-level help and version flags', () => {
+    expect(resolveCliInvocation(['-h'])).toEqual({ kind: 'help' });
+    expect(resolveCliInvocation(['--help'])).toEqual({ kind: 'help' });
+    expect(resolveCliInvocation(['-v'])).toEqual({ kind: 'version' });
+    expect(resolveCliInvocation(['--version'])).toEqual({ kind: 'version' });
+  });
+
+  it('rejects implicit Claude flags and bare -- at top level', () => {
+    expect(resolveCliInvocation(['--yolo'])).toEqual({
+      kind: 'unknown-option',
+      option: '--yolo',
+    });
+    expect(resolveCliInvocation(['--resume'])).toEqual({
+      kind: 'unknown-option',
+      option: '--resume',
+    });
+    expect(resolveCliInvocation(['--', 'fix', 'the', 'tests'])).toEqual({
+      kind: 'unknown-option',
+      option: '--',
+    });
+  });
+
+  it('accepts explicit Claude invocations and options', () => {
+    expect(resolveCliInvocation(['claude'])).toEqual({
       kind: 'claude',
       args: [],
       passthrough: false,
     });
-  });
-
-  it('keeps the direct Claude option shortcut', () => {
-    expect(resolveCliInvocation(['--resume'])).toEqual({
+    expect(resolveCliInvocation(['claude', '--yolo'])).toEqual({
       kind: 'claude',
-      args: ['--resume'],
+      args: ['--yolo'],
       passthrough: false,
     });
-  });
-
-  it('accepts explicit Claude positional arguments', () => {
     expect(resolveCliInvocation(['claude', 'fix the tests'])).toEqual({
       kind: 'claude',
       args: ['fix the tests'],
       passthrough: false,
     });
-  });
-
-  it('accepts the standard argument separator for Claude positional arguments', () => {
-    expect(resolveCliInvocation(['--', 'fix', 'the', 'tests'])).toEqual({
+    expect(resolveCliInvocation(['claude', '--', 'fix', 'the', 'tests'])).toEqual({
       kind: 'claude',
       args: ['fix', 'the', 'tests'],
       passthrough: true,
     });
   });
 
-  it('routes known Happy commands without changing their arguments', () => {
+  it('routes known Happy commands including login, logout, qoder, and qodercn aliases', () => {
     expect(resolveCliInvocation(['daemon', 'start'])).toEqual({
       kind: 'happy-command',
       command: 'daemon',
+    });
+    expect(resolveCliInvocation(['login', '--force'])).toEqual({
+      kind: 'happy-command',
+      command: 'login',
+    });
+    expect(resolveCliInvocation(['logout'])).toEqual({
+      kind: 'happy-command',
+      command: 'logout',
+    });
+    expect(resolveCliInvocation(['qoder'])).toEqual({
+      kind: 'happy-command',
+      command: 'qoder',
+    });
+    expect(resolveCliInvocation(['qodercn'])).toEqual({
+      kind: 'happy-command',
+      command: 'qodercn',
+    });
+    expect(resolveCliInvocation(['qoder-cn'])).toEqual({
+      kind: 'happy-command',
+      command: 'qodercn',
     });
     for (const cmd of ['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']) {
       expect(resolveCliInvocation([cmd, '--help'])).toEqual({
@@ -51,11 +88,32 @@ describe('resolveCliInvocation', () => {
     }
   });
 
+  it('rejects removed connect command', () => {
+    expect(resolveCliInvocation(['connect'])).toMatchObject({
+      kind: 'unknown-command',
+      command: 'connect',
+    });
+    expect(resolveCliInvocation(['connect', 'gemini'])).toMatchObject({
+      kind: 'unknown-command',
+      command: 'connect',
+    });
+  });
+
   it('rejects a misspelled command and suggests the intended command', () => {
     expect(resolveCliInvocation(['deamon', 'start'])).toEqual({
       kind: 'unknown-command',
       command: 'deamon',
       suggestion: 'daemon',
+    });
+    expect(resolveCliInvocation(['qodernc'])).toEqual({
+      kind: 'unknown-command',
+      command: 'qodernc',
+      suggestion: 'qodercn',
+    });
+    expect(resolveCliInvocation(['logn'])).toEqual({
+      kind: 'unknown-command',
+      command: 'logn',
+      suggestion: 'login',
     });
   });
 

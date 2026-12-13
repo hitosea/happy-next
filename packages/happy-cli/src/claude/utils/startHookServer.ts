@@ -44,10 +44,10 @@
  * ```
  * 
  * ### Triggered By
- * - `happy` (fresh start) - new session created
- * - `happy --continue` - continues last session (may fork)
- * - `happy --resume` - interactive picker, then resume
- * - `happy --resume <id>` - resume specific session
+ * - `happy claude` (fresh start) - new session created
+ * - `happy claude --continue` - continues last session (may fork)
+ * - `happy claude --resume` - interactive picker, then resume
+ * - `happy claude --resume <id>` - resume specific session
  * - `/compact` command - compacts and forks session
  * - Double-escape fork - user forks conversation in CLI
  * 

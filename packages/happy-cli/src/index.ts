@@ -25,7 +25,6 @@ import { ApiClient } from './api/api'
 import { runDoctorCommand } from './ui/doctor'
 import { listDaemonSessions, stopDaemonSession } from './daemon/controlClient'
 import { handleAuthCommand } from './commands/auth'
-import { handleConnectCommand } from './commands/connect'
 import { handleUpdateCommand } from './commands/update'
 import { claudeCliPath } from './claude/claudeLocal'
 import { execFileSync } from 'node:child_process'
@@ -51,12 +50,30 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   const rawArgs = process.argv.slice(2)
   const invocation = resolveCliInvocation(rawArgs)
 
+  if (invocation.kind === 'help') {
+    printTopLevelHelp()
+    process.exit(0)
+  }
+
+  if (invocation.kind === 'version') {
+    printVersions()
+    process.exit(0)
+  }
+
+  if (invocation.kind === 'unknown-option') {
+    console.error(chalk.red(`Error: unknown option "${invocation.option}"`))
+    console.error(`\nTo run Claude with these arguments, use:\n  ${chalk.cyan(['happy', 'claude', ...rawArgs].join(' '))}`)
+    console.error(`\nRun ${chalk.cyan('happy --help')} to see all available commands.`)
+    process.exit(2)
+  }
+
   if (invocation.kind === 'unknown-command') {
     console.error(chalk.red(`Error: unknown command "${invocation.command}"`))
     if (invocation.suggestion) {
       console.error(`\nDid you mean?\n  ${chalk.cyan(['happy', invocation.suggestion, ...rawArgs.slice(1)].join(' '))}`)
     }
     console.error(`\nTo pass these arguments to Claude, use:\n  ${chalk.cyan(['happy', 'claude', ...rawArgs].join(' '))}`)
+    console.error(`\nRun ${chalk.cyan('happy --help')} to see all available commands.`)
     process.exit(2)
   }
 
@@ -111,10 +128,9 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       process.exit(1)
     }
     return;
-  } else if (subcommand === 'connect') {
-    // Handle connect subcommands
+  } else if (subcommand === 'login') {
     try {
-      await handleConnectCommand(args.slice(1));
+      await handleAuthCommand(['login', ...args.slice(1)]);
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
       if (isDebug()) {
@@ -272,33 +288,9 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       
       try {
         const { saveGoogleCloudProjectToConfig } = await import('@/gemini/utils/config');
-        const { readCredentials } = await import('@/persistence');
-        const { ApiClient } = await import('@/api/api');
         
-        // Try to get current user email from Happy cloud token
-        let userEmail: string | undefined = undefined;
-        try {
-          const credentials = await readCredentials();
-          if (credentials) {
-            const api = await ApiClient.create(credentials);
-            const vendorToken = await api.getVendorToken('gemini');
-            if (vendorToken?.oauth?.id_token) {
-              const parts = vendorToken.oauth.id_token.split('.');
-              if (parts.length === 3) {
-                const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-                userEmail = payload.email;
-              }
-            }
-          }
-        } catch {
-          // If we can't get email, project will be saved globally
-        }
-        
-        saveGoogleCloudProjectToConfig(projectId, userEmail);
+        saveGoogleCloudProjectToConfig(projectId);
         console.log(`✓ Google Cloud Project set to: ${projectId}`);
-        if (userEmail) {
-          console.log(`  Linked to account: ${userEmail}`);
-        }
         console.log(`  This project will be used for Google Workspace accounts.`);
         process.exit(0);
       } catch (error) {
@@ -387,13 +379,14 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       process.exit(1)
     }
     return;
-  } else if (subcommand === 'qoder') {
-    // Handle qoder command (Qoder CLI over ACP)
+  } else if (subcommand === 'qoder' || subcommand === 'qodercn') {
+    // Handle qoder / qodercn command (Qoder CLI over ACP)
     try {
       const { runQoder } = await import('@/qoder/runQoder');
 
       const startedByIndex = args.indexOf('--started-by');
       const startedBy = startedByIndex > 0 ? args[startedByIndex + 1] as 'daemon' | 'terminal' : undefined;
+      const qoderBuild = subcommand === 'qodercn' ? 'cn' : undefined;
 
       const { credentials } = await authAndSetupMachineIfNeeded();
 
@@ -404,7 +397,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
         await new Promise(resolve => setTimeout(resolve, 200));
       }
 
-      await runQoder({ credentials, startedBy });
+      await runQoder({ credentials, startedBy, qoderBuild });
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
       if (isDebug()) {
@@ -477,10 +470,8 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     }
     return;
   } else if (subcommand === 'logout') {
-    // Keep for backward compatibility - redirect to auth logout
-    console.log(chalk.yellow('Note: "happy logout" is deprecated. Use "happy auth logout" instead.\n'));
     try {
-      await handleAuthCommand(['logout']);
+      await handleAuthCommand(['logout', ...args.slice(1)]);
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
       if (isDebug()) {
@@ -695,45 +686,33 @@ ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('happy doctor c
       options.claudeArgs = [...(options.claudeArgs || []), '--chrome']
     }
 
-    // Show help
+    // Show Claude help
     if (showHelp) {
       console.log(`
-${chalk.bold('happy')} - Control your AI coding agents from anywhere
+${chalk.bold('happy claude')} - Start Claude Code with Happy mobile & remote control
 
 ${chalk.bold('Usage:')}
-  happy [options]         Start Claude with mobile control
-  happy claude [args]     Start Claude with explicit positional arguments
-  happy -- <args>         Pass positional arguments directly to Claude
-  happy auth              Manage authentication
-  happy codex             Start Codex mode
-  happy codex resume      Select a Codex session to resume in this directory
-  happy gemini            Start Gemini mode (ACP)
-  happy antigravity       Start Antigravity mode (ACP)
-  happy deepseek          Start DeepSeek Harness mode (ACP)
-  happy qoder             Start Qoder mode (ACP)
-  happy connect           Connect AI vendor API keys
-  happy notify            Send push notification
-  happy daemon            Manage background service
-  happy daemon enable     Auto-start daemon on boot
-  happy doctor            System diagnostics & troubleshooting
-  happy update            Upgrade happy to the latest version
+  happy claude [options] [args]   Start Claude with Happy options or Claude arguments
+  happy claude -- <args>          Pass arguments directly to Claude without Happy option parsing
+
+${chalk.bold('Happy Options:')}
+  --yolo                          Shortcut for --dangerously-skip-permissions
+  --chrome                        Enable Chrome browser access for this session
+  --no-chrome                     Disable Chrome even if default is on
+  --js-runtime <node|bun>         Use bun or node to spawn Claude Code
+  --claude-env <KEY=VALUE>        Pass a custom environment variable to Claude
+  --happy-starting-mode <mode>    Starting mode: local | remote
+  --started-by <source>           Caller source: daemon | terminal
+  -h, --help                      Show this help and Claude Code options
+  -v, --version                   Show Happy Next and Claude Code versions
 
 ${chalk.bold('Examples:')}
-  happy                    Start session
-  happy --yolo             Start with bypassing permissions
-                            happy sugar for --dangerously-skip-permissions
-  happy --chrome           Enable Chrome browser access for this session
-  happy --no-chrome        Disable Chrome even if default is on
-  happy --js-runtime bun   Use bun instead of node to spawn Claude Code
-  happy --claude-env ANTHROPIC_BASE_URL=http://127.0.0.1:3456
-                           Use a custom API endpoint (e.g., claude-code-router)
-  happy auth login --force Authenticate
-  happy doctor             Run diagnostics
-
-${chalk.bold('Happy Next supports ALL Claude options!')}
-  Use any claude flag with happy as you would with claude. Our favorite:
-
-  happy --resume
+  happy claude
+  happy claude --yolo
+  happy claude --resume
+  happy claude --chrome
+  happy claude --js-runtime bun
+  happy claude --claude-env ANTHROPIC_BASE_URL=http://127.0.0.1:3456
 
 ${chalk.gray('─'.repeat(60))}
 ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
@@ -753,32 +732,7 @@ ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
 
     // Show version
     if (showVersion) {
-      const versions: { name: string; version: string }[] = [
-        { name: 'Happy Next', version: packageJson.version },
-      ]
-
-      const checks = [
-        { name: 'Claude', cmd: 'claude', args: ['--version'] },
-        { name: 'Codex', cmd: 'codex', args: ['--version'] },
-        { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
-        { name: 'Antigravity', cmd: resolveAntigravityCommand(), args: ['--version'] },
-        { name: 'DeepSeek', cmd: resolveDeepSeekCommand(), args: ['--version'] },
-        { name: 'Qoder', cmd: resolveQoderCommand(), args: ['--version'] },
-      ]
-      for (const { name, cmd, args: vArgs } of checks) {
-        try {
-          const ver = execFileSync(cmd, vArgs, { encoding: 'utf-8', timeout: 5000 }).trim()
-          versions.push({ name, version: ver })
-        } catch {
-          // Not installed - skip
-        }
-      }
-
-      const maxName = Math.max(...versions.map(v => v.name.length))
-      for (const { name, version } of versions) {
-        console.log(`${chalk.bold(name.padEnd(maxName))}  ${chalk.cyan(version)}`)
-      }
-
+      printVersions({ claudeOnly: true })
       process.exit(0)
     }
 
@@ -810,6 +764,93 @@ ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
   }
 })();
 
+
+/**
+ * Print top-level help for `happy` / `happy --help`
+ */
+function printTopLevelHelp(): void {
+  console.log(`
+${chalk.bold('happy')} - Control your AI coding agents from anywhere
+
+${chalk.bold('Usage:')}
+  happy <command> [options]
+
+${chalk.bold('Agent Sessions:')}
+  happy claude [args]     Start Claude Code session (supports --yolo, --resume, etc.)
+  happy codex             Start Codex session
+  happy codex resume      Select a Codex session to resume in this directory
+  happy gemini            Start Gemini session (ACP)
+  happy antigravity       Start Antigravity session (ACP)
+  happy deepseek          Start DeepSeek Harness session (ACP)
+  happy qoder             Start Qoder session (ACP)
+  happy qodercn           Start Qoder CN session (ACP; alias: qoder-cn)
+
+${chalk.bold('Platform & Orchestration:')}
+  happy status            Check session bridge, daemon, and auth status
+  happy context           Discover machines, providers, models, and permission modes
+  happy session           Cross-session discovery and collaboration
+  happy subsession        Delegate work to first-class child sessions
+  happy exec              Run a shell command across one or more machines
+  happy transfer          Copy files or directories between machines
+  happy run               Inspect or cancel async exec/transfer runs
+  happy schedule          Manage scheduled tasks
+
+${chalk.bold('Account & System:')}
+  happy login [--force]   Authenticate with Happy (shortcut for happy auth login)
+  happy logout            Log out and clear local data (shortcut for happy auth logout)
+  happy auth              Manage authentication (login / logout / status)
+  happy daemon            Manage background service (start / stop / restart / status / enable)
+  happy doctor            System diagnostics & troubleshooting (doctor clean)
+  happy notify            Send push notification (-p <message> [-t <title>])
+  happy update            Upgrade happy to the latest version
+
+${chalk.bold('Global Options:')}
+  -h, --help              Show this help message
+  -v, --version           Show Happy Next and installed agent CLI versions
+
+${chalk.bold('Examples:')}
+  happy claude --yolo     Start Claude with bypassing permissions
+  happy claude --resume   Resume a previous Claude session
+  happy qodercn           Start Qoder CN session
+  happy login --force     Re-authenticate and register machine
+  happy doctor            Run diagnostics
+`)
+}
+
+/**
+ * Print Happy Next and installed agent CLI versions
+ */
+function printVersions(opts?: { claudeOnly?: boolean }): void {
+  const versions: { name: string; version: string }[] = [
+    { name: 'Happy Next', version: packageJson.version },
+  ]
+
+  const checks = opts?.claudeOnly
+    ? [{ name: 'Claude', cmd: 'claude', args: ['--version'] }]
+    : [
+        { name: 'Claude', cmd: 'claude', args: ['--version'] },
+        { name: 'Codex', cmd: 'codex', args: ['--version'] },
+        { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
+        { name: 'Antigravity', cmd: resolveAntigravityCommand(), args: ['--version'] },
+        { name: 'DeepSeek', cmd: resolveDeepSeekCommand(), args: ['--version'] },
+        { name: 'Qoder', cmd: resolveQoderCommand(process.env, 'intl'), args: ['--version'] },
+        { name: 'Qoder CN', cmd: resolveQoderCommand(process.env, 'cn'), args: ['--version'] },
+      ]
+
+  for (const { name, cmd, args: vArgs } of checks) {
+    try {
+      const ver = execFileSync(cmd, vArgs, { encoding: 'utf-8', timeout: 5000 }).trim()
+      versions.push({ name, version: ver })
+    } catch {
+      // Not installed - skip
+    }
+  }
+
+  const maxName = Math.max(...versions.map(v => v.name.length))
+  for (const { name, version } of versions) {
+    console.log(`${chalk.bold(name.padEnd(maxName))}  ${chalk.cyan(version)}`)
+  }
+}
 
 /**
  * Handle notification command

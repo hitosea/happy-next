@@ -39,25 +39,27 @@ npm i -g happy-next-cli
 ```
 
 <h3 align="center">
-Step 3: Start your AI coding agent with `happy`
+Step 3: Sign in and start your AI coding agent with `happy`
 </h3>
 
 ```bash
-# Default (Claude Code):
-happy
+# Pair this machine with your Happy account (prints a QR code):
+happy login
 
-# Or launch another supported agent CLI:
+# Launch any supported agent CLI:
+happy claude
 happy codex
 happy gemini
 happy antigravity
 happy deepseek
 happy qoder
+happy qodercn   # China build (alias: happy qoder-cn)
 ```
 
-Running `happy` prints a QR code for device pairing.
+Running `happy login` (or starting your first agent session) prints a QR code for device pairing.
 
 - Scan the QR code with the app you downloaded in Step 1 (or open [app.happy-next.com](https://app.happy-next.com/) in a browser).
-- Prerequisite: install the CLI for whichever AI coding agent(s) you want to control (e.g. `claude`, `codex`, `gemini`, `agy`, `dsh`, or `qodercli`).
+- Prerequisite: install the CLI for whichever AI coding agent(s) you want to control (e.g. `claude`, `codex`, `gemini`, `agy`, `dsh`, `qodercli`, or `qoderclicn`).
 
 <div align="center"><img src="/.github/mascot.png" width="200" title="Happy Next" alt="Happy Next"/></div>
 
@@ -65,12 +67,12 @@ Running `happy` prints a QR code for device pairing.
 
 | Agent | Native CLI | Happy Command | Notes |
 |-------|------------|---------------|-------|
-| **Claude Code** | `claude` | `happy` *(default)* / `happy claude` | Anthropic's coding agent |
+| **Claude Code** | `claude` | `happy claude` | Anthropic's coding agent |
 | **Codex** | `codex` | `happy codex` | OpenAI's coding agent |
 | **Gemini CLI** | `gemini` | `happy gemini` | Google's terminal coding agent |
 | **Antigravity** | `agy` | `happy antigravity` | Google's multi-model agent over ACP |
 | **DeepSeek** | `dsh` | `happy deepseek` | DeepSeek Harness over ACP |
-| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` | International & China builds over ACP |
+| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` / `happy qodercn` | International & China builds over ACP |
 
 > Missing your favorite agent? [**Request support for a new agent →**](https://github.com/hitosea/happy-next/issues/new?template=feature_request.md&title=feat%3A%20support%20%3Cagent-name%3E)
 
@@ -93,7 +95,7 @@ Running `happy` prints a QR code for device pairing.
 
 ## How does it work?
 
-On your computer, start your AI coding agent through the `happy` wrapper (for example `happy`, `happy codex`, `happy gemini`, `happy antigravity`, `happy deepseek`, or `happy qoder`). When you want to control your coding agent from your phone, it seamlessly hands off to remote mode. To switch back to your computer, just press any key on your keyboard.
+On your computer, start your AI coding agent through the `happy` wrapper (for example `happy claude`, `happy codex`, `happy gemini`, `happy antigravity`, `happy deepseek`, `happy qoder`, or `happy qodercn`). When you want to control your coding agent from your phone, it seamlessly hands off to remote mode. To switch back to your computer, just press any key on your keyboard.
 
 ## What’s new in Happy Next
 

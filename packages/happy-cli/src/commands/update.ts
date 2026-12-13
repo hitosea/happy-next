@@ -54,7 +54,7 @@ async function startDaemonWithFeedback(version: string): Promise<void> {
     // so starting it requires prior login.
     const credentials = await readCredentials();
     if (!credentials) {
-        console.log(chalk.gray('ℹ Not logged in — daemon not started. It will start automatically after you log in (run "happy" or "happy auth login").'));
+        console.log(chalk.gray('ℹ Not logged in — daemon not started. It will start automatically after you log in (run "happy login" or "happy auth login").'));
         return;
     }
 

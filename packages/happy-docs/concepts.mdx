@@ -7,7 +7,7 @@ Happy has three core concepts: **sessions**, **machines**, and **agents**.
 
 ## Sessions
 
-A session is a conversation between you and an AI coding agent. When you run `happy` in your terminal, you create a session. Sessions contain:
+A session is a conversation between you and an AI coding agent. When you launch an agent through Happy (for example `happy claude`) in your terminal, you create a session. Sessions contain:
 
 - A sequence of messages between you and the agent
 - The agent type and model
@@ -28,12 +28,12 @@ An agent is the AI coding tool that powers a session. Happy supports multiple AI
 
 | Agent | Command | Description |
 |-------|---------|-------------|
-| **Claude Code** | `happy` | Anthropic's coding agent (default) |
+| **Claude Code** | `happy claude` | Anthropic's coding agent |
 | **Codex** | `happy codex` | OpenAI's coding agent |
 | **Gemini** | `happy gemini` | Google's coding agent |
 | **Antigravity** | `happy antigravity` | Google's multi-model coding agent (`agy`) |
 | **DeepSeek** | `happy deepseek` | DeepSeek Harness coding agent (`dsh`) |
-| **Qoder** | `happy qoder` | Qoder's coding agent (`qodercli` / `qoderclicn`) |
+| **Qoder / Qoder CN** | `happy qoder` / `happy qodercn` | Qoder's coding agent (`qodercli` / `qoderclicn`) |
 
 Each agent has its own set of models and configuration options. You choose the agent when creating a session, and you can run different agents in parallel across multiple sessions.
 

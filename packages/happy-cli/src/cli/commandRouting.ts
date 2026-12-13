@@ -3,15 +3,17 @@ export const PUBLIC_HAPPY_COMMANDS = [
   'auth',
   'claude',
   'codex',
-  'connect',
   'context',
   'daemon',
   'deepseek',
   'doctor',
   'exec',
   'gemini',
+  'login',
+  'logout',
   'notify',
   'qoder',
+  'qodercn',
   'run',
   'schedule',
   'session',
@@ -33,41 +35,55 @@ export const PUBLIC_DAEMON_SUBCOMMANDS = [
   'stop-session',
 ] as const;
 
+const COMMAND_ALIASES: Record<string, string> = {
+  'qoder-cn': 'qodercn',
+};
+
 const HAPPY_COMMANDS = new Set<string>([
   ...PUBLIC_HAPPY_COMMANDS,
-  'logout',
+  ...Object.keys(COMMAND_ALIASES),
 ]);
 
 export type CliInvocation =
+  | { kind: 'help' }
+  | { kind: 'version' }
   | { kind: 'claude'; args: string[]; passthrough: boolean }
   | { kind: 'happy-command'; command: string }
+  | { kind: 'unknown-option'; option: string }
   | { kind: 'unknown-command'; command: string; suggestion?: string };
 
 /**
  * Resolve the top-level CLI mode before any authentication or process startup.
- * Positional Claude arguments require an explicit `claude` or `--` boundary.
+ * Claude must be invoked explicitly via `happy claude [args]`.
  */
 export function resolveCliInvocation(args: readonly string[]): CliInvocation {
   if (args.length === 0) {
-    return { kind: 'claude', args: [], passthrough: false };
+    return { kind: 'help' };
   }
 
   const [first, ...rest] = args;
 
+  if (first === '-h' || first === '--help') {
+    return { kind: 'help' };
+  }
+
+  if (first === '-v' || first === '--version') {
+    return { kind: 'version' };
+  }
+
   if (first === 'claude') {
+    if (rest[0] === '--') {
+      return { kind: 'claude', args: rest.slice(1), passthrough: true };
+    }
     return { kind: 'claude', args: rest, passthrough: false };
   }
 
-  if (first === '--') {
-    return { kind: 'claude', args: rest, passthrough: true };
-  }
-
-  if (first.startsWith('-')) {
-    return { kind: 'claude', args: [...args], passthrough: false };
+  if (first === '--' || first.startsWith('-')) {
+    return { kind: 'unknown-option', option: first };
   }
 
   if (HAPPY_COMMANDS.has(first)) {
-    return { kind: 'happy-command', command: first };
+    return { kind: 'happy-command', command: COMMAND_ALIASES[first] ?? first };
   }
 
   return {

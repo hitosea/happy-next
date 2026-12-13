@@ -73,11 +73,13 @@ import {
 import { qoderPlanTodos } from '@/qoder/planTodos';
 import { QODER_ASK_USER_QUESTION, qoderAskUserQuestionCallId, qoderElicitationAnswer, qoderQuestionsFromInput, qoderQuestionsFromSchema, type QoderQuestion } from '@/qoder/askUserQuestion';
 import {
+  QODER_BUILD_ENV,
   QODER_RESUME_SESSION_ID_ENV,
   isQoderAuthError,
   qoderAuthErrorMessage,
   qoderBuildOf,
   resolveQoderCommand,
+  type QoderBuild,
 } from '@/qoder/constants';
 
 type QoderMode = {
@@ -104,7 +106,11 @@ const PLAN_MODE_AFTER_TOOL: Record<string, boolean> = { EnterPlanMode: true, Exi
 export async function runQoder(opts: {
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
+  qoderBuild?: QoderBuild;
 }): Promise<void> {
+  if (opts.qoderBuild) {
+    process.env[QODER_BUILD_ENV] = opts.qoderBuild;
+  }
   const sessionTag = randomUUID();
   const qoderCommand = resolveQoderCommand();
   connectionState.setBackend('Qoder');

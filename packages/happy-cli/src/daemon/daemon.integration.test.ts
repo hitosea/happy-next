@@ -190,6 +190,7 @@ describe.skipIf(!await isServerHealthy())('Daemon Integration Tests', { timeout:
   it('should track both daemon-spawned and terminal sessions', async () => {
     // Spawn a real happy process that looks like it was started from terminal
     const terminalHappyProcess = spawnHappyCLI([
+      'claude',
       '--happy-starting-mode', 'remote',
       '--started-by', 'terminal'
     ], {

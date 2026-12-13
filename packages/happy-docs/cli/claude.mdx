@@ -1,30 +1,30 @@
 ---
 title: "Claude Mode"
-description: "Use Happy Next with Claude Code — the default AI coding agent."
+description: "Use Happy Next with Claude Code."
 ---
 
-Claude Code is the default agent in Happy. Running `happy` without a subcommand starts a Claude Code session.
+Start a Claude Code session with `happy claude`.
 
 ## Basic usage
 
 ```bash
-happy
+happy claude
 ```
 
 This opens Claude Code in your terminal with Happy's mobile sync layer on top. Everything you can do in Claude Code, you can do through Happy — plus mobile access, voice control, and orchestration.
 
 ## Claude Code options
 
-Happy supports **all Claude Code flags** — any flag not recognized by Happy is passed through to Claude Code directly. For example:
+`happy claude` supports **all Claude Code flags** — any flag not recognized by Happy is passed through to Claude Code directly (use `happy claude -- <args>` to pass arguments verbatim). For example:
 
 ```bash
-happy -m sonnet-4-6           # Choose a model
-happy -p plan                  # Set permission mode
-happy --resume                 # Resume last session
-happy --allowedTools Read,Write,Bash
+happy claude -m sonnet-4-6           # Choose a model
+happy claude -p plan                  # Set permission mode
+happy claude --resume                 # Resume last session
+happy claude --allowedTools Read,Write,Bash
 ```
 
-Run `happy --help` to see both Happy-specific and Claude Code options.
+Run `happy claude --help` to see both Happy-specific and Claude Code options.
 
 ## Models
 
@@ -51,7 +51,7 @@ These flags are handled by Happy itself (not passed to Claude Code):
 Pass environment variables to the Claude Code process:
 
 ```bash
-happy --claude-env API_KEY=sk-123 --claude-env DEBUG=true
+happy claude --claude-env API_KEY=sk-123 --claude-env DEBUG=true
 ```
 
 ### Permission shortcut
@@ -59,7 +59,7 @@ happy --claude-env API_KEY=sk-123 --claude-env DEBUG=true
 `--yolo` is Happy's shorthand for Claude Code's `--dangerously-skip-permissions`:
 
 ```bash
-happy --yolo
+happy claude --yolo
 ```
 
 <Warning>
@@ -71,7 +71,7 @@ This skips all permission prompts. The agent can modify files, run commands, and
 By default, Happy spawns Claude Code with Node.js. To use Bun instead:
 
 ```bash
-happy --js-runtime bun
+happy claude --js-runtime bun
 ```
 
 ### Starting mode
@@ -79,6 +79,6 @@ happy --js-runtime bun
 Control whether the session starts in local (interactive) or remote (mobile-controlled) mode:
 
 ```bash
-happy --happy-starting-mode local    # Interactive terminal (default)
-happy --happy-starting-mode remote   # Controlled from mobile app
+happy claude --happy-starting-mode local    # Interactive terminal (default)
+happy claude --happy-starting-mode remote   # Controlled from mobile app
 ```

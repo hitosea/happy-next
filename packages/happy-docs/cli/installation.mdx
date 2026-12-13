@@ -31,13 +31,19 @@ happy --version
 
 ## First run
 
-Navigate to a project directory and run:
+Pair this machine with your Happy account:
 
 ```bash
-happy
+happy login
 ```
 
-This starts a Claude Code session (the default agent). On first run, Happy will:
+Then navigate to a project directory and launch any supported agent, for example:
+
+```bash
+happy claude
+```
+
+On first login, Happy will:
 
 1. Generate an encryption key pair stored at `~/.happy-next/access.key`
 2. Register your machine with the Happy server

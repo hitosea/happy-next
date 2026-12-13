@@ -22,7 +22,7 @@ export async function handleAuthCommand(args: string[]): Promise<void> {
       await handleAuthLogin(args.slice(1));
       break;
     case 'logout':
-      await handleAuthLogout();
+      await handleAuthLogout(args.slice(1));
       break;
     case 'status':
       await handleAuthStatus();
@@ -39,13 +39,13 @@ function showAuthHelp(): void {
 ${chalk.bold('happy auth')} - Authentication management
 
 ${chalk.bold('Usage:')}
-  happy auth login [--force]    Authenticate with Happy
-  happy auth logout             Remove authentication and machine data
+  happy auth login [--force]    Authenticate with Happy (shortcut: happy login)
+  happy auth logout             Remove authentication and machine data (shortcut: happy logout)
   happy auth status             Show authentication status
   happy auth help               Show this help message
 
 ${chalk.bold('Options:')}
-  --force    Clear credentials, machine ID, and stop daemon before re-auth
+  --force, -f  Clear credentials, machine ID, and stop daemon before re-auth
 
 ${chalk.gray('PS: Your master secret never leaves your mobile/web device. Each CLI machine')}
 ${chalk.gray('receives only a derived key for per-machine encryption, so backup codes')}
@@ -54,6 +54,10 @@ ${chalk.gray('cannot be displayed from the CLI.')}
 }
 
 async function handleAuthLogin(args: string[]): Promise<void> {
+  if (args.includes('--help') || args.includes('-h')) {
+    showAuthHelp();
+    return;
+  }
   const forceAuth = args.includes('--force') || args.includes('-f');
 
   if (forceAuth) {
@@ -127,7 +131,11 @@ async function handleAuthLogin(args: string[]): Promise<void> {
   }
 }
 
-async function handleAuthLogout(): Promise<void> {
+async function handleAuthLogout(args: string[] = []): Promise<void> {
+  if (args.includes('--help') || args.includes('-h')) {
+    showAuthHelp();
+    return;
+  }
   // "auth logout will essentially clear the private key that originally came from the phone"
   const happyDir = configuration.happyHomeDir;
 

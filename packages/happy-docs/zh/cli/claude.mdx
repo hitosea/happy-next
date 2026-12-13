@@ -1,30 +1,30 @@
 ---
 title: "Claude 模式"
-description: "将 Happy Next 与 Claude Code 配合使用 — 默认的 AI 编程代理。"
+description: "将 Happy Next 与 Claude Code 配合使用。"
 ---
 
-Claude Code 是 Happy 的默认代理。不带子命令运行 `happy` 即可启动 Claude Code 会话。
+使用 `happy claude` 启动 Claude Code 会话。
 
 ## 基本用法
 
 ```bash
-happy
+happy claude
 ```
 
 这将在终端中启动 Claude Code，并叠加 Happy 的移动端同步层。你在 Claude Code 中能做的一切，都可以通过 Happy 来完成 — 还额外支持移动端访问、语音控制和编排功能。
 
 ## Claude Code 选项
 
-Happy 支持**所有 Claude Code 参数** — 任何 Happy 无法识别的参数都会直接传递给 Claude Code。例如：
+`happy claude` 支持**所有 Claude Code 参数** — 任何 Happy 无法识别的参数都会直接传递给 Claude Code（也可以用 `happy claude -- <args>` 原样透传）。例如：
 
 ```bash
-happy -m sonnet-4-6           # 选择模型
-happy -p plan                  # 设置权限模式
-happy --resume                 # 恢复上次会话
-happy --allowedTools Read,Write,Bash
+happy claude -m sonnet-4-6           # 选择模型
+happy claude -p plan                  # 设置权限模式
+happy claude --resume                 # 恢复上次会话
+happy claude --allowedTools Read,Write,Bash
 ```
 
-运行 `happy --help` 可查看 Happy 专属选项和 Claude Code 选项。
+运行 `happy claude --help` 可查看 Happy 专属选项和 Claude Code 选项。
 
 ## 模型
 
@@ -51,7 +51,7 @@ Happy 精选了一组 Claude 模型，并会随应用一起更新，因此你可
 向 Claude Code 进程传递环境变量：
 
 ```bash
-happy --claude-env API_KEY=sk-123 --claude-env DEBUG=true
+happy claude --claude-env API_KEY=sk-123 --claude-env DEBUG=true
 ```
 
 ### 权限快捷方式
@@ -59,7 +59,7 @@ happy --claude-env API_KEY=sk-123 --claude-env DEBUG=true
 `--yolo` 是 Happy 对 Claude Code `--dangerously-skip-permissions` 的简写：
 
 ```bash
-happy --yolo
+happy claude --yolo
 ```
 
 <Warning>
@@ -71,7 +71,7 @@ happy --yolo
 默认情况下，Happy 使用 Node.js 启动 Claude Code。如需使用 Bun：
 
 ```bash
-happy --js-runtime bun
+happy claude --js-runtime bun
 ```
 
 ### 启动模式
@@ -79,6 +79,6 @@ happy --js-runtime bun
 控制会话以本地（交互式）还是远程（移动端控制）模式启动：
 
 ```bash
-happy --happy-starting-mode local    # 交互式终端（默认）
-happy --happy-starting-mode remote   # 从移动端控制
+happy claude --happy-starting-mode local    # 交互式终端（默认）
+happy claude --happy-starting-mode remote   # 从移动端控制
 ```

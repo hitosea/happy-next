@@ -82,6 +82,10 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'happy schedule delete task-1',
             'happy daemon stop',
             'happy auth logout',
+            'happy login',
+            'happy logout',
+            'happy claude --yolo',
+            'happy qodercn',
         ];
         for (const cmd of writes) {
             expect(isAutoApprovedHappyCliCommand(cmd), cmd).toBe(false);

@@ -31,13 +31,19 @@ happy --version
 
 ## 首次运行
 
-进入项目目录并运行：
+先将本机与 Happy 账号配对：
 
 ```bash
-happy
+happy login
 ```
 
-这将启动一个 Claude Code 会话（默认代理）。首次运行时，Happy 会：
+然后进入项目目录，启动任意受支持的代理，例如：
+
+```bash
+happy claude
+```
+
+首次登录时，Happy 会：
 
 1. 生成加密密钥对，存储在 `~/.happy-next/access.key`
 2. 将你的设备注册到 Happy 服务器
