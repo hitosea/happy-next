@@ -1,5 +1,5 @@
 import type { SessionCapabilities } from '@/api/types';
-import { shouldEnableOrchestratorTools } from './prompt';
+import { canDelegateSubsessions } from './prompt';
 import {
   buildOrchestratorCommandPrompt,
   ORCHESTRATOR_COMMAND_DESCRIPTION,
@@ -29,7 +29,7 @@ function mergeStrings(existing: string[] | undefined, added: readonly string[]):
 }
 
 export function addOrchestratorSlashCommands(capabilities: SessionCapabilities): SessionCapabilities {
-  if (!shouldEnableOrchestratorTools()) return capabilities;
+  if (!canDelegateSubsessions()) return capabilities;
   return {
     ...capabilities,
     slashCommands: mergeStrings(capabilities.slashCommands, ORCHESTRATOR_SLASH_COMMANDS),

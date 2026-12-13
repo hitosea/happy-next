@@ -259,8 +259,7 @@ export async function runCodex(opts: {
     // Create session
     //
 
-    // Install the orchestrator skill for this controller session before discovering skills
-    // (no-op for worker sessions and idempotent across runs).
+    // Install the orchestrator skill before discovering skills (idempotent across runs).
     syncOrchestratorAssets();
     syncBuiltinCommands();
     let skills = discoverCodexSkills();

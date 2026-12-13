@@ -3,13 +3,10 @@ import {
   applyDefaultWorkingDirectory,
   appendOutputChunk,
   buildExecutionOutputText,
-  buildOrchestratorEnv,
   buildOutputSummary,
   compactShellTasks,
-  decodePromptFromBase64,
   mapFinishStatus,
   SHELL_OUTPUT_BUDGET_CHARS,
-  type OrchestratorDispatchPayload,
 } from './common';
 
 describe('orchestrator common helpers', () => {
@@ -18,30 +15,6 @@ describe('orchestrator common helpers', () => {
     expect(mapFinishStatus({ watchdogTriggered: false, cancelRequested: true, exitCode: 0 })).toBe('cancelled');
     expect(mapFinishStatus({ watchdogTriggered: false, cancelRequested: false, exitCode: 0 })).toBe('completed');
     expect(mapFinishStatus({ watchdogTriggered: false, cancelRequested: false, exitCode: 1 })).toBe('failed');
-  });
-
-  it('builds env payload with base64 prompt', () => {
-    const payload: OrchestratorDispatchPayload = {
-      executionId: 'exec_1',
-      runId: 'run_1',
-      taskId: 'task_1',
-      dispatchToken: 'token_1',
-      provider: 'codex',
-      executionType: 'initial',
-      model: 'gpt-5.3-codex-high',
-      prompt: '请总结这个目录',
-      timeoutMs: 60_000,
-      workingDirectory: '/tmp/project',
-    };
-
-    const env = buildOrchestratorEnv(payload);
-    expect(env.HAPPY_ORCH_ONESHOT).toBe('1');
-    expect(env.HAPPY_ORCH_EXECUTION_ID).toBe('exec_1');
-    expect(env.HAPPY_ORCH_EXECUTION_TYPE).toBe('initial');
-    expect(env.HAPPY_ORCH_MODEL_MODE).toBe('gpt-5.3-codex-high');
-    expect(env.HAPPY_ORCH_TIMEOUT_MS).toBe('60000');
-    expect(env.HAPPY_ORCH_WORKING_DIRECTORY).toBe('/tmp/project');
-    expect(decodePromptFromBase64(env.HAPPY_ORCH_PROMPT_B64)).toBe(payload.prompt);
   });
 
   it('keeps output buffer tail when exceeding capture limit', () => {

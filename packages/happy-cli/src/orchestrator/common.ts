@@ -4,29 +4,7 @@ export const ORCHESTRATOR_PROVIDERS = ['claude', 'codex', 'gemini', 'antigravity
 
 export type OrchestratorProvider = (typeof ORCHESTRATOR_PROVIDERS)[number];
 
-/** The Qoder build each Qoder provider runs. */
-export const QODER_PROVIDER_BUILDS = { qoder: 'intl', qodercn: 'cn' } as const;
-
-export type QoderProvider = keyof typeof QODER_PROVIDER_BUILDS;
-
 export type OrchestratorFinishStatus = 'completed' | 'failed' | 'cancelled' | 'timeout';
-
-export type OrchestratorDispatchPayload = {
-  executionId: string;
-  runId: string;
-  taskId: string;
-  dispatchToken: string;
-  provider: OrchestratorProvider;
-  executionType: 'initial' | 'resume';
-  childSessionId?: string;
-  model?: string;
-  /** As dispatched, the task's sealed envelope; once opened, what the agent is asked */
-  prompt: string;
-  /** A resume's sealed follow-up message */
-  resumeMessage?: string;
-  timeoutMs: number;
-  workingDirectory?: string;
-};
 
 /**
  * A shell task, run by the daemon itself rather than by an agent: `prompt` is its sealed
@@ -107,23 +85,6 @@ export type OrchestratorFinishReason = {
   exitCode: number | null;
 };
 
-export const ORCHESTRATOR_ENV_KEYS = {
-  oneshot: 'HAPPY_ORCH_ONESHOT',
-  executionId: 'HAPPY_ORCH_EXECUTION_ID',
-  runId: 'HAPPY_ORCH_RUN_ID',
-  taskId: 'HAPPY_ORCH_TASK_ID',
-  executionType: 'HAPPY_ORCH_EXECUTION_TYPE',
-  childSessionId: 'HAPPY_ORCH_CHILD_SESSION_ID',
-  modelMode: 'HAPPY_ORCH_MODEL_MODE',
-  promptB64: 'HAPPY_ORCH_PROMPT_B64',
-  timeoutMs: 'HAPPY_ORCH_TIMEOUT_MS',
-  workingDirectory: 'HAPPY_ORCH_WORKING_DIRECTORY',
-} as const;
-
-export function isOrchestratorProvider(value: unknown): value is OrchestratorProvider {
-  return typeof value === 'string' && (ORCHESTRATOR_PROVIDERS as readonly string[]).includes(value);
-}
-
 export function mapFinishStatus(reason: OrchestratorFinishReason): OrchestratorFinishStatus {
   if (reason.watchdogTriggered) {
     return 'timeout';
@@ -135,36 +96,6 @@ export function mapFinishStatus(reason: OrchestratorFinishReason): OrchestratorF
     return 'completed';
   }
   return 'failed';
-}
-
-export function encodePromptToBase64(prompt: string): string {
-  return Buffer.from(prompt, 'utf8').toString('base64');
-}
-
-export function decodePromptFromBase64(promptB64: string): string {
-  return Buffer.from(promptB64, 'base64').toString('utf8');
-}
-
-export function buildOrchestratorEnv(payload: OrchestratorDispatchPayload): Record<string, string> {
-  const env: Record<string, string> = {
-    [ORCHESTRATOR_ENV_KEYS.oneshot]: '1',
-    [ORCHESTRATOR_ENV_KEYS.executionId]: payload.executionId,
-    [ORCHESTRATOR_ENV_KEYS.runId]: payload.runId,
-    [ORCHESTRATOR_ENV_KEYS.taskId]: payload.taskId,
-    [ORCHESTRATOR_ENV_KEYS.executionType]: payload.executionType,
-    [ORCHESTRATOR_ENV_KEYS.promptB64]: encodePromptToBase64(payload.prompt),
-    [ORCHESTRATOR_ENV_KEYS.timeoutMs]: String(payload.timeoutMs),
-  };
-  if (payload.childSessionId) {
-    env[ORCHESTRATOR_ENV_KEYS.childSessionId] = payload.childSessionId;
-  }
-  if (payload.workingDirectory) {
-    env[ORCHESTRATOR_ENV_KEYS.workingDirectory] = payload.workingDirectory;
-  }
-  if (payload.model) {
-    env[ORCHESTRATOR_ENV_KEYS.modelMode] = payload.model;
-  }
-  return env;
 }
 
 export function applyDefaultWorkingDirectory<T extends { workingDirectory?: string; target?: { type: string; machineId?: string } }>(

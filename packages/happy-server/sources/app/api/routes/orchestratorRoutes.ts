@@ -1036,10 +1036,12 @@ export function orchestratorRoutes(app: Fastify) {
                 onlineMachineIds.add(connection.machineId);
             }
         }
+        // A machine is ready when its daemon is connected and answers capability discovery.
+        // The old orchestrator-sealed-dispatch RPC no longer exists in current CLIs.
         const dispatchReadyMachineIds = new Set<string>();
         for (const method of listConnectedUserRpcMethods(userId)) {
-            if (method.endsWith(':orchestrator-sealed-dispatch')) {
-                dispatchReadyMachineIds.add(method.slice(0, -':orchestrator-sealed-dispatch'.length));
+            if (method.endsWith(':detect-providers')) {
+                dispatchReadyMachineIds.add(method.slice(0, -':detect-providers'.length));
             }
         }
 

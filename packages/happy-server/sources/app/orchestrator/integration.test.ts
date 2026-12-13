@@ -913,6 +913,7 @@ const {
         return {};
     });
     const listConnectedUserRpcMethodsMock = vi.fn((_userId: string) => [
+        ...Array.from(state.dispatchReadyMachineIds).map((machineId) => `${machineId}:detect-providers`),
         ...Array.from(state.dispatchReadyMachineIds).map((machineId) => `${machineId}:orchestrator-sealed-dispatch`),
         ...Array.from(state.shellReadyMachineIds).map((machineId) => `${machineId}:orchestrator-sealed-shell-dispatch`),
     ]);

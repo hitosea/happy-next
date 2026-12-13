@@ -33,7 +33,7 @@ export interface QoderBackendOptions extends AgentFactoryOptions {
   launch?: QoderLaunch;
   /**
    * Answers AskUserQuestion, which qodercli offers only to a client that can answer
-   * form elicitations. Left out (orchestrator one-shot runs), the agent cannot ask.
+   * form elicitations.
    */
   onElicitation?: AcpBackendOptions['onElicitation'];
 }

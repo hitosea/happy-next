@@ -284,10 +284,10 @@ export async function runGemini(opts: {
   // Track current appendSystemPrompt across messages; guidance injection happens in the main loop
   // so `/clear`, model/mode restarts, and App takeover after scheduled runs all receive it.
   let currentAppendSystemPrompt: string | undefined = undefined;
-  const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
+  const firstTurnInstruction = getFirstTurnInstruction(process.env);
   // A model/mode restart opens a new ACP session mid-chat: it needs the guidance again, but not the
   // "on your first response, set a title" instruction, which would retitle the chat on every switch.
-  const continuedSessionInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true, includeChatTitle: false });
+  const continuedSessionInstruction = getFirstTurnInstruction(process.env, { includeChatTitle: false });
 
   session.onUserMessage((message, hooks) => {
     // Resolve permission mode (validate) - same as Codex

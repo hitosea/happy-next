@@ -27,9 +27,9 @@ export async function discoverCapabilities(
     homeDir = os.homedir(),
     qoderBuild?: QoderBuild,
 ): Promise<SessionCapabilities> {
-    // Claude, Codex, Qoder and Antigravity pick up the synced `orchestrator` skill from disk
-    // (Codex via discoverCodexSkills; Claude/Qoder/Antigravity natively or over ACP).
-    // Gemini and DeepSeek have no synced skill layout, so Happy registers `/orchestrator` directly.
+    // Claude, Codex, Qoder, Antigravity and DeepSeek pick up the synced `orchestrator` skill from
+    // disk (Codex via discoverCodexSkills; the others natively or over ACP). Gemini has no skill
+    // layout, so Happy registers `/orchestrator` directly.
     const discoverers: Record<DiscoverCapabilitiesAgent, () => SessionCapabilities | Promise<SessionCapabilities>> = {
         claude: () => ({ slashCommandMetadata: discoverClaudeSlashCommandMetadata(directory, homeDir) }),
         codex: () => addBuiltinSlashCommands({

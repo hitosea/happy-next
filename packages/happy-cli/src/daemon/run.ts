@@ -32,10 +32,7 @@ import { join } from 'path';
 import { projectPath } from '@/projectPath';
 import { getTmuxUtilities, isTmuxAvailable, parseTmuxSessionIdentifier, formatTmuxSessionIdentifier } from '@/utils/tmux';
 import { expandEnvironmentVariables } from '@/utils/expandEnvVars';
-import {
-  type OrchestratorCancelPayload,
-  type OrchestratorDispatchPayload,
-} from '@/orchestrator/common';
+import type { OrchestratorCancelPayload } from '@/orchestrator/common';
 import { createOrchestratorEnvelopeOpener, type OrchestratorEnvelopeOpener } from '@/orchestrator/seal';
 import { createOrchestratorShellExecutor, reportWithRetry } from './orchestratorShell';
 import { createOrchestratorTransferExecutor } from './orchestratorTransfer';
@@ -181,11 +178,6 @@ export async function startDaemon(): Promise<void> {
 
     // Helper functions
     const getCurrentChildren = () => Array.from(pidToTrackedSession.values());
-
-    // Legacy one-shot AI orchestration has been replaced by first-class `happy subsession`.
-    const handleOrchestratorDispatch = async (_dispatched: OrchestratorDispatchPayload): Promise<{ accepted: boolean; duplicate?: boolean }> => {
-      throw new Error('Legacy one-shot orchestrator dispatch is no longer supported; use `happy subsession create` instead.');
-    };
 
     const handleOrchestratorCancel = async (payload: OrchestratorCancelPayload): Promise<{ accepted: boolean; notFound?: boolean }> => {
       return shellExecutor?.cancel(payload) ?? transferExecutor?.cancel(payload) ?? { accepted: true, notFound: true };
@@ -908,7 +900,6 @@ export async function startDaemon(): Promise<void> {
       spawnSession,
       stopSession,
       requestShutdown: () => requestShutdown('happy-app'),
-      orchestratorDispatch: handleOrchestratorDispatch,
       orchestratorCancel: handleOrchestratorCancel,
       orchestratorShellDispatch: shellExecutor?.dispatch,
       orchestratorTransfer: transferExecutor ?? undefined,

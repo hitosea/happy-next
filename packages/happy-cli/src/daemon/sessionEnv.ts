@@ -1,4 +1,3 @@
-import { ORCHESTRATOR_ENV_KEYS } from '@/orchestrator/common';
 import { ANTIGRAVITY_RESUME_SESSION_ID_ENV } from '@/antigravity/constants';
 import { DEEPSEEK_RESUME_SESSION_ID_ENV } from '@/deepseek/constants';
 import { QODER_RESUME_SESSION_ID_ENV } from '@/qoder/constants';
@@ -31,7 +30,6 @@ const sessionEnvKeys = [
   'HAPPY_WORKSPACE_PATH',
   'HAPPY_EXTRA_MCP_SERVERS',
   'HAPPY_SCHEDULED_TASK_BOOTSTRAP',
-  ...Object.values(ORCHESTRATOR_ENV_KEYS),
   'CLAUDECODE',
   'CLAUDE_PID',
   'CLAUDE_EFFORT',

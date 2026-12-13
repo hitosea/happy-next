@@ -65,8 +65,6 @@ describe('PushNotificationClient completion notifications', () => {
 
     beforeEach(() => {
         vi.useFakeTimers()
-        delete process.env.HAPPY_ORCH_ONESHOT
-        delete process.env.HAPPY_ORCH_EXECUTION_ID
         mockGet.mockReset()
         mockPost.mockReset()
         mockDebug.mockReset()
@@ -133,16 +131,6 @@ describe('PushNotificationClient completion notifications', () => {
         await vi.advanceTimersByTimeAsync(0)
 
         expect(send).toHaveBeenCalledTimes(1)
-    })
-
-    it('does not send from a worker one-shot', async () => {
-        process.env.HAPPY_ORCH_ONESHOT = '1'
-
-        client.sendCompletionToAllDevices('Ready', 'Waiting', { sessionId: 'worker-1' })
-        await vi.advanceTimersByTimeAsync(0)
-
-        expect(mockGet).not.toHaveBeenCalled()
-        expect(send).not.toHaveBeenCalled()
     })
 
     it('retries a transient activity lookup failure a bounded number of times', async () => {

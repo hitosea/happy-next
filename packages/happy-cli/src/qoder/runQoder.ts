@@ -145,8 +145,8 @@ export async function runQoder(opts: {
       adoptSession(newSession);
     },
   });
-  syncBuiltinCommands();
   syncOrchestratorAssets();
+  syncBuiltinCommands();
   adoptSession(initialSession);
   session = initialSession;
 
@@ -177,7 +177,7 @@ export async function runQoder(opts: {
   let desiredEffort: string | null = null;
   let desiredContextWindow: number | null = null;
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
-  const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
+  const firstTurnInstruction = getFirstTurnInstruction(process.env);
 
   session.onUserMessage((message, hooks) => {
     const requestedMode = message.meta?.permissionMode;

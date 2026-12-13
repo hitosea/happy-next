@@ -138,8 +138,8 @@ export async function runAntigravity(opts: {
       adoptSession(newSession);
     },
   });
-  syncBuiltinCommands();
   syncOrchestratorAssets();
+  syncBuiltinCommands();
   adoptSession(initialSession);
   session = initialSession;
 
@@ -168,7 +168,7 @@ export async function runAntigravity(opts: {
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
-  const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
+  const firstTurnInstruction = getFirstTurnInstruction(process.env);
 
   session.onUserMessage((message, hooks) => {
     const requestedMode = message.meta?.permissionMode;

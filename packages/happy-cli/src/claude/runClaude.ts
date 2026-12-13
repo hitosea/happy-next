@@ -143,8 +143,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     // Set backend for offline warnings (before any API calls)
     connectionState.setBackend('Claude');
 
-    // Install the orchestrator skill + /orchestrator:* commands for this controller session
-    // (no-op for worker sessions and idempotent across runs).
+    // Install the orchestrator skill for this session (idempotent across runs).
     syncOrchestratorAssets();
 
     // Install built-in slash commands (e.g. /preview-html) for all sessions.

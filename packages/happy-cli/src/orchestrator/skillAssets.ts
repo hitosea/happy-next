@@ -6,8 +6,11 @@
  * directly by Happy CLI on agents without file-based skill discovery). They are embedded as strings
  * (not shipped files) so they travel inside the bundled dist with no runtime asset-path concerns.
  *
- * Edit here — the on-disk copies are content-compared and overwritten on update.
+ * Edit here — the on-disk copies are content-compared, and Happy only overwrites a file it owns
+ * or an unmarked file from before the fixed adoption cutoff (see `utils/managedAsset.ts`).
  */
+
+import { managedAssetMarker } from '@/utils/managedAsset';
 
 export { ORCHESTRATOR_PROVIDERS, type OrchestratorProvider } from './common';
 
@@ -89,6 +92,7 @@ export const ORCHESTRATOR_SKILL_MD = `---
 name: ${ORCHESTRATOR_COMMAND_NAME}
 description: ${ORCHESTRATOR_COMMAND_DESCRIPTION}
 ---
+${managedAssetMarker(ORCHESTRATOR_COMMAND_NAME)}
 
 # Orchestrator / Delegation
 

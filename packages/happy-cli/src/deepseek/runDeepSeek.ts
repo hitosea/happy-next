@@ -253,8 +253,8 @@ export async function runDeepSeek(opts: {
       adoptSession(newSession);
     },
   });
-  syncBuiltinCommands();
   syncOrchestratorAssets();
+  syncBuiltinCommands();
   adoptSession(initialSession);
   session = initialSession;
 
@@ -285,7 +285,7 @@ export async function runDeepSeek(opts: {
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
-  const firstTurnInstruction = getFirstTurnInstruction(process.env, { includeOrchestrator: true });
+  const firstTurnInstruction = getFirstTurnInstruction(process.env);
 
   const setDesiredPermissionMode = (next: DeepSeekPermissionMode) => {
     if (next !== 'plan') previousNonPlanMode = next;

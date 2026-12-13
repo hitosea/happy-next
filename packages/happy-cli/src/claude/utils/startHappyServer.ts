@@ -20,7 +20,6 @@ import { z } from "zod";
 import { logger } from "@/ui/logger";
 import { ApiSessionClient } from "@/api/apiSession";
 import { randomUUID } from "node:crypto";
-import { shouldEnableOrchestratorTools } from '@/orchestrator/prompt';
 import { readPreviewHtmlFile } from '@/utils/previewHtmlFile';
 import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
 import { absolutePath } from '@/modules/common/sharedFileStore';
@@ -35,6 +34,55 @@ import {
     type SessionBridgeActionHandler,
 } from '@/cli/sessionBridge';
 import { registerPlatformSessionBridgeActions } from '@/cli/sessionBridgeActions';
+
+/**
+ * MCP Streamable HTTP servers bound to loopback still need Origin/Host validation: a browser page
+ * can reach 127.0.0.1, and DNS rebinding makes the Host header attacker-controlled. The MCP spec's
+ * security guidance calls for rejecting non-loopback Host/Origin values.
+ */
+function isLoopbackHostname(hostname: string): boolean {
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1';
+}
+
+function isLoopbackAuthority(authority: string, port: number): boolean {
+    try {
+        const url = new URL(`http://${authority}`);
+        return url.username === ''
+            && url.password === ''
+            && url.pathname === '/'
+            && !url.search
+            && !url.hash
+            && isLoopbackHostname(url.hostname)
+            && url.port === String(port);
+    } catch {
+        return false;
+    }
+}
+
+function isAllowedLocalRequest(req: IncomingMessage): boolean {
+    const localPort = req.socket.localPort;
+    if (!localPort) return false;
+
+    const host = req.headers.host;
+    if (typeof host !== 'string' || !isLoopbackAuthority(host, localPort)) return false;
+
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    if (typeof origin !== 'string') return false;
+    try {
+        const originUrl = new URL(origin);
+        return originUrl.protocol === 'http:'
+            && originUrl.username === ''
+            && originUrl.password === ''
+            && originUrl.pathname === '/'
+            && !originUrl.search
+            && !originUrl.hash
+            && isLoopbackHostname(originUrl.hostname)
+            && originUrl.port === String(localPort);
+    } catch {
+        return false;
+    }
+}
 
 function toToolSuccess(data: unknown) {
     return {
@@ -99,7 +147,6 @@ export interface HappyServerOptions {
 function createMcpServer(
     client: ApiSessionClient,
     options: {
-        enableHappyTools: boolean;
         interactiveTools?: HappyServerInteractiveTools;
     },
 ): McpServer {
@@ -108,125 +155,123 @@ function createMcpServer(
         version: "1.0.0",
     });
 
-    if (options.enableHappyTools) {
-        // Handler that sends title updates via the client
-        const handler = async (title: string) => {
-            logger.debug('[happyMCP] Changing title to:', title);
-            if (client.isTitlePinned) {
-                return { success: false, error: 'Title is pinned by user and cannot be changed automatically' };
-            }
-            try {
-                client.sendClaudeSessionMessage({
-                    type: 'summary',
-                    summary: title,
-                    leafUuid: randomUUID()
-                });
-                return { success: true };
-            } catch (error) {
-                return { success: false, error: String(error) };
-            }
-        };
+    // Handler that sends title updates via the client
+    const handler = async (title: string) => {
+        logger.debug('[happyMCP] Changing title to:', title);
+        if (client.isTitlePinned) {
+            return { success: false, error: 'Title is pinned by user and cannot be changed automatically' };
+        }
+        try {
+            client.sendClaudeSessionMessage({
+                type: 'summary',
+                summary: title,
+                leafUuid: randomUUID()
+            });
+            return { success: true };
+        } catch (error) {
+            return { success: false, error: String(error) };
+        }
+    };
 
-        mcp.registerTool('change_title', {
-            description: 'Change the title of the current chat session',
-            title: 'Change Chat Title',
-            inputSchema: {
-                title: z.string().describe('The new title for the chat session'),
-            },
-        }, async (args) => {
-            const response = await handler(args.title);
-            logger.debug('[happyMCP] Response:', response);
+    mcp.registerTool('change_title', {
+        description: 'Change the title of the current chat session',
+        title: 'Change Chat Title',
+        inputSchema: {
+            title: z.string().describe('The new title for the chat session'),
+        },
+    }, async (args) => {
+        const response = await handler(args.title);
+        logger.debug('[happyMCP] Response:', response);
 
-            if (response.success) {
-                return {
-                    content: [
-                        {
-                            type: 'text',
-                            text: `Successfully changed chat title to: "${args.title}"`,
-                        },
-                    ],
-                    isError: false,
-                };
-            } else {
-                return {
-                    content: [
-                        {
-                            type: 'text',
-                            text: `Failed to change chat title: ${response.error || 'Unknown error'}`,
-                        },
-                    ],
-                    isError: true,
-                };
-            }
-        });
+        if (response.success) {
+            return {
+                content: [
+                    {
+                        type: 'text',
+                        text: `Successfully changed chat title to: "${args.title}"`,
+                    },
+                ],
+                isError: false,
+            };
+        } else {
+            return {
+                content: [
+                    {
+                        type: 'text',
+                        text: `Failed to change chat title: ${response.error || 'Unknown error'}`,
+                    },
+                ],
+                isError: true,
+            };
+        }
+    });
 
-        mcp.registerTool('preview_html', {
-            description: 'Preview an HTML page in the client app. Prefer writing the page to a .html file and passing `filePath`; use `html` only for short snippets. The document must be self-contained, with all CSS and JS inlined.',
-            title: 'Preview HTML',
-            inputSchema: {
-                html: z.string().optional().describe('Inline HTML document; prefer `filePath`'),
-                filePath: z.string().optional().describe('Preferred. Absolute path to a local .html file'),
-                title: z.string().optional().describe('Display title for the preview'),
-            },
-        }, async (args) => {
-            logger.debug('[happyMCP] Preview HTML:', args.title || args.filePath || 'Untitled');
+    mcp.registerTool('preview_html', {
+        description: 'Preview an HTML page in the client app. Prefer writing the page to a .html file and passing `filePath`; use `html` only for short snippets. The document must be self-contained, with all CSS and JS inlined.',
+        title: 'Preview HTML',
+        inputSchema: {
+            html: z.string().optional().describe('Inline HTML document; prefer `filePath`'),
+            filePath: z.string().optional().describe('Preferred. Absolute path to a local .html file'),
+            title: z.string().optional().describe('Display title for the preview'),
+        },
+    }, async (args) => {
+        logger.debug('[happyMCP] Preview HTML:', args.title || args.filePath || 'Untitled');
 
-            const html = typeof args.html === 'string' && args.html.length > 0 ? args.html : null;
-            const filePath = typeof args.filePath === 'string' && args.filePath.length > 0 ? args.filePath : null;
+        const html = typeof args.html === 'string' && args.html.length > 0 ? args.html : null;
+        const filePath = typeof args.filePath === 'string' && args.filePath.length > 0 ? args.filePath : null;
 
-            if (html === null && filePath === null) {
+        if (html === null && filePath === null) {
+            return {
+                content: [{
+                    type: 'text',
+                    text: 'Failed to preview HTML: pass either `html` or `filePath`.',
+                }],
+                isError: true,
+            };
+        }
+
+        // Validate the file up front so the agent hears about a bad path now, rather than the
+        // preview silently rendering nothing when the tool call reaches the app.
+        if (html === null && filePath !== null) {
+            const file = readPreviewHtmlFile(filePath);
+            if (!file.ok) {
                 return {
                     content: [{
                         type: 'text',
-                        text: 'Failed to preview HTML: pass either `html` or `filePath`.',
+                        text: `Failed to preview HTML: cannot read '${filePath}' — ${file.error}.`,
                     }],
                     isError: true,
                 };
             }
+        }
 
-            // Validate the file up front so the agent hears about a bad path now, rather than the
-            // preview silently rendering nothing when the tool call reaches the app.
-            if (html === null && filePath !== null) {
-                const file = readPreviewHtmlFile(filePath);
-                if (!file.ok) {
-                    return {
-                        content: [{
-                            type: 'text',
-                            text: `Failed to preview HTML: cannot read '${filePath}' — ${file.error}.`,
-                        }],
-                        isError: true,
-                    };
-                }
-            }
+        return {
+            content: [{
+                type: 'text',
+                text: `HTML preview ready: ${args.title || 'Untitled'}`,
+            }],
+            isError: false,
+        };
+    });
 
-            return {
-                content: [{
-                    type: 'text',
-                    text: `HTML preview ready: ${args.title || 'Untitled'}`,
-                }],
-                isError: false,
-            };
+    mcp.registerTool('send_file', SEND_FILE_TOOL_SCHEMA, async (args) => {
+        // The files were granted as the call went out; here the agent learns of a path that is not one
+        const workingDirectory = client.getMetadataSnapshot()?.path;
+        const missing = args.files.map((file) => file.path).filter((path) => {
+            const resolved = absolutePath(path, workingDirectory);
+            return !resolved || !statSync(resolved, { throwIfNoEntry: false })?.isFile();
         });
-
-        mcp.registerTool('send_file', SEND_FILE_TOOL_SCHEMA, async (args) => {
-            // The files were granted as the call went out; here the agent learns of a path that is not one
-            const workingDirectory = client.getMetadataSnapshot()?.path;
-            const missing = args.files.map((file) => file.path).filter((path) => {
-                const resolved = absolutePath(path, workingDirectory);
-                return !resolved || !statSync(resolved, { throwIfNoEntry: false })?.isFile();
-            });
-            const sent = args.files.length - missing.length;
-            return {
-                content: [{
-                    type: 'text',
-                    text: missing.length
-                        ? `Sent ${sent} of ${args.files.length} file(s). Not a readable file: ${missing.join(', ')}`
-                        : `Sent ${sent} file(s) to the user.`,
-                }],
-                isError: sent === 0,
-            };
-        });
-    }
+        const sent = args.files.length - missing.length;
+        return {
+            content: [{
+                type: 'text',
+                text: missing.length
+                    ? `Sent ${sent} of ${args.files.length} file(s). Not a readable file: ${missing.join(', ')}`
+                    : `Sent ${sent} file(s) to the user.`,
+            }],
+            isError: sent === 0,
+        };
+    });
 
     if (options.interactiveTools?.askUserQuestion) {
         const askHandler = options.interactiveTools.askUserQuestion;
@@ -286,15 +331,11 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
     // This is needed when switching between local and remote modes, as each mode
     // spawns a new Claude Code process that needs its own MCP session
     const transports: Map<string, StreamableHTTPServerTransport> = new Map();
-    const enableHappyTools = shouldEnableOrchestratorTools();
     const interactiveToolNames = [
         ...(serverOptions?.interactiveTools?.askUserQuestion ? ['ask_user_question'] : []),
         ...(serverOptions?.interactiveTools?.exitPlanMode ? ['exit_plan_mode'] : []),
     ];
-    const toolNames = [
-        ...(enableHappyTools ? ['change_title', 'preview_html', 'send_file'] : []),
-        ...interactiveToolNames,
-    ];
+    const toolNames = ['change_title', 'preview_html', 'send_file', ...interactiveToolNames];
 
     // Capture console.error from Hono to our logger
     const originalConsoleError = console.error;
@@ -305,9 +346,7 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
 
     const bridgeToken = generateSessionBridgeToken();
     const bridgeActions = createDefaultSessionBridgeActions();
-    if (enableHappyTools) {
-        registerPlatformSessionBridgeActions(bridgeActions);
-    }
+    registerPlatformSessionBridgeActions(bridgeActions);
     if (serverOptions?.cliBridgeActions) {
         for (const [name, handler] of Object.entries(serverOptions.cliBridgeActions)) {
             bridgeActions.set(name, handler);
@@ -332,6 +371,16 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
             if (!res.headersSent) {
                 res.writeHead(500).end();
             }
+            return;
+        }
+
+        if (!isAllowedLocalRequest(req)) {
+            logger.debug('[happyMCP] Rejected request with non-loopback Host/Origin', {
+                host: req.headers.host,
+                origin: req.headers.origin,
+            });
+            res.writeHead(403, { 'Content-Type': 'text/plain' });
+            res.end('Forbidden');
             return;
         }
 
@@ -378,7 +427,6 @@ export async function startHappyServer(client: ApiSessionClient, serverOptions?:
                     // Create and connect MCP server to this transport
                     const omitInteractiveTools = serverOptions?.shouldOmitInteractiveTools?.() === true;
                     const mcp = createMcpServer(client, {
-                        enableHappyTools,
                         interactiveTools: omitInteractiveTools ? undefined : serverOptions?.interactiveTools,
                     });
                     await mcp.connect(transport);

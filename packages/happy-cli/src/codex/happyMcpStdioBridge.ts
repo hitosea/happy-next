@@ -2,8 +2,7 @@
  * Happy MCP STDIO Bridge
  *
  * Minimal STDIO MCP server exposing UI-only Happy tools
- * (`change_title`, `preview_html`, `send_file`) for controller sessions.
- * Orchestrator worker sessions expose no Happy tools to avoid recursive orchestration or UI side effects.
+ * (`change_title`, `preview_html`, `send_file`) for every session.
  * On invocation it forwards tool calls to an existing Happy HTTP MCP server
  * using the StreamableHTTPClientTransport.
  *
@@ -18,7 +17,6 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
-import { shouldEnableOrchestratorTools } from '@/orchestrator/prompt';
 import { SEND_FILE_TOOL_SCHEMA } from '@/modules/common/sendFileTool';
 
 function parseArgs(argv: string[]): { url: string | null } {
@@ -66,8 +64,6 @@ async function main() {
     name: 'Happy MCP Bridge',
     version: '1.0.0',
   });
-  const enableHappyTools = shouldEnableOrchestratorTools();
-
   // Helper to register a tool that forwards calls to the HTTP MCP server
   function registerForwardedTool(
     name: string,
@@ -89,27 +85,25 @@ async function main() {
     });
   }
 
-  if (enableHappyTools) {
-    registerForwardedTool('change_title', {
-      description: 'Change the title of the current chat session',
-      title: 'Change Chat Title',
-      inputSchema: {
-        title: z.string().describe('The new title for the chat session'),
-      },
-    });
+  registerForwardedTool('change_title', {
+    description: 'Change the title of the current chat session',
+    title: 'Change Chat Title',
+    inputSchema: {
+      title: z.string().describe('The new title for the chat session'),
+    },
+  });
 
-    registerForwardedTool('preview_html', {
-      description: 'Preview an HTML page in the client app. Prefer writing the page to a .html file and passing `filePath`; use `html` only for short snippets. The document must be self-contained, with all CSS and JS inlined.',
-      title: 'Preview HTML',
-      inputSchema: {
-        html: z.string().optional().describe('Inline HTML document; prefer `filePath`'),
-        filePath: z.string().optional().describe('Preferred. Absolute path to a local .html file'),
-        title: z.string().optional().describe('Display title for the preview'),
-      },
-    });
+  registerForwardedTool('preview_html', {
+    description: 'Preview an HTML page in the client app. Prefer writing the page to a .html file and passing `filePath`; use `html` only for short snippets. The document must be self-contained, with all CSS and JS inlined.',
+    title: 'Preview HTML',
+    inputSchema: {
+      html: z.string().optional().describe('Inline HTML document; prefer `filePath`'),
+      filePath: z.string().optional().describe('Preferred. Absolute path to a local .html file'),
+      title: z.string().optional().describe('Display title for the preview'),
+    },
+  });
 
-    registerForwardedTool('send_file', SEND_FILE_TOOL_SCHEMA);
-  }
+  registerForwardedTool('send_file', SEND_FILE_TOOL_SCHEMA);
 
   // Start STDIO transport
   const stdio = new StdioServerTransport();

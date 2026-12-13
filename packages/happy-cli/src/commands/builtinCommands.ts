@@ -1,9 +1,8 @@
 /**
  * Built-in Happy slash commands that wrap always-available MCP tools.
  *
- * Unlike the orchestrator commands (which are gated to controller sessions), these are exposed in
- * every session because the tools they drive (`preview_html`) are registered unconditionally by the
- * Happy MCP server. Each command is model-mediated: the slash command expands into a prompt that
+ * These are exposed in every session because the tool they drive (`preview_html`) is registered
+ * unconditionally by the Happy MCP server. Each command is model-mediated: the slash command expands into a prompt that
  * instructs the agent to call the underlying tool.
  *
  * Per-runner wiring:
@@ -14,11 +13,11 @@
  *   (`expandBuiltinSlashCommand`).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { SessionCapabilities } from '@/api/types';
-import { logger } from '@/ui/logger';
+import { managedAssetMarker, writeManagedAssetIfChanged } from '@/utils/managedAsset';
 
 export const PREVIEW_HTML_COMMAND_NAME = 'preview-html';
 
@@ -49,6 +48,7 @@ export const PREVIEW_HTML_COMMAND_MD = `---
 description: ${PREVIEW_HTML_DESCRIPTION}
 argument-hint: [description or path to an .html file]
 ---
+${managedAssetMarker(PREVIEW_HTML_COMMAND_NAME)}
 
 
 ${buildPreviewHtmlPrompt()}
@@ -104,17 +104,6 @@ export function expandBuiltinSlashCommand(message: string): ExpandedBuiltinSlash
 
 let didSync = false;
 
-function writeIfChanged(filePath: string, content: string): void {
-  try {
-    if (existsSync(filePath) && readFileSync(filePath, 'utf8') === content) return;
-    mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, content, 'utf8');
-    logger.debug(`[commands] synced built-in command: ${filePath}`);
-  } catch (error) {
-    logger.debug(`[commands] failed to sync ${filePath}: ${error}`);
-  }
-}
-
 /**
  * Sync built-in command files into the Claude config dir so `/preview-html` is available natively.
  *
@@ -131,6 +120,10 @@ export function syncBuiltinCommands(): void {
 
   const claudeRoot = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
   if (existsSync(claudeRoot)) {
-    writeIfChanged(join(claudeRoot, 'commands', 'preview-html.md'), PREVIEW_HTML_COMMAND_MD);
+    writeManagedAssetIfChanged(
+      join(claudeRoot, 'commands', 'preview-html.md'),
+      PREVIEW_HTML_COMMAND_MD,
+      PREVIEW_HTML_COMMAND_NAME,
+    );
   }
 }

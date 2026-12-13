@@ -40,7 +40,7 @@ export type OrchestratorTaskEnvelope =
     | EnvelopeBase & { kind: 'shell'; command: string; workingDirectory?: string }
     | EnvelopeBase & { kind: 'transfer'; sourceMachineId: string; sourcePath: string; targetPath: string; overwrite: boolean };
 
-/** A follow-up to a finished task (orchestrator_send_message), run once */
+/** A follow-up to a finished task, run once */
 export type OrchestratorResumeEnvelope = { kind: 'resume'; sealId: string; taskId: string; message: string; createdAt: number };
 
 /** A run's or task's title, with what the controller attached to it */

@@ -2,7 +2,6 @@ import axios from 'axios'
 import { randomUUID } from 'node:crypto'
 import { logger } from '@/ui/logger'
 import { Expo, ExpoPushMessage } from 'expo-server-sdk'
-import { isOrchestratorWorkerSession } from '@/orchestrator/prompt'
 import { shouldSuppressScheduledTaskCompletionPush } from '@/scheduledTasks/bootstrap'
 import { delay } from '@/utils/time'
 
@@ -344,20 +343,14 @@ export class PushNotificationClient {
     }
 
     /**
-     * Send the normal ready notification after confirming that this controller
-     * has no active delegated runs/tasks. A worker one-shot never sends a
-     * completion notification itself; its controller receives the terminal
-     * callback and performs the normal ready flow.
+     * Send the normal ready notification after confirming that this session
+     * has no active delegated runs/tasks.
      *
      * Activity lookup is fail-closed. A bounded retry gives a transient server
      * failure a chance to recover without leaving an unbounded timer/request
      * alive or permanently suppressing later, independent controller turns.
      */
     sendCompletionToAllDevices(title: string, body: string, completionData?: Record<string, any>): void {
-        if (isOrchestratorWorkerSession()) {
-            logger.debug('[PUSH] Suppressing worker completion notification')
-            return
-        }
         if (shouldSuppressScheduledTaskCompletionPush()) {
             logger.debug('[PUSH] Suppressing scheduled task completion notification per notifyPolicy')
             return

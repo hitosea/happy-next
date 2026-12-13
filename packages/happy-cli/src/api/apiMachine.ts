@@ -43,7 +43,7 @@ import type { AgentCliUpdateResult } from '@/daemon/agentCliUpdater';
 import type { AgentCliStatus } from '@/api/types';
 import { discoverCapabilities, type DiscoverCapabilitiesAgent } from '@/daemon/discoverCapabilities';
 import { remoteShell } from '@/daemon/orchestratorShell';
-import { isOrchestratorProvider, type OrchestratorProvider, type OrchestratorShellDispatchPayload, type OrchestratorTransferDispatchPayload, type OrchestratorTransferSourceParams } from '@/orchestrator/common';
+import { type OrchestratorShellDispatchPayload, type OrchestratorTransferDispatchPayload, type OrchestratorTransferSourceParams } from '@/orchestrator/common';
 import { AsyncLock } from '@/utils/lock';
 import { SessionCache, matchFields, type SessionCacheRuntimeStats } from '@/cache/SessionCache';
 import { encodeBase64, decodeBase64, encrypt, decrypt } from './encryption';
@@ -193,24 +193,6 @@ type MachineRpcHandlers = {
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
     stopSession: (sessionId: string) => boolean;
     requestShutdown: () => void;
-    orchestratorDispatch: (params: {
-        executionId: string;
-        runId: string;
-        taskId: string;
-        dispatchToken: string;
-        provider: OrchestratorProvider;
-        executionType: 'initial' | 'resume';
-        childSessionId?: string;
-        model?: string;
-        /** The task's sealed envelope */
-        prompt: string;
-        /** A resume's sealed follow-up message */
-        resumeMessage?: string;
-        timeoutMs: number;
-    }) => Promise<{
-        accepted: boolean;
-        duplicate?: boolean;
-    }>;
     orchestratorCancel: (params: {
         executionId: string;
         runId: string;
@@ -336,7 +318,7 @@ export class ApiMachineClient {
         });
 
         // Which agent CLIs this machine has and its OS hostname, which the server asks for
-        // orchestrator_get_context
+        // `happy context`.
         this.rpcHandlerManager.registerHandler('detect-providers', async () => {
             const { stdout } = await execAsync(PROVIDER_DETECTION_COMMAND, { cwd: homedir(), timeout: 15_000 });
             const providers = stdout.split('\n').filter((line) => line.endsWith(':true')).map((line) => line.slice(0, -':true'.length));
@@ -348,7 +330,6 @@ export class ApiMachineClient {
         spawnSession,
         stopSession,
         requestShutdown,
-        orchestratorDispatch,
         orchestratorCancel,
         orchestratorShellDispatch,
         orchestratorTransfer,
@@ -619,65 +600,6 @@ export class ApiMachineClient {
             }, 100);
 
             return { message: 'Daemon stop request acknowledged, starting shutdown sequence...' };
-        });
-
-        // Register orchestrator dispatch handler
-        this.rpcHandlerManager.registerHandler('orchestrator-sealed-dispatch', async (params: any) => {
-            const { executionId, runId, taskId, dispatchToken, provider, executionType, childSessionId, model, prompt, resumeMessage, timeoutMs } = params || {};
-
-            if (!executionId || typeof executionId !== 'string') {
-                throw new Error('executionId is required');
-            }
-            if (!runId || typeof runId !== 'string') {
-                throw new Error('runId is required');
-            }
-            if (!taskId || typeof taskId !== 'string') {
-                throw new Error('taskId is required');
-            }
-            if (!dispatchToken || typeof dispatchToken !== 'string') {
-                throw new Error('dispatchToken is required');
-            }
-            if (!provider || typeof provider !== 'string') {
-                throw new Error('provider is required');
-            }
-            if (!isOrchestratorProvider(provider)) {
-                throw new Error(`Unsupported provider: ${provider}`);
-            }
-            if (executionType !== 'initial' && executionType !== 'resume') {
-                throw new Error('executionType must be "initial" or "resume"');
-            }
-            if (childSessionId !== undefined && (typeof childSessionId !== 'string' || childSessionId.length === 0 || childSessionId.length > 256)) {
-                throw new Error('childSessionId must be a non-empty string with max length 256');
-            }
-            if (executionType === 'resume' && (!childSessionId || typeof childSessionId !== 'string')) {
-                throw new Error('childSessionId is required for resume execution');
-            }
-            if (typeof prompt !== 'string' || prompt.trim().length === 0) {
-                throw new Error('prompt is required');
-            }
-            if (executionType === 'resume' && typeof resumeMessage !== 'string') {
-                throw new Error('resumeMessage is required for resume execution');
-            }
-            if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-                throw new Error('timeoutMs must be a positive number');
-            }
-            if (model !== undefined && (typeof model !== 'string' || model.length === 0 || model.length > 128)) {
-                throw new Error('model must be a non-empty string with max length 128');
-            }
-
-            return orchestratorDispatch({
-                executionId,
-                runId,
-                taskId,
-                dispatchToken,
-                provider,
-                executionType,
-                childSessionId,
-                model,
-                prompt,
-                resumeMessage,
-                timeoutMs: Math.floor(timeoutMs),
-            });
         });
 
         // Register orchestrator cancel handler
@@ -1204,8 +1126,8 @@ export class ApiMachineClient {
             return { message: messages.find((message) => message.uuid === uuid) ?? null };
         });
 
-        // The models an agent offers on this machine, as its CLI lists them, for the app's model pickers and
-        // orchestrator_get_context. Every agent answers the same way (see agentModels/listAgentModels).
+        // The models an agent offers on this machine, as its CLI lists them, for the app's model pickers.
+        // Every agent answers the same way (see agentModels/listAgentModels).
         const listModels = async (agent: unknown, options?: { forceRefresh?: boolean }) => {
             try {
                 if (!isModelListingAgent(agent as string)) throw new Error(`Unknown agent: ${agent}`);

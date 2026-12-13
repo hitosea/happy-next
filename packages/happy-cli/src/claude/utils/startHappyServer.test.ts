@@ -1,3 +1,4 @@
+import { request } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -86,6 +87,40 @@ describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
         api.orchestratorPend.mockResolvedValueOnce({ ok: true, data: { ...ended([task('a')], 1), terminal: false, run: { status: 'running', updatedAt: endedAt, summary: { total: 1 } } } });
         expect((await invoke('run.read', { runId: 'run-1' })).next.hint).toContain('<orchestrator-callback>');
         expect(api.orchestratorCallbacksAck).not.toHaveBeenCalled();
+    });
+
+    it('rejects MCP requests carrying a foreign Origin', async () => {
+        const res = await fetch(server.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+            body: '{}',
+        });
+        expect(res.status).toBe(403);
+    });
+
+    it('rejects MCP requests whose Host is not loopback', async () => {
+        const status = await new Promise<number>((resolve, reject) => {
+            const req = request(server.url, {
+                method: 'POST',
+                headers: { host: 'evil.example', 'content-type': 'application/json' },
+            }, (res) => {
+                res.resume();
+                resolve(res.statusCode ?? 0);
+            });
+            req.on('error', reject);
+            req.end('{}');
+        });
+        expect(status).toBe(403);
+    });
+
+    it('lets a same-origin loopback request through the guard', async () => {
+        const { origin } = new URL(server.url);
+        const res = await fetch(server.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin },
+            body: '{}',
+        });
+        expect(res.status).not.toBe(403);
     });
 
     it('exec settles the callback of a run it returns finished', async () => {

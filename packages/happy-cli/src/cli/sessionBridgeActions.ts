@@ -114,7 +114,7 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
 
 /**
  * Registers the 8 `orch.*` and 4 `schedule.*` session bridge actions into `actions`.
- * Caller skips calling this in orchestrator worker sessions (`!shouldEnableOrchestratorTools()`).
+ * Every session gets them: there is no separate worker role anymore.
  */
 export function registerPlatformSessionBridgeActions(
     actions: Map<string, SessionBridgeActionHandler>,

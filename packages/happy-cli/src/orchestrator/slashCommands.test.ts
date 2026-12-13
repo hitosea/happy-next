@@ -6,8 +6,8 @@ import {
 } from './slashCommands';
 
 afterEach(() => {
-  delete process.env.HAPPY_ORCH_ONESHOT;
-  delete process.env.HAPPY_ORCH_EXECUTION_ID;
+  delete process.env.HAPPY_SUBSESSION_PARENT_ID;
+  delete process.env.HAPPY_SUBSESSION_DEPTH;
 });
 
 describe('orchestrator slash commands', () => {
@@ -26,11 +26,19 @@ describe('orchestrator slash commands', () => {
     ]);
   });
 
-  it('does not add /orchestrator in worker sessions', () => {
-    process.env.HAPPY_ORCH_ONESHOT = '1';
-    const capabilities = addOrchestratorSlashCommands({ slashCommands: ['clear'] });
-    expect(capabilities.slashCommands).toEqual(['clear']);
-    expect(capabilities.slashCommandMetadata).toBeUndefined();
+  it('omits /orchestrator at the subsession depth limit but keeps it one level above', () => {
+    process.env.HAPPY_SUBSESSION_PARENT_ID = 'parent';
+
+    process.env.HAPPY_SUBSESSION_DEPTH = '1';
+    expect(addOrchestratorSlashCommands({ slashCommands: ['clear'] }).slashCommands).toEqual([
+      'clear',
+      ...ORCHESTRATOR_SLASH_COMMANDS,
+    ]);
+
+    process.env.HAPPY_SUBSESSION_DEPTH = '2';
+    const atLimit = addOrchestratorSlashCommands({ slashCommands: ['clear'] });
+    expect(atLimit.slashCommands).toEqual(['clear']);
+    expect(atLimit.slashCommandMetadata).toBeUndefined();
   });
 
   it('expands /orchestrator with or without a task into delegation prompts', () => {

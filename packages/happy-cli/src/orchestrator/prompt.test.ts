@@ -1,63 +1,55 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildFirstTurnToolingInstruction,
+  canDelegateSubsessions,
   getBaseSystemPrompt,
-  getOrchestratorToolsInstruction,
-  isOrchestratorWorkerSession,
-  shouldEnableOrchestratorTools,
+  getPlatformCliInstruction,
 } from './prompt';
 
-describe('orchestrator prompt helpers', () => {
-  it('detects worker session from oneshot marker', () => {
-    expect(isOrchestratorWorkerSession({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv)).toBe(true);
-    expect(isOrchestratorWorkerSession({ HAPPY_ORCH_EXECUTION_ID: 'exec_1' } as NodeJS.ProcessEnv)).toBe(true);
-    expect(isOrchestratorWorkerSession({} as NodeJS.ProcessEnv)).toBe(false);
+describe('base system prompt', () => {
+  it('builds chat title, file sharing and the platform CLI; no delegation block anywhere', () => {
+    const base = getBaseSystemPrompt({} as NodeJS.ProcessEnv);
+
+    expect(base).toContain('# Chat title');
+    expect(base).toContain('# Showing images and files');
+    expect(base).toContain('# Happy Platform CLI');
+    expect(base).toContain('happy subsession');
+    expect(base).not.toContain('# Delegation & Multi-Machine Ops');
   });
 
-  it('enables orchestrator tools for non-worker sessions', () => {
-    expect(shouldEnableOrchestratorTools({} as NodeJS.ProcessEnv)).toBe(true);
-    expect(shouldEnableOrchestratorTools({
-      HAPPY_ORCH_ONESHOT: '1',
-    } as NodeJS.ProcessEnv)).toBe(false);
+  it('omits the chat title when requested', () => {
+    const base = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeChatTitle: false });
+
+    expect(base).not.toContain('# Chat title');
+    expect(base).toContain('# Showing images and files');
+    expect(base).toContain('# Happy Platform CLI');
   });
 
-  it('only returns orchestrator instructions for controller sessions', () => {
-    const controller = getOrchestratorToolsInstruction({} as NodeJS.ProcessEnv);
-    expect(controller).toContain('# Delegation & Multi-Machine Ops');
-    expect(controller).toContain('happy context');
-    expect(controller).toContain('happy subsession');
-    expect(controller).toContain('happy exec');
-    expect(controller).toContain('happy transfer');
+  it('keeps the subsession line for controllers and removes it at the depth limit', () => {
+    const depth1 = {
+      HAPPY_SUBSESSION_PARENT_ID: 'parent',
+      HAPPY_SUBSESSION_DEPTH: '1',
+    } as NodeJS.ProcessEnv;
+    const depth2 = { ...depth1, HAPPY_SUBSESSION_DEPTH: '2' };
 
-    const worker = getOrchestratorToolsInstruction({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
-    expect(worker).toBeNull();
+    expect(canDelegateSubsessions(depth1)).toBe(true);
+    expect(canDelegateSubsessions(depth2)).toBe(false);
+
+    const atDepth1 = getBaseSystemPrompt(depth1);
+    expect(atDepth1.toLowerCase()).toContain('happy subsession');
+
+    const atDepth2 = getBaseSystemPrompt(depth2);
+    expect(atDepth2.toLowerCase()).not.toContain('subsession');
+    expect(atDepth2).toContain('# Happy Platform CLI');
+    expect(atDepth2).toContain('happy exec');
+    expect(atDepth2).toContain('happy schedule');
   });
 
-  it('returns chat-title base for controllers; orchestrator only when requested', () => {
-    const controller = getBaseSystemPrompt({} as NodeJS.ProcessEnv);
-    expect(controller).toContain('# Chat title');
-    expect(controller).not.toContain('# Delegation & Multi-Machine Ops');
+  it('removes the subsession mention from the platform CLI at the depth limit', () => {
+    const depth2 = {
+      HAPPY_SUBSESSION_PARENT_ID: 'parent',
+      HAPPY_SUBSESSION_DEPTH: '2',
+    } as NodeJS.ProcessEnv;
 
-    const withOrchestrator = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeOrchestrator: true });
-    expect(withOrchestrator).toContain('# Chat title');
-    expect(withOrchestrator).toContain('# Delegation & Multi-Machine Ops');
-
-    const withoutTitle = getBaseSystemPrompt({} as NodeJS.ProcessEnv, { includeOrchestrator: true, includeChatTitle: false });
-    expect(withoutTitle).not.toContain('# Chat title');
-    expect(withoutTitle).toContain('# Showing images and files');
-    expect(withoutTitle).toContain('# Delegation & Multi-Machine Ops');
-
-    const worker = getBaseSystemPrompt({ HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
-    expect(worker).toBeNull();
-  });
-
-  it('appends orchestrator instructions onto first-turn base instruction', () => {
-    const combined = buildFirstTurnToolingInstruction('change_title', {} as NodeJS.ProcessEnv);
-    expect(combined).toContain('change_title');
-    expect(combined).toContain('# Delegation & Multi-Machine Ops');
-    expect(combined).toContain('happy context');
-
-    const workerCombined = buildFirstTurnToolingInstruction('change_title', { HAPPY_ORCH_ONESHOT: '1' } as NodeJS.ProcessEnv);
-    expect(workerCombined).toBe('change_title');
+    expect(getPlatformCliInstruction(depth2).toLowerCase()).not.toContain('subsession');
   });
 });
