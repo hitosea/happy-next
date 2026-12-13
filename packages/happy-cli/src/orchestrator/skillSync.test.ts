@@ -148,7 +148,7 @@ describe('syncOrchestratorAssets', () => {
   });
 
   it('updates a marked orchestrator skill whose body is old', async () => {
-    const old = ORCHESTRATOR_SKILL_MD.replace('# Orchestrator / Delegation', '# Old heading');
+    const old = ORCHESTRATOR_SKILL_MD.replace('# Subsession Delegation', '# Old heading');
     mkdirSync(dirname(claudeSkill()), { recursive: true });
     writeFileSync(claudeSkill(), old, 'utf8');
 
@@ -220,8 +220,8 @@ describe('orchestrator skill frontmatter and command prompt', () => {
 
   it('keeps the public skill available for implicit invocation', () => {
     expect(frontmatter).not.toContain('disable-model-invocation: true');
-    expect(ORCHESTRATOR_SKILL_MD).toContain('If this skill is selected implicitly');
-    expect(ORCHESTRATOR_SKILL_MD).toContain('do not carry the mode into unrelated topics');
+    expect(ORCHESTRATOR_SKILL_MD).toContain('If selected implicitly');
+    expect(ORCHESTRATOR_SKILL_MD).toContain('do not carry it into unrelated topics');
     expect(ORCHESTRATOR_SKILL_MD).toContain('until the user explicitly exits');
   });
 
@@ -229,9 +229,10 @@ describe('orchestrator skill frontmatter and command prompt', () => {
     const prompt = buildOrchestratorCommandPrompt('review auth.ts in parallel');
     expect(prompt).toContain('explicitly invoked /orchestrator');
     expect(prompt).toContain('review auth.ts in parallel');
-    expect(prompt).toContain('Use `happy subsession` CLI commands');
-    expect(prompt).toContain('run `happy context`');
-    expect(prompt).toContain('`<subsession-callback>`');
-    expect(prompt).not.toContain('If this skill is selected implicitly');
+    expect(prompt).toContain('Delegate AI work exclusively through `happy subsession`');
+    expect(prompt).toContain('Run `happy context`');
+    expect(prompt).toContain('Specify intent, not implementation');
+    expect(prompt).toContain('--use-worktree');
+    expect(prompt).not.toContain('If selected implicitly');
   });
 });
