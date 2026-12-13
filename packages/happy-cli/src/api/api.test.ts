@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ApiClient } from './api';
+import { encrypt } from './encryption';
 import axios from 'axios';
 import { connectionState } from '@/utils/serverConnectionErrors';
 
@@ -308,6 +309,88 @@ describe('Api server error handling', () => {
             );
 
             consoleSpy.mockRestore();
+        });
+    });
+
+    describe('subsession env gating', () => {
+        const savedParentId = process.env.HAPPY_SUBSESSION_PARENT_ID;
+        const savedDepth = process.env.HAPPY_SUBSESSION_DEPTH;
+        const savedPermMode = process.env.HAPPY_INITIAL_PERMISSION_MODE;
+
+        afterEach(() => {
+            if (savedParentId === undefined) delete process.env.HAPPY_SUBSESSION_PARENT_ID;
+            else process.env.HAPPY_SUBSESSION_PARENT_ID = savedParentId;
+            if (savedDepth === undefined) delete process.env.HAPPY_SUBSESSION_DEPTH;
+            else process.env.HAPPY_SUBSESSION_DEPTH = savedDepth;
+            if (savedPermMode === undefined) delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
+            else process.env.HAPPY_INITIAL_PERMISSION_MODE = savedPermMode;
+        });
+
+        it('ignores HAPPY_SUBSESSION_* and HAPPY_INITIAL_PERMISSION_MODE for terminal-started sessions', async () => {
+            process.env.HAPPY_SUBSESSION_PARENT_ID = 'parent-lead';
+            process.env.HAPPY_SUBSESSION_DEPTH = '1';
+            process.env.HAPPY_INITIAL_PERMISSION_MODE = 'yolo';
+
+            mockPost.mockResolvedValue({
+                data: {
+                    session: {
+                        id: 'sess-term',
+                        seq: 1,
+                        metadata: testMetadata,
+                        metadataVersion: 1,
+                        agentState: null,
+                        agentStateVersion: 0,
+                    },
+                },
+            });
+
+            await api.getOrCreateSession({
+                tag: 'term-tag',
+                metadata: { ...testMetadata, startedBy: 'terminal', startedFromDaemon: false },
+                state: null,
+            });
+
+            const [, body] = mockPost.mock.calls[0];
+            const encryptedMetadata = vi.mocked(encrypt).mock.calls[0][2];
+            expect(body.parentSessionId).toBeUndefined();
+            expect(encryptedMetadata.subsession).toBeUndefined();
+            expect(encryptedMetadata.permissionMode).toBeUndefined();
+        });
+
+        it('attaches HAPPY_SUBSESSION_* and HAPPY_INITIAL_PERMISSION_MODE for daemon-started sessions', async () => {
+            process.env.HAPPY_SUBSESSION_PARENT_ID = 'parent-lead';
+            process.env.HAPPY_SUBSESSION_DEPTH = '1';
+            process.env.HAPPY_INITIAL_PERMISSION_MODE = 'yolo';
+
+            mockPost.mockResolvedValue({
+                data: {
+                    session: {
+                        id: 'sess-daemon',
+                        seq: 1,
+                        metadata: testMetadata,
+                        metadataVersion: 1,
+                        agentState: null,
+                        agentStateVersion: 0,
+                    },
+                },
+            });
+
+            await api.getOrCreateSession({
+                tag: 'daemon-tag',
+                metadata: { ...testMetadata, startedBy: 'daemon', startedFromDaemon: true },
+                state: null,
+            });
+
+            const [, body] = mockPost.mock.calls[0];
+            const encryptedMetadata = vi.mocked(encrypt).mock.calls[0][2];
+            expect(body.parentSessionId).toBe('parent-lead');
+            expect(encryptedMetadata.subsession).toMatchObject({
+                parentSessionId: 'parent-lead',
+                depth: 1,
+                autoCallback: true,
+                status: 'running',
+            });
+            expect(encryptedMetadata.permissionMode).toBe('yolo');
         });
     });
 });

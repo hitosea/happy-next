@@ -58,9 +58,12 @@ export class ApiClient {
       encryptionVariant = 'legacy';
     }
 
-    // Attach first-class subsession and initial permission metadata when spawned via daemon
-    const subsessionEnv = readSubsessionEnv();
-    const initialPermissionMode = readInitialPermissionModeEnv();
+    // Attach first-class subsession and initial permission metadata only when explicitly spawned
+    // via daemon (`--started-by daemon`). Manual terminal launches inside a subsession shell must
+    // not inherit the enclosing subsession's parent binding or permission mode.
+    const startedFromDaemon = opts.metadata.startedBy === 'daemon' || opts.metadata.startedFromDaemon === true;
+    const subsessionEnv = startedFromDaemon ? readSubsessionEnv() : null;
+    const initialPermissionMode = startedFromDaemon ? readInitialPermissionModeEnv() : null;
     const effectiveMetadata: Metadata = {
       ...opts.metadata,
       ...(subsessionEnv && !opts.metadata.subsession

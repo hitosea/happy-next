@@ -379,6 +379,10 @@ export async function startDaemon(): Promise<void> {
           extraEnv[APPEND_SYSTEM_PROMPT_ENV] = options.appendSystemPrompt;
         }
 
+        // Every session gets a clean base environment; extraEnv re-adds what this session owns.
+        const spawnBaseEnv = { ...process.env };
+        dropSessionEnv(spawnBaseEnv);
+
         // Validate only the credentials relevant to this agent, after expansion.
         // Gemini validates in its backend after resolving cloud/local login tokens.
         const unexpandedAuthVars = getUnexpandedSessionAuthVariables(extraEnv, options.agent);
@@ -476,7 +480,7 @@ export async function startDaemon(): Promise<void> {
           const tmuxEnv: Record<string, string> = {};
 
           // Add all daemon environment variables (filtering out undefined)
-          for (const [key, value] of Object.entries(process.env)) {
+          for (const [key, value] of Object.entries(spawnBaseEnv)) {
             if (value !== undefined) {
               tmuxEnv[key] = value;
             }
@@ -595,7 +599,7 @@ export async function startDaemon(): Promise<void> {
             detached: true,  // Sessions stay alive when daemon stops
             stdio: ['ignore', 'pipe', 'pipe'],  // Capture stdout/stderr for debugging
             env: {
-              ...process.env,
+              ...spawnBaseEnv,
               ...extraEnv
             }
           });

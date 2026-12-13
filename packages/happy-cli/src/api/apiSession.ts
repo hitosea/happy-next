@@ -2657,6 +2657,9 @@ export class ApiSessionClient extends EventEmitter {
         if (this.metadata?.subsession?.parentSessionId) {
             return this.metadata.subsession;
         }
+        if (this.metadata?.startedBy !== 'daemon' && this.metadata?.startedFromDaemon !== true) {
+            return null;
+        }
         const envCfg = readSubsessionEnv();
         return envCfg ? toInitialSubsessionMetadata(envCfg) : null;
     }

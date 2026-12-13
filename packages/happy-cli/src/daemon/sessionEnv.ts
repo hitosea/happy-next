@@ -1,13 +1,22 @@
 import { ANTIGRAVITY_RESUME_SESSION_ID_ENV } from '@/antigravity/constants';
 import { DEEPSEEK_RESUME_SESSION_ID_ENV } from '@/deepseek/constants';
-import { QODER_RESUME_SESSION_ID_ENV } from '@/qoder/constants';
+import {
+  DEEPSEEK_INTERACTIVE_TOOLS_ENV,
+  DEEPSEEK_STEER_PORT_ENV,
+  DEEPSEEK_STEER_TOKEN_ENV,
+} from '@/deepseek/steering';
+import { QODER_BUILD_ENV, QODER_RESUME_SESSION_ID_ENV } from '@/qoder/constants';
 import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
 
-// Variables that belong to one session: the daemon sets them for the session it spawns, and the
-// agent running in it (Claude Code) adds its own. A daemon started from inside a session — `happy
-// daemon start` run by the agent, or by a script it ran — inherits them, and every session, task
-// and command it spawns would then resume that session under its title.
-const sessionEnvKeys = [
+// Variables that belong to one Happy session. A daemon started from inside a session — `happy
+// daemon start` run by the agent, or by a script it ran — inherits them, and every session it
+// spawns would then resume that session under its title.
+//
+// Keep this list to Happy's own session state. Agent runtime variables (ANTIGRAVITY_*, CODEX_*,
+// DSH_*, ...) belong to each agent and are not enumerated here. New Happy session fields must use
+// the HAPPY_SESSION_* or HAPPY_SUBSESSION_* prefix, which the namespace sweep below clears
+// automatically.
+const happyLegacySessionEnvKeys: readonly string[] = [
   'HAPPY_CLAUDE_RESUME_SESSION_ID',
   'HAPPY_CLAUDE_SKIP_FORK_SESSION',
   'HAPPY_CLAUDE_BACKFILL',
@@ -19,7 +28,12 @@ const sessionEnvKeys = [
   QODER_RESUME_SESSION_ID_ENV,
   'HAPPY_CODEX_RESUME_FILE',
   'HAPPY_CODEX_BACKFILL',
-  'HAPPY_SESSION_TITLE',
+  'HAPPY_INITIAL_PERMISSION_MODE',
+  QODER_BUILD_ENV,
+  DEEPSEEK_STEER_PORT_ENV,
+  DEEPSEEK_STEER_TOKEN_ENV,
+  DEEPSEEK_INTERACTIVE_TOOLS_ENV,
+  'HAPPY_HTTP_MCP_URL',
   APPEND_SYSTEM_PROMPT_ENV,
   'HAPPY_FORKED_FROM_SESSION_ID',
   'HAPPY_FORKED_FROM_TITLE',
@@ -30,6 +44,7 @@ const sessionEnvKeys = [
   'HAPPY_WORKSPACE_PATH',
   'HAPPY_EXTRA_MCP_SERVERS',
   'HAPPY_SCHEDULED_TASK_BOOTSTRAP',
+  // Claude Code's own session runtime, kept here because Claude has no adapter-level cleanup.
   'CLAUDECODE',
   'CLAUDE_PID',
   'CLAUDE_EFFORT',
@@ -43,9 +58,24 @@ const sessionEnvKeys = [
   'CLAUDE_CODE_EXECPATH',
 ];
 
+// Legacy global/host-level peer policy settings that share the HAPPY_SESSION_ prefix.
+// Explicitly preserved so machine-wide daemon configurations (e.g. systemd env) keep working.
+const preservedHappySessionEnvKeys: ReadonlySet<string> = new Set([
+  'HAPPY_SESSION_PEER_PRIVATE',
+  'HAPPY_SESSION_PEER_MAX_HOPS',
+]);
+
 /** Removes the variables of the session the daemon may have been started from. */
 export function dropSessionEnv(env: NodeJS.ProcessEnv): void {
-  for (const key of sessionEnvKeys) {
+  for (const key of happyLegacySessionEnvKeys) {
     delete env[key];
+  }
+  // Session-scoped namespaces grow over time; clear both so a new field cannot leak.
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('HAPPY_SUBSESSION_')) {
+      delete env[key];
+    } else if (key.startsWith('HAPPY_SESSION_') && !preservedHappySessionEnvKeys.has(key)) {
+      delete env[key];
+    }
   }
 }

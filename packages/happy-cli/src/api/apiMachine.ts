@@ -354,7 +354,15 @@ export class ApiMachineClient {
                 throw new Error('Directory is required');
             }
 
-            const result = await spawnSession({ directory, sessionId, resumeSessionId, sessionTitle, appendSystemPrompt, forkedFrom, skipForkSession, machineId, approvedNewDirectoryCreation, agent, qoderBuild: parseQoderBuild(qoderBuild), token, environmentVariables, worktreeBasePath, worktreeBranchName, workspaceRepos, workspacePath, repoScripts, mcpServers });
+            // Ordinary app-initiated spawns must never carry subsession ownership; only
+            // SESSION_PEER_SPAWN_RPC may assign HAPPY_SUBSESSION_* variables.
+            const sanitizedEnvironmentVariables = environmentVariables && typeof environmentVariables === 'object'
+                ? Object.fromEntries(
+                    Object.entries(environmentVariables).filter(([key]) => !key.startsWith('HAPPY_SUBSESSION_')),
+                )
+                : environmentVariables;
+
+            const result = await spawnSession({ directory, sessionId, resumeSessionId, sessionTitle, appendSystemPrompt, forkedFrom, skipForkSession, machineId, approvedNewDirectoryCreation, agent, qoderBuild: parseQoderBuild(qoderBuild), token, environmentVariables: sanitizedEnvironmentVariables, worktreeBasePath, worktreeBranchName, workspaceRepos, workspacePath, repoScripts, mcpServers });
 
             switch (result.type) {
                 case 'success':

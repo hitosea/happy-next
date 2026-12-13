@@ -57,6 +57,8 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
                         ...payload,
                     }, accountKey),
                 ),
+            invokeAppSpawn: (params: Record<string, unknown>) =>
+                rpcManager.invokeLocal('spawn-happy-session', params),
         };
     }
 
@@ -137,6 +139,31 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
             environmentVariables: expect.objectContaining({
                 HAPPY_INITIAL_PERMISSION_MODE: 'full-auto',
             }),
+        }));
+    });
+
+    it('strips HAPPY_SUBSESSION_* from ordinary spawn-happy-session RPC environmentVariables', async () => {
+        const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess-normal' }));
+        const { invokeAppSpawn } = setupMachine(spawnSession);
+
+        const res = await invokeAppSpawn({
+            directory: tempCodexHome,
+            agent: 'antigravity',
+            environmentVariables: {
+                HAPPY_SUBSESSION_PARENT_ID: 'parent-lead',
+                HAPPY_SUBSESSION_ROOT_ID: 'parent-lead',
+                HAPPY_SUBSESSION_DEPTH: '1',
+                GITHUB_TOKEN: 'ghp_keep_me',
+            },
+        });
+
+        expect(res).toEqual({ type: 'success', sessionId: 'sess-normal' });
+        expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            directory: tempCodexHome,
+            agent: 'antigravity',
+            environmentVariables: {
+                GITHUB_TOKEN: 'ghp_keep_me',
+            },
         }));
     });
 });

@@ -12,6 +12,7 @@ import { join } from 'path';
 import { configuration } from '@/configuration';
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI';
 import { delay } from '@/utils/time';
+import { dropSessionEnv } from './sessionEnv';
 
 async function daemonPost(path: string, body?: any): Promise<{ error?: string } | any> {
   const state = await readDaemonState();
@@ -256,10 +257,12 @@ export async function stopDaemon() {
  * a detached daemon has no terminal to complete interactive auth.
  */
 export function startDaemonDetached(): void {
+  const env = { ...process.env };
+  dropSessionEnv(env);
   const child = spawnHappyCLI(['daemon', 'start-sync'], {
     detached: true,
     stdio: 'ignore',
-    env: process.env,
+    env,
   });
   child.unref();
 }
