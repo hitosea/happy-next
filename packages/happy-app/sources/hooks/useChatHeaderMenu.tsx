@@ -22,8 +22,11 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
     onNewSessionHere?: () => void;
     /** The CLI version the session can be upgraded to, while it can. */
     cliUpgrade?: string | null;
+    /** For active subsessions: whether turns auto-report back to the parent session (`null` omits the menu item). */
+    subsessionAutoCallback?: boolean | null;
+    onToggleSubsessionAutoCallback?: () => void;
 }) {
-    const { onDetails, onNewSessionHere, cliUpgrade } = actions;
+    const { onDetails, onNewSessionHere, cliUpgrade, subsessionAutoCallback, onToggleSubsessionAutoCallback } = actions;
     const router = useRouter();
     const sessionRef = React.useRef(session);
     sessionRef.current = session;
@@ -44,6 +47,17 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
     const canArchive = !!session && canArchiveSession(session, session.presence === 'online');
     const items = React.useMemo(() => {
         const items: ActionMenuItem[] = [];
+        if (subsessionAutoCallback !== undefined && subsessionAutoCallback !== null && onToggleSubsessionAutoCallback) {
+            items.push({
+                label: subsessionAutoCallback
+                    ? t('subsession.menuDisconnectAutoCallback')
+                    : t('subsession.menuReconnectAutoCallback'),
+                icon: subsessionAutoCallback
+                    ? { ionicon: 'unlink-outline', sfSymbol: 'xmark.circle' }
+                    : { ionicon: 'link-outline', sfSymbol: 'link' },
+                onPress: onToggleSubsessionAutoCallback,
+            });
+        }
         if (onDetails) {
             items.push({ label: t('sessionInfo.title'), icon: { ionicon: 'information-circle-outline', sfSymbol: 'info.circle' }, onPress: onDetails });
         }
@@ -63,7 +77,7 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
             items.push({ label: t('sessionInfo.archiveSession'), icon: { ionicon: 'archive-outline', sfSymbol: 'archivebox' }, destructive: true, onPress: archive, startsSection: true });
         }
         return items.length > 1 ? items : null;
-    }, [onDetails, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, canArchive, archive]);
+    }, [subsessionAutoCallback, onToggleSubsessionAutoCallback, onDetails, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, canArchive, archive]);
 
     return { items, archiveMenu };
 }

@@ -35,7 +35,7 @@ import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { Modal } from '@/modal';
 import { voiceHooks } from '@/realtime/hooks/voiceHooks';
 import { startRealtimeSession, stopRealtimeSession } from '@/realtime/RealtimeSession';
-import { sessionAbort, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
+import { sessionAbort, sessionSetSubsessionAutoCallback, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
 import { storage, useIsDataReady, useRealtimeStatus, useSessionMessages, useSessionMessagesFetching, useSessionPendingMessages, useSessionCanSteer, useSessionUsage, useSetting } from '@/sync/storage';
 import { useMachine, useRememberedModelMode, useSession } from '@/sync/storage';
 import { agentChoiceOf, type AgentType } from '@/utils/agentChoice';
@@ -137,25 +137,83 @@ export const SessionView = React.memo((props: { id: string }) => {
         }
     }, [navigation, router]);
 
+    const parentSessionId = session?.parentSessionId ?? session?.metadata?.subsession?.parentSessionId ?? null;
+    const parentSession = useSession(parentSessionId ?? '');
+    const parentSessionName = React.useMemo(
+        () => (parentSession ? getSessionName(parentSession) : null),
+        [parentSession],
+    );
+    const isArchivedSession = !!session && isSessionArchived(session);
+    const hasSubsessionLinkControl = !!session && !session.accessLevel && !!parentSessionId && !isArchivedSession;
+    const subsessionAutoCallback = session?.metadata?.subsession?.autoCallback !== false;
+    const [togglingSubsessionAutoCallback, setTogglingSubsessionAutoCallback] = React.useState(false);
+
+    const handleSubsessionLinkPress = React.useCallback(async () => {
+        if (!hasSubsessionLinkControl || togglingSubsessionAutoCallback) return;
+        hapticsLight();
+        const currentlyEnabled = subsessionAutoCallback;
+        const confirmed = await Modal.confirm(
+            currentlyEnabled
+                ? t('subsession.autoCallbackEnabledTitle')
+                : t('subsession.autoCallbackDisabledTitle'),
+            currentlyEnabled
+                ? (parentSessionName
+                    ? t('subsession.autoCallbackEnabledMessage', { parent: parentSessionName })
+                    : t('subsession.autoCallbackEnabledMessageGeneric'))
+                : (parentSessionName
+                    ? t('subsession.autoCallbackDisabledMessage', { parent: parentSessionName })
+                    : t('subsession.autoCallbackDisabledMessageGeneric')),
+            {
+                cancelText: t('common.cancel'),
+                confirmText: currentlyEnabled
+                    ? t('subsession.disconnectAutoCallback')
+                    : t('subsession.reconnectAutoCallback'),
+                destructive: currentlyEnabled,
+            },
+        );
+        if (!confirmed) return;
+
+        const nextEnabled = !currentlyEnabled;
+        setTogglingSubsessionAutoCallback(true);
+        try {
+            await sessionSetSubsessionAutoCallback(sessionId, nextEnabled);
+            showToast(
+                nextEnabled
+                    ? t('subsession.autoCallbackEnabledToast')
+                    : t('subsession.autoCallbackDisabledToast'),
+            );
+        } catch {
+            Modal.alert(t('common.error'), t('subsession.autoCallbackUpdateFailed'));
+        } finally {
+            setTogglingSubsessionAutoCallback(false);
+        }
+    }, [hasSubsessionLinkControl, togglingSubsessionAutoCallback, subsessionAutoCallback, parentSessionName, sessionId]);
+
     const baseHeaderTitleWidth = getNativeHeaderTitleWidth({
         screenWidth: Math.min(screenWidth, layout.headerMaxWidth),
         leftActionCount: Platform.OS === 'web' ? 1 : undefined,
-        rightActionCount: 2,
+        rightActionCount: hasSubsessionLinkControl ? 3 : 2,
     });
     // iOS uses the system header: UIKit shifts the fixed-width title to avoid overlapping the
     // header-right buttons, which breaks centering when the leading action gap grows past the
     // 4px baseline assumed by getNativeHeaderTitleWidth. Trim the extra gap symmetrically (×2)
     // so the title stays geometrically centered.
     const headerTitleWidth = Platform.OS === 'ios' && baseHeaderTitleWidth !== undefined
-        ? baseHeaderTitleWidth - (HEADER_LEADING_ACTION_MARGIN - 4) * 2
+        ? baseHeaderTitleWidth - Math.max(0, HEADER_LEADING_ACTION_MARGIN - 4) * 2
         : baseHeaderTitleWidth;
 
     // Narrow phones left-align the header title; tablets, web and Mac stay centered.
     const isNarrowPhone = Platform.OS !== 'web' && !isRunningOnMac() && !isTablet;
+    // iOS native header splits a controllable subsession's header-right into 1 + 2 Liquid Glass pills
+    // (standalone link circle + original "+" & avatar capsule).
+    const useIosSplitHeaderRight = Platform.OS === 'ios' && !isRunningOnMac() && hasSubsessionLinkControl;
     // iOS centers the titleView regardless of alignment options, so give it the full available
     // width and left-align the text inside it. Reserve room on the right so a long title keeps
-    // clear of the two header-right buttons.
-    const leftAlignTitleWidth = Math.max(140, Math.min(screenWidth, layout.headerMaxWidth) - 192);
+    // clear of the header-right buttons.
+    const leftAlignTitleWidth = Math.max(
+        120,
+        Math.min(screenWidth, layout.headerMaxWidth) - (useIosSplitHeaderRight ? 248 : hasSubsessionLinkControl ? 236 : 192),
+    );
 
     // Track if we've confirmed the session doesn't exist after data loads
     const [sessionNotFound, setSessionNotFound] = React.useState(false);
@@ -230,6 +288,8 @@ export const SessionView = React.memo((props: { id: string }) => {
         onDetails: headerProps.onAvatarPress,
         onNewSessionHere: headerNewSession,
         cliUpgrade: headerCliUpgrade,
+        subsessionAutoCallback: hasSubsessionLinkControl ? subsessionAutoCallback : null,
+        onToggleSubsessionAutoCallback: hasSubsessionLinkControl ? handleSubsessionLinkPress : undefined,
     });
     const [headerMenuVisible, setHeaderMenuVisible] = React.useState(false);
     const openHeaderMenu = React.useCallback(() => {
@@ -265,7 +325,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                 onPress={handleBackPress}
             />
         ) : undefined,
-        headerRight: hasSession ? () => (
+        headerRight: hasSession && !useIosSplitHeaderRight ? () => (
             <ChatHeaderRight
                 sessionId={sessionId}
                 flavor={session.metadata?.flavor}
@@ -274,14 +334,57 @@ export const SessionView = React.memo((props: { id: string }) => {
                 onAvatarPress={headerProps.onAvatarPress}
                 cliUpgrade={headerCliUpgrade}
                 onNewSession={headerNewSession}
+                subsessionAutoCallback={hasSubsessionLinkControl ? subsessionAutoCallback : null}
+                subsessionAutoCallbackLoading={togglingSubsessionAutoCallback}
+                onSubsessionLinkPress={hasSubsessionLinkControl ? handleSubsessionLinkPress : undefined}
                 menu={headerMenu}
                 onOpenMenu={openHeaderMenu}
             />
         ) : undefined,
+        // On iOS, separate the subsession link toggle into its own circular glass pill to the left
+        // of the original 2-button capsule (`1 + 2`). `index: 1` places the fixed space between the
+        // two reversed custom right items in RNSScreenStackHeaderConfig.
+        unstable_headerRightItems: hasSession && useIosSplitHeaderRight ? () => [
+            {
+                type: 'custom' as const,
+                element: (
+                    <SubsessionLinkHeaderButton
+                        autoCallback={subsessionAutoCallback}
+                        loading={togglingSubsessionAutoCallback}
+                        onPress={handleSubsessionLinkPress}
+                        menu={headerMenu}
+                        onOpenMenu={openHeaderMenu}
+                    />
+                ),
+            },
+            {
+                type: 'spacing' as const,
+                spacing: 8,
+                ...({ index: 1 } as Record<string, number>),
+            },
+            {
+                type: 'custom' as const,
+                element: (
+                    <ChatHeaderRight
+                        sessionId={sessionId}
+                        flavor={session.metadata?.flavor}
+                        avatarId={headerProps.avatarId}
+                        isConnected={headerProps.isConnected}
+                        onAvatarPress={headerProps.onAvatarPress}
+                        cliUpgrade={headerCliUpgrade}
+                        onNewSession={headerNewSession}
+                        subsessionAutoCallback={null}
+                        menu={headerMenu}
+                        onOpenMenu={openHeaderMenu}
+                    />
+                ),
+            },
+        ] : undefined,
     }), [
-        shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, headerProps, leftAlignTitleWidth,
+        shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, useIosSplitHeaderRight, headerProps, leftAlignTitleWidth,
         headerTitleWidth, headerSubtitleColor, headerTintColor, handleBackPress, hasSession,
-        headerNewSession, headerCliUpgrade, headerMenu, openHeaderMenu,
+        headerNewSession, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
+        togglingSubsessionAutoCallback, handleSubsessionLinkPress, headerMenu, openHeaderMenu,
     ]);
 
     return (
@@ -1884,6 +1987,36 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
  * of the button pressed, as the sessions list's "+" in the same capsule does; elsewhere as a sheet
  * (`onOpenMenu`).
  */
+const SubsessionLinkHeaderButton = React.memo((props: {
+    autoCallback: boolean;
+    loading?: boolean;
+    onPress: () => void;
+    menu: ActionMenuItem[] | null;
+    onOpenMenu: () => void;
+    leading?: boolean;
+}) => {
+    const { theme } = useUnistyles();
+    const menu = props.menu ? { items: props.menu, onOpen: props.onOpenMenu } : undefined;
+    const tooltip = props.autoCallback
+        ? t('subsession.autoCallbackEnabledTooltip')
+        : t('subsession.autoCallbackDisabledTooltip');
+    return (
+        <HeaderButton
+            onPress={props.onPress}
+            menu={menu}
+            accessibilityLabel={tooltip}
+            leading={props.leading}
+        >
+            <Ionicons
+                name={props.autoCallback ? 'link-outline' : 'unlink-outline'}
+                size={22}
+                color={props.autoCallback ? theme.colors.header.tint : theme.colors.textSecondary}
+                style={props.loading ? { opacity: 0.5 } : undefined}
+            />
+        </HeaderButton>
+    );
+});
+
 const ChatHeaderRight = React.memo((props: {
     sessionId?: string;
     flavor?: string | null;
@@ -1893,6 +2026,10 @@ const ChatHeaderRight = React.memo((props: {
     /** The CLI version this session can restart on; its icon then takes the avatar's place. */
     cliUpgrade: string | null;
     onNewSession?: () => void;
+    /** For active subsessions: whether turns auto-report back to the parent session (`null` hides the button). */
+    subsessionAutoCallback?: boolean | null;
+    subsessionAutoCallbackLoading?: boolean;
+    onSubsessionLinkPress?: () => void;
     menu: ActionMenuItem[] | null;
     onOpenMenu: () => void;
 }) => {
@@ -1900,6 +2037,16 @@ const ChatHeaderRight = React.memo((props: {
     const menu = props.menu ? { items: props.menu, onOpen: props.onOpenMenu } : undefined;
     return (
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {props.subsessionAutoCallback !== undefined && props.subsessionAutoCallback !== null && props.onSubsessionLinkPress ? (
+                <SubsessionLinkHeaderButton
+                    autoCallback={props.subsessionAutoCallback}
+                    loading={props.subsessionAutoCallbackLoading}
+                    onPress={props.onSubsessionLinkPress}
+                    menu={props.menu}
+                    onOpenMenu={props.onOpenMenu}
+                    leading
+                />
+            ) : null}
             {props.onNewSession ? (
                 <HeaderButton
                     onPress={props.onNewSession}

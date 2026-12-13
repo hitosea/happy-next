@@ -2617,6 +2617,7 @@ export class ApiSessionClient extends EventEmitter {
     private reportSubsessionOutcome(status: SubsessionCallbackStatus, errorText?: string): void {
         const subMeta = this.getSubsessionMetadata();
         if (!subMeta || subMeta.autoCallback === false) {
+            this.subsessionTurnActive = false;
             return;
         }
         if (status === 'completed' && !this.subsessionTurnActive) {

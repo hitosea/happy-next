@@ -919,6 +919,76 @@ export async function sessionUpdateMetadataFields(
 }
 
 /**
+ * Toggle whether a first-class subsession automatically reports turn completions back to its parent session.
+ * Merges into the latest `metadata.subsession` on version-mismatch retries so concurrent CLI status updates
+ * are preserved, and updates the local store immediately on success.
+ */
+export async function sessionSetSubsessionAutoCallback(
+    sessionId: string,
+    autoCallback: boolean,
+    maxRetries: number = 3
+): Promise<{ version: number; metadata: Metadata }> {
+    const session = storage.getState().sessions[sessionId];
+    if (!session?.metadata) {
+        throw new Error(`Session metadata unavailable for ${sessionId}`);
+    }
+    const parentSessionId = session.parentSessionId ?? session.metadata.subsession?.parentSessionId;
+    if (!parentSessionId) {
+        throw new Error(`Session ${sessionId} is not a subsession`);
+    }
+
+    const sessionEncryption = sync.encryption.getSessionEncryption(sessionId);
+    if (!sessionEncryption) {
+        throw new Error(`Session encryption not found for ${sessionId}`);
+    }
+
+    const fallbackDepth = typeof session.subsessionDepth === 'number' && session.subsessionDepth >= 1
+        ? session.subsessionDepth
+        : 1;
+    const applyChange = (base: Metadata): Metadata => ({
+        ...base,
+        subsession: {
+            ...(base.subsession ?? { parentSessionId, depth: fallbackDepth }),
+            autoCallback,
+        },
+    });
+
+    let currentVersion = session.metadataVersion;
+    let metadataToSend = applyChange(session.metadata);
+
+    for (let retryCount = 0; retryCount < maxRetries; retryCount++) {
+        const encryptedMetadata = await sessionEncryption.encryptRaw(metadataToSend);
+        const result = await apiSocket.emitWithAck<{
+            result: 'success' | 'version-mismatch' | 'error';
+            version?: number;
+            metadata?: string;
+            message?: string;
+        }>('update-metadata', {
+            sid: sessionId,
+            metadata: encryptedMetadata,
+            expectedVersion: currentVersion,
+        });
+
+        if (result.result === 'success') {
+            const version = result.version!;
+            const latest = storage.getState().sessions[sessionId];
+            if (latest) {
+                storage.getState().applySessions([{ ...latest, metadata: metadataToSend, metadataVersion: version }]);
+            }
+            return { version, metadata: metadataToSend };
+        } else if (result.result === 'version-mismatch') {
+            currentVersion = result.version!;
+            const latestMetadata = await sessionEncryption.decryptRaw(result.metadata!) as Metadata;
+            metadataToSend = applyChange(latestMetadata);
+        } else {
+            throw new Error(result.message || 'Failed to update subsession auto-callback');
+        }
+    }
+
+    throw new Error(`Failed to update after ${maxRetries} retries due to version conflicts`);
+}
+
+/**
  * Abort the current session operation
  */
 export async function sessionAbort(sessionId: string): Promise<void> {
