@@ -4,7 +4,7 @@
 // archiving it. Rows the session does not allow are left
 // out, and with only the details left there is no menu (`items` is null) — the avatar's tap is it.
 //
-// `archiveMenu` is the archive's worktree choice; the caller renders it.
+// `archiveMenu` holds the archive's menus (worktree, then subsessions); the caller renders it.
 import * as React from 'react';
 import { useRouter } from 'expo-router';
 import type { ActionMenuItem } from '@/components/ActionMenu';

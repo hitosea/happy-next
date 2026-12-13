@@ -1,15 +1,19 @@
 // Archiving a session, wherever it is offered: its row's menu in the list, its info page and the
 // chat header's menu. A session in a worktree (or a multi-repo workspace) first asks what becomes
 // of the worktree — kept, cleaned up keeping the branch, or cleaned up with the branch deleted —
-// and any other session confirms in an alert. `archiveMenu` is that worktree choice; the caller
-// renders it.
+// and a session with unarchived subsessions asks whether they go too. Both are action menus, so
+// `archiveMenu` is a fragment of the two; the caller renders it.
 //
 // `archive` is stable across renders, reading the session as it is when pressed, so it can sit in
 // memoized menu items (the chat header's go into navigator options, which re-render the stack).
 // The session may be missing (a screen still loading it), and then there is nothing to archive.
 import * as React from 'react';
+import { View } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
+import { Text } from '@/components/StyledText';
+import { Typography } from '@/constants/Typography';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
 import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
@@ -46,8 +50,11 @@ export function useSessionArchive(session: Session | null | undefined, options: 
     const [archivingWithChildren, performArchiveWithChildren] = useHappyAction(() => runArchive(true));
     const archiving = archivingParent || archivingWithChildren;
 
-    const [archiveMenuVisible, setArchiveMenuVisible] = React.useState(false);
-    const [archiveMenuItems, setArchiveMenuItems] = React.useState<ActionMenuItem[]>([]);
+    const [worktreeMenuVisible, setWorktreeMenuVisible] = React.useState(false);
+    const [worktreeMenuItems, setWorktreeMenuItems] = React.useState<ActionMenuItem[]>([]);
+    const [subsessionsMenuVisible, setSubsessionsMenuVisible] = React.useState(false);
+    const [subsessionsMenuItems, setSubsessionsMenuItems] = React.useState<ActionMenuItem[]>([]);
+    const [subsessionsMenuMessage, setSubsessionsMenuMessage] = React.useState('');
 
     const confirmAndArchive = React.useCallback((params?: {
         beforeArchiveAction?: () => Promise<void>;
@@ -67,15 +74,12 @@ export function useSessionArchive(session: Session | null | undefined, options: 
             }
         };
         if (archivableChildren.length > 0) {
-            Modal.alert(
-                t('subsession.archiveWithChildrenTitle'),
-                t('subsession.archiveWithChildrenMessage', { count: archivableChildren.length }),
-                [
-                    { text: t('common.cancel'), style: 'cancel' },
-                    { text: t('subsession.archiveParentOnly'), onPress: execute(false) },
-                    { text: t('subsession.archiveAll'), style: 'destructive', onPress: execute(true) },
-                ],
-            );
+            setSubsessionsMenuMessage(t('subsession.archiveWithChildrenMessage', { count: archivableChildren.length }));
+            setSubsessionsMenuItems([
+                { label: t('subsession.archiveParentOnly'), onPress: execute(false) },
+                { label: t('subsession.archiveAll'), destructive: true, onPress: execute(true) },
+            ]);
+            setSubsessionsMenuVisible(true);
             return;
         }
         if (params?.skipPlainConfirm) {
@@ -112,25 +116,66 @@ export function useSessionArchive(session: Session | null | undefined, options: 
                     },
                 });
             };
-            setArchiveMenuItems([
+            setWorktreeMenuItems([
                 { label: t('sessionInfo.worktree.archiveKeepWorktree'), onPress: () => confirmAndArchive({ skipPlainConfirm: true }) },
                 { label: t('sessionInfo.worktree.archiveCleanupKeepBranch'), onPress: cleanUpThenArchive(false) },
                 { label: t('sessionInfo.worktree.archiveCleanupDeleteBranch'), destructive: true, onPress: cleanUpThenArchive(true) },
             ]);
-            setArchiveMenuVisible(true);
+            setWorktreeMenuVisible(true);
             return;
         }
         confirmAndArchive();
     }, [confirmAndArchive]);
 
     const archiveMenu = (
-        <ActionMenuModal
-            visible={archiveMenuVisible}
-            title={t('sessionInfo.worktree.archiveWorktreeConfirm')}
-            items={archiveMenuItems}
-            onClose={() => setArchiveMenuVisible(false)}
-        />
+        <>
+            <ActionMenuModal
+                visible={worktreeMenuVisible}
+                title={t('sessionInfo.worktree.archiveWorktreeConfirm')}
+                items={worktreeMenuItems}
+                onClose={() => setWorktreeMenuVisible(false)}
+            />
+            <ActionMenuModal
+                visible={subsessionsMenuVisible}
+                headerContent={subsessionsMenuMessage ? (
+                    <View style={styles.subsessionsMenuHeader}>
+                        <Text style={styles.subsessionsMenuTitle}>{t('subsession.archiveWithChildrenTitle')}</Text>
+                        <Text style={styles.subsessionsMenuMessage}>{subsessionsMenuMessage}</Text>
+                    </View>
+                ) : null}
+                items={subsessionsMenuItems}
+                onClose={() => setSubsessionsMenuVisible(false)}
+            />
+        </>
     );
 
     return { archiving, archive, archiveMenu };
 }
+
+const styles = StyleSheet.create((theme) => ({
+    // Title and message are one header block: ActionMenu's own title row would draw its divider
+    // between the two, leaving the message looking like a section of its own.
+    subsessionsMenuHeader: {
+        paddingHorizontal: 20,
+        paddingTop: 14,
+        paddingBottom: 14,
+        alignItems: 'center',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.divider,
+    },
+    subsessionsMenuTitle: {
+        fontSize: 13,
+        lineHeight: 18,
+        textAlign: 'center',
+        color: theme.colors.textSecondary,
+        ...Typography.default('semiBold'),
+    },
+    subsessionsMenuMessage: {
+        marginTop: 4,
+        fontSize: 13,
+        lineHeight: 18,
+        textAlign: 'center',
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+}));
