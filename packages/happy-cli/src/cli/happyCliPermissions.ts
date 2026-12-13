@@ -44,7 +44,6 @@ const READ_ONLY_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['subsession', 'read'],
     ['subsession', 'show'],
     ['schedule', 'list'],
-    ['schedule', 'show'],
 ];
 
 const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
@@ -54,8 +53,6 @@ const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['run', 'stop'],
     ['session', 'create'],
     ['session', 'send'],
-    ['session', 'control'],
-    ['session', 'abort'],
     ['session', 'privacy'],
     ['subsession', 'create'],
     ['subsession', 'spawn'],
@@ -264,6 +261,22 @@ export function classifyHappyCliCommand(
     // Help flag on any known platform namespace (`happy session --help`, `happy orch submit --help`, etc.).
     if (KNOWN_PLATFORM_GROUPS.has(args[0]) && (args.includes('--help') || args.includes('-h'))) {
         return { kind: 'read-only', subcommand: [args[0], '--help'] };
+    }
+
+    // `happy session privacy` without mutating flags (--private / --public / --input*) is a pure read-only query.
+    if (matchesSubcommandPrefix(args, ['session', 'privacy'])) {
+        const rest = args.slice(2);
+        const mutates = rest.some((arg) =>
+            arg === '--private'
+            || arg.startsWith('--private=')
+            || arg === '--public'
+            || arg.startsWith('--public=')
+            || arg === '--input'
+            || arg.startsWith('--input=')
+            || arg === '--input-file'
+            || arg.startsWith('--input-file='),
+        );
+        return { kind: mutates ? 'write' : 'read-only', subcommand: ['session', 'privacy'] };
     }
 
     for (const pattern of READ_ONLY_SUBCOMMANDS) {

@@ -62,6 +62,18 @@ export function readSessionBinding(id: string): SessionBinding | null {
     }
 }
 
+export function pickLatestNativeSessionId(binding: Pick<SessionBinding, 'nativeSessionIds' | 'emptyNativeSessionIds'> | null | undefined): string | undefined {
+    if (!binding || !Array.isArray(binding.nativeSessionIds)) return undefined;
+    const emptySet = new Set(binding.emptyNativeSessionIds ?? []);
+    for (let i = binding.nativeSessionIds.length - 1; i >= 0; i -= 1) {
+        const candidate = binding.nativeSessionIds[i];
+        if (candidate && !emptySet.has(candidate)) {
+            return candidate;
+        }
+    }
+    return undefined;
+}
+
 export function listSessionBindings(): SessionBinding[] {
     try { return readdirSync(directory()).filter(name => name.endsWith('.json')).flatMap(name => {
         const binding = readSessionBinding(name.slice(0, -5));

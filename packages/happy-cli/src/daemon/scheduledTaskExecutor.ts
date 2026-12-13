@@ -14,7 +14,7 @@ import {
     sealScheduledRunResult,
     type ScheduledTaskEnvelopeOpener,
 } from '@/scheduledTasks/seal';
-import { readSessionBinding, type SessionBinding } from '@/daemon/sessionBinding';
+import { pickLatestNativeSessionId, readSessionBinding, type SessionBinding } from '@/daemon/sessionBinding';
 import type {
     ScheduledTaskCancelPayload,
     ScheduledTaskDispatchPayload,
@@ -187,17 +187,6 @@ export function createScheduledWorktree(
         branchName,
         basePath,
     };
-}
-
-function pickLatestNativeSessionId(binding: SessionBinding): string | undefined {
-    const emptySet = new Set(binding.emptyNativeSessionIds ?? []);
-    for (let i = binding.nativeSessionIds.length - 1; i >= 0; i -= 1) {
-        const candidate = binding.nativeSessionIds[i];
-        if (candidate && !emptySet.has(candidate)) {
-            return candidate;
-        }
-    }
-    return undefined;
 }
 
 export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {

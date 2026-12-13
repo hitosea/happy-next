@@ -58,6 +58,13 @@ export interface PeerSessionInfo {
     busyReason?: string | null;
     autoCallDepth?: number;
     maxAutoCallDepth?: number;
+    modelMode?: string | null;
+    permissionMode?: string | null;
+    worktreeBranch?: string | null;
+    worktreeBasePath?: string | null;
+    lastError?: string | null;
+    nativeSessionId?: string | null;
+    qoderBuild?: 'intl' | 'cn' | null;
 }
 
 export interface PeerReadableMessage {
@@ -71,6 +78,9 @@ export interface PeerReadResult {
     ok: true;
     sessionId: string;
     title: string | null;
+    status?: string | null;
+    busy?: boolean | null;
+    busyReason?: string | null;
     messages: PeerReadableMessage[];
     hasMore: boolean;
 }
@@ -84,6 +94,9 @@ export interface PeerSendResult {
     chainId?: string;
     depth?: number;
     maxDepth?: number;
+    resumedFromSessionId?: string;
+    wokeOfflineSession?: boolean;
+    note?: string;
 }
 
 export interface PeerSpawnRequestPayload {
@@ -91,12 +104,16 @@ export interface PeerSpawnRequestPayload {
     purpose: 'session-peer-spawn';
     fromSessionId: string;
     targetMachineId: string;
-    directory: string;
+    directory?: string;
     agent?: string;
     qoderBuild?: 'intl' | 'cn';
     sessionTitle?: string;
     createDirectory?: boolean;
     useWorktree?: boolean;
+    resumeSubsessionId?: string;
+    resumeSessionId?: string;
+    worktreeBasePath?: string;
+    worktreeBranchName?: string;
     subsession?: {
         parentSessionId: string;
         rootSessionId?: string;
@@ -343,6 +360,14 @@ export interface PeerDirectoryEntry {
     host: string | null;
     path: string | null;
     updatedAt: number;
+    modelMode?: string | null;
+    permissionMode?: string | null;
+    worktreeBranch?: string | null;
+    worktreeBasePath?: string | null;
+    lastSummary?: string | null;
+    lastError?: string | null;
+    nativeSessionId?: string | null;
+    qoderBuild?: 'intl' | 'cn' | null;
 }
 
 const MAX_PEER_DIRECTORY_ENTRIES = 200;
@@ -452,6 +477,14 @@ export function updatePeerDirectoryCache(
                 || prev.machineId !== entry.machineId
                 || prev.host !== entry.host
                 || prev.path !== entry.path
+                || (entry.modelMode !== undefined && prev.modelMode !== entry.modelMode)
+                || (entry.permissionMode !== undefined && prev.permissionMode !== entry.permissionMode)
+                || (entry.worktreeBranch !== undefined && prev.worktreeBranch !== entry.worktreeBranch)
+                || (entry.worktreeBasePath !== undefined && prev.worktreeBasePath !== entry.worktreeBasePath)
+                || (entry.lastSummary !== undefined && prev.lastSummary !== entry.lastSummary)
+                || (entry.lastError !== undefined && prev.lastError !== entry.lastError)
+                || (entry.nativeSessionId !== undefined && prev.nativeSessionId !== entry.nativeSessionId)
+                || (entry.qoderBuild !== undefined && prev.qoderBuild !== entry.qoderBuild)
             ) {
                 current[entry.sessionId] = {
                     sessionId: entry.sessionId,
@@ -461,6 +494,14 @@ export function updatePeerDirectoryCache(
                     host: entry.host ?? prev?.host ?? null,
                     path: entry.path ?? prev?.path ?? null,
                     updatedAt: entry.updatedAt || Date.now(),
+                    ...(entry.modelMode !== undefined || prev?.modelMode !== undefined ? { modelMode: entry.modelMode ?? prev?.modelMode ?? null } : {}),
+                    ...(entry.permissionMode !== undefined || prev?.permissionMode !== undefined ? { permissionMode: entry.permissionMode ?? prev?.permissionMode ?? null } : {}),
+                    ...(entry.worktreeBranch !== undefined || prev?.worktreeBranch !== undefined ? { worktreeBranch: entry.worktreeBranch ?? prev?.worktreeBranch ?? null } : {}),
+                    ...(entry.worktreeBasePath !== undefined || prev?.worktreeBasePath !== undefined ? { worktreeBasePath: entry.worktreeBasePath ?? prev?.worktreeBasePath ?? null } : {}),
+                    ...(entry.lastSummary !== undefined || prev?.lastSummary !== undefined ? { lastSummary: entry.lastSummary ?? prev?.lastSummary ?? null } : {}),
+                    ...(entry.lastError !== undefined || prev?.lastError !== undefined ? { lastError: entry.lastError ?? prev?.lastError ?? null } : {}),
+                    ...(entry.nativeSessionId !== undefined || prev?.nativeSessionId !== undefined ? { nativeSessionId: entry.nativeSessionId ?? prev?.nativeSessionId ?? null } : {}),
+                    ...(entry.qoderBuild !== undefined || prev?.qoderBuild !== undefined ? { qoderBuild: entry.qoderBuild ?? prev?.qoderBuild ?? null } : {}),
                 };
                 changed = true;
             }

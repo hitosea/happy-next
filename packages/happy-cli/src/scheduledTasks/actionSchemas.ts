@@ -25,7 +25,7 @@ export const SCHEDULED_TASK_CREATE_INPUT_SCHEMA = {
     timezone: z.string().min(1).max(64).optional(),
     machineId: z.string().min(1).max(128).optional(),
     directory: z.string().min(1).max(4096).optional(),
-    agent: ScheduledTaskAgentSchema.optional(),
+    agent: z.union([ScheduledTaskAgentSchema, z.literal('qodercn')]).optional(),
     qoderBuild: ScheduledTaskQoderBuildSchema.optional(),
     modelMode: z.string().max(128).optional(),
     permissionMode: z.string().max(64).optional(),

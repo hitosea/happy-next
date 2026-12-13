@@ -40,6 +40,12 @@ export interface SubsessionCallbackSummaryPayload {
     flavor?: string | null;
     machineId?: string | null;
     path?: string | null;
+    modelMode?: string | null;
+    permissionMode?: string | null;
+    worktreeBranchName?: string | null;
+    worktreeBasePath?: string | null;
+    nativeSessionId?: string | null;
+    qoderBuild?: 'intl' | 'cn' | null;
 }
 
 export function readSubsessionEnv(env: NodeJS.ProcessEnv = process.env): SubsessionEnvConfig | null {

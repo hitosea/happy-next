@@ -37,7 +37,8 @@ describe('orchestrator slash commands', () => {
     const withTask = expandOrchestratorSlashCommand('/orchestrator fix the failing test');
     expect(withTask?.name).toBe('orchestrator');
     expect(withTask?.prompt).toContain('fix the failing test');
-    expect(withTask?.prompt).toContain('orchestrator_*');
+    expect(withTask?.prompt).toContain('happy subsession');
+    expect(withTask?.prompt).not.toContain('dependency pipeline');
 
     const bare = expandOrchestratorSlashCommand('/orchestrator');
     expect(bare?.name).toBe('orchestrator');

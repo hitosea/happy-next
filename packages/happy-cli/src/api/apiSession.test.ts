@@ -1417,4 +1417,310 @@ describe('ApiSessionClient subsessionControl', () => {
         expect(updatedMeta.lifecycleState).toBe('archived');
         expect(updatedMeta.archivedBy).toBe('cli');
     });
+
+    it('omits directory on remote machine peerCreateSession when directory is not explicitly provided', async () => {
+        let capturedSealed: any = null;
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'rpc-call' && payload.method === 'm-remote:session-peer-spawn') {
+                capturedSealed = payload.params;
+                const { sealPeerPayload } = await import('@/cli/sessionPeer');
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'sess-remote-1',
+                        machineId: 'm-remote',
+                        directory: '/home/remote',
+                    }, key),
+                };
+            }
+            return { ok: true };
+        });
+
+        const client = createClient('dataKey');
+        const created = await client.peerCreateSession({ machineId: 'm-remote', agent: 'codex' });
+        expect(created).toEqual({
+            sessionId: 'sess-remote-1',
+            machineId: 'm-remote',
+            directory: '/home/remote',
+        });
+
+        const { openPeerPayload } = await import('@/cli/sessionPeer');
+        const req = openPeerPayload<any>(capturedSealed, key, { purpose: 'session-peer-spawn' });
+        expect(req.directory).toBeUndefined();
+    });
+
+    it('returns enriched summary counts and decrypted callback metadata in subsessionList', async () => {
+        const { sealSubsessionSummary } = await import('@/cli/subsession');
+        const sealedSummary = sealSubsessionSummary({
+            title: 'Audit worker',
+            summary: 'All checks green after fixing lint.',
+            error: null,
+            flavor: 'codex',
+            machineId: 'm-2',
+            path: '/srv/app',
+            modelMode: 'gpt-6.3-astra:high',
+            permissionMode: 'full-auto',
+            worktreeBranchName: 'subsession/audit',
+            nativeSessionId: 'codex-thread-9',
+        }, key);
+
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                ok: true,
+                data: {
+                    parentSessionId: 'parent-1',
+                    subsessions: [
+                        {
+                            id: 'sub-done',
+                            parentSessionId: 'parent-1',
+                            depth: 1,
+                            batchId: 'batch-a',
+                            status: 'completed',
+                            active: false,
+                            createdAt: 100,
+                            updatedAt: 200,
+                            lastMessageAt: 190,
+                            sealedSummary,
+                            lastEndedAt: 200,
+                        },
+                        {
+                            id: 'sub-fail',
+                            parentSessionId: 'parent-1',
+                            depth: 1,
+                            batchId: 'batch-a',
+                            status: 'failed',
+                            active: false,
+                            createdAt: 100,
+                            updatedAt: 210,
+                            lastMessageAt: 205,
+                            sealedSummary: sealSubsessionSummary({
+                                title: 'Build worker',
+                                summary: null,
+                                error: 'tsc exited with code 2',
+                                flavor: 'claude',
+                                machineId: 'm-1',
+                                path: '/repo',
+                            }, key),
+                        },
+                    ],
+                },
+            },
+        });
+
+        const client = createClient('dataKey');
+        const listed = await client.subsessionList({ batchId: 'batch-a' });
+        expect(listed.summary).toEqual({
+            total: 2,
+            running: 0,
+            completed: 1,
+            failed: 1,
+            stopped: 0,
+            archived: 0,
+        });
+        expect(listed.subsessions[0]).toMatchObject({
+            sessionId: 'sub-done',
+            title: 'Audit worker',
+            flavor: 'codex',
+            modelMode: 'gpt-6.3-astra:high',
+            permissionMode: 'full-auto',
+            worktreeBranch: 'subsession/audit',
+            outputSummary: 'All checks green after fixing lint.',
+            lastError: null,
+        });
+        expect(listed.subsessions[1]).toMatchObject({
+            sessionId: 'sub-fail',
+            lastError: 'tsc exited with code 2',
+        });
+    });
+
+    it('falls back to persisted callback summary on offline subsessionRead (dataKey) and omits messages by default', async () => {
+        const { sealSubsessionSummary } = await import('@/cli/subsession');
+        emitWithAck.mockResolvedValue({ ok: false, error: 'RPC method not available' });
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                ok: true,
+                data: {
+                    subsession: {
+                        id: 'sub-offline-read',
+                        parentSessionId: 'parent-1',
+                        depth: 1,
+                        batchId: null,
+                        status: 'completed',
+                        active: false,
+                        createdAt: 100,
+                        updatedAt: 250,
+                        lastMessageAt: 240,
+                        sealedSummary: sealSubsessionSummary({
+                            title: 'Offline Worker',
+                            summary: 'Final offline summary output',
+                            error: null,
+                            flavor: 'claude',
+                            machineId: 'm-1',
+                            path: '/repo',
+                        }, key),
+                        lastEndedAt: 250,
+                    },
+                },
+            },
+        });
+
+        const client = createClient('dataKey');
+        const defaultRead = await client.subsessionRead({ subsessionId: 'sub-offline-read' });
+        expect(defaultRead).toMatchObject({
+            sessionId: 'sub-offline-read',
+            title: 'Offline Worker',
+            status: 'completed',
+            busy: false,
+            offline: true,
+            source: 'callback_summary',
+            messageCount: 1,
+        });
+        expect(defaultRead.quotedData).toContain('Final offline summary output');
+        expect(defaultRead.messages).toBeUndefined();
+
+        const withMessages = await client.subsessionRead({ subsessionId: 'sub-offline-read', includeMessages: true });
+        expect(withMessages.messages).toHaveLength(1);
+        expect(withMessages.messages?.[0].text).toBe('Final offline summary output');
+    });
+
+    it('wakes and resumes an offline subsession automatically on subsessionSend', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const { sealSubsessionSummary } = await import('@/cli/subsession');
+
+        let spawnPayload: any = null;
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event !== 'rpc-call') return { ok: true };
+            if (payload.method === 'sub-sleeping:session-peer-send') {
+                return { ok: false, error: 'RPC method not available' };
+            }
+            if (payload.method === 'm-2:session-peer-spawn') {
+                spawnPayload = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-spawn' });
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'sub-woken-2',
+                        machineId: 'm-2',
+                        directory: '/srv/worktree-1',
+                        worktreeBasePath: '/srv/repo',
+                        worktreeBranchName: 'subsession/fix',
+                    }, key),
+                };
+            }
+            if (payload.method === 'sub-woken-2:session-peer-send') {
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        accepted: true,
+                        sessionId: 'sub-woken-2',
+                        chainId: 'chain-woken',
+                        depth: 1,
+                        maxDepth: 6,
+                    }, key),
+                };
+            }
+            return { ok: false, error: 'unexpected method' };
+        });
+
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                ok: true,
+                data: {
+                    subsession: {
+                        id: 'sub-sleeping',
+                        parentSessionId: 'parent-1',
+                        depth: 1,
+                        batchId: 'batch-w',
+                        status: 'completed',
+                        active: false,
+                        createdAt: 100,
+                        updatedAt: 250,
+                        lastMessageAt: 240,
+                        sealedSummary: sealSubsessionSummary({
+                            title: 'Fix auth bug',
+                            summary: 'Done part 1',
+                            flavor: 'claude',
+                            machineId: 'm-2',
+                            path: '/srv/worktree-1',
+                            nativeSessionId: 'claude-native-42',
+                            worktreeBasePath: '/srv/repo',
+                            worktreeBranchName: 'subsession/fix',
+                            modelMode: 'claude-sonnet-5-5:high',
+                            permissionMode: 'bypassPermissions',
+                        }, key),
+                    },
+                },
+            },
+        });
+
+        const client = createClient('dataKey');
+        const sent = await client.subsessionSend({
+            subsessionId: 'sub-sleeping',
+            message: 'Now also add tests',
+        });
+
+        expect(sent).toMatchObject({
+            accepted: true,
+            sessionId: 'sub-woken-2',
+            resumedFromSessionId: 'sub-sleeping',
+            wokeOfflineSession: true,
+            chainId: 'chain-woken',
+        });
+        expect(sent.note).toContain('sub-woken-2');
+        expect(spawnPayload).toMatchObject({
+            targetMachineId: 'm-2',
+            directory: '/srv/worktree-1',
+            agent: 'claude',
+            resumeSubsessionId: 'sub-sleeping',
+            resumeSessionId: 'claude-native-42',
+            worktreeBasePath: '/srv/repo',
+            worktreeBranchName: 'subsession/fix',
+            subsession: expect.objectContaining({
+                parentSessionId: 'parent-1',
+                batchId: 'batch-w',
+                depth: 1,
+            }),
+        });
+    });
+
+    it('refuses to wake an archived offline subsession on subsessionSend', async () => {
+        emitWithAck.mockResolvedValue({ ok: false, error: 'RPC method not available' });
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: {
+                ok: true,
+                data: {
+                    subsession: {
+                        id: 'sub-archived-1',
+                        parentSessionId: 'parent-1',
+                        depth: 1,
+                        batchId: null,
+                        status: 'archived',
+                        active: false,
+                        createdAt: 100,
+                        updatedAt: 250,
+                        lastMessageAt: 240,
+                        sealedSummary: null,
+                    },
+                },
+            },
+        });
+
+        const client = createClient('dataKey');
+        await expect(
+            client.subsessionSend({ subsessionId: 'sub-archived-1', message: 'wake up' }),
+        ).rejects.toMatchObject({
+            code: 'subsession_archived',
+        });
+        expect(
+            emitWithAck.mock.calls.find(([, payload]) => payload?.method?.endsWith(':session-peer-spawn')),
+        ).toBeUndefined();
+    });
 });

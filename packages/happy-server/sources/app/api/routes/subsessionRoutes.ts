@@ -15,6 +15,56 @@ import {
     resolveSubsessionCallbackScope,
 } from "@/app/subsessions/callbacks";
 
+const SUBSESSION_SELECT = {
+    id: true,
+    parentSessionId: true,
+    subsessionDepth: true,
+    subsessionBatchId: true,
+    subsessionStatus: true,
+    active: true,
+    lastActiveAt: true,
+    lastMessageAt: true,
+    createdAt: true,
+    updatedAt: true,
+    metadata: true,
+    dataEncryptionKey: true,
+} as const;
+
+function formatSubsessionRow(
+    row: {
+        id: string;
+        parentSessionId: string | null;
+        subsessionDepth: number;
+        subsessionBatchId: string | null;
+        subsessionStatus: string | null;
+        active: boolean;
+        lastActiveAt: Date;
+        lastMessageAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+        metadata: string;
+        dataEncryptionKey: Uint8Array | null;
+    },
+    cb?: { sealedSummary: string | null; endedAt: Date } | null,
+) {
+    return {
+        id: row.id,
+        parentSessionId: row.parentSessionId,
+        depth: row.subsessionDepth,
+        batchId: row.subsessionBatchId ?? null,
+        status: row.subsessionStatus ?? (row.active ? 'running' : 'stopped'),
+        active: row.active,
+        activeAt: row.lastActiveAt.getTime(),
+        lastMessageAt: row.lastMessageAt?.getTime() ?? null,
+        createdAt: row.createdAt.getTime(),
+        updatedAt: row.updatedAt.getTime(),
+        metadata: row.metadata,
+        dataEncryptionKey: row.dataEncryptionKey ? Buffer.from(row.dataEncryptionKey).toString('base64') : null,
+        sealedSummary: cb?.sealedSummary ?? null,
+        lastEndedAt: cb?.endedAt.getTime() ?? null,
+    };
+}
+
 export function subsessionRoutes(app: Fastify) {
     /**
      * List subsessions belonging to a parent session (including offline predecessors
@@ -25,6 +75,7 @@ export function subsessionRoutes(app: Fastify) {
         schema: {
             querystring: z.object({
                 parentSessionId: z.string().min(1).max(128),
+                batchId: z.string().min(1).max(128).optional(),
                 includeArchived: z.union([
                     z.boolean(),
                     z.enum(['true', 'false', '1', '0']),
@@ -34,13 +85,14 @@ export function subsessionRoutes(app: Fastify) {
         },
     }, async (request, reply) => {
         const userId = request.userId;
-        const { parentSessionId, includeArchived = true, limit = 100 } = request.query;
+        const { parentSessionId, batchId, includeArchived = true, limit = 100 } = request.query;
 
         const parentScope = await resolveSubsessionCallbackScope(userId, parentSessionId);
         const rows = await db.session.findMany({
             where: {
                 accountId: userId,
                 parentSessionId: { in: parentScope },
+                ...(batchId ? { subsessionBatchId: batchId } : {}),
                 ...(includeArchived ? {} : { active: true }),
             },
             orderBy: [
@@ -48,40 +100,91 @@ export function subsessionRoutes(app: Fastify) {
                 { updatedAt: 'desc' },
             ],
             take: limit,
+            select: SUBSESSION_SELECT,
+        });
+
+        const subsessionIds = rows.map((row) => row.id);
+        const callbackRows = subsessionIds.length > 0
+            ? await db.subsessionCallback.findMany({
+                where: {
+                    accountId: userId,
+                    subsessionId: { in: subsessionIds },
+                },
+                orderBy: { endedAt: 'desc' },
+                select: {
+                    subsessionId: true,
+                    sealedSummary: true,
+                    endedAt: true,
+                },
+            })
+            : [];
+        const latestCallbackBySubsession = new Map<string, { sealedSummary: string | null; endedAt: Date }>();
+        for (const cb of callbackRows) {
+            if (!latestCallbackBySubsession.has(cb.subsessionId)) {
+                latestCallbackBySubsession.set(cb.subsessionId, {
+                    sealedSummary: cb.sealedSummary,
+                    endedAt: cb.endedAt,
+                });
+            }
+        }
+
+        return reply.send({
+            ok: true,
+            data: {
+                parentSessionId,
+                subsessions: rows.map((row) => formatSubsessionRow(row, latestCallbackBySubsession.get(row.id))),
+            },
+        });
+    });
+
+    /**
+     * Fetch a single subsession record together with its latest sealed callback summary,
+     * enabling offline `happy subsession read` fallback and offline wake/resume in `subsession send`.
+     */
+    app.get('/v1/subsessions/:subsessionId', {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                subsessionId: z.string().min(1).max(128),
+            }),
+        },
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { subsessionId } = request.params;
+
+        const row = await db.session.findFirst({
+            where: {
+                id: subsessionId,
+                accountId: userId,
+                parentSessionId: { not: null },
+            },
+            select: SUBSESSION_SELECT,
+        });
+
+        if (!row || !row.parentSessionId) {
+            return reply.code(404).send({
+                ok: false,
+                error: 'subsession_not_found',
+                message: `Subsession ${subsessionId} was not found`,
+            });
+        }
+
+        const cb = await db.subsessionCallback.findFirst({
+            where: {
+                accountId: userId,
+                subsessionId: row.id,
+            },
+            orderBy: { endedAt: 'desc' },
             select: {
-                id: true,
-                parentSessionId: true,
-                subsessionDepth: true,
-                subsessionBatchId: true,
-                subsessionStatus: true,
-                active: true,
-                lastActiveAt: true,
-                lastMessageAt: true,
-                createdAt: true,
-                updatedAt: true,
-                metadata: true,
-                dataEncryptionKey: true,
+                sealedSummary: true,
+                endedAt: true,
             },
         });
 
         return reply.send({
             ok: true,
             data: {
-                parentSessionId,
-                subsessions: rows.map((row) => ({
-                    id: row.id,
-                    parentSessionId: row.parentSessionId,
-                    depth: row.subsessionDepth,
-                    batchId: row.subsessionBatchId ?? null,
-                    status: row.subsessionStatus ?? (row.active ? 'running' : 'stopped'),
-                    active: row.active,
-                    activeAt: row.lastActiveAt.getTime(),
-                    lastMessageAt: row.lastMessageAt?.getTime() ?? null,
-                    createdAt: row.createdAt.getTime(),
-                    updatedAt: row.updatedAt.getTime(),
-                    metadata: row.metadata,
-                    dataEncryptionKey: row.dataEncryptionKey ? Buffer.from(row.dataEncryptionKey).toString('base64') : null,
-                })),
+                subsession: formatSubsessionRow(row, cb),
             },
         });
     });

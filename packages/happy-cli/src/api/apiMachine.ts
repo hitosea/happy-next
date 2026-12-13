@@ -32,9 +32,10 @@ import { forkDeepSeekSession, readDeepSeekSessionUserMessages } from '@/deepseek
 import { deepSeekPreviewMessages, readDeepSeekTranscript } from '@/deepseek/transcript';
 import { duplicateQoderSession, qoderTranscriptStore, readAllQoderSessionUserMessages } from '@/qoder/transcripts';
 import { fetchLatestQoderModelDescriptions, readCachedQoderModelDescriptions } from '@/qoder/modelTexts';
-import { readAllCodexSessionUserMessages, listCodexSessions, getCodexSessionPreview, saveCodexSessionCacheStats } from '@/codex/utils/codexSessionReader';
+import { findCodexSessionFile, readAllCodexSessionUserMessages, listCodexSessions, getCodexSessionPreview, saveCodexSessionCacheStats } from '@/codex/utils/codexSessionReader';
 import { forkCodexSession, forkAndTruncateCodexSession } from '@/codex/utils/codexSessionFork';
 import { executeSessionArchive } from '@/daemon/executeSessionArchive';
+import { pickLatestNativeSessionId, readSessionBinding } from '@/daemon/sessionBinding';
 import { createScheduledWorktree } from '@/daemon/scheduledTaskExecutor';
 import { buildSubsessionEnvVars } from '@/cli/subsession';
 import type { CheckResult, CliUpdatePreflight, UpdateNowResult } from '@/daemon/cliUpdater';
@@ -51,7 +52,7 @@ import { RpcHandlerManager } from './rpc/RpcHandlerManager';
 import { exec, execSync, execFileSync } from 'node:child_process';
 import { hostname, homedir } from 'node:os';
 import { promisify } from 'node:util';
-import { readdirSync, rmdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmdirSync } from 'node:fs';
 import { paginateSessionUserMessages, resolveSessionUserMessage, type SessionUserMessage } from '@/utils/sessionUserMessages';
 import type { UsageSyncRunResult } from '@/usage/syncer';
 
@@ -392,7 +393,7 @@ export class ApiMachineClient {
             }
         });
 
-        // Sealed cross-session spawn handler (for `happy session create` across machines on any E2EE mode)
+        // Sealed cross-session spawn & offline-subsession wake/resume handler
         if (loadAccountKey) {
             this.rpcHandlerManager.registerHandler(SESSION_PEER_SPAWN_RPC, async (rawParams: unknown) => {
                 const accountKey = await loadAccountKey();
@@ -400,9 +401,7 @@ export class ApiMachineClient {
                     purpose: 'session-peer-spawn',
                     targetMachineId: this.machine.id,
                 });
-                if (!req.directory || typeof req.directory !== 'string') {
-                    throw new Error('directory is required');
-                }
+
                 const allowedAgents = new Set(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder']);
                 let agent: SpawnSessionOptions['agent'] | undefined;
                 let qoderBuild: QoderBuild | undefined = parseQoderBuild(req.qoderBuild);
@@ -413,13 +412,56 @@ export class ApiMachineClient {
                     agent = req.agent as SpawnSessionOptions['agent'];
                 }
 
-                let targetDirectory = req.directory;
-                let worktreeBasePath: string | undefined;
-                let worktreeBranchName: string | undefined;
-                if (req.useWorktree) {
+                let resumeSessionId = typeof req.resumeSessionId === 'string' && req.resumeSessionId.trim()
+                    ? req.resumeSessionId.trim()
+                    : undefined;
+                let targetDirectory = typeof req.directory === 'string' && req.directory.trim()
+                    ? req.directory.trim()
+                    : '';
+                let bindingCodexHome: string | undefined;
+
+                if (req.resumeSubsessionId) {
+                    try {
+                        const binding = readSessionBinding(req.resumeSubsessionId);
+                        if (binding) {
+                            bindingCodexHome = binding.codexHome;
+                            if (!resumeSessionId) {
+                                resumeSessionId = pickLatestNativeSessionId(binding);
+                            }
+                            if (!targetDirectory && binding.cwd && existsSync(binding.cwd)) {
+                                targetDirectory = binding.cwd;
+                            }
+                            if (!agent && allowedAgents.has(binding.provider)) {
+                                agent = binding.provider as SpawnSessionOptions['agent'];
+                            }
+                        }
+                    } catch {
+                        // Best-effort binding lookup
+                    }
+                }
+
+                // Codex's HAPPY_CODEX_RESUME_FILE expects a rollout .jsonl file path, not a bare thread UUID.
+                if (agent === 'codex' && resumeSessionId && !existsSync(resumeSessionId)) {
+                    const resolvedRollout = findCodexSessionFile(resumeSessionId, bindingCodexHome)
+                        ?? (bindingCodexHome ? findCodexSessionFile(resumeSessionId) : null);
+                    if (resolvedRollout) {
+                        resumeSessionId = resolvedRollout;
+                    } else {
+                        logger.debug(`[API MACHINE] Codex rollout file not found for resumeSessionId=${resumeSessionId}; starting fresh thread`);
+                        resumeSessionId = undefined;
+                    }
+                }
+
+                if (!targetDirectory) {
+                    targetDirectory = homedir();
+                }
+
+                let worktreeBasePath: string | undefined = req.worktreeBasePath;
+                let worktreeBranchName: string | undefined = req.worktreeBranchName;
+                if (req.useWorktree && !req.resumeSubsessionId) {
                     try {
                         const worktreePrefix = req.subsession ? 'subsession' : 'session';
-                        const wt = createScheduledWorktree(req.directory, req.sessionTitle, new Date(), worktreePrefix);
+                        const wt = createScheduledWorktree(targetDirectory, req.sessionTitle, new Date(), worktreePrefix);
                         targetDirectory = wt.worktreePath;
                         worktreeBasePath = wt.basePath;
                         worktreeBranchName = wt.branchName;
@@ -445,6 +487,8 @@ export class ApiMachineClient {
                     sessionTitle: req.sessionTitle,
                     machineId: this.machine.id,
                     approvedNewDirectoryCreation: Boolean(req.createDirectory),
+                    ...(resumeSessionId ? { resumeSessionId, skipForkSession: true } : {}),
+                    ...(req.resumeSubsessionId ? { forkedFrom: { sessionId: req.resumeSubsessionId } } : {}),
                     ...(environmentVariables ? { environmentVariables } : {}),
                     ...(worktreeBasePath ? { worktreeBasePath, worktreeBranchName } : {}),
                 });

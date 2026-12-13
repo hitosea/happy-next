@@ -1,7 +1,8 @@
 import { AgentModelListSchema, MODEL_LISTING_AGENTS, listModelModes } from 'happy-wire';
 
-// A cached list answers at once; a new one can take a while (Codex may come through npx)
-const MODELS_TIMEOUT_MS = 30_000;
+// A cached list answers at once; keep per-machine RPC timeout well below the 45s CLI bridge timeout
+// so one slow/offline machine degrades to "default" instead of timing out the entire `happy context` call.
+const MODELS_TIMEOUT_MS = 15_000;
 
 /** Calls an RPC method another machine's daemon registered, e.g. `<machineId>:agent-list-models`. */
 export type MachineRpcCall = (method: string, params: Record<string, unknown>, timeoutMs: number) => Promise<unknown>;

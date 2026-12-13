@@ -14,7 +14,7 @@ export { ORCHESTRATOR_PROVIDERS, type OrchestratorProvider } from './common';
 export const ORCHESTRATOR_COMMAND_NAME = 'orchestrator';
 
 export const ORCHESTRATOR_COMMAND_DESCRIPTION =
-  "Act as the commander and delegate work to one or more AI agents (claude/codex/gemini/antigravity/deepseek/qoder/qodercn) that run in parallel or in dependency order via Happy's orchestrator. Use when the user wants to run several tasks at once, fan work out to multiple AIs, compare providers, build a dependency pipeline, or invokes /orchestrator.";
+  "Act as the commander and delegate work to one or more AI agents (claude/codex/gemini/antigravity/deepseek/qoder/qodercn) running in parallel as first-class subsessions via Happy's orchestrator. Use when the user wants to run several tasks at once, fan work out to multiple AIs, compare providers, or invokes /orchestrator.";
 
 // NOTE: keep this bundled public description stable and single-line so it remains compatible with
 // every client that consumes the generated skill, including clients with minimal frontmatter parsers.
@@ -82,8 +82,8 @@ of concatenating child responses.`;
 
 const ORCHESTRATOR_PROVIDER_NOTES = `Available providers include \`claude\`, \`codex\`, \`gemini\`, \`antigravity\` (Google's Antigravity CLI, \`agy\`),
 \`deepseek\` (DeepSeek Harness, \`dsh\`), \`qoder\` (\`qodercli\`), and \`qodercn\` (\`qoderclicn\`, which signs in
-to a separate China account with its own models). A single run may mix providers and use task
-dependencies when appropriate.`;
+to a separate China account with its own models). You may mix providers across parallel subsessions
+and launch follow-up phases as \`<subsession-callback>\` results arrive.`;
 
 export const ORCHESTRATOR_SKILL_MD = `---
 name: ${ORCHESTRATOR_COMMAND_NAME}

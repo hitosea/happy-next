@@ -154,11 +154,23 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
                 let rows = state.callbacks.filter((c) => {
                     if (args?.where?.accountId && c.accountId !== args.where.accountId) return false;
                     if (args?.where?.parentSessionId?.in && !args.where.parentSessionId.in.includes(c.parentSessionId)) return false;
+                    if (args?.where?.subsessionId?.in && !args.where.subsessionId.in.includes(c.subsessionId)) return false;
                     return true;
                 });
-                rows.sort((a, b) => a.endedAt.getTime() - b.endedAt.getTime());
+                const desc = args?.orderBy?.endedAt === 'desc';
+                rows.sort((a, b) => desc ? (b.endedAt.getTime() - a.endedAt.getTime()) : (a.endedAt.getTime() - b.endedAt.getTime()));
                 if (args?.take) rows = rows.slice(0, args.take);
                 return rows.map((c) => ({ ...c }));
+            }),
+            findFirst: vi.fn(async (args: any) => {
+                const rows = state.callbacks.filter((c) => {
+                    if (args?.where?.accountId && c.accountId !== args.where.accountId) return false;
+                    if (args?.where?.subsessionId && c.subsessionId !== args.where.subsessionId) return false;
+                    return true;
+                });
+                const desc = args?.orderBy?.endedAt === 'desc';
+                rows.sort((a, b) => desc ? (b.endedAt.getTime() - a.endedAt.getTime()) : (a.endedAt.getTime() - b.endedAt.getTime()));
+                return rows[0] ? { ...rows[0] } : null;
             }),
             deleteMany: vi.fn(async (args: any) => {
                 const before = state.callbacks.length;
@@ -589,5 +601,69 @@ describe('first-class subsessions server routes', () => {
         });
         expect(rejectCrossAccount.statusCode).toBe(404);
         expect(state.sessions.find((s) => s.id === 'other-user-sub')?.active).toBe(true);
+    });
+
+    it('returns sealedSummary on list/single subsession fetch, filters by batchId, and rejects non-subsession or cross-account GET', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root-get', metadata: '{}' },
+        })).json().session;
+        const c1 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c1-get', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-1' },
+        })).json().session;
+        const c2 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c2-get', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-2' },
+        })).json().session;
+
+        await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${c1.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'sealed-c1-summary' },
+        });
+
+        // List filtered by batchId includes sealedSummary
+        const listRes = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions?parentSessionId=${root.id}&batchId=batch-1`,
+        });
+        expect(listRes.statusCode).toBe(200);
+        expect(listRes.json().data.subsessions).toHaveLength(1);
+        expect(listRes.json().data.subsessions[0]).toMatchObject({
+            id: c1.id,
+            batchId: 'batch-1',
+            sealedSummary: 'sealed-c1-summary',
+        });
+
+        // Single GET returns latest sealedSummary
+        const singleRes = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions/${c1.id}`,
+        });
+        expect(singleRes.statusCode).toBe(200);
+        expect(singleRes.json().data.subsession).toMatchObject({
+            id: c1.id,
+            parentSessionId: root.id,
+            sealedSummary: 'sealed-c1-summary',
+        });
+
+        // Root session (non-subsession) returns 404
+        const rootGet = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions/${root.id}`,
+        });
+        expect(rootGet.statusCode).toBe(404);
+
+        // Other batch still accessible individually
+        const c2Get = await app.inject({
+            method: 'GET',
+            url: `/v1/subsessions/${c2.id}`,
+        });
+        expect(c2Get.statusCode).toBe(200);
+        expect(c2Get.json().data.subsession.sealedSummary).toBeNull();
     });
 });

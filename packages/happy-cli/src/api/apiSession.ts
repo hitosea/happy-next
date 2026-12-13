@@ -1,5 +1,5 @@
 import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled, stopDaemonSession } from '@/daemon/controlClient';
-import { readSessionBinding, recordSessionBinding } from '@/daemon/sessionBinding';
+import { pickLatestNativeSessionId, readSessionBinding, recordSessionBinding } from '@/daemon/sessionBinding';
 import { hostname } from 'node:os';
 import { reportWithRetry } from '@/daemon/orchestratorShell';
 import { logger } from '@/ui/logger'
@@ -328,7 +328,9 @@ export class ApiSessionClient extends EventEmitter {
     private handedSubsessionCallbacks = new Map<string, string>();
     private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
+    private lastObservedPermissionMode: string | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
+    private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 16_000;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
         super()
@@ -977,12 +979,13 @@ export class ApiSessionClient extends EventEmitter {
         if (typeof text !== 'string') return;
         const trimmed = text.trim();
         if (!trimmed) return;
-        const capped = trimmed.length > 2000 ? trimmed.slice(0, 2000) : trimmed;
         if (this.scheduledTaskBootstrap && !this.scheduledTaskCompleted) {
-            this.scheduledTaskLastText = capped;
+            this.scheduledTaskLastText = trimmed.length > 2000 ? trimmed.slice(0, 2000) : trimmed;
         }
         if (this.getSubsessionMetadata() && this.subsessionTurnActive) {
-            this.subsessionLastText = capped;
+            this.subsessionLastText = trimmed.length > ApiSessionClient.SUBSESSION_LAST_TEXT_MAX_CHARS
+                ? trimmed.slice(0, ApiSessionClient.SUBSESSION_LAST_TEXT_MAX_CHARS)
+                : trimmed;
         }
     }
 
@@ -1205,14 +1208,7 @@ export class ApiSessionClient extends EventEmitter {
         if (agent === 'qoder' && qoderBuild && defaults.qoderBuild && qoderBuild !== defaults.qoderBuild) {
             return undefined;
         }
-        const model = this.metadata?.currentModelCode?.trim() || this.metadata?.model?.trim();
-        if (!model || model === MODEL_MODE_DEFAULT) {
-            return undefined;
-        }
-        const effort = this.metadata?.currentThoughtLevelCode?.trim()
-            || this.metadata?.reasoningEffort?.trim()
-            || null;
-        return buildModelMode(model, effort, this.lastUserContextWindow);
+        return this.extractCurrentModelMode(this.metadata) ?? undefined;
     }
 
     async scheduledTaskCreate(input: {
@@ -2566,6 +2562,34 @@ export class ApiSessionClient extends EventEmitter {
         return { busy: false, reason: null };
     }
 
+    private extractNativeSessionId(meta: Metadata | null | undefined): string | null {
+        if (!meta) return null;
+        const flavor = meta.flavor?.trim().toLowerCase();
+        if (flavor === 'claude' && meta.claudeSessionId) return meta.claudeSessionId;
+        if (flavor === 'codex' && meta.codexSessionId) return meta.codexSessionId;
+        if ((flavor === 'qoder' || flavor === 'qodercn') && meta.qoderSessionId) return meta.qoderSessionId;
+        if (flavor === 'antigravity' && meta.antigravitySessionId) return meta.antigravitySessionId;
+        if (flavor === 'deepseek' && meta.deepseekSessionId) return meta.deepseekSessionId;
+        return meta.claudeSessionId
+            ?? meta.codexSessionId
+            ?? meta.qoderSessionId
+            ?? meta.antigravitySessionId
+            ?? meta.deepseekSessionId
+            ?? null;
+    }
+
+    private extractCurrentModelMode(meta: Metadata | null | undefined): string | null {
+        if (!meta) return null;
+        const model = meta.currentModelCode?.trim() || meta.model?.trim();
+        if (!model || model === MODEL_MODE_DEFAULT) {
+            return null;
+        }
+        const effort = meta.currentThoughtLevelCode?.trim()
+            || meta.reasoningEffort?.trim()
+            || null;
+        return buildModelMode(model, effort, this.lastUserContextWindow);
+    }
+
     private async handleSessionPeerInfo(rawParams: unknown) {
         const accountKey = await this.loadOrchestratorKey();
         openPeerPayload(rawParams, accountKey, {
@@ -2581,6 +2605,7 @@ export class ApiSessionClient extends EventEmitter {
             return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info: privateInfo }, accountKey);
         }
         const busyState = this.getPeerBusyState();
+        const subMeta = this.getSubsessionMetadata();
         const info: PeerSessionInfo = {
             sessionId: this.sessionId,
             peerPrivate: false,
@@ -2594,6 +2619,13 @@ export class ApiSessionClient extends EventEmitter {
             busyReason: busyState.reason,
             autoCallDepth: this.peerCallChain?.depth ?? 0,
             maxAutoCallDepth: resolveMaxPeerCallDepth(),
+            modelMode: this.extractCurrentModelMode(this.metadata),
+            permissionMode: this.lastObservedPermissionMode,
+            worktreeBranch: this.metadata?.worktreeBranchName ?? null,
+            worktreeBasePath: this.metadata?.worktreeBasePath ?? null,
+            lastError: subMeta?.lastError ?? null,
+            nativeSessionId: this.extractNativeSessionId(this.metadata),
+            qoderBuild: this.metadata?.qoderBuild ?? null,
         };
         return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info }, accountKey);
     }
@@ -2648,6 +2680,12 @@ export class ApiSessionClient extends EventEmitter {
                     flavor: this.metadata?.flavor ?? null,
                     machineId: this.metadata?.machineId ?? null,
                     path: this.metadata?.path ?? null,
+                    modelMode: this.extractCurrentModelMode(this.metadata),
+                    permissionMode: this.lastObservedPermissionMode,
+                    worktreeBranchName: this.metadata?.worktreeBranchName ?? null,
+                    worktreeBasePath: this.metadata?.worktreeBasePath ?? null,
+                    nativeSessionId: this.extractNativeSessionId(this.metadata),
+                    qoderBuild: this.metadata?.qoderBuild ?? null,
                 }, accountKey);
 
                 await reportWithRetry(`subsession outcome (${status}) for ${this.sessionId}`, () => axios.post(
@@ -2692,8 +2730,28 @@ export class ApiSessionClient extends EventEmitter {
             if (due.length === 0) return;
 
             const accountKey = await this.loadOrchestratorKey();
+            const callbackCacheUpserts: PeerDirectoryEntry[] = [];
             for (const cb of due) {
                 const opened = openSubsessionSummary(cb.sealedSummary, accountKey);
+                if (opened) {
+                    callbackCacheUpserts.push({
+                        sessionId: cb.subsessionId,
+                        title: opened.title ?? null,
+                        flavor: opened.flavor ?? null,
+                        machineId: opened.machineId ?? null,
+                        host: null,
+                        path: opened.path ?? null,
+                        updatedAt: Date.parse(cb.endedAt) || Date.now(),
+                        modelMode: opened.modelMode ?? null,
+                        permissionMode: opened.permissionMode ?? null,
+                        worktreeBranch: opened.worktreeBranchName ?? null,
+                        worktreeBasePath: opened.worktreeBasePath ?? null,
+                        lastSummary: opened.summary ?? null,
+                        lastError: opened.error ?? null,
+                        nativeSessionId: opened.nativeSessionId ?? null,
+                        qoderBuild: opened.qoderBuild ?? null,
+                    });
+                }
                 const text = formatSubsessionCallbackPrompt(cb, opened);
                 const subsessionTitle = opened?.title?.trim() || null;
                 const displaySummary = opened?.error
@@ -2733,6 +2791,9 @@ export class ApiSessionClient extends EventEmitter {
                 } else {
                     this.pendingMessages.push({ message, hooks });
                 }
+            }
+            if (callbackCacheUpserts.length > 0) {
+                updatePeerDirectoryCache(accountKey, { upsert: callbackCacheUpserts });
             }
         }).catch((error) => logger.debug('[SUBSESSION] Pulling subsession callbacks failed:', error));
     }
@@ -2839,6 +2900,108 @@ export class ApiSessionClient extends EventEmitter {
         }, accountKey);
     }
 
+    private tryDecryptLegacyMetadata(raw: string | undefined): Metadata | null {
+        if (this.encryptionVariant !== 'legacy' || typeof raw !== 'string' || !raw) {
+            return null;
+        }
+        try {
+            const dec = decrypt(this.encryptionKey, 'legacy', decodeBase64(raw));
+            return dec && typeof dec === 'object' ? (dec as Metadata) : null;
+        } catch {
+            return null;
+        }
+    }
+
+    private async fetchReadableSessionMessages(
+        sessionId: string,
+        opts: { limit?: number; afterSeq?: number; variant: 'legacy' | 'dataKey' },
+    ): Promise<{ messages: PeerReadableMessage[]; hasMore: boolean }> {
+        const limit = Math.min(100, Math.max(1, typeof opts.limit === 'number' ? Math.floor(opts.limit) : 20));
+        const params: Record<string, string | number> = { limit: Math.min(100, limit * 3) };
+        if (typeof opts.afterSeq === 'number' && opts.afterSeq >= 0) {
+            params.after_seq = Math.floor(opts.afterSeq);
+        }
+
+        const response = await axios.get(
+            `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(sessionId)}/messages`,
+            {
+                headers: { Authorization: `Bearer ${this.token}` },
+                params,
+                timeout: 15_000,
+            },
+        );
+        const rawMessages: Array<{ seq: number; createdAt: number; content?: { t?: string; c?: string } }> =
+            Array.isArray(response.data?.messages) ? response.data.messages : [];
+        // When querying latest messages (no after_seq), server returns newest-first; reverse to chronological order
+        const ordered = params.after_seq !== undefined ? rawMessages : [...rawMessages].reverse();
+        const extracted: PeerReadableMessage[] = [];
+        for (const msg of ordered) {
+            if (!msg?.content?.c) continue;
+            try {
+                const decrypted = decrypt(this.encryptionKey, opts.variant, decodeBase64(msg.content.c));
+                const readable = extractReadablePeerMessage(decrypted, {
+                    seq: msg.seq,
+                    createdAt: msg.createdAt,
+                });
+                if (readable) extracted.push(readable);
+            } catch {
+                // Skip undecryptable or malformed frames
+            }
+        }
+        const trimmed = extracted.slice(-limit);
+        return {
+            messages: trimmed,
+            hasMore: Boolean(response.data?.hasMore) || extracted.length > trimmed.length,
+        };
+    }
+
+    private resolveSubsessionSnapshot(params: {
+        sessionId: string;
+        peerInfo?: PeerSessionInfo | null;
+        sealedSummary?: string | null;
+        rawMetadata?: string;
+        accountKey: Uint8Array;
+        cachedDirectory?: Record<string, PeerDirectoryEntry>;
+        localMachineId?: string | null;
+        localHost?: string | null;
+    }) {
+        const { sessionId, peerInfo = null, accountKey } = params;
+        const openedSummary = openSubsessionSummary(params.sealedSummary, accountKey);
+        const fallbackMeta = !peerInfo ? this.tryDecryptLegacyMetadata(params.rawMetadata) : null;
+        const cached = !peerInfo
+            ? (params.cachedDirectory ?? readPeerDirectoryCache(accountKey))[sessionId] ?? null
+            : null;
+        let localBinding: ReturnType<typeof readSessionBinding> = null;
+        if (!peerInfo) {
+            try {
+                localBinding = readSessionBinding(sessionId);
+            } catch {
+                localBinding = null;
+            }
+        }
+        const localMachineId = params.localMachineId !== undefined ? params.localMachineId : (this.metadata?.machineId ?? null);
+        const localHost = params.localHost !== undefined ? params.localHost : (this.metadata?.host ?? hostname());
+
+        const rawSummary = openedSummary?.summary?.trim() || cached?.lastSummary?.trim() || null;
+        return {
+            openedSummary,
+            cached,
+            title: peerInfo?.title ?? openedSummary?.title ?? fallbackMeta?.summary?.text ?? fallbackMeta?.name ?? cached?.title ?? null,
+            flavor: peerInfo?.flavor ?? openedSummary?.flavor ?? fallbackMeta?.flavor ?? cached?.flavor ?? localBinding?.provider ?? null,
+            machineId: peerInfo?.machineId ?? openedSummary?.machineId ?? fallbackMeta?.machineId ?? cached?.machineId ?? (localBinding ? localMachineId : null),
+            host: peerInfo?.host ?? fallbackMeta?.host ?? cached?.host ?? (localBinding ? localHost : null),
+            path: peerInfo?.path ?? openedSummary?.path ?? fallbackMeta?.path ?? cached?.path ?? localBinding?.cwd ?? null,
+            modelMode: peerInfo?.modelMode ?? openedSummary?.modelMode ?? this.extractCurrentModelMode(fallbackMeta) ?? cached?.modelMode ?? null,
+            permissionMode: peerInfo?.permissionMode ?? openedSummary?.permissionMode ?? cached?.permissionMode ?? null,
+            worktreeBranch: peerInfo?.worktreeBranch ?? openedSummary?.worktreeBranchName ?? fallbackMeta?.worktreeBranchName ?? cached?.worktreeBranch ?? null,
+            worktreeBasePath: peerInfo?.worktreeBasePath ?? openedSummary?.worktreeBasePath ?? fallbackMeta?.worktreeBasePath ?? cached?.worktreeBasePath ?? null,
+            lastSummary: rawSummary,
+            lastError: peerInfo?.lastError ?? openedSummary?.error ?? fallbackMeta?.subsession?.lastError ?? cached?.lastError ?? null,
+            nativeSessionId: peerInfo?.nativeSessionId ?? openedSummary?.nativeSessionId ?? this.extractNativeSessionId(fallbackMeta) ?? cached?.nativeSessionId ?? pickLatestNativeSessionId(localBinding) ?? null,
+            qoderBuild: peerInfo?.qoderBuild ?? openedSummary?.qoderBuild ?? fallbackMeta?.qoderBuild ?? cached?.qoderBuild ?? null,
+        };
+    }
+
     private async handleSessionPeerRead(rawParams: unknown) {
         const accountKey = await this.loadOrchestratorKey();
         const req = openPeerPayload<{ fromSessionId?: string; asParent?: boolean; limit?: number; afterSeq?: number }>(rawParams, accountKey, {
@@ -2856,47 +3019,22 @@ export class ApiSessionClient extends EventEmitter {
             }, accountKey);
         }
 
-        const limit = Math.min(100, Math.max(1, typeof req.limit === 'number' ? Math.floor(req.limit) : 20));
-        const params: Record<string, string | number> = { limit: Math.min(100, limit * 3) };
-        if (typeof req.afterSeq === 'number' && req.afterSeq >= 0) {
-            params.after_seq = Math.floor(req.afterSeq);
-        }
-
-        const response = await axios.get(
-            `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(this.sessionId)}/messages`,
-            {
-                headers: { Authorization: `Bearer ${this.token}` },
-                params,
-                timeout: 15_000,
-            },
-        );
-        const rawMessages: Array<{ seq: number; createdAt: number; content?: { t?: string; c?: string } }> =
-            Array.isArray(response.data?.messages) ? response.data.messages : [];
-        // When querying latest messages (no after_seq), server returns newest-first; reverse to chronological order
-        const ordered = params.after_seq !== undefined ? rawMessages : [...rawMessages].reverse();
-        const extracted: PeerReadableMessage[] = [];
-        for (const msg of ordered) {
-            if (!msg?.content?.c) continue;
-            try {
-                const decrypted = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(msg.content.c));
-                const readable = extractReadablePeerMessage(decrypted, {
-                    seq: msg.seq,
-                    createdAt: msg.createdAt,
-                });
-                if (readable) {
-                    extracted.push(readable);
-                }
-            } catch {
-                // Skip undecryptable or malformed frames
-            }
-        }
-        const trimmed = extracted.slice(-limit);
+        const { messages: trimmed, hasMore } = await this.fetchReadableSessionMessages(this.sessionId, {
+            limit: req.limit,
+            afterSeq: req.afterSeq,
+            variant: this.encryptionVariant,
+        });
+        const busyState = this.getPeerBusyState();
+        const subMeta = this.getSubsessionMetadata();
         const result: PeerReadResult = {
             ok: true,
             sessionId: this.sessionId,
             title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
+            status: subMeta?.status ?? (busyState.busy ? 'running' : 'idle'),
+            busy: busyState.busy,
+            busyReason: busyState.reason,
             messages: trimmed,
-            hasMore: Boolean(response.data?.hasMore) || extracted.length > trimmed.length,
+            hasMore,
         };
         return sealPeerPayload({ v: 1, purpose: 'session-peer-response', ...result }, accountKey);
     }
@@ -3009,6 +3147,9 @@ export class ApiSessionClient extends EventEmitter {
             ? PermissionModeSchema.safeParse(req.permissionMode)
             : null;
         const permissionMode = parsedPermissionMode?.success ? parsedPermissionMode.data : undefined;
+        if (permissionMode) {
+            this.lastObservedPermissionMode = permissionMode;
+        }
 
         const userMessage: UserMessage = {
             role: 'user',
@@ -3199,17 +3340,7 @@ export class ApiSessionClient extends EventEmitter {
 
                 // Fallback for offline or older-CLI sessions:
                 // 1) legacy-encryption server metadata, 2) sealed local peer cache, 3) local session binding
-                let fallbackMeta: Metadata | null = null;
-                if (!peerInfo && this.encryptionVariant === 'legacy' && typeof row.metadata === 'string' && row.metadata) {
-                    try {
-                        const dec = decrypt(this.encryptionKey, 'legacy', decodeBase64(row.metadata));
-                        if (dec && typeof dec === 'object') {
-                            fallbackMeta = dec as Metadata;
-                        }
-                    } catch {
-                        // Ignore
-                    }
-                }
+                const fallbackMeta = !peerInfo ? this.tryDecryptLegacyMetadata(row.metadata) : null;
                 if (fallbackMeta?.peerAccess === 'private') {
                     cacheRemovals.push(row.id);
                     continue;
@@ -3273,13 +3404,17 @@ export class ApiSessionClient extends EventEmitter {
         limit?: number;
         afterSeq?: number;
         asParent?: boolean;
+        includeMessages?: boolean;
     }): Promise<{
         sessionId: string;
         title: string | null;
+        status: string | null;
+        busy: boolean | null;
+        busyReason: string | null;
         hasMore: boolean;
         messageCount: number;
         quotedData: string;
-        messages: PeerReadableMessage[];
+        messages?: PeerReadableMessage[];
     }> {
         if (opts.sessionId === this.sessionId) {
             throw new Error('Cannot use cross-session read on the current session itself.');
@@ -3300,9 +3435,11 @@ export class ApiSessionClient extends EventEmitter {
         try {
             sealedRes = await this.callMachineRpc(`${opts.sessionId}:${SESSION_PEER_READ_RPC}`, sealedReq, 15_000);
         } catch (error) {
-            throw new Error(
+            const err = new Error(
                 `Target session "${opts.sessionId}" is offline or running an older Happy CLI that does not support cross-session read (${error instanceof Error ? error.message : String(error)}).`,
             );
+            (err as any).code = 'session_offline';
+            throw err;
         }
 
         const opened = openPeerPayload<PeerReadResult | { ok: false; code?: string; error?: string }>(sealedRes, accountKey, {
@@ -3317,10 +3454,13 @@ export class ApiSessionClient extends EventEmitter {
         return {
             sessionId: opened.sessionId,
             title: opened.title,
+            status: opened.status ?? null,
+            busy: opened.busy ?? null,
+            busyReason: opened.busyReason ?? null,
             hasMore: opened.hasMore,
             messageCount: opened.messages.length,
             quotedData: formatQuotedSessionData(opened.sessionId, opened.messages),
-            messages: opened.messages,
+            ...(opts.includeMessages ? { messages: opened.messages } : {}),
         };
     }
 
@@ -3415,6 +3555,10 @@ export class ApiSessionClient extends EventEmitter {
         prompt?: string;
         modelMode?: string;
         permissionMode?: string;
+        resumeSubsessionId?: string;
+        resumeSessionId?: string;
+        worktreeBasePath?: string;
+        worktreeBranchName?: string;
         subsession?: {
             parentSessionId: string;
             rootSessionId?: string;
@@ -3435,8 +3579,13 @@ export class ApiSessionClient extends EventEmitter {
         if (!targetMachineId) {
             throw new Error('Pass --machine <machineId> (current session has no machineId metadata).');
         }
-        const directory = opts.directory ?? this.metadata?.path;
-        if (!directory) {
+        const isSameMachine = !this.metadata?.machineId || targetMachineId === this.metadata.machineId;
+        const explicitDirectory = opts.directory?.trim();
+        // When targeting a remote machine without an explicit directory, omit it so the remote
+        // daemon defaults to the remote machine's $HOME instead of failing on a local path.
+        const directory = explicitDirectory
+            || (isSameMachine && !opts.resumeSubsessionId ? this.metadata?.path : undefined);
+        if (isSameMachine && !opts.resumeSubsessionId && !directory) {
             throw new Error('Pass --directory <path> for the new session.');
         }
 
@@ -3446,12 +3595,16 @@ export class ApiSessionClient extends EventEmitter {
             purpose: 'session-peer-spawn',
             fromSessionId: this.sessionId,
             targetMachineId,
-            directory,
+            ...(directory ? { directory } : {}),
             ...(opts.agent ? { agent: opts.agent } : {}),
             ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
             ...(opts.title ? { sessionTitle: opts.title } : {}),
             ...(opts.createDirectory ? { createDirectory: true } : {}),
             ...(opts.useWorktree ? { useWorktree: true } : {}),
+            ...(opts.resumeSubsessionId ? { resumeSubsessionId: opts.resumeSubsessionId } : {}),
+            ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+            ...(opts.worktreeBasePath ? { worktreeBasePath: opts.worktreeBasePath } : {}),
+            ...(opts.worktreeBranchName ? { worktreeBranchName: opts.worktreeBranchName } : {}),
             ...(opts.subsession ? { subsession: opts.subsession } : {}),
             issuedAt: Date.now(),
         }, accountKey);
@@ -3485,7 +3638,8 @@ export class ApiSessionClient extends EventEmitter {
 
         const initialPrompt = opts.prompt?.trim();
         if (initialPrompt) {
-            const deadline = Date.now() + 15_000;
+            const bootWaitMs = opts.resumeSubsessionId ? 30_000 : 15_000;
+            const deadline = Date.now() + bootWaitMs;
             let lastError: unknown = null;
             while (Date.now() < deadline) {
                 try {
@@ -3548,6 +3702,7 @@ export class ApiSessionClient extends EventEmitter {
             directory: string;
             title?: string;
             agent?: string;
+            modelMode?: string;
             permissionMode: string;
             worktreeBasePath?: string;
             worktreeBranchName?: string;
@@ -3559,6 +3714,9 @@ export class ApiSessionClient extends EventEmitter {
             error: string;
             code?: string;
         }>;
+        next: {
+            hint: string;
+        };
     }> {
         const ownSubMeta = this.getSubsessionMetadata();
         const currentDepth = ownSubMeta?.depth ?? 0;
@@ -3601,10 +3759,12 @@ export class ApiSessionClient extends EventEmitter {
                 directory: created.directory,
                 ...(task.title ? { title: task.title } : {}),
                 agent: effectiveAgent,
+                ...(task.modelMode ? { modelMode: task.modelMode } : {}),
                 permissionMode,
                 ...(created.worktreeBasePath ? { worktreeBasePath: created.worktreeBasePath } : {}),
                 ...(created.worktreeBranchName ? { worktreeBranchName: created.worktreeBranchName } : {}),
                 status: 'running' as const,
+                qoderBuild: task.qoderBuild ?? (effectiveAgent === 'qodercn' ? 'cn' : undefined),
             };
         }));
 
@@ -3614,16 +3774,33 @@ export class ApiSessionClient extends EventEmitter {
             directory: string;
             title?: string;
             agent?: string;
+            modelMode?: string;
             permissionMode: string;
             worktreeBasePath?: string;
             worktreeBranchName?: string;
             status: 'running';
         }> = [];
+        const cacheUpserts: PeerDirectoryEntry[] = [];
         const failed: Array<{ index: number; title?: string; error: string; code?: string }> = [];
 
         settled.forEach((entry, index) => {
             if (entry.status === 'fulfilled') {
-                subsessions.push(entry.value);
+                const { qoderBuild, ...publicSub } = entry.value;
+                subsessions.push(publicSub);
+                cacheUpserts.push({
+                    sessionId: publicSub.sessionId,
+                    title: publicSub.title ?? null,
+                    flavor: publicSub.agent ?? null,
+                    machineId: publicSub.machineId,
+                    host: null,
+                    path: publicSub.directory,
+                    updatedAt: Date.now(),
+                    modelMode: publicSub.modelMode ?? null,
+                    permissionMode: publicSub.permissionMode,
+                    worktreeBranch: publicSub.worktreeBranchName ?? null,
+                    worktreeBasePath: publicSub.worktreeBasePath ?? null,
+                    qoderBuild: qoderBuild ?? null,
+                });
             } else {
                 const reason = entry.reason;
                 failed.push({
@@ -3634,6 +3811,15 @@ export class ApiSessionClient extends EventEmitter {
                 });
             }
         });
+
+        if (cacheUpserts.length > 0) {
+            try {
+                const accountKey = await this.loadOrchestratorKey();
+                updatePeerDirectoryCache(accountKey, { upsert: cacheUpserts });
+            } catch {
+                // Best-effort cache update
+            }
+        }
 
         if (subsessions.length === 0 && failed.length > 0) {
             const first = failed[0];
@@ -3647,14 +3833,26 @@ export class ApiSessionClient extends EventEmitter {
             batchId,
             subsessions,
             ...(failed.length > 0 ? { failed } : {}),
+            next: {
+                hint: 'Subsessions run asynchronously. End your turn and wait for <subsession-callback>; do not poll.',
+            },
         };
     }
 
     async subsessionList(opts?: {
         activeOnly?: boolean;
+        batchId?: string;
         limit?: number;
     }): Promise<{
         parentSessionId: string;
+        summary: {
+            total: number;
+            running: number;
+            completed: number;
+            failed: number;
+            stopped: number;
+            archived: number;
+        };
         subsessions: Array<{
             sessionId: string;
             parentSessionId: string;
@@ -3667,9 +3865,14 @@ export class ApiSessionClient extends EventEmitter {
             busyReason: string | null;
             title: string | null;
             flavor: string | null;
+            modelMode: string | null;
+            permissionMode: string | null;
+            worktreeBranch: string | null;
             machineId: string | null;
             host: string | null;
             path: string | null;
+            outputSummary: string | null;
+            lastError: string | null;
             createdAt: number;
             updatedAt: number;
             lastMessageAt: number | null;
@@ -3679,12 +3882,13 @@ export class ApiSessionClient extends EventEmitter {
             headers: { Authorization: `Bearer ${this.token}` },
             params: {
                 parentSessionId: this.sessionId,
+                ...(opts?.batchId ? { batchId: opts.batchId } : {}),
                 includeArchived: opts?.activeOnly ? false : true,
                 limit: Math.min(200, Math.max(1, opts?.limit ?? 50)),
             },
             timeout: 15_000,
         });
-        const rows: Array<{
+        const rawRows: Array<{
             id: string;
             parentSessionId: string;
             depth: number;
@@ -3695,7 +3899,12 @@ export class ApiSessionClient extends EventEmitter {
             updatedAt: number;
             lastMessageAt: number | null;
             metadata?: string;
+            sealedSummary?: string | null;
+            lastEndedAt?: number | null;
         }> = Array.isArray(res.data?.data?.subsessions) ? res.data.data.subsessions : [];
+        const rows = opts?.batchId
+            ? rawRows.filter((row) => row.batchId === opts.batchId)
+            : rawRows;
 
         const accountKey = await this.loadOrchestratorKey();
         const cachedDirectory = readPeerDirectoryCache(accountKey);
@@ -3724,35 +3933,38 @@ export class ApiSessionClient extends EventEmitter {
                 }
             }
 
-            if (peerInfo && !peerInfo.peerPrivate) {
+            const snap = this.resolveSubsessionSnapshot({
+                sessionId: row.id,
+                peerInfo,
+                sealedSummary: row.sealedSummary,
+                rawMetadata: row.metadata,
+                accountKey,
+                cachedDirectory,
+                localMachineId,
+                localHost,
+            });
+            const outputSummary = snap.lastSummary
+                ? (snap.lastSummary.length > 300 ? `${snap.lastSummary.slice(0, 300)}...` : snap.lastSummary)
+                : null;
+
+            if ((peerInfo && !peerInfo.peerPrivate) || snap.openedSummary) {
                 cacheUpserts.push({
                     sessionId: row.id,
-                    title: peerInfo.title ?? null,
-                    flavor: peerInfo.flavor ?? null,
-                    machineId: peerInfo.machineId ?? null,
-                    host: peerInfo.host ?? null,
-                    path: peerInfo.path ?? null,
+                    title: snap.title,
+                    flavor: snap.flavor,
+                    machineId: snap.machineId,
+                    host: snap.host,
+                    path: snap.path,
                     updatedAt: row.updatedAt,
+                    modelMode: snap.modelMode,
+                    permissionMode: snap.permissionMode,
+                    worktreeBranch: snap.worktreeBranch,
+                    worktreeBasePath: snap.worktreeBasePath,
+                    ...(snap.openedSummary?.summary !== undefined ? { lastSummary: snap.openedSummary.summary } : {}),
+                    lastError: snap.lastError,
+                    nativeSessionId: snap.nativeSessionId,
+                    qoderBuild: snap.qoderBuild,
                 });
-            }
-
-            let fallbackMeta: Metadata | null = null;
-            if (!peerInfo && this.encryptionVariant === 'legacy' && typeof row.metadata === 'string' && row.metadata) {
-                try {
-                    const dec = decrypt(this.encryptionKey, 'legacy', decodeBase64(row.metadata));
-                    if (dec && typeof dec === 'object') fallbackMeta = dec as Metadata;
-                } catch {
-                    // ignore
-                }
-            }
-            const cached = !peerInfo ? cachedDirectory[row.id] ?? null : null;
-            let localBinding: { provider?: string; cwd?: string } | null = null;
-            if (!peerInfo) {
-                try {
-                    localBinding = readSessionBinding(row.id);
-                } catch {
-                    localBinding = null;
-                }
             }
 
             return {
@@ -3765,11 +3977,16 @@ export class ApiSessionClient extends EventEmitter {
                 online: peerInfo !== null,
                 busy: peerInfo ? Boolean(peerInfo.busy) : null,
                 busyReason: peerInfo?.busyReason ?? null,
-                title: peerInfo?.title ?? fallbackMeta?.summary?.text ?? fallbackMeta?.name ?? cached?.title ?? null,
-                flavor: peerInfo?.flavor ?? fallbackMeta?.flavor ?? cached?.flavor ?? localBinding?.provider ?? null,
-                machineId: peerInfo?.machineId ?? fallbackMeta?.machineId ?? cached?.machineId ?? (localBinding ? localMachineId : null),
-                host: peerInfo?.host ?? fallbackMeta?.host ?? cached?.host ?? (localBinding ? localHost : null),
-                path: peerInfo?.path ?? fallbackMeta?.path ?? cached?.path ?? localBinding?.cwd ?? null,
+                title: snap.title,
+                flavor: snap.flavor,
+                modelMode: snap.modelMode,
+                permissionMode: snap.permissionMode,
+                worktreeBranch: snap.worktreeBranch,
+                machineId: snap.machineId,
+                host: snap.host,
+                path: snap.path,
+                outputSummary,
+                lastError: snap.lastError,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt,
                 lastMessageAt: row.lastMessageAt ?? null,
@@ -3780,23 +3997,188 @@ export class ApiSessionClient extends EventEmitter {
             updatePeerDirectoryCache(accountKey, { upsert: cacheUpserts });
         }
 
+        const summary = {
+            total: subsessions.length,
+            running: 0,
+            completed: 0,
+            failed: 0,
+            stopped: 0,
+            archived: 0,
+        };
+        for (const sub of subsessions) {
+            switch (sub.status) {
+                case 'running':
+                    summary.running += 1;
+                    break;
+                case 'completed':
+                    summary.completed += 1;
+                    break;
+                case 'failed':
+                    summary.failed += 1;
+                    break;
+                case 'archived':
+                    summary.archived += 1;
+                    break;
+                default:
+                    summary.stopped += 1;
+                    break;
+            }
+        }
+
         return {
             parentSessionId: this.sessionId,
+            summary,
             subsessions,
         };
+    }
+
+    private async fetchSubsessionRecord(subsessionId: string): Promise<{
+        id: string;
+        parentSessionId: string;
+        depth: number;
+        batchId: string | null;
+        status: string;
+        active: boolean;
+        createdAt: number;
+        updatedAt: number;
+        lastMessageAt: number | null;
+        metadata?: string;
+        sealedSummary?: string | null;
+        lastEndedAt?: number | null;
+    }> {
+        try {
+            const res = await axios.get(
+                `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(subsessionId)}`,
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    timeout: 15_000,
+                },
+            );
+            const record = res.data?.data?.subsession;
+            if (!record) {
+                const err = new Error(`Subsession "${subsessionId}" was not found.`);
+                (err as any).code = 'subsession_not_found';
+                throw err;
+            }
+            return record;
+        } catch (error: any) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) {
+                const err = new Error(`Subsession "${subsessionId}" was not found.`);
+                (err as any).code = 'subsession_not_found';
+                throw err;
+            }
+            throw error;
+        }
     }
 
     async subsessionRead(opts: {
         subsessionId: string;
         limit?: number;
         afterSeq?: number;
-    }) {
-        return this.peerReadSession({
+        includeMessages?: boolean;
+    }): Promise<{
+        sessionId: string;
+        title: string | null;
+        status: string | null;
+        busy: boolean | null;
+        busyReason: string | null;
+        offline?: boolean;
+        source?: 'live_rpc' | 'server_history' | 'callback_summary';
+        hasMore: boolean;
+        messageCount: number;
+        quotedData: string;
+        messages?: PeerReadableMessage[];
+        lastError?: string | null;
+        note?: string;
+    }> {
+        try {
+            return await this.peerReadSession({
+                sessionId: opts.subsessionId,
+                limit: opts.limit,
+                afterSeq: opts.afterSeq,
+                asParent: true,
+                includeMessages: opts.includeMessages,
+            });
+        } catch (error: any) {
+            if (error?.code !== 'session_offline') {
+                throw error;
+            }
+        }
+
+        // Offline fallback: read persisted server history (legacy encryption) or sealed callback summary (all accounts).
+        const record = await this.fetchSubsessionRecord(opts.subsessionId);
+        const accountKey = await this.loadOrchestratorKey();
+        const snap = this.resolveSubsessionSnapshot({
             sessionId: opts.subsessionId,
-            limit: opts.limit,
-            afterSeq: opts.afterSeq,
-            asParent: true,
+            sealedSummary: record.sealedSummary,
+            rawMetadata: record.metadata,
+            accountKey,
         });
+
+        if (this.encryptionVariant === 'legacy') {
+            try {
+                const { messages: trimmed, hasMore } = await this.fetchReadableSessionMessages(opts.subsessionId, {
+                    limit: opts.limit,
+                    afterSeq: opts.afterSeq,
+                    variant: 'legacy',
+                });
+                if (trimmed.length > 0) {
+                    return {
+                        sessionId: opts.subsessionId,
+                        title: snap.title,
+                        status: record.status,
+                        busy: false,
+                        busyReason: null,
+                        offline: true,
+                        source: 'server_history',
+                        hasMore,
+                        messageCount: trimmed.length,
+                        quotedData: formatQuotedSessionData(opts.subsessionId, trimmed),
+                        ...(opts.includeMessages ? { messages: trimmed } : {}),
+                        ...(snap.lastError ? { lastError: snap.lastError } : {}),
+                    };
+                }
+            } catch {
+                // Fall through to callback summary fallback
+            }
+        }
+
+        const summaryMessages: PeerReadableMessage[] = [];
+        const createdAt = record.lastEndedAt ?? record.updatedAt;
+        if (snap.lastSummary) {
+            summaryMessages.push({
+                seq: 0,
+                createdAt,
+                role: 'assistant',
+                text: snap.lastSummary,
+            });
+        }
+        if (snap.lastError) {
+            summaryMessages.push({
+                seq: summaryMessages.length,
+                createdAt,
+                role: 'event',
+                text: `Error: ${snap.lastError}`,
+            });
+        }
+
+        return {
+            sessionId: opts.subsessionId,
+            title: snap.title,
+            status: record.status,
+            busy: false,
+            busyReason: null,
+            offline: true,
+            source: 'callback_summary',
+            hasMore: false,
+            messageCount: summaryMessages.length,
+            quotedData: formatQuotedSessionData(opts.subsessionId, summaryMessages),
+            ...(opts.includeMessages ? { messages: summaryMessages } : {}),
+            ...(snap.lastError ? { lastError: snap.lastError } : {}),
+            note: summaryMessages.length > 0
+                ? 'Subsession is offline; returning its persisted last-turn summary. Run `happy subsession send` to wake and resume it if needed.'
+                : 'Subsession is offline and has no persisted summary yet. Run `happy subsession send` to wake and resume it.',
+        };
     }
 
     async subsessionSend(opts: {
@@ -3804,30 +4186,110 @@ export class ApiSessionClient extends EventEmitter {
         message: string;
         modelMode?: string;
         permissionMode?: string;
-    }) {
-        // Mark subsession back to running on server before dispatching follow-up turn
-        await axios.post(
-            `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(opts.subsessionId)}/reopen`,
-            {},
-            {
-                headers: { Authorization: `Bearer ${this.token}` },
-                timeout: 15_000,
-            },
-        ).catch((error) => {
-            if (axios.isAxiosError(error) && error.response?.status === 404) {
-                const err = new Error(`Subsession "${opts.subsessionId}" was not found.`);
-                (err as any).code = 'subsession_not_found';
-                throw err;
+    }): Promise<PeerSendResult> {
+        try {
+            const liveResult = await this.peerSendToSession({
+                sessionId: opts.subsessionId,
+                message: opts.message,
+                modelMode: opts.modelMode,
+                permissionMode: opts.permissionMode,
+                asParent: true,
+            });
+            // Mark live subsession back to running on server now that delivery succeeded.
+            await axios.post(
+                `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(opts.subsessionId)}/reopen`,
+                {},
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    timeout: 15_000,
+                },
+            ).catch(() => {});
+            return liveResult;
+        } catch (error: any) {
+            if (error?.code !== 'session_offline') {
+                throw error;
             }
+        }
+
+        // Offline wake & resume: resolve coordinates from server summary / cache / local binding
+        // and respawn the subsession on its host machine with native session resume before delivering.
+        const record = await this.fetchSubsessionRecord(opts.subsessionId);
+        if (record.status === 'archived') {
+            const err = new Error(
+                `Subsession "${opts.subsessionId}" is archived and cannot be resumed. Create a new subsession instead.`,
+            );
+            (err as any).code = 'subsession_archived';
+            throw err;
+        }
+        const accountKey = await this.loadOrchestratorKey();
+        const snap = this.resolveSubsessionSnapshot({
+            sessionId: opts.subsessionId,
+            sealedSummary: record.sealedSummary,
+            rawMetadata: record.metadata,
+            accountKey,
+        });
+        if (!snap.machineId) {
+            const err = new Error(
+                `Subsession "${opts.subsessionId}" is offline and its host machineId could not be resolved for automatic wake/resume.`,
+            );
+            (err as any).code = 'session_offline';
+            throw err;
+        }
+
+        const ownSubMeta = this.getSubsessionMetadata();
+        const rootSessionId = ownSubMeta?.rootSessionId ?? ownSubMeta?.parentSessionId ?? this.sessionId;
+        const effectivePermissionMode = opts.permissionMode
+            ?? snap.permissionMode
+            ?? resolveDefaultSubsessionPermissionMode(snap.flavor);
+        const effectiveModelMode = opts.modelMode ?? snap.modelMode ?? undefined;
+
+        const woken = await this.peerCreateSession({
+            machineId: snap.machineId,
+            directory: snap.path ?? undefined,
+            agent: snap.flavor ?? undefined,
+            qoderBuild: snap.qoderBuild ?? undefined,
+            title: snap.title ?? undefined,
+            prompt: opts.message,
+            modelMode: effectiveModelMode,
+            permissionMode: effectivePermissionMode,
+            resumeSubsessionId: opts.subsessionId,
+            resumeSessionId: snap.nativeSessionId ?? undefined,
+            worktreeBasePath: snap.worktreeBasePath ?? undefined,
+            worktreeBranchName: snap.worktreeBranch ?? undefined,
+            subsession: {
+                parentSessionId: record.parentSessionId || this.sessionId,
+                rootSessionId,
+                depth: Math.max(1, record.depth || 1),
+                ...(record.batchId ? { batchId: record.batchId } : {}),
+            },
         });
 
-        return this.peerSendToSession({
-            sessionId: opts.subsessionId,
-            message: opts.message,
-            modelMode: opts.modelMode,
-            permissionMode: opts.permissionMode,
-            asParent: true,
+        updatePeerDirectoryCache(accountKey, {
+            upsert: [{
+                sessionId: woken.sessionId,
+                title: snap.title,
+                flavor: snap.flavor,
+                machineId: woken.machineId,
+                host: snap.host,
+                path: woken.directory,
+                updatedAt: Date.now(),
+                modelMode: effectiveModelMode ?? null,
+                permissionMode: effectivePermissionMode,
+                worktreeBranch: woken.worktreeBranchName ?? snap.worktreeBranch,
+                worktreeBasePath: woken.worktreeBasePath ?? snap.worktreeBasePath,
+                qoderBuild: snap.qoderBuild,
+            }],
         });
+
+        return {
+            ok: true,
+            accepted: true,
+            sessionId: woken.sessionId,
+            resumedFromSessionId: opts.subsessionId,
+            wokeOfflineSession: true,
+            note: `Woke offline subsession into new sessionId "${woken.sessionId}". Use "${woken.sessionId}" for subsequent read/send/stop/archive commands.`,
+            ...(woken.initialMessage?.chainId ? { chainId: woken.initialMessage.chainId } : {}),
+        };
     }
 
     private async archiveOfflineSessionMetadata(sessionId: string): Promise<void> {

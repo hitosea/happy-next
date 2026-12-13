@@ -348,4 +348,135 @@ describe('session bridge cross-session actions (session.*)', () => {
         expect(parsePlatformArgs(['--disabled'], { booleanFlags }).flags).toEqual({ disabled: true });
         expect(() => parsePlatformArgs(['--enabled=maybe'], { booleanFlags })).toThrow(/expects "true" or "false"/);
     });
+
+    it('normalizes batch aliases, qodercn schedules, strips redundant ok/depth, preserves server error details, and supports batch subsession control', async () => {
+        const fakeClient = {
+            sessionId: 'sess-caller',
+            getMetadataSnapshot: () => ({ machineId: 'm1', path: '/repo', flavor: 'claude' }),
+            isPeerPrivate: () => false,
+            getPeerCallChain: () => null,
+            scheduledTaskCreate: vi.fn(async (input: any) => ({ id: 'task-qcn', ...input })),
+            peerSendToSession: vi.fn(async () => ({
+                ok: true,
+                accepted: true,
+                sessionId: 'sess-b',
+                chainId: 'chain-1',
+                depth: 1,
+                maxDepth: 6,
+            })),
+            subsessionCreate: vi.fn(async (tasks: any[]) => ({
+                parentSessionId: 'sess-caller',
+                batchId: 'batch-1',
+                subsessions: tasks.map((t, i) => ({
+                    sessionId: `sub-${i + 1}`,
+                    machineId: t.machineId ?? 'm1',
+                    directory: t.directory ?? '/repo',
+                    agent: t.agent ?? 'claude',
+                    ...(t.modelMode ? { modelMode: t.modelMode } : {}),
+                    permissionMode: t.permissionMode ?? 'bypassPermissions',
+                    status: 'running',
+                })),
+                next: { hint: 'Subsessions run asynchronously. End your turn and wait for <subsession-callback>; do not poll.' },
+            })),
+            subsessionList: vi.fn(async () => ({
+                parentSessionId: 'sess-caller',
+                summary: { total: 2, running: 2, completed: 0, failed: 0, stopped: 0, archived: 0 },
+                subsessions: [
+                    { sessionId: 'sub-1', batchId: 'batch-1', status: 'running' },
+                    { sessionId: 'sub-2', batchId: 'batch-1', status: 'running' },
+                ],
+            })),
+            subsessionSend: vi.fn(async () => ({
+                ok: true,
+                accepted: true,
+                sessionId: 'sub-1',
+                chainId: 'chain-sub',
+                depth: 1,
+                maxDepth: 6,
+            })),
+            subsessionControl: vi.fn(async (id: string, action: 'stop' | 'archive') => ({
+                ok: true,
+                sessionId: id,
+                action,
+                status: action === 'stop' ? 'stopped' : 'archived',
+            })),
+        } as unknown as ApiSessionClient;
+
+        const server = await startHappyServer(fakeClient, { publishCliBridge: false });
+        servers.push(server);
+        const env = {
+            [HAPPY_SESSION_ID_ENV]: 'sess-caller',
+            [HAPPY_SESSION_BRIDGE_URL_ENV]: server.bridgeUrl,
+            [HAPPY_SESSION_BRIDGE_TOKEN_ENV]: server.bridgeToken,
+        };
+
+        // #2: Batch subsession.create normalizes legacy provider/model/workingDirectory/message aliases
+        const createdBatch = await invokeSessionBridgeAction<any>('subsession.create', {
+            tasks: [
+                { provider: 'codex', model: 'gpt-6.3-astra:high', workingDirectory: '/tmp/a', message: 'Task A' },
+                { agent: 'claude', cwd: '/tmp/b', prompt: 'Task B' },
+            ],
+        }, { env });
+        expect(fakeClient.subsessionCreate).toHaveBeenCalledWith([
+            { agent: 'codex', modelMode: 'gpt-6.3-astra:high', directory: '/tmp/a', prompt: 'Task A' },
+            { agent: 'claude', directory: '/tmp/b', prompt: 'Task B' },
+        ]);
+        expect(createdBatch.subsessions[0].modelMode).toBe('gpt-6.3-astra:high');
+        expect(createdBatch.next?.hint).toContain('<subsession-callback>');
+
+        // #6: schedule.create normalizes agent=qodercn -> agent=qoder + qoderBuild=cn
+        await invokeSessionBridgeAction('schedule.create', {
+            title: 'CN job',
+            prompt: 'Check status',
+            scheduleKind: 'daily',
+            hour: 9,
+            agent: 'qodercn',
+        }, { env });
+        expect(fakeClient.scheduledTaskCreate).toHaveBeenCalledWith(expect.objectContaining({
+            agent: 'qoder',
+            qoderBuild: 'cn',
+        }));
+
+        // #12: session.send / subsession.send strip redundant inner ok, and subsession.send omits depth/maxDepth
+        const peerSent = await invokeSessionBridgeAction<any>('session.send', { sessionId: 'sess-b', message: 'hi' }, { env });
+        expect(peerSent).not.toHaveProperty('ok');
+        expect(peerSent).toMatchObject({ accepted: true, sessionId: 'sess-b', depth: 1, maxDepth: 6 });
+
+        const subSent = await invokeSessionBridgeAction<any>('subsession.send', { subsessionId: 'sub-1', message: 'next' }, { env });
+        expect(subSent).not.toHaveProperty('ok');
+        expect(subSent).not.toHaveProperty('depth');
+        expect(subSent).not.toHaveProperty('maxDepth');
+        expect(subSent).toMatchObject({ accepted: true, sessionId: 'sub-1' });
+
+        // #12 + #13: single stop omits redundant ok; batch stop by --batch stops all matching subsessions
+        const singleStop = await invokeSessionBridgeAction<any>('subsession.stop', { subsessionId: 'sub-1' }, { env });
+        expect(singleStop).toEqual({ sessionId: 'sub-1', action: 'stop', status: 'stopped' });
+
+        const batchArchive = await invokeSessionBridgeAction<any>('subsession.archive', { batchId: 'batch-1' }, { env });
+        expect(batchArchive).toEqual({
+            action: 'archive',
+            batchId: 'batch-1',
+            results: [
+                { sessionId: 'sub-1', action: 'archive', status: 'archived' },
+                { sessionId: 'sub-2', action: 'archive', status: 'archived' },
+            ],
+        });
+
+        // #12: wrapActionError preserves structured axios response.data in details
+        const serverErr = Object.assign(new Error('Request failed'), {
+            response: { data: { error: 'CONFLICT', reason: 'no_machine_online' } },
+        });
+        (fakeClient.scheduledTaskCreate as ReturnType<typeof vi.fn>).mockRejectedValueOnce(serverErr);
+        await expect(
+            invokeSessionBridgeAction('schedule.create', {
+                title: 'Fail job',
+                prompt: 'Run',
+                scheduleKind: 'daily',
+                hour: 9,
+            }, { env }),
+        ).rejects.toMatchObject({
+            code: 'schedule_create_failed',
+            details: { error: 'CONFLICT', reason: 'no_machine_online' },
+        });
+    });
 });

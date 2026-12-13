@@ -89,6 +89,10 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         ? (error as any).code as string
         : code;
     const explicitDetails = (error as any)?.details;
+    const responseData = (error as any)?.response?.data;
+    const details = explicitDetails !== undefined
+        ? explicitDetails
+        : (responseData && typeof responseData === 'object' ? responseData : undefined);
     const isClientRefusal = explicitCode === 'session_busy'
         || explicitCode === 'session_private'
         || explicitCode === 'self_call_not_allowed'
@@ -96,13 +100,14 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'directory_not_found'
         || explicitCode === 'subsession_depth_limit_reached'
         || explicitCode === 'subsession_not_found'
+        || explicitCode === 'subsession_archived'
         || explicitCode === 'not_a_subsession';
     throw new SessionBridgeActionError(
         explicitCode,
         isClientRefusal ? describeRequestError(error) : `${prefix}: ${describeRequestError(error)}`,
         {
             statusCode: isClientRefusal ? 409 : 500,
-            ...(explicitDetails !== undefined ? { details: explicitDetails } : {}),
+            ...(details !== undefined ? { details } : {}),
         },
     );
 }
@@ -292,6 +297,10 @@ export function registerPlatformSessionBridgeActions(
         const args = parseActionArgs(SCHEDULED_TASK_CREATE_INPUT_SCHEMA, rawArgs);
         try {
             const scheduleSpec = buildScheduleSpecFromArgs(args);
+            const normalizedAgent = args.agent === 'qodercn' ? 'qoder' : args.agent;
+            const normalizedQoderBuild = args.agent === 'qodercn'
+                ? (args.qoderBuild ?? 'cn')
+                : args.qoderBuild;
             const task = await client.scheduledTaskCreate({
                 title: args.title,
                 prompt: args.prompt,
@@ -299,8 +308,8 @@ export function registerPlatformSessionBridgeActions(
                 timezone: args.timezone,
                 machineId: args.machineId,
                 directory: args.directory,
-                agent: args.agent,
-                qoderBuild: args.qoderBuild,
+                agent: normalizedAgent,
+                qoderBuild: normalizedQoderBuild,
                 modelMode: args.modelMode,
                 permissionMode: args.permissionMode,
                 sessionMode: args.sessionMode,
@@ -384,6 +393,7 @@ export function registerPlatformSessionBridgeActions(
             sessionId: z.string().min(1),
             limit: z.number().int().min(1).max(100).optional(),
             afterSeq: z.number().int().min(0).optional(),
+            includeMessages: z.boolean().optional(),
         }, rawArgs);
         try {
             return await client.peerReadSession(args);
@@ -400,7 +410,9 @@ export function registerPlatformSessionBridgeActions(
             permissionMode: PermissionModeSchema.optional(),
         }, rawArgs);
         try {
-            return await client.peerSendToSession(args);
+            const result = await client.peerSendToSession(args);
+            const { ok: _ok, ...rest } = result;
+            return rest;
         } catch (error) {
             wrapActionError('session_send_failed', 'Failed to send cross-session message', error);
         }
@@ -461,10 +473,35 @@ export function registerPlatformSessionBridgeActions(
         permissionMode: PermissionModeSchema.optional(),
     });
 
+    const normalizeSubsessionTask = (entry: unknown): unknown => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            return entry;
+        }
+        const obj = entry as Record<string, unknown>;
+        return {
+            ...obj,
+            ...(obj.agent === undefined && typeof obj.provider === 'string' ? { agent: obj.provider } : {}),
+            ...(obj.directory === undefined && typeof obj.workingDirectory === 'string'
+                ? { directory: obj.workingDirectory }
+                : obj.directory === undefined && typeof obj.cwd === 'string'
+                    ? { directory: obj.cwd }
+                    : {}),
+            ...(obj.modelMode === undefined && typeof obj.model === 'string' ? { modelMode: obj.model } : {}),
+            ...(obj.prompt === undefined && typeof obj.message === 'string'
+                ? { prompt: obj.message }
+                : obj.prompt === undefined && typeof obj.msg === 'string'
+                    ? { prompt: obj.msg }
+                    : {}),
+        };
+    };
+
     actions.set('subsession.create', async (rawArgs, { client }) => {
-        const normalized = Array.isArray((rawArgs as any).tasks)
-            ? rawArgs
-            : { tasks: [rawArgs] };
+        const rawTasks = Array.isArray((rawArgs as any).tasks)
+            ? (rawArgs as any).tasks
+            : [rawArgs];
+        const normalized = {
+            tasks: rawTasks.map(normalizeSubsessionTask),
+        };
         const args = parseActionArgs({
             tasks: z.array(subsessionTaskSchema).min(1).max(32),
         }, normalized);
@@ -478,6 +515,7 @@ export function registerPlatformSessionBridgeActions(
     actions.set('subsession.list', async (rawArgs, { client }) => {
         const args = parseActionArgs({
             activeOnly: z.boolean().optional(),
+            batchId: z.string().min(1).optional(),
             limit: z.number().int().min(1).max(200).optional(),
         }, rawArgs);
         try {
@@ -492,6 +530,7 @@ export function registerPlatformSessionBridgeActions(
             subsessionId: z.string().min(1),
             limit: z.number().int().min(1).max(100).optional(),
             afterSeq: z.number().int().min(0).optional(),
+            includeMessages: z.boolean().optional(),
         }, rawArgs);
         try {
             return await client.subsessionRead(args);
@@ -508,31 +547,90 @@ export function registerPlatformSessionBridgeActions(
             permissionMode: PermissionModeSchema.optional(),
         }, rawArgs);
         try {
-            return await client.subsessionSend(args);
+            const result = await client.subsessionSend(args);
+            const { ok: _ok, depth: _depth, maxDepth: _maxDepth, ...rest } = result;
+            return rest;
         } catch (error) {
             wrapActionError('subsession_send_failed', 'Failed to send message to subsession', error);
         }
     });
 
-    actions.set('subsession.stop', async (rawArgs, { client }) => {
+    const handleSubsessionControl = (action: 'stop' | 'archive'): SessionBridgeActionHandler => async (rawArgs, { client }) => {
         const args = parseActionArgs({
-            subsessionId: z.string().min(1),
+            subsessionId: z.string().min(1).optional(),
+            subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
+            batchId: z.string().min(1).optional(),
         }, rawArgs);
-        try {
-            return await client.subsessionControl(args.subsessionId, 'stop');
-        } catch (error) {
-            wrapActionError('subsession_stop_failed', 'Failed to stop subsession', error);
+        const explicitIds = [...new Set([
+            ...(args.subsessionId ? [args.subsessionId] : []),
+            ...(args.subsessionIds ?? []),
+        ])];
+        if (explicitIds.length === 0 && !args.batchId) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass subsessionId, subsessionIds, or batchId.',
+                { statusCode: 400 },
+            );
         }
-    });
+        try {
+            if (!args.batchId && explicitIds.length === 1) {
+                const res = await client.subsessionControl(explicitIds[0], action);
+                const { ok: _ok, ...rest } = res;
+                return rest;
+            }
+            let targetIds = explicitIds;
+            if (args.batchId) {
+                const listed = await client.subsessionList({
+                    activeOnly: action === 'stop',
+                    batchId: args.batchId,
+                    limit: 200,
+                });
+                const batchIds = listed.subsessions
+                    .filter((s) => !(action === 'archive' && s.status === 'archived'))
+                    .map((s) => s.sessionId);
+                targetIds = [...new Set([...targetIds, ...batchIds])];
+            }
+            if (targetIds.length === 0) {
+                return {
+                    action,
+                    ...(args.batchId ? { batchId: args.batchId } : {}),
+                    results: [],
+                };
+            }
+            const settled = await Promise.allSettled(
+                targetIds.map((id) => client.subsessionControl(id, action)),
+            );
+            const results: Array<{ sessionId: string; action: 'stop' | 'archive'; status: string }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = targetIds[idx];
+                if (entry.status === 'fulfilled') {
+                    const { ok: _ok, ...rest } = entry.value;
+                    results.push(rest);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                action,
+                ...(args.batchId ? { batchId: args.batchId } : {}),
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError(
+                action === 'stop' ? 'subsession_stop_failed' : 'subsession_archive_failed',
+                `Failed to ${action} subsession`,
+                error,
+            );
+        }
+    };
 
-    actions.set('subsession.archive', async (rawArgs, { client }) => {
-        const args = parseActionArgs({
-            subsessionId: z.string().min(1),
-        }, rawArgs);
-        try {
-            return await client.subsessionControl(args.subsessionId, 'archive');
-        } catch (error) {
-            wrapActionError('subsession_archive_failed', 'Failed to archive subsession', error);
-        }
-    });
+    actions.set('subsession.stop', handleSubsessionControl('stop'));
+    actions.set('subsession.archive', handleSubsessionControl('archive'));
 }
