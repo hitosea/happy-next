@@ -5,9 +5,11 @@ import { create, type ReactTestInstance } from 'react-test-renderer';
 
 vi.mock('react-native', () => ({
     ActivityIndicator: 'ActivityIndicator',
-    Platform: { OS: 'web' },
+    Modal: 'NativeModal',
+    Platform: { OS: 'web', select: (options: Record<string, unknown>) => options.web ?? options.default },
     Pressable: 'Pressable',
     ScrollView: 'ScrollView',
+    Text: 'Text',
     View: 'View',
 }));
 vi.mock('expo-router', () => ({
@@ -21,10 +23,13 @@ vi.mock('react-native-gesture-handler', () => ({
 }));
 vi.mock('react-native-unistyles', () => ({
     StyleSheet: {
+        hairlineWidth: 0.5,
         create: (factory: (theme: any) => any) =>
             factory({
                 colors: {
                     divider: '#333',
+                    surface: '#111',
+                    surfacePressed: '#333',
                     surfaceHigh: '#222',
                     surfaceHighest: '#2a2a2a',
                     text: '#fff',
@@ -38,12 +43,20 @@ vi.mock('react-native-unistyles', () => ({
         theme: {
             colors: {
                 divider: '#333',
+                surface: '#111',
+                surfacePressed: '#333',
                 surfaceHigh: '#222',
                 text: '#fff',
                 textSecondary: '#aaa',
             },
         },
     }),
+}));
+vi.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock('react-native-keyboard-controller', () => ({
+    KeyboardController: { isVisible: () => false, dismiss: async () => {} },
 }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 vi.mock('../StyledText', () => ({ Text: 'Text' }));
@@ -241,6 +254,73 @@ describe('MarkdownView table row alignment', () => {
             cells[4].props.onLayout({ nativeEvent: { layout: { width: 140, height: 24 } } });
         });
         expect(getSyncedMinHeights(renderer.root)).toEqual([48, 24, 24, 48, 24, 24]);
+
+        act(() => {
+            renderer.unmount();
+        });
+    });
+
+    it('reveals the fullscreen control on hover and opens the table viewer', () => {
+        const markdown = [
+            '| 列1 | 列2 |',
+            '| --- | --- |',
+            '| A | B |',
+        ].join('\n');
+
+        let renderer!: ReturnType<typeof create>;
+        act(() => {
+            renderer = create(React.createElement(MarkdownView, { markdown }));
+        });
+
+        const hoverTarget = renderer.root.findAll(
+            (node: ReactTestInstance) =>
+                node.type === 'View' && typeof node.props.onMouseEnter === 'function'
+        );
+        expect(hoverTarget).toHaveLength(1);
+
+        const findExpandButton = () => renderer.root.find(
+            (node: ReactTestInstance) =>
+                node.type === 'Pressable' && node.props.accessibilityLabel === 'files.preview.fullscreen'
+        );
+
+        // Desktop pointer: invisible until the table is hovered, then slightly transparent
+        // until the pointer is over the control itself.
+        const opacityOf = (node: ReactTestInstance) => {
+            const entries = Array.isArray(node.props.style) ? node.props.style : [node.props.style];
+            return entries.reduce(
+                (value: number, entry: any) =>
+                    entry && typeof entry === 'object' && typeof entry.opacity === 'number'
+                        ? entry.opacity
+                        : value,
+                1
+            );
+        };
+        expect(opacityOf(findExpandButton())).toBe(0);
+
+        act(() => {
+            hoverTarget[0].props.onMouseEnter();
+        });
+        expect(opacityOf(findExpandButton())).toBe(0.9);
+
+        act(() => {
+            findExpandButton().props.onMouseEnter();
+        });
+        expect(opacityOf(findExpandButton())).toBe(1);
+
+        act(() => {
+            findExpandButton().props.onPress();
+        });
+
+        const modals = renderer.root.findAll(
+            (node: ReactTestInstance) => node.type === 'NativeModal' && node.props.visible === true
+        );
+        expect(modals).toHaveLength(1);
+        expect(
+            renderer.root.findAll(
+                (node: ReactTestInstance) =>
+                    node.type === 'Text' && node.props.children === 'markdown.tableTitle'
+            )
+        ).toHaveLength(1);
 
         act(() => {
             renderer.unmount();

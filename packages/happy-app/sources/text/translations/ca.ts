@@ -2415,6 +2415,7 @@ export const ca: TranslationStructure = {
         mermaidResetZoom: 'Restableix la vista',
         mermaidTapToExpand: 'Toca per veure a pantalla completa',
         mermaidClose: 'Tanca',
+        tableTitle: 'Taula',
     },
 
     friends: {

@@ -2417,6 +2417,7 @@ export const zhHans: TranslationStructure = {
         mermaidResetZoom: '重置视图',
         mermaidTapToExpand: '点击全屏查看',
         mermaidClose: '关闭',
+        tableTitle: '表格',
     },
 
     friends: {

@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {
     ActivityIndicator,
-    Modal as NativeModal,
     Platform,
     Pressable,
     ScrollView,
@@ -11,7 +10,6 @@ import {
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { KeyboardController } from 'react-native-keyboard-controller';
 import * as Clipboard from 'expo-clipboard';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { Typography } from '@/constants/Typography';
@@ -24,6 +22,7 @@ import {
     getCachedMermaidRendererHtmlSync,
     loadMermaidRendererHtml,
 } from './mermaidAsset';
+import { FullscreenModalShell } from './FullscreenModalShell';
 import {
     buildWebViewCommandScript,
     computeFitTransform,
@@ -55,12 +54,10 @@ export const MermaidFullscreenModal = React.memo(function MermaidFullscreenModal
 }: MermaidFullscreenModalProps) {
     const { theme } = useUnistyles();
     const insets = useSafeAreaInsets();
-    const [iosModalVisible, setIosModalVisible] = React.useState(false);
     const [viewMode, setViewMode] = React.useState<'diagram' | 'source'>('diagram');
     const [zoomPercent, setZoomPercent] = React.useState(100);
     const [hasError, setHasError] = React.useState(false);
 
-    const modalVisible = Platform.OS === 'ios' ? iosModalVisible : visible;
     const canvasBackground = theme.dark ? '#141416' : '#ffffff';
 
     const zoomHandlersRef = React.useRef<{
@@ -81,35 +78,11 @@ export const MermaidFullscreenModal = React.memo(function MermaidFullscreenModal
         }
     }, [visible, content]);
 
+    // Web keyboard shortcuts: Esc is handled by the shell, +/- zoom and 0 reset here.
     React.useEffect(() => {
-        if (Platform.OS !== 'ios') return;
-        if (!visible) {
-            setIosModalVisible(false);
-            return;
-        }
-        let cancelled = false;
-        const present = async () => {
-            if (KeyboardController.isVisible()) {
-                await KeyboardController.dismiss();
-            }
-            if (!cancelled) setIosModalVisible(true);
-        };
-        void present();
-        return () => {
-            cancelled = true;
-        };
-    }, [visible]);
-
-    // Web keyboard shortcuts: Esc to close, +/- to zoom, 0 to reset.
-    React.useEffect(() => {
-        if (Platform.OS !== 'web' || !modalVisible) return;
+        if (Platform.OS !== 'web' || !visible) return;
+        if (typeof window === 'undefined') return;
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                onClose();
-                return;
-            }
             if (viewMode !== 'diagram' || hasError) return;
             if (event.metaKey || event.ctrlKey || event.altKey) return;
             if (event.key === '+' || event.key === '=') {
@@ -125,7 +98,7 @@ export const MermaidFullscreenModal = React.memo(function MermaidFullscreenModal
         };
         window.addEventListener('keydown', handleKeyDown, { capture: true });
         return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-    }, [modalVisible, onClose, viewMode, hasError]);
+    }, [visible, viewMode, hasError]);
 
     const handleCopySource = React.useCallback(async () => {
         try {
@@ -142,214 +115,160 @@ export const MermaidFullscreenModal = React.memo(function MermaidFullscreenModal
         setViewMode((prev) => (prev === 'diagram' ? 'source' : 'diagram'));
     }, []);
 
-    if (!modalVisible) return null;
-
     const showZoomBar = viewMode === 'diagram' && !hasError;
 
     return (
-        <NativeModal
-            visible={modalVisible}
-            transparent={false}
-            animationType="fade"
-            presentationStyle="fullScreen"
-            statusBarTranslucent={Platform.OS === 'android'}
-            onRequestClose={onClose}
-        >
-            <View style={[styles.root, { backgroundColor: canvasBackground }]}>
-                {/* Header toolbar */}
+        <FullscreenModalShell
+            visible={visible}
+            title="Mermaid"
+            backgroundColor={canvasBackground}
+            onClose={onClose}
+            titleAccessory={showZoomBar ? (
+                <View style={[styles.zoomBadge, { backgroundColor: theme.colors.surfaceHighest }]}>
+                    <Text style={[styles.zoomBadgeText, { color: theme.colors.textSecondary }]}>
+                        {zoomPercent}%
+                    </Text>
+                </View>
+            ) : undefined}
+            actions={<>
+                <Pressable
+                    style={({ pressed }) => [
+                        styles.iconButton,
+                        pressed && { backgroundColor: theme.colors.surfacePressed },
+                    ]}
+                    onPress={toggleViewMode}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                        viewMode === 'diagram'
+                            ? t('markdown.mermaidViewSource')
+                            : t('markdown.mermaidViewDiagram')
+                    }
+                    {...(Platform.OS === 'web'
+                        ? {
+                            title:
+                                viewMode === 'diagram'
+                                    ? t('markdown.mermaidViewSource')
+                                    : t('markdown.mermaidViewDiagram'),
+                        }
+                        : {})}
+                >
+                    <Ionicons
+                        name={viewMode === 'diagram' ? 'code-slash-outline' : 'eye-outline'}
+                        size={20}
+                        color={theme.colors.text}
+                    />
+                </Pressable>
+
+                <Pressable
+                    style={({ pressed }) => [
+                        styles.iconButton,
+                        pressed && { backgroundColor: theme.colors.surfacePressed },
+                    ]}
+                    onPress={handleCopySource}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.copy')}
+                    {...(Platform.OS === 'web' ? { title: t('common.copy') } : {})}
+                >
+                    <Ionicons name="copy-outline" size={19} color={theme.colors.text} />
+                </Pressable>
+            </>}
+            footer={showZoomBar ? (
                 <View
                     style={[
-                        styles.header,
+                        styles.zoomBar,
                         {
-                            paddingTop: Math.max(insets.top, 8) + 4,
-                            paddingLeft: Math.max(insets.left, 12),
-                            paddingRight: Math.max(insets.right, 12),
                             backgroundColor: theme.colors.surface,
-                            borderBottomColor: theme.colors.divider,
+                            borderColor: theme.colors.divider,
                         },
                     ]}
                 >
-                    <View style={styles.headerLeft}>
-                        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-                            Mermaid
+                    <Pressable
+                        style={({ pressed }) => [
+                            styles.zoomButton,
+                            pressed && { backgroundColor: theme.colors.surfacePressed },
+                        ]}
+                        onPress={() => zoomHandlersRef.current.zoomOut()}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('files.preview.zoomOut')}
+                        {...(Platform.OS === 'web' ? { title: t('files.preview.zoomOut') } : {})}
+                    >
+                        <Ionicons name="remove" size={20} color={theme.colors.text} />
+                    </Pressable>
+
+                    <Pressable
+                        style={({ pressed }) => [
+                            styles.zoomResetButton,
+                            pressed && { backgroundColor: theme.colors.surfacePressed },
+                        ]}
+                        onPress={() => zoomHandlersRef.current.resetZoom()}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('markdown.mermaidResetZoom')}
+                        {...(Platform.OS === 'web' ? { title: t('markdown.mermaidResetZoom') } : {})}
+                    >
+                        <Ionicons name="scan-outline" size={16} color={theme.colors.textSecondary} />
+                        <Text style={[styles.zoomResetText, { color: theme.colors.text }]}>
+                            {zoomPercent}%
                         </Text>
-                        {showZoomBar && (
-                            <View style={[styles.zoomBadge, { backgroundColor: theme.colors.surfaceHighest }]}>
-                                <Text style={[styles.zoomBadgeText, { color: theme.colors.textSecondary }]}>
-                                    {zoomPercent}%
-                                </Text>
-                            </View>
-                        )}
-                    </View>
+                    </Pressable>
 
-                    <View style={styles.headerActions}>
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.iconButton,
-                                pressed && { backgroundColor: theme.colors.surfacePressed },
-                            ]}
-                            onPress={toggleViewMode}
-                            hitSlop={6}
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                                viewMode === 'diagram'
-                                    ? t('markdown.mermaidViewSource')
-                                    : t('markdown.mermaidViewDiagram')
-                            }
-                            {...(Platform.OS === 'web'
-                                ? {
-                                    title:
-                                        viewMode === 'diagram'
-                                            ? t('markdown.mermaidViewSource')
-                                            : t('markdown.mermaidViewDiagram'),
-                                }
-                                : {})}
-                        >
-                            <Ionicons
-                                name={viewMode === 'diagram' ? 'code-slash-outline' : 'eye-outline'}
-                                size={20}
-                                color={theme.colors.text}
-                            />
-                        </Pressable>
-
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.iconButton,
-                                pressed && { backgroundColor: theme.colors.surfacePressed },
-                            ]}
-                            onPress={handleCopySource}
-                            hitSlop={6}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('common.copy')}
-                            {...(Platform.OS === 'web' ? { title: t('common.copy') } : {})}
-                        >
-                            <Ionicons name="copy-outline" size={19} color={theme.colors.text} />
-                        </Pressable>
-
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.iconButton,
-                                pressed && { backgroundColor: theme.colors.surfacePressed },
-                            ]}
-                            onPress={onClose}
-                            hitSlop={6}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('markdown.mermaidClose')}
-                            {...(Platform.OS === 'web' ? { title: t('markdown.mermaidClose') } : {})}
-                        >
-                            <Ionicons name="close" size={24} color={theme.colors.text} />
-                        </Pressable>
-                    </View>
+                    <Pressable
+                        style={({ pressed }) => [
+                            styles.zoomButton,
+                            pressed && { backgroundColor: theme.colors.surfacePressed },
+                        ]}
+                        onPress={() => zoomHandlersRef.current.zoomIn()}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('files.preview.zoomIn')}
+                        {...(Platform.OS === 'web' ? { title: t('files.preview.zoomIn') } : {})}
+                    >
+                        <Ionicons name="add" size={20} color={theme.colors.text} />
+                    </Pressable>
                 </View>
-
-                {/* Main body */}
-                <View style={styles.body}>
-                    {viewMode === 'source' ? (
-                        <ScrollView
-                            style={styles.sourceScroll}
-                            contentContainerStyle={[
-                                styles.sourceContent,
-                                {
-                                    paddingBottom: Math.max(insets.bottom, 16) + 16,
-                                    paddingLeft: Math.max(insets.left, 16),
-                                    paddingRight: Math.max(insets.right, 16),
-                                },
-                            ]}
-                        >
-                            <ScrollView horizontal showsHorizontalScrollIndicator={true}>
-                                <SimpleSyntaxHighlighter
-                                    code={content}
-                                    language="mermaid"
-                                    selectable={true}
-                                />
-                            </ScrollView>
-                        </ScrollView>
-                    ) : Platform.OS === 'web' ? (
-                        <WebFullscreenCanvas
-                            content={content}
-                            initialSvg={svgContent ?? null}
-                            isDark={theme.dark}
-                            backgroundColor={canvasBackground}
-                            zoomHandlersRef={zoomHandlersRef}
-                            onZoomChange={setZoomPercent}
-                            onErrorChange={setHasError}
+            ) : undefined}
+        >
+            {viewMode === 'source' ? (
+                <ScrollView
+                    style={styles.sourceScroll}
+                    contentContainerStyle={[
+                        styles.sourceContent,
+                        {
+                            paddingBottom: Math.max(insets.bottom, 16) + 16,
+                            paddingLeft: Math.max(insets.left, 16),
+                            paddingRight: Math.max(insets.right, 16),
+                        },
+                    ]}
+                >
+                    <ScrollView horizontal showsHorizontalScrollIndicator={true}>
+                        <SimpleSyntaxHighlighter
+                            code={content}
+                            language="mermaid"
+                            selectable={true}
                         />
-                    ) : (
-                        <NativeFullscreenCanvas
-                            content={content}
-                            isDark={theme.dark}
-                            backgroundColor={canvasBackground}
-                            zoomHandlersRef={zoomHandlersRef}
-                            onZoomChange={setZoomPercent}
-                            onErrorChange={setHasError}
-                        />
-                    )}
-
-                    {/* Floating zoom control pill */}
-                    {showZoomBar && (
-                        <View
-                            pointerEvents="box-none"
-                            style={[
-                                styles.zoomBarWrapper,
-                                { bottom: Math.max(insets.bottom, 12) + 12 },
-                            ]}
-                        >
-                            <View
-                                style={[
-                                    styles.zoomBar,
-                                    {
-                                        backgroundColor: theme.colors.surface,
-                                        borderColor: theme.colors.divider,
-                                    },
-                                ]}
-                            >
-                                <Pressable
-                                    style={({ pressed }) => [
-                                        styles.zoomButton,
-                                        pressed && { backgroundColor: theme.colors.surfacePressed },
-                                    ]}
-                                    onPress={() => zoomHandlersRef.current.zoomOut()}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('files.preview.zoomOut')}
-                                    {...(Platform.OS === 'web' ? { title: t('files.preview.zoomOut') } : {})}
-                                >
-                                    <Ionicons name="remove" size={20} color={theme.colors.text} />
-                                </Pressable>
-
-                                <Pressable
-                                    style={({ pressed }) => [
-                                        styles.zoomResetButton,
-                                        pressed && { backgroundColor: theme.colors.surfacePressed },
-                                    ]}
-                                    onPress={() => zoomHandlersRef.current.resetZoom()}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('markdown.mermaidResetZoom')}
-                                    {...(Platform.OS === 'web' ? { title: t('markdown.mermaidResetZoom') } : {})}
-                                >
-                                    <Ionicons name="scan-outline" size={16} color={theme.colors.textSecondary} />
-                                    <Text style={[styles.zoomResetText, { color: theme.colors.text }]}>
-                                        {zoomPercent}%
-                                    </Text>
-                                </Pressable>
-
-                                <Pressable
-                                    style={({ pressed }) => [
-                                        styles.zoomButton,
-                                        pressed && { backgroundColor: theme.colors.surfacePressed },
-                                    ]}
-                                    onPress={() => zoomHandlersRef.current.zoomIn()}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('files.preview.zoomIn')}
-                                    {...(Platform.OS === 'web' ? { title: t('files.preview.zoomIn') } : {})}
-                                >
-                                    <Ionicons name="add" size={20} color={theme.colors.text} />
-                                </Pressable>
-                            </View>
-                        </View>
-                    )}
-                </View>
-            </View>
-        </NativeModal>
+                    </ScrollView>
+                </ScrollView>
+            ) : Platform.OS === 'web' ? (
+                <WebFullscreenCanvas
+                    content={content}
+                    initialSvg={svgContent ?? null}
+                    isDark={theme.dark}
+                    backgroundColor={canvasBackground}
+                    zoomHandlersRef={zoomHandlersRef}
+                    onZoomChange={setZoomPercent}
+                    onErrorChange={setHasError}
+                />
+            ) : (
+                <NativeFullscreenCanvas
+                    content={content}
+                    isDark={theme.dark}
+                    backgroundColor={canvasBackground}
+                    zoomHandlersRef={zoomHandlersRef}
+                    onZoomChange={setZoomPercent}
+                    onErrorChange={setHasError}
+                />
+            )}
+        </FullscreenModalShell>
     );
 });
 
@@ -856,25 +775,6 @@ function NativeFullscreenCanvas({
 }
 
 const styles = StyleSheet.create((theme) => ({
-    root: {
-        flex: 1,
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingBottom: 8,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-    },
-    headerLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    headerTitle: {
-        ...Typography.default('semiBold'),
-        fontSize: 16,
-    },
     zoomBadge: {
         paddingHorizontal: 8,
         paddingVertical: 2,
@@ -884,21 +784,12 @@ const styles = StyleSheet.create((theme) => ({
         ...Typography.mono(),
         fontSize: 12,
     },
-    headerActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-    },
     iconButton: {
         width: 36,
         height: 36,
         borderRadius: 8,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    body: {
-        flex: 1,
-        position: 'relative',
     },
     webViewContainer: {
         flex: 1,
@@ -934,12 +825,6 @@ const styles = StyleSheet.create((theme) => ({
     errorCodeBox: {
         borderRadius: 8,
         padding: 14,
-    },
-    zoomBarWrapper: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        alignItems: 'center',
     },
     zoomBar: {
         flexDirection: 'row',

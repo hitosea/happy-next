@@ -2425,6 +2425,7 @@ export const ru: TranslationStructure = {
         mermaidResetZoom: 'Сбросить масштаб',
         mermaidTapToExpand: 'Нажмите для полноэкранного просмотра',
         mermaidClose: 'Закрыть',
+        tableTitle: 'Таблица',
     },
 
     friends: {

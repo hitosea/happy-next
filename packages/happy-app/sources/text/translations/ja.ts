@@ -2417,6 +2417,7 @@ export const ja: TranslationStructure = {
         mermaidResetZoom: '表示をリセット',
         mermaidTapToExpand: 'タップして全画面表示',
         mermaidClose: '閉じる',
+        tableTitle: 'テーブル',
     },
 
     friends: {

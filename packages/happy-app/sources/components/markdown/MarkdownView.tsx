@@ -1,6 +1,7 @@
 import { MarkdownSpan, OptionItem as OptionItemData, parseMarkdown } from './parseMarkdown';
 import { resolveMarkdownLink } from './markdownLinkUtils';
 import { useWebHorizontalScroll } from '@/hooks/useWebHorizontalScroll';
+import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { Link } from 'expo-router';
 import * as React from 'react';
 import { Pressable, ScrollView, View, Platform, ActivityIndicator, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
@@ -19,6 +20,7 @@ import * as Haptics from 'expo-haptics';
 import { hapticsLight } from '@/components/haptics';
 import { showCopiedToast } from '@/components/Toast';
 import { MermaidRenderer } from './MermaidRenderer';
+import { TableFullscreenModal } from './TableFullscreenModal';
 import { ImageViewer } from '@/components/ImageViewer';
 import { t } from '@/text';
 import { LongPressCopy } from '@/components/LongPressCopy';
@@ -747,11 +749,11 @@ function RenderSpans(props: { spans: MarkdownSpan[], baseStyle?: any, isHeader?:
 // Table rendering: column-first layout for natural column widths, with synchronized row heights.
 // Each cell measures its inner text container's natural height independently of the synced minHeight,
 // so row alignment works regardless of parent/child onLayout ordering and adapts during streaming.
-function RenderTableBlock(props: {
+function TableGrid(props: {
     headers: MarkdownSpan[][],
     rows: MarkdownSpan[][][],
-    first: boolean,
-    last: boolean,
+    /** Full screen: share spare width between columns so the table fills the frame. */
+    fillWidth?: boolean,
 }) {
     const columnCount = props.headers.length;
     const rowCount = props.rows.length;
@@ -820,83 +822,150 @@ function RenderTableBlock(props: {
     const { scrollViewProps, wheelProps } = useWebHorizontalScroll();
 
     return (
-        <View
-            style={[style.tableContainer, props.first && style.first, props.last && style.last]}
+        <ScrollView
+            {...scrollViewProps}
             {...wheelProps}
+            horizontal
+            showsHorizontalScrollIndicator={Platform.OS !== 'web'}
+            nestedScrollEnabled={true}
+            style={style.tableScrollView}
+            contentContainerStyle={props.fillWidth ? style.tableFillScrollContent : undefined}
         >
-            <ScrollView
-                {...scrollViewProps}
-                horizontal
-                showsHorizontalScrollIndicator={Platform.OS !== 'web'}
-                nestedScrollEnabled={true}
-                style={style.tableScrollView}
-            >
-                <View style={style.tableContent}>
-                    {props.headers.map((headerSpans, colIndex) => (
+            <View style={[style.tableContent, props.fillWidth && style.tableFillContent]}>
+                {props.headers.map((headerSpans, colIndex) => (
+                    <View
+                        key={`column-${colIndex}`}
+                        style={[
+                            style.tableColumn,
+                            props.fillWidth && style.tableFillColumn,
+                            colIndex < columnCount - 1 && style.tableCellRightBorder
+                        ]}
+                    >
+                        {/* Header cell */}
                         <View
-                            key={`column-${colIndex}`}
                             style={[
-                                style.tableColumn,
-                                colIndex < columnCount - 1 && style.tableCellRightBorder
+                                style.tableCell,
+                                style.tableHeaderCell,
                             ]}
                         >
-                            {/* Header cell */}
                             <View
                                 style={[
+                                    style.tableCellInner,
+                                    rowHeights[0] != null ? { minHeight: rowHeights[0] } : undefined,
+                                ]}
+                            >
+                                <View
+                                    collapsable={false}
+                                    onLayout={(e) => handleCellContentLayout(0, colIndex, e.nativeEvent.layout.height)}
+                                >
+                                    <Text style={style.tableHeaderText}>
+                                        <RenderSpans spans={headerSpans} baseStyle={style.tableHeaderText} disableCodeLineHeight={true} />
+                                    </Text>
+                                </View>
+                            </View>
+                        </View>
+                        {/* Data cells */}
+                        {props.rows.map((row, rowIndex) => (
+                            <View
+                                key={`cell-${rowIndex}-${colIndex}`}
+                                style={[
                                     style.tableCell,
-                                    style.tableHeaderCell,
+                                    isLastRow(rowIndex) && style.tableCellLast,
                                 ]}
                             >
                                 <View
                                     style={[
                                         style.tableCellInner,
-                                        rowHeights[0] != null ? { minHeight: rowHeights[0] } : undefined,
+                                        rowHeights[rowIndex + 1] != null ? { minHeight: rowHeights[rowIndex + 1] } : undefined,
                                     ]}
                                 >
                                     <View
                                         collapsable={false}
-                                        onLayout={(e) => handleCellContentLayout(0, colIndex, e.nativeEvent.layout.height)}
+                                        onLayout={(e) => handleCellContentLayout(rowIndex + 1, colIndex, e.nativeEvent.layout.height)}
                                     >
-                                        <Text style={style.tableHeaderText}>
-                                            <RenderSpans spans={headerSpans} baseStyle={style.tableHeaderText} disableCodeLineHeight={true} />
+                                        <Text style={style.tableCellText}>
+                                            <RenderSpans spans={row[colIndex] ?? []} baseStyle={style.tableCellText} disableCodeLineHeight={true} />
                                         </Text>
                                     </View>
                                 </View>
                             </View>
-                            {/* Data cells */}
-                            {props.rows.map((row, rowIndex) => (
-                                <View
-                                    key={`cell-${rowIndex}-${colIndex}`}
-                                    style={[
-                                        style.tableCell,
-                                        isLastRow(rowIndex) && style.tableCellLast,
-                                    ]}
-                                >
-                                    <View
-                                        style={[
-                                            style.tableCellInner,
-                                            rowHeights[rowIndex + 1] != null ? { minHeight: rowHeights[rowIndex + 1] } : undefined,
-                                        ]}
-                                    >
-                                        <View
-                                            collapsable={false}
-                                            onLayout={(e) => handleCellContentLayout(rowIndex + 1, colIndex, e.nativeEvent.layout.height)}
-                                        >
-                                            <Text style={style.tableCellText}>
-                                                <RenderSpans spans={row[colIndex] ?? []} baseStyle={style.tableCellText} disableCodeLineHeight={true} />
-                                            </Text>
-                                        </View>
-                                    </View>
-                                </View>
-                            ))}
-                        </View>
-                    ))}
-                </View>
-            </ScrollView>
-        </View>
+                        ))}
+                    </View>
+                ))}
+            </View>
+        </ScrollView>
     );
 }
 
+function RenderTableBlock(props: {
+    headers: MarkdownSpan[][],
+    rows: MarkdownSpan[][][],
+    first: boolean,
+    last: boolean,
+}) {
+    const { theme } = useUnistyles();
+    const isTouchDevice = useIsTouchDevice();
+    const [isHovered, setIsHovered] = React.useState(false);
+    const [isExpandHovered, setIsExpandHovered] = React.useState(false);
+    const [isFullscreen, setIsFullscreen] = React.useState(false);
+
+    const openFullscreen = () => setIsFullscreen(true);
+
+    return (
+        <View
+            style={[style.tableContainer, props.first && style.first, props.last && style.last]}
+            // @ts-ignore - Web only events
+            onMouseEnter={() => setIsHovered(true)}
+            // @ts-ignore - Web only events
+            onMouseLeave={() => setIsHovered(false)}
+        >
+            <TableGrid headers={props.headers} rows={props.rows} />
+            {isTouchDevice ? (
+                // Touch has no hover: an explicit bar under the table, like the Mermaid viewer.
+                <Pressable
+                    style={({ pressed }) => [
+                        style.tableExpandBar,
+                        pressed && style.tableExpandBarPressed,
+                    ]}
+                    onPress={openFullscreen}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('files.preview.fullscreen')}
+                >
+                    <Ionicons name="expand-outline" size={13} color={theme.colors.textSecondary} />
+                    <Text style={style.tableExpandBarText}>{t('markdown.mermaidTapToExpand')}</Text>
+                </Pressable>
+            ) : (
+                // Desktop pointer: the top-right control fades in semi-transparent while the
+                // table is hovered, and only reaches full opacity under the pointer itself.
+                <Pressable
+                    style={[
+                        style.tableExpandButton,
+                        !isHovered && style.tableExpandButtonHidden,
+                        isHovered && !isExpandHovered && style.tableExpandButtonDimmed,
+                    ]}
+                    onPress={openFullscreen}
+                    hitSlop={8}
+                    pointerEvents={isHovered ? 'auto' : 'none'}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('files.preview.fullscreen')}
+                    // @ts-ignore - Web only events
+                    onMouseEnter={() => setIsExpandHovered(true)}
+                    // @ts-ignore - Web only events
+                    onMouseLeave={() => setIsExpandHovered(false)}
+                    {...(Platform.OS === 'web' ? { title: t('files.preview.fullscreen') } : {})}
+                >
+                    <Ionicons name="expand-outline" size={16} color={theme.colors.textSecondary} />
+                </Pressable>
+            )}
+            <TableFullscreenModal
+                visible={isFullscreen}
+                onClose={() => setIsFullscreen(false)}
+            >
+                <TableGrid headers={props.headers} rows={props.rows} fillWidth />
+            </TableFullscreenModal>
+        </View>
+    );
+}
 
 const style = StyleSheet.create((theme) => ({
 
@@ -1186,11 +1255,75 @@ const style = StyleSheet.create((theme) => ({
     tableScrollView: {
         flexGrow: 0,
     },
+    tableExpandButton: {
+        position: 'absolute',
+        top: 4,
+        right: 4,
+        zIndex: 2,
+        width: 28,
+        height: 28,
+        borderRadius: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: theme.colors.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.colors.divider,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.12,
+        shadowRadius: 3,
+        elevation: 2,
+        ...Platform.select({
+            web: {
+                transitionProperty: 'opacity',
+                transitionDuration: '160ms',
+                transitionTimingFunction: 'ease-out',
+            } as any,
+        }),
+    },
+    tableExpandButtonHidden: {
+        opacity: 0,
+    },
+    tableExpandButtonDimmed: {
+        // Slightly see-through while the pointer is on the table, like the code block's copy
+        // button — still clearly readable, full opacity only under the pointer.
+        opacity: 0.9,
+    },
+    tableExpandBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        paddingVertical: 7,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: theme.colors.divider,
+        backgroundColor: theme.colors.surfaceHigh,
+    },
+    tableExpandBarPressed: {
+        backgroundColor: theme.colors.surfacePressed,
+    },
+    tableExpandBarText: {
+        ...Typography.default(),
+        color: theme.colors.textSecondary,
+        fontSize: 12,
+    },
     tableContent: {
         flexDirection: 'row',
     },
     tableColumn: {
         flexDirection: 'column',
+    },
+    tableFillScrollContent: {
+        flexGrow: 1,
+    },
+    tableFillContent: {
+        flexGrow: 1,
+    },
+    // Spare width is shared by the columns; content keeps its natural width as the basis,
+    // and flexShrink stays 0 so an oversized table still scrolls instead of squeezing.
+    tableFillColumn: {
+        flexGrow: 1,
+        flexShrink: 0,
     },
     tableCell: {
         paddingHorizontal: 12,

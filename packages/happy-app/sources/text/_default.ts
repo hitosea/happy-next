@@ -2431,6 +2431,7 @@ export const en = {
         mermaidResetZoom: 'Reset view',
         mermaidTapToExpand: 'Tap to view full screen',
         mermaidClose: 'Close',
+        tableTitle: 'Table',
     },
 
     friends: {
