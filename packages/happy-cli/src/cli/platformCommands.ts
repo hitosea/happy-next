@@ -107,14 +107,14 @@ const SUBSESSION_SUBCOMMAND_HELP: Record<string, string> = {
    or: happy subsession create (--input '<json-object-or-array>' | --input - | --input-file <path>)
 
 Spawn one or more parallel first-class subsessions (max nesting depth: 2).
-Run \`happy context\` first to discover available machines, providers, modelModes, and permissionModesByAgent.
+Run \`happy context\` first to discover available machines, providers, and modelModes.
 
 Single-subsession options:
   --prompt <text>              Required initial task prompt (alias: --message)
   --agent <provider>           claude | codex | gemini | antigravity | deepseek | qoder | qodercn
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn)
   --model <mode>               Model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode)
-  --permission-mode <mode>     Permission mode (defaults to inheriting the parent session's permission mode, mapped across agents)
+  --permission-mode <mode>     Optional: default | yolo (or omit to inherit binary tier from parent: default/plan/read-only -> default, others -> yolo). "yolo" auto-maps to the target agent's highest mode (claude: bypassPermissions, codex: full-auto, others: yolo); other values are rejected.
   --machine <id>               Target machine ID (defaults to current session machine)
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)
   --create-dir                 Create the target directory automatically if it does not exist
@@ -134,10 +134,14 @@ List subsessions owned by this session (including live status, summary counts, e
 Read recent decrypted messages from a subsession owned by this session (falls back to persisted summary/history when offline).
 Pass --include-messages to also include the structured \`messages\` array alongside \`quotedData\`.`,
     show: `Alias for \`happy subsession read\`.`,
-    send: `Usage: happy subsession send <subsessionId> --message <text> [--model <mode>] [--permission-mode <mode>] [--pretty]
+    send: `Usage: happy subsession send <subsessionId> --message <text> [--model <mode>] [--permission-mode <default|yolo>] [--pretty]
    or: happy subsession send (--input '<json>' | --input - | --input-file <path>)
 
-Send a follow-up task to a subsession (reuses its context, automatically wakes/resumes if offline, and auto-callbacks when done).`,
+Send a follow-up task to a subsession (reuses its context, automatically wakes/resumes if offline, and auto-callbacks when done).
+Options:
+  --message <text>             Follow-up task message (alias: --msg, --prompt)
+  --model <mode>               Optional model/effort mode (alias: --model-mode)
+  --permission-mode <mode>     Optional: default | yolo (or omit to keep current mode; "yolo" auto-maps to bypassPermissions / full-auto / yolo; other values are rejected)`,
     stop: `Usage: happy subsession stop <subsessionId...> [--pretty]
    or: happy subsession stop --batch <batchId> [--pretty]
 

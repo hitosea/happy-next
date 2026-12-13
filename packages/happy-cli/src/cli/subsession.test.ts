@@ -5,10 +5,12 @@ import {
     formatSubsessionCallbackPrompt,
     INITIAL_PERMISSION_MODE_ENV,
     openSubsessionSummary,
+    parseSubsessionPermissionModeOption,
     readInitialPermissionModeEnv,
     readSubsessionEnv,
     resolveDefaultSubsessionPermissionMode,
     resolveInheritedSubsessionPermissionMode,
+    resolveSubsessionPermissionModeForAgent,
     sealSubsessionSummary,
     toInitialSubsessionMetadata,
     validatePermissionModeForAgent,
@@ -121,6 +123,46 @@ describe('subsession helpers', () => {
         } catch (err: any) {
             expect(err.code).toBe('invalid_permission_mode');
             expect(err.details.allowedModes).toEqual(['default', 'read-only', 'on-failure', 'full-auto']);
+        }
+    });
+
+    it('restricts subsession permission modes to empty/default/yolo with binary inheritance and agent translation', () => {
+        // parseSubsessionPermissionModeOption accepts omitted, empty string, default, yolo
+        expect(parseSubsessionPermissionModeOption(undefined)).toBeUndefined();
+        expect(parseSubsessionPermissionModeOption(null)).toBeUndefined();
+        expect(parseSubsessionPermissionModeOption('')).toBeUndefined();
+        expect(parseSubsessionPermissionModeOption('   ')).toBeUndefined();
+        expect(parseSubsessionPermissionModeOption('default')).toBe('default');
+        expect(parseSubsessionPermissionModeOption('yolo')).toBe('yolo');
+
+        // Rejects every other value (even agent-specific names like bypassPermissions / full-auto)
+        for (const bad of ['bypassPermissions', 'full-auto', 'acceptEdits', 'auto', 'plan', 'read-only', 'on-failure', 'auto_edit']) {
+            expect(() => parseSubsessionPermissionModeOption(bad)).toThrow(/Only "default" or "yolo"/);
+        }
+
+        // Explicit 'yolo' translates to each agent's real highest permission mode
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'claude', 'default')).toBe('bypassPermissions');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'codex', 'default')).toBe('full-auto');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'antigravity', 'default')).toBe('yolo');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'gemini', 'default')).toBe('yolo');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'deepseek', 'default')).toBe('yolo');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'qoder', 'default')).toBe('yolo');
+        expect(resolveSubsessionPermissionModeForAgent('yolo', 'qodercn', 'default')).toBe('yolo');
+
+        // Explicit 'default' stays 'default' regardless of parent
+        expect(resolveSubsessionPermissionModeForAgent('default', 'claude', 'bypassPermissions')).toBe('default');
+        expect(resolveSubsessionPermissionModeForAgent('default', 'codex', 'full-auto')).toBe('default');
+
+        // Omitted / empty -> binary inheritance from parent
+        for (const restrictedParent of [undefined, null, '', 'default', 'plan', 'read-only']) {
+            expect(resolveSubsessionPermissionModeForAgent(undefined, 'claude', restrictedParent)).toBe('default');
+            expect(resolveSubsessionPermissionModeForAgent('', 'codex', restrictedParent)).toBe('default');
+            expect(resolveSubsessionPermissionModeForAgent(undefined, 'deepseek', restrictedParent)).toBe('default');
+        }
+        for (const relaxedParent of ['yolo', 'full-auto', 'bypassPermissions', 'acceptEdits', 'auto', 'auto_edit', 'on-failure']) {
+            expect(resolveSubsessionPermissionModeForAgent(undefined, 'claude', relaxedParent)).toBe('bypassPermissions');
+            expect(resolveSubsessionPermissionModeForAgent('', 'codex', relaxedParent)).toBe('full-auto');
+            expect(resolveSubsessionPermissionModeForAgent(undefined, 'antigravity', relaxedParent)).toBe('yolo');
         }
     });
 

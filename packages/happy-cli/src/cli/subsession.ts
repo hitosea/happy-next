@@ -226,6 +226,76 @@ export function resolveInheritedSubsessionPermissionMode(
     }
 }
 
+export const SUBSESSION_PERMISSION_MODE_OPTIONS = ['default', 'yolo'] as const;
+export type SubsessionPermissionModeOption = typeof SUBSESSION_PERMISSION_MODE_OPTIONS[number];
+
+const BINARY_INHERIT_AUTONOMOUS_PARENT_MODES = new Set<string>([
+    'yolo',
+    'full-auto',
+    'bypassPermissions',
+    'acceptEdits',
+    'auto',
+    'auto_edit',
+    'on-failure',
+]);
+
+/**
+ * Validates the restricted subsession `--permission-mode` CLI input:
+ * only omitted / empty string, `"default"`, or `"yolo"` are allowed.
+ */
+export function parseSubsessionPermissionModeOption(
+    option: string | null | undefined,
+): SubsessionPermissionModeOption | undefined {
+    if (option === undefined || option === null) {
+        return undefined;
+    }
+    const trimmed = option.trim();
+    if (!trimmed) {
+        return undefined;
+    }
+    if (trimmed === 'default' || trimmed === 'yolo') {
+        return trimmed;
+    }
+    const err = new Error(
+        `Invalid subsession permission mode "${option}". Only "default" or "yolo" (or omit) is allowed; "yolo" automatically maps to the target agent's highest autonomous mode (claude: bypassPermissions, codex: full-auto, others: yolo).`,
+    );
+    (err as any).code = 'invalid_permission_mode';
+    (err as any).details = {
+        permissionMode: option,
+        allowedModes: [...SUBSESSION_PERMISSION_MODE_OPTIONS],
+    };
+    throw err;
+}
+
+/**
+ * Resolves the concrete agent permission mode for a subsession given the restricted
+ * subsession input (`undefined` / `""` / `"default"` / `"yolo"`).
+ *
+ * - `"default"` -> `"default"`
+ * - `"yolo"` -> target agent's highest autonomous mode (`bypassPermissions` / `full-auto` / `yolo`)
+ * - omitted -> binary inheritance from `parentPermissionMode`:
+ *   - parent in `default` / `plan` / `read-only` / unset -> `"default"`
+ *   - parent in any more permissive mode -> target agent's highest autonomous mode
+ */
+export function resolveSubsessionPermissionModeForAgent(
+    option: string | null | undefined,
+    targetAgent?: string | null,
+    parentPermissionMode?: string | null,
+): PermissionMode {
+    const parsed = parseSubsessionPermissionModeOption(option);
+    if (parsed === 'default') {
+        return 'default';
+    }
+    if (parsed === 'yolo') {
+        return resolveDefaultSubsessionPermissionMode(targetAgent);
+    }
+    const parentRaw = typeof parentPermissionMode === 'string' ? parentPermissionMode.trim() : '';
+    if (parentRaw && BINARY_INHERIT_AUTONOMOUS_PARENT_MODES.has(parentRaw)) {
+        return resolveDefaultSubsessionPermissionMode(targetAgent);
+    }
+    return 'default';
+}
+
 /**
  * Resolves the default autonomous permission mode for a newly spawned subsession
  * when an explicit autonomous fallback is requested.

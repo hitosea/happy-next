@@ -89,9 +89,12 @@ import {
 import {
     formatSubsessionCallbackPrompt,
     openSubsessionSummary,
+    parseSubsessionPermissionModeOption,
     readInitialPermissionModeEnv,
     readSubsessionEnv,
+    resolveDefaultSubsessionPermissionMode,
     resolveInheritedSubsessionPermissionMode,
+    resolveSubsessionPermissionModeForAgent,
     sealSubsessionSummary,
     SESSION_PEER_CONTROL_RPC,
     toInitialSubsessionMetadata,
@@ -3170,7 +3173,11 @@ export class ApiSessionClient extends EventEmitter {
         let permissionMode: PermissionMode | undefined;
         if (req.permissionMode !== undefined) {
             try {
-                permissionMode = validatePermissionModeForAgent(this.metadata?.flavor, req.permissionMode);
+                // Parent subsession calls pass the unified "yolo" shorthand; map it to this agent's highest mode.
+                const normalizedRequested = isParent && req.permissionMode.trim() === 'yolo'
+                    ? resolveDefaultSubsessionPermissionMode(this.metadata?.flavor)
+                    : req.permissionMode;
+                permissionMode = validatePermissionModeForAgent(this.metadata?.flavor, normalizedRequested);
             } catch (error: any) {
                 return sealPeerPayload({
                     v: 1,
@@ -3778,9 +3785,11 @@ export class ApiSessionClient extends EventEmitter {
 
         const settled = await Promise.allSettled(tasks.map(async (task) => {
             const effectiveAgent = task.agent ?? this.metadata?.flavor ?? 'claude';
-            const permissionMode = task.permissionMode !== undefined
-                ? validatePermissionModeForAgent(effectiveAgent, task.permissionMode)
-                : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, effectiveAgent);
+            const permissionMode = resolveSubsessionPermissionModeForAgent(
+                task.permissionMode,
+                effectiveAgent,
+                this.lastObservedPermissionMode,
+            );
             const created = await this.peerCreateSession({
                 machineId: task.machineId,
                 directory: task.directory,
@@ -4233,12 +4242,29 @@ export class ApiSessionClient extends EventEmitter {
         modelMode?: string;
         permissionMode?: string;
     }): Promise<PeerSendResult> {
+        const requestedPermissionOption = parseSubsessionPermissionModeOption(opts.permissionMode);
+        let livePermissionMode: PermissionMode | undefined;
+        if (requestedPermissionOption === 'default') {
+            livePermissionMode = 'default';
+        } else if (requestedPermissionOption === 'yolo') {
+            let targetFlavor: string | null = null;
+            try {
+                const accountKey = await this.loadOrchestratorKey();
+                targetFlavor = readPeerDirectoryCache(accountKey)[opts.subsessionId]?.flavor ?? null;
+            } catch {
+                // Best-effort cache lookup; receiver also normalizes "yolo" for parent sends
+            }
+            livePermissionMode = targetFlavor
+                ? resolveDefaultSubsessionPermissionMode(targetFlavor)
+                : 'yolo';
+        }
+
         try {
             const liveResult = await this.peerSendToSession({
                 sessionId: opts.subsessionId,
                 message: opts.message,
                 modelMode: opts.modelMode,
-                permissionMode: opts.permissionMode,
+                permissionMode: livePermissionMode,
                 asParent: true,
             });
             // Mark live subsession back to running on server now that delivery succeeded.
@@ -4284,9 +4310,9 @@ export class ApiSessionClient extends EventEmitter {
 
         const ownSubMeta = this.getSubsessionMetadata();
         const rootSessionId = ownSubMeta?.rootSessionId ?? ownSubMeta?.parentSessionId ?? this.sessionId;
-        const effectivePermissionMode = opts.permissionMode !== undefined
-            ? validatePermissionModeForAgent(snap.flavor, opts.permissionMode)
-            : (snap.permissionMode ?? resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, snap.flavor));
+        const effectivePermissionMode = requestedPermissionOption !== undefined
+            ? resolveSubsessionPermissionModeForAgent(requestedPermissionOption, snap.flavor, this.lastObservedPermissionMode)
+            : (snap.permissionMode ?? resolveSubsessionPermissionModeForAgent(undefined, snap.flavor, this.lastObservedPermissionMode));
         const effectiveModelMode = opts.modelMode ?? snap.modelMode ?? undefined;
 
         const woken = await this.peerCreateSession({

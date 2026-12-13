@@ -1796,20 +1796,26 @@ describe('ApiSessionClient subsessionControl', () => {
         emitWithAck.mockImplementation(async (event: string, payload: any) => {
             if (event !== 'rpc-call') return { ok: true };
             if (payload.method === 'm-1:session-peer-spawn') {
+                const spawnReq = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-spawn' });
+                const spawnedId = spawnReq.agent === 'claude' ? 'sub-claude-yolo' : 'sub-codex-inherited';
                 return {
                     ok: true,
                     result: sealPeerPayload({
                         v: 1,
                         purpose: 'session-peer-response',
                         ok: true,
-                        sessionId: 'sub-codex-inherited',
+                        sessionId: spawnedId,
                         machineId: 'm-1',
                         directory: '/workspace',
                     }, key),
                 };
             }
-            if (payload.method === 'sub-codex-inherited:session-peer-send') {
-                sentToCodex = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-send' });
+            if (payload.method === 'sub-codex-inherited:session-peer-send' || payload.method === 'sub-claude-yolo:session-peer-send') {
+                const openedSend = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-send' });
+                if (payload.method === 'sub-codex-inherited:session-peer-send') {
+                    sentToCodex = openedSend;
+                }
+                const targetId = payload.method.split(':')[0];
                 return {
                     ok: true,
                     result: sealPeerPayload({
@@ -1817,7 +1823,7 @@ describe('ApiSessionClient subsessionControl', () => {
                         purpose: 'session-peer-response',
                         ok: true,
                         accepted: true,
-                        sessionId: 'sub-codex-inherited',
+                        sessionId: targetId,
                         chainId: 'chain-1',
                         depth: 1,
                         maxDepth: 6,
@@ -1835,16 +1841,43 @@ describe('ApiSessionClient subsessionControl', () => {
         expect(created.subsessions[0].permissionMode).toBe('full-auto');
         expect(sentToCodex?.permissionMode).toBe('full-auto');
 
-        // Explicit invalid permissionMode for codex is rejected before spawn
+        // Explicit invalid permissionMode for subsession (anything other than empty/default/yolo) is rejected before spawn
         await expect(
             client.subsessionCreate([{
                 agent: 'codex',
-                permissionMode: 'bypassPermissions',
+                permissionMode: 'full-auto',
                 prompt: 'Should fail',
             }]),
         ).rejects.toMatchObject({
             code: 'invalid_permission_mode',
         });
+
+        // Explicit 'yolo' on claude subsession maps to 'bypassPermissions', and subsessionSend rejects non-default/yolo
+        const createdClaude = await client.subsessionCreate([{
+            agent: 'claude',
+            permissionMode: 'yolo',
+            prompt: 'Run claude task',
+        }]);
+        expect(createdClaude.subsessions[0].permissionMode).toBe('bypassPermissions');
+
+        await expect(
+            client.subsessionSend({
+                subsessionId: 'sub-codex-inherited',
+                message: 'follow up',
+                permissionMode: 'full-auto',
+            }),
+        ).rejects.toMatchObject({
+            code: 'invalid_permission_mode',
+        });
+
+        // subsessionSend with 'yolo' translates to target codex flavor's 'full-auto'
+        sentToCodex = null;
+        await client.subsessionSend({
+            subsessionId: 'sub-codex-inherited',
+            message: 'follow up in yolo',
+            permissionMode: 'yolo',
+        });
+        expect(sentToCodex?.permissionMode).toBe('full-auto');
     });
 
     it('inherits mapped permissionMode on peerCreateSession even without prompt and includes cached lastSummary for online subsessions', async () => {

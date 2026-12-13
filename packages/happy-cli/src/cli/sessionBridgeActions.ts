@@ -460,6 +460,22 @@ export function registerPlatformSessionBridgeActions(
     });
 
     // ─── First-Class Subsessions (`happy subsession`) ─────────────────────
+    const subsessionPermissionModeSchema = z.preprocess(
+        (val) => {
+            if (val === undefined || val === null) return undefined;
+            if (typeof val === 'string') {
+                const trimmed = val.trim();
+                return trimmed === '' ? undefined : trimmed;
+            }
+            return val;
+        },
+        z.enum(['default', 'yolo'], {
+            errorMap: () => ({
+                message: 'Subsession permissionMode only allows "default" or "yolo" (or omit). "yolo" automatically maps to the target agent\'s highest autonomous mode (claude: bypassPermissions, codex: full-auto, others: yolo).',
+            }),
+        }).optional(),
+    );
+
     const subsessionTaskSchema = z.object({
         machineId: z.string().min(1).optional(),
         directory: z.string().min(1).optional(),
@@ -470,7 +486,7 @@ export function registerPlatformSessionBridgeActions(
         useWorktree: z.boolean().optional(),
         prompt: z.string().min(1).max(65_536),
         modelMode: z.string().min(1).max(128).optional(),
-        permissionMode: PermissionModeSchema.optional(),
+        permissionMode: subsessionPermissionModeSchema,
     });
 
     const normalizeSubsessionTask = (entry: unknown): unknown => {
@@ -544,7 +560,7 @@ export function registerPlatformSessionBridgeActions(
             subsessionId: z.string().min(1),
             message: z.string().min(1).max(65_536),
             modelMode: z.string().min(1).max(128).optional(),
-            permissionMode: PermissionModeSchema.optional(),
+            permissionMode: subsessionPermissionModeSchema,
         }, rawArgs);
         try {
             const result = await client.subsessionSend(args);
