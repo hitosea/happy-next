@@ -81,7 +81,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     moreText: {
         fontSize: 13,
-        color: theme.colors.textLink,
+        color: theme.colors.textSecondary,
         ...Typography.default('medium'),
     },
 }));
@@ -301,7 +301,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                                 <Ionicons
                                     name={expanded ? 'chevron-up' : 'chevron-down'}
                                     size={13}
-                                    color={theme.colors.textLink}
+                                    color={theme.colors.textSecondary}
                                 />
                             </View>
                             <Text style={styles.moreText}>
