@@ -956,6 +956,8 @@ export const zhHans: TranslationStructure = {
         scheduleMessage: '定时消息',
         stashToPending: '暂存消息',
         pasteFromClipboard: '从剪贴板粘贴',
+        compactUnsupportedTitle: '不支持上下文压缩',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} 暂不支持 /compact 上下文压缩，如需重置上下文请使用 /clear。`,
         sharing: {
             title: '共享',
             directSharing: '直接共享',

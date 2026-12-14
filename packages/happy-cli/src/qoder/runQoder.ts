@@ -14,7 +14,7 @@ import React from 'react';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { SessionNotification } from '@agentclientprotocol/sdk';
+import type { AvailableCommand, SessionNotification } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
@@ -60,6 +60,16 @@ import {
 import { qoderTranscriptStore } from '@/qoder/transcripts';
 import { QoderSteering } from '@/qoder/steering';
 import { readQoderContextUsage } from '@/qoder/contextUsage';
+import {
+  ensureQoderCompactCommand,
+  isQoderCompactNoopText,
+  isQoderUpstreamInteractiveUiCompactError,
+  parseQoderCompactCommand,
+  readLatestQoderCompactBoundaryUuid,
+  readQoderCompactionsAfter,
+  rewriteQoderCompactErrorText,
+  type QoderCompactionsResult,
+} from '@/qoder/compaction';
 import { qoderPlanTodos } from '@/qoder/planTodos';
 import { QODER_ASK_USER_QUESTION, qoderAskUserQuestionCallId, qoderElicitationAnswer, qoderQuestionsFromInput, qoderQuestionsFromSchema, type QoderQuestion } from '@/qoder/askUserQuestion';
 import {
@@ -301,10 +311,14 @@ export async function runQoder(opts: {
 
   let accumulatedResponse = '';
   let accumulatedThinking = '';
+  let turnResponseText = '';
   let abortRequested = false;
   let abortFeedbackSent = false;
   let taskStartedSent = false;
   let lastPlanSignature: string | null = null;
+  let compacting = false;
+  let currentTurnIsCompact = false;
+  let lastReportedCompactBoundaryUuid: string | null = null;
   // A turn qodercli runs on its own, outside any prompt, to answer a background-task notification.
   let backgroundTurn = false;
   let backgroundTurnEndTimer: NodeJS.Timeout | undefined;
@@ -332,30 +346,41 @@ export async function runQoder(opts: {
       accumulatedResponse = '';
       return;
     }
-    const { text, options, rawOptionsXml } = parseOptionsFromText(accumulatedResponse);
+    let responseText = accumulatedResponse;
+    if (currentTurnIsCompact && isQoderUpstreamInteractiveUiCompactError(responseText)) {
+      responseText = rewriteQoderCompactErrorText(responseText);
+      messageBuffer.removeLastMessage('assistant');
+      messageBuffer.addMessage(responseText, 'status');
+    }
+    const { text, options, rawOptionsXml } = parseOptionsFromText(responseText);
     // The app reads <options> from the message text itself.
     session.sendAgentMessage('qoder', { type: 'message', message: options.length > 0 ? text + rawOptionsXml : text });
     accumulatedResponse = '';
   };
 
   /** Tells the app how full qodercli's context window is after the latest request. */
-  const sendContextUsage = async () => {
+  const sendContextUsage = async (): Promise<boolean> => {
     const sessionId = qoderBackend?.getSessionId();
-    if (!sessionId) return;
+    if (!sessionId) return false;
     try {
       const usage = await readQoderContextUsage(sessionId);
       if (usage) {
         session.sendAgentMessage('qoder', { type: 'token_count', context_used_tokens: usage.usedTokens, context_window_size: usage.windowSize, id: randomUUID() });
+        return true;
       }
     } catch (error) {
       logger.debug('[Qoder] Cannot read context usage', error);
     }
+    return false;
   };
 
   const describeError = (error: unknown): string => {
     const detail = error instanceof Error
       ? [error.message, JSON.stringify((error as { data?: unknown }).data ?? '')].join(' ')
       : JSON.stringify(error);
+    if (currentTurnIsCompact && isQoderUpstreamInteractiveUiCompactError(detail)) {
+      return rewriteQoderCompactErrorText(detail);
+    }
     if (isQoderAuthError(detail)) return qoderAuthErrorMessage(qoderCommand);
     if (detail.includes('ENOENT')) {
       return `Qoder CLI (${qoderCommand}) was not found. Install it with \`curl -fsSL https://qoder.com/install | bash\` (China: \`curl -fsSL https://qoder.com.cn/install | bash\`), then start the session again.`;
@@ -402,6 +427,7 @@ export async function runQoder(opts: {
           messageBuffer.addMessage(msg.textDelta, 'assistant');
         }
         accumulatedResponse += msg.textDelta;
+        turnResponseText += msg.textDelta;
         break;
 
       case 'status':
@@ -498,7 +524,10 @@ export async function runQoder(opts: {
           displayedModel = appliedModel ?? displayedModel;
           messageBuffer.addMessage(`[MODEL:${displayedModel}]`, 'system');
         }
-        if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
+        const configEventPayload = msg.name === 'available_commands' && Array.isArray(msg.payload)
+          ? ensureQoderCompactCommand(msg.payload as AvailableCommand[])
+          : msg.payload;
+        if (handleConfigMetadataEvent(msg.name, configEventPayload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
           enrichCommands: (commands) => enrichAcpCommands(commands, {
             agent: 'qoder',
             cwd: process.cwd(),
@@ -562,6 +591,12 @@ export async function runQoder(opts: {
     defaultModel = launch.model ? defaultModel : appliedModel;
     const qoderSessionId = backend.getSessionId() ?? undefined;
     session.updateMetadata((current) => ({ ...current, qoderSessionId }));
+    lastReportedCompactBoundaryUuid = qoderSessionId
+      ? await readLatestQoderCompactBoundaryUuid(qoderSessionId, metadata.qoderBuild).catch((error) => {
+          logger.debug('[Qoder] Cannot read latest compact boundary', error);
+          return null;
+        })
+      : null;
     logger.debug('[Qoder] Session started', { qoderSessionId, resumeSessionId, launch, appliedMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return replayed;
   };
@@ -622,11 +657,14 @@ export async function runQoder(opts: {
     const text = message.content.text;
     // Commands act on the session rather than talk to Qoder: they wait for their turn in the queue
     if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'command' };
+    if (compacting) return { accepted: false, reason: 'compacting' };
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : undefined;
     const promptForSteer = await stageAndAppendImagesToPrompt(process.cwd(), text, images);
     const backend = qoderBackend;
     const sessionId = backend?.getSessionId();
-    if (!steerable || abortRequested || !backend || !sessionId) return { accepted: false, reason: 'not_running' };
+    if (!steerable || compacting || abortRequested || !backend || !sessionId) {
+      return { accepted: false, reason: compacting ? 'compacting' : 'not_running' };
+    }
     await steering.add(pendingId, text, () => backend.sendPrompt(sessionId, promptForSteer));
     messageBuffer.addMessage(text, 'user');
     return { accepted: true };
@@ -740,6 +778,7 @@ export async function runQoder(opts: {
         idleResumeSessionId = undefined;
         appliedSystemPrompt = undefined;
         hasSessionHistory = false;
+        lastReportedCompactBoundaryUuid = null;
         permissionHandler.reset();
         lastPlanSignature = null;
         sendReady();
@@ -747,7 +786,14 @@ export async function runQoder(opts: {
       }
 
       messageBuffer.addMessage(batch.mode.originalUserMessage, 'user');
+      const isCompactCommand = parseQoderCompactCommand(batch.message).isCompact;
+      if (isCompactCommand) {
+        messageBuffer.addMessage('Compaction started', 'status');
+        session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+      }
       isProcessingMessage = true;
+      compacting = isCompactCommand;
+      currentTurnIsCompact = isCompactCommand;
       abortRequested = false;
       abortFeedbackSent = false;
       taskStartedSent = false;
@@ -756,6 +802,8 @@ export async function runQoder(opts: {
       clearTimeout(backgroundTurnEndTimer);
       accumulatedResponse = '';
       accumulatedThinking = '';
+      turnResponseText = '';
+      let turnFailed = false;
       setThinking(true);
 
       try {
@@ -822,13 +870,14 @@ export async function runQoder(opts: {
         }
 
         const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
-        steerable = true;
+        steerable = !isCompactCommand;
         hasSessionHistory = true;
         await backend.sendPrompt(backend.getSessionId()!, promptToSend);
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
         await new Promise((resolve) => setImmediate(resolve));
       } catch (error) {
+        turnFailed = true;
         logger.debug('[Qoder] Turn failed', error);
         flushResponse();
         if (!abortRequested) sendAgentText(describeError(error));
@@ -836,13 +885,71 @@ export async function runQoder(opts: {
         // Steered messages qodercli did not take into the turn run as turns of their own after it
         await steering.settle();
         steerable = false;
-        flushResponse();
+        compacting = false;
         permissionHandler.reset();
-        await sendContextUsage();
+
+        const activeSessionId = qoderBackend?.getSessionId();
+        let shouldResetContextUsage = false;
+        let compactionFailed = false;
+        let sawNewCompaction = false;
+        if (activeSessionId) {
+          const previousBoundaryUuid: string | null = lastReportedCompactBoundaryUuid;
+          const compactionResult: QoderCompactionsResult = await readQoderCompactionsAfter(
+            activeSessionId,
+            previousBoundaryUuid,
+            metadata.qoderBuild,
+          ).catch((error): QoderCompactionsResult => {
+            logger.debug('[Qoder] Cannot read compaction boundaries', error);
+            return {
+              compactions: [],
+              lastBoundaryUuid: previousBoundaryUuid,
+              hasAssistantResponseAfterLastBoundary: false,
+            };
+          });
+          if (compactionResult.compactions.length > 0) {
+            sawNewCompaction = true;
+            lastReportedCompactBoundaryUuid = compactionResult.lastBoundaryUuid;
+            if (!isCompactCommand) {
+              messageBuffer.addMessage('Compaction started', 'status');
+              session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+            }
+            for (const compaction of compactionResult.compactions) {
+              session.sendCompactSummary(compaction.summary ?? 'Context compacted.');
+            }
+            messageBuffer.addMessage('Compaction completed', 'status');
+            if (!compactionResult.hasAssistantResponseAfterLastBoundary) {
+              shouldResetContextUsage = true;
+            }
+          } else if (isCompactCommand && !abortRequested) {
+            const isNoop = !turnFailed && isQoderCompactNoopText(turnResponseText);
+            if (!isNoop) {
+              compactionFailed = true;
+            }
+          }
+        } else if (isCompactCommand && !abortRequested) {
+          compactionFailed = true;
+        }
+
+        flushResponse();
+        currentTurnIsCompact = false;
+        if (!shouldResetContextUsage) {
+          const sentUsage = await sendContextUsage();
+          if (sawNewCompaction && !sentUsage) {
+            shouldResetContextUsage = true;
+          }
+        }
         if (abortRequested) {
           sendAbortFeedback();
         } else {
           session.sendAgentMessage('qoder', { type: 'task_complete', id: randomUUID() });
+        }
+        if (shouldResetContextUsage) {
+          await session.flush();
+          session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
+        } else if (compactionFailed) {
+          await session.flush();
+          messageBuffer.addMessage('Compaction failed', 'status');
+          session.sendSessionEvent({ type: 'message', message: 'Compaction failed' });
         }
         setThinking(false);
         if (!shouldExit && messageQueue.size() === 0) {

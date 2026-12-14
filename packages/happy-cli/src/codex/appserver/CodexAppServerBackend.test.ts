@@ -1422,3 +1422,181 @@ describe('CodexAppServerBackend thread metadata and 0.167.1 items', () => {
     ]);
   });
 });
+
+describe('CodexAppServerBackend compaction lifecycle', () => {
+  it('waits for turn/completed after compactThread and deduplicates item/completed + thread/compacted', async () => {
+    const backend = createBackend();
+    const messages: any[] = [];
+    backend.onMessage((msg) => messages.push(msg));
+    const anyBackend = backend as any;
+    anyBackend.threadId = 'thread-1';
+    anyBackend.peer = {
+      request: vi.fn().mockResolvedValue({}),
+      isAlive: true,
+    };
+
+    await backend.compactThread();
+    let settled = false;
+    const waitPromise = backend.waitForResponseComplete().then(() => {
+      settled = true;
+    });
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_STARTED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-1', status: 'inProgress', items: [] },
+    });
+    anyBackend.handleNotification(Methods.NOTIFY_ITEM_STARTED, {
+      threadId: 'thread-1',
+      turnId: 'compact-turn-1',
+      item: { id: 'cmp-1', type: 'contextCompaction' },
+    });
+    anyBackend.handleNotification(Methods.NOTIFY_ITEM_COMPLETED, {
+      threadId: 'thread-1',
+      turnId: 'compact-turn-1',
+      item: { id: 'cmp-1', type: 'contextCompaction' },
+    });
+    anyBackend.handleNotification(Methods.NOTIFY_THREAD_COMPACTED, {
+      threadId: 'thread-1',
+      turnId: 'compact-turn-1',
+    });
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-1', status: 'completed', items: [] },
+    });
+
+    await waitPromise;
+    expect(settled).toBe(true);
+    expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compaction_started')).toHaveLength(1);
+    expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compacted')).toHaveLength(1);
+  });
+
+  it('rejects waitForResponseComplete when a compaction turn fails', async () => {
+    const backend = createBackend();
+    const anyBackend = backend as any;
+    anyBackend.threadId = 'thread-1';
+    anyBackend.peer = {
+      request: vi.fn().mockResolvedValue({}),
+      isAlive: true,
+    };
+
+    await backend.compactThread();
+    const waitPromise = backend.waitForResponseComplete();
+
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_STARTED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-2', status: 'inProgress', items: [] },
+    });
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-2', status: 'failed', items: [], error: { message: 'Compaction failed upstream' } },
+    });
+
+    await expect(waitPromise).rejects.toThrow('Compaction failed upstream');
+  });
+
+  it('updates currentTurnId on turn/started so cancel interrupts an active compaction turn', async () => {
+    const backend = createBackend();
+    const anyBackend = backend as any;
+    anyBackend.threadId = 'thread-1';
+    const request = vi.fn().mockResolvedValue({});
+    anyBackend.peer = {
+      request,
+      isAlive: true,
+    };
+
+    await backend.compactThread();
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_STARTED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-3', status: 'inProgress', items: [] },
+    });
+
+    const acked = await backend.cancel('thread-1');
+    expect(acked).toBe(true);
+    expect(request).toHaveBeenCalledWith(
+      Methods.TURN_INTERRUPT,
+      { threadId: 'thread-1', turnId: 'compact-turn-3' },
+      3000,
+    );
+
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-1',
+      turn: { id: 'compact-turn-3', status: 'interrupted', items: [] },
+    });
+    await expect(backend.waitForResponseComplete()).resolves.toBeUndefined();
+  });
+
+  it('resolves waitForResponseComplete on standalone thread/compacted when no turn/started was emitted', async () => {
+    const backend = createBackend();
+    const messages: any[] = [];
+    backend.onMessage((msg) => messages.push(msg));
+    const anyBackend = backend as any;
+    anyBackend.threadId = 'thread-1';
+    anyBackend.peer = {
+      request: vi.fn().mockResolvedValue({}),
+      isAlive: true,
+    };
+
+    await backend.compactThread();
+    const waitPromise = backend.waitForResponseComplete();
+
+    anyBackend.handleNotification(Methods.NOTIFY_THREAD_COMPACTED, {
+      threadId: 'thread-1',
+      turnId: 'legacy-compact',
+    });
+
+    await expect(waitPromise).resolves.toBeUndefined();
+    expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compacted')).toHaveLength(1);
+  });
+
+  it('clears pending turn-complete state if thread/compact/start RPC rejects', async () => {
+    const backend = createBackend();
+    const anyBackend = backend as any;
+    anyBackend.threadId = 'thread-1';
+    anyBackend.peer = {
+      request: vi.fn().mockRejectedValue(new Error('RPC rejected')),
+      isAlive: true,
+    };
+
+    await expect(backend.compactThread()).rejects.toThrow('RPC rejected');
+    await expect(backend.waitForResponseComplete()).resolves.toBeUndefined();
+  });
+
+  it('allows multiple auto-compactions within a single turn while deduplicating each pair', () => {
+    const backend = createBackend();
+    const messages: any[] = [];
+    backend.onMessage((msg) => messages.push(msg));
+    const anyBackend = backend as any;
+
+    anyBackend.handleNotification(Methods.NOTIFY_TURN_STARTED, {
+      threadId: 'thread-1',
+      turn: { id: 'turn-multi', status: 'inProgress', items: [] },
+    });
+
+    for (const itemId of ['cmp-a', 'cmp-b']) {
+      anyBackend.handleNotification(Methods.NOTIFY_ITEM_STARTED, {
+        threadId: 'thread-1',
+        turnId: 'turn-multi',
+        item: { id: itemId, type: 'contextCompaction' },
+      });
+      anyBackend.handleNotification(Methods.NOTIFY_ITEM_COMPLETED, {
+        threadId: 'thread-1',
+        turnId: 'turn-multi',
+        item: { id: itemId, type: 'contextCompaction' },
+      });
+      anyBackend.handleNotification(Methods.NOTIFY_THREAD_COMPACTED, {
+        threadId: 'thread-1',
+        turnId: 'turn-multi',
+      });
+    }
+
+    expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compaction_started')).toHaveLength(2);
+    expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compacted')).toHaveLength(2);
+  });
+});

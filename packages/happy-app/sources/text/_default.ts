@@ -965,6 +965,8 @@ export const en = {
         scheduleMessage: 'Schedule Message',
         stashToPending: 'Stash Message',
         pasteFromClipboard: 'Paste from Clipboard',
+        compactUnsupportedTitle: 'Context compaction unavailable',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} does not support /compact. Use /clear to start a fresh context instead.`,
         sharing: {
             title: 'Sharing',
             directSharing: 'Direct sharing',

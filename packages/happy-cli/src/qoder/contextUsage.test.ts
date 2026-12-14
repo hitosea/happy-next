@@ -54,4 +54,37 @@ describe('readQoderContextUsage', () => {
         expect(await readQoderContextUsage('qoder-session')).toBeNull();
         expect(await readQoderContextUsage('missing-session')).toBeNull();
     });
+
+    it('stops at compact_boundary and does not read pre-compaction usage', async () => {
+        writeTranscript([
+            assistant({ input_tokens: 180000, context_usage_ratio: 0.9 }),
+            {
+                type: 'system',
+                uuid: 'boundary-1',
+                subtype: 'compact_boundary',
+                isSidechain: false,
+                compactUsage: { input_tokens: 180000, context_usage_ratio: 0.9 },
+            },
+            { type: 'user', isCompactSummary: true, message: { content: 'summary' } },
+            assistant({ input_tokens: 40000, context_usage_ratio: 0.2 }, { isSidechain: true }),
+        ]);
+
+        expect(await readQoderContextUsage('qoder-session')).toBeNull();
+    });
+
+    it('reads post-compaction assistant usage recorded after compact_boundary', async () => {
+        writeTranscript([
+            assistant({ input_tokens: 180000, context_usage_ratio: 0.9 }),
+            {
+                type: 'system',
+                uuid: 'boundary-1',
+                subtype: 'compact_boundary',
+                isSidechain: false,
+            },
+            { type: 'user', isCompactSummary: true, message: { content: 'summary' } },
+            assistant({ input_tokens: 24000, context_usage_ratio: 0.12 }),
+        ]);
+
+        expect(await readQoderContextUsage('qoder-session')).toEqual({ usedTokens: 24000, windowSize: 200000 });
+    });
 });

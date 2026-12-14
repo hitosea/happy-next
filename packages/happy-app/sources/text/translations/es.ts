@@ -954,6 +954,8 @@ export const es: TranslationStructure = {
         scheduleMessage: 'Programar mensaje',
         stashToPending: 'Guardar en pendientes',
         pasteFromClipboard: 'Pegar desde el portapapeles',
+        compactUnsupportedTitle: 'Compresión de contexto no disponible',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} no admite /compact. Usa /clear para iniciar un contexto nuevo.`,
         sharing: {
             title: 'Compartir',
             directSharing: 'Compartir directo',

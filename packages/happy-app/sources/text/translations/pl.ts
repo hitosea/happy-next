@@ -965,6 +965,8 @@ export const pl: TranslationStructure = {
         scheduleMessage: 'Zaplanuj wiadomość',
         stashToPending: 'Zapisz w kolejce oczekujących',
         pasteFromClipboard: 'Wklej ze schowka',
+        compactUnsupportedTitle: 'Kompresja kontekstu niedostępna',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} nie obsługuje polecenia /compact. Użyj /clear, aby rozpocząć nowy kontekst.`,
         sharing: {
             title: 'Udostępnianie',
             directSharing: 'Udostępnianie bezpośrednie',

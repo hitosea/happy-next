@@ -190,7 +190,7 @@ export function deepSeekEventsToAcpUpdates(events: DeepSeekSessionEvent[]): Sess
   return updates;
 }
 
-/** Sums token usage across `assistant/message` events with `seq > afterSeq`. */
+/** Sums token usage across `assistant/message` and `compaction/summary` events with `seq > afterSeq`. */
 export function deepSeekUsageAfter(
   events: DeepSeekSessionEvent[],
   afterSeq: number,
@@ -209,7 +209,7 @@ export function deepSeekUsageAfter(
     const seq = typeof event.seq === 'number' ? event.seq : index;
     if (seq <= afterSeq) continue;
     if (seq > lastSeq) lastSeq = seq;
-    if (event.type !== 'assistant/message') continue;
+    if (event.type !== 'assistant/message' && event.type !== 'compaction/summary') continue;
     const usage = event.data?.usage as Record<string, unknown> | undefined;
     if (!usage) continue;
     const input = typeof usage.inputTokens === 'number' ? usage.inputTokens : 0;

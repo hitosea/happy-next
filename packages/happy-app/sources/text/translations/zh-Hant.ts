@@ -955,6 +955,8 @@ export const zhHant: TranslationStructure = {
         scheduleMessage: '定時訊息',
         stashToPending: '暫存訊息',
         pasteFromClipboard: '從剪貼簿貼上',
+        compactUnsupportedTitle: '不支援上下文壓縮',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} 暫不支援 /compact 上下文壓縮，如需重設上下文請使用 /clear。`,
         sharing: {
             title: '共享',
             directSharing: '直接共享',

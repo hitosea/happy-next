@@ -32,9 +32,21 @@ export const DEEPSEEK_PLAN_SLASH_COMMAND: SlashCommandMetadataEntry = {
   scope: 'SYSTEM',
 };
 
+export const DEEPSEEK_COMPACT_SLASH_COMMAND: SlashCommandMetadataEntry = {
+  name: 'compact',
+  description: 'Compact older conversation history',
+  kind: 'command',
+  scope: 'SYSTEM',
+};
+
 export interface DiscoverDeepSeekSkillsOptions {
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
+}
+
+export interface AddDeepSeekSlashCommandsOptions extends DiscoverDeepSeekSkillsOptions {
+  /** Whether to include the native `/compact` command (defaults to `true`). */
+  includeCompact?: boolean;
 }
 
 interface SkillRoot {
@@ -204,14 +216,15 @@ export function discoverDeepSeekSlashCommandMetadata(
 }
 
 /**
- * Merges locally discovered DeepSeek skills, `/plan`, Happy built-in commands, and `/orchestrator`
- * into a `SessionCapabilities` object. Happy-intercepted commands take precedence over same-named
- * disk skills because `runDeepSeek` expands them before forwarding to `dsh`.
+ * Merges locally discovered DeepSeek skills, `/plan`, `/compact` (when enabled), Happy built-in
+ * commands, and `/orchestrator` into a `SessionCapabilities` object. Happy-intercepted commands
+ * take precedence over same-named disk skills because `runDeepSeek` handles them before forwarding
+ * to `dsh`.
  */
 export function addDeepSeekSlashCommands(
   capabilities: SessionCapabilities,
   cwd: string,
-  options: DiscoverDeepSeekSkillsOptions = {},
+  options: AddDeepSeekSlashCommandsOptions = {},
 ): SessionCapabilities {
   const discoveredSkills = discoverDeepSeekSlashCommandMetadata(cwd, options);
   type CapabilitySlashCommand = NonNullable<SessionCapabilities['slashCommandMetadata']>[number];
@@ -223,6 +236,14 @@ export function addDeepSeekSlashCommands(
     byName.set(skill.name, skill);
   }
   byName.set(DEEPSEEK_PLAN_SLASH_COMMAND.name, DEEPSEEK_PLAN_SLASH_COMMAND);
+  if (options.includeCompact !== false) {
+    byName.set(DEEPSEEK_COMPACT_SLASH_COMMAND.name, DEEPSEEK_COMPACT_SLASH_COMMAND);
+  } else {
+    const existing = byName.get(DEEPSEEK_COMPACT_SLASH_COMMAND.name);
+    if (existing?.kind === 'command' && existing.scope === 'SYSTEM') {
+      byName.delete(DEEPSEEK_COMPACT_SLASH_COMMAND.name);
+    }
+  }
 
   return addOrchestratorSlashCommands(addBuiltinSlashCommands({
     ...capabilities,

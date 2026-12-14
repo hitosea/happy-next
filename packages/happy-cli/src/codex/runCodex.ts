@@ -172,6 +172,69 @@ export function formatCodexProcessExitMessage(error: unknown): string {
     return `Process exited unexpectedly: ${formatUnknownCodexError(error)}`;
 }
 
+export function formatCodexGoalStatus(status: string): string {
+    switch (status) {
+        case 'active': return 'active';
+        case 'paused': return 'paused';
+        case 'blocked': return 'blocked';
+        case 'complete': return 'complete';
+        case 'usageLimited': return 'usage limited';
+        case 'budgetLimited': return 'budget limited';
+        default: return status;
+    }
+}
+
+export interface CodexSlashCommandIO {
+    emitStatus: (text: string) => void;
+    onCompactionStart?: () => void;
+}
+
+export async function executeCodexSlashCommand(
+    command: CodexSlashCommand,
+    codexBackend: Pick<CodexAppServerBackend, 'compactThread' | 'startReview' | 'getGoal' | 'clearGoal' | 'setGoal'>,
+    io: CodexSlashCommandIO,
+): Promise<{ waitForTurn?: boolean }> {
+    switch (command.type) {
+        case 'compact': {
+            io.onCompactionStart?.();
+            io.emitStatus('Compaction started');
+            await codexBackend.compactThread();
+            return { waitForTurn: true };
+        }
+        case 'review': {
+            io.emitStatus('Starting code review…');
+            await codexBackend.startReview(command.target as any);
+            return { waitForTurn: true };
+        }
+        case 'goal': {
+            if (command.action === 'get') {
+                const result = await codexBackend.getGoal();
+                const goal = result.goal;
+                const text = goal
+                    ? `Goal: ${goal.objective}
+Status: ${formatCodexGoalStatus(goal.status)}
+Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : ''}`
+                    : 'No goal is currently set.';
+                io.emitStatus(text);
+                return {};
+            }
+            if (command.action === 'clear') {
+                await codexBackend.clearGoal();
+                io.emitStatus('Goal cleared');
+                return {};
+            }
+            if (command.action === 'set') {
+                await codexBackend.setGoal({ objective: command.objective, status: 'active' });
+                io.emitStatus(`Goal set: ${command.objective}`);
+                return {};
+            }
+            await codexBackend.setGoal({ status: command.status });
+            io.emitStatus(`Goal status: ${formatCodexGoalStatus(command.status)}`);
+            return {};
+        }
+    }
+}
+
 /**
  * Map Happy permission mode to Codex approval policy
  */
@@ -483,6 +546,7 @@ export async function runCodex(opts: {
     // that act on the session rather than talk to the agent wait for their turn in the queue.
     session.onPendingSteer(async (message, pendingId) => {
         const text = message.content.text;
+        if (activeCompactCommand) return { accepted: false, reason: 'compacting' };
         if (!thinking || !backend) return { accepted: false, reason: 'not_running' };
         if (parseClear(text).isClear || parseCodexSlashCommand(text).matched) return { accepted: false, reason: 'command' };
         const images: ImageContent[] = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
@@ -493,6 +557,8 @@ export async function runCodex(opts: {
         return { accepted: true };
     });
     let thinking = false;
+    let activeCompactCommand = false;
+    let compactionStartedNotified = false;
     let isTerminating = false;
     let killInProgress = false;
     const sendRemoteKeepAlive = (currentThinking: boolean) => {
@@ -833,7 +899,7 @@ export async function runCodex(opts: {
                             type: 'message',
                             message: '[Request interrupted by user]',
                         });
-                    } else if (!messageSentThisTurn) {
+                    } else if (!messageSentThisTurn && !activeCompactCommand) {
                         session.sendAgentMessage('codex', {
                             type: 'message',
                             message: '[Codex completed without response]',
@@ -1072,9 +1138,17 @@ export async function runCodex(opts: {
                     if (text) {
                         pendingPlanText = text;
                     }
+                } else if (msg.name === 'context_compaction_started') {
+                    if (!compactionStartedNotified) {
+                        compactionStartedNotified = true;
+                        messageBuffer.addMessage('Compaction started', 'status');
+                        session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+                    }
                 } else if (msg.name === 'context_compacted') {
-                    messageBuffer.addMessage('Context compacted', 'status');
-                    session.sendSessionEvent({ type: 'message', message: 'Context compacted' });
+                    compactionStartedNotified = false;
+                    messageSentThisTurn = true;
+                    messageBuffer.addMessage('Compaction completed', 'status');
+                    session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
                 } else if (msg.name === 'thread_name_updated') {
                     // Codex renamed the thread (its own auto-naming, or /rename): mirror it so the
                     // session list in Happy does not keep a stale title. A title the reader pinned
@@ -1207,18 +1281,6 @@ export async function runCodex(opts: {
 
     let first = true;
 
-    function formatGoalStatus(status: string): string {
-        switch (status) {
-            case 'active': return 'active';
-            case 'paused': return 'paused';
-            case 'blocked': return 'blocked';
-            case 'complete': return 'complete';
-            case 'usageLimited': return 'usage limited';
-            case 'budgetLimited': return 'budget limited';
-            default: return status;
-        }
-    }
-
     async function ensureBackendStartedForCommand(message: { mode: EnhancedMode }, resumeFile: string | null): Promise<CodexAppServerBackend> {
         if (backend?.isAlive) {
             return backend as CodexAppServerBackend;
@@ -1244,57 +1306,6 @@ export async function runCodex(opts: {
             session.updateMetadata((m: any) => ({ ...m, codexSessionId: codexConvId }));
         }
         return backend as CodexAppServerBackend;
-    }
-
-    async function executeCodexSlashCommand(command: CodexSlashCommand, codexBackend: CodexAppServerBackend): Promise<{ waitForTurn?: boolean }> {
-        switch (command.type) {
-            case 'compact': {
-                messageBuffer.addMessage('Compacting context…', 'status');
-                session.sendSessionEvent({ type: 'message', message: 'Compacting context…' });
-                await codexBackend.compactThread();
-                messageBuffer.addMessage('Context compaction requested', 'status');
-                session.sendSessionEvent({ type: 'message', message: 'Context compaction requested' });
-                return {};
-            }
-            case 'review': {
-                messageBuffer.addMessage('Starting code review…', 'status');
-                session.sendSessionEvent({ type: 'message', message: 'Starting code review…' });
-                await codexBackend.startReview(command.target as any);
-                return { waitForTurn: true };
-            }
-            case 'goal': {
-                if (command.action === 'get') {
-                    const result = await codexBackend.getGoal();
-                    const goal = result.goal;
-                    const text = goal
-                        ? `Goal: ${goal.objective}
-Status: ${formatGoalStatus(goal.status)}
-Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : ''}`
-                        : 'No goal is currently set.';
-                    messageBuffer.addMessage(text, 'status');
-                    session.sendSessionEvent({ type: 'message', message: text });
-                    return {};
-                }
-                if (command.action === 'clear') {
-                    await codexBackend.clearGoal();
-                    messageBuffer.addMessage('Goal cleared', 'status');
-                    session.sendSessionEvent({ type: 'message', message: 'Goal cleared' });
-                    return {};
-                }
-                if (command.action === 'set') {
-                    await codexBackend.setGoal({ objective: command.objective, status: 'active' });
-                    const text = `Goal set: ${command.objective}`;
-                    messageBuffer.addMessage(text, 'status');
-                    session.sendSessionEvent({ type: 'message', message: text });
-                    return {};
-                }
-                await codexBackend.setGoal({ status: command.status });
-                const text = `Goal status: ${formatGoalStatus(command.status)}`;
-                messageBuffer.addMessage(text, 'status');
-                session.sendSessionEvent({ type: 'message', message: text });
-                return {};
-            }
-        }
     }
 
     // Backfill history from previous session (if resuming/copying)
@@ -1445,6 +1456,10 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                     continue;
                 }
 
+                abortRequested = false;
+                abortFeedbackSent = false;
+                const isCompactCommand = codexSlashCommand.command.type === 'compact';
+
                 try {
                     let commandResumeFile: string | null = null;
                     if (nextResumeFile) {
@@ -1459,22 +1474,69 @@ Tokens used: ${goal.tokensUsed}${goal.tokenBudget ? ` / ${goal.tokenBudget}` : '
                     }
                     thinking = true;
                     sendRemoteKeepAlive(thinking);
+                    activeCompactCommand = isCompactCommand;
                     const codexBackend = await ensureBackendStartedForCommand(message, commandResumeFile);
                     wasCreated = true;
                     first = false;
-                    const result = await executeCodexSlashCommand(codexSlashCommand.command, codexBackend);
+                    const result = await executeCodexSlashCommand(codexSlashCommand.command, codexBackend, {
+                        emitStatus: (text) => {
+                            messageBuffer.addMessage(text, 'status');
+                            session.sendSessionEvent({ type: 'message', message: text });
+                        },
+                        onCompactionStart: () => {
+                            compactionStartedNotified = true;
+                        },
+                    });
                     if (result.waitForTurn) {
                         await codexBackend.waitForResponseComplete!();
                     }
+                    if (abortRequested && !abortFeedbackSent) {
+                        abortFeedbackSent = true;
+                        messageBuffer.addMessage('Aborted by user', 'status');
+                        session.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
+                        session.sendAgentMessage('codex', {
+                            type: 'turn_aborted',
+                            id: randomUUID(),
+                        });
+                    }
                 } catch (error) {
-                    const errorMessage = formatUnknownCodexError(error);
-                    logger.debug('[Codex] Slash command failed:', error);
-                    messageBuffer.addMessage(`Command failed: ${errorMessage}`, 'status');
-                    session.sendSessionEvent({ type: 'message', message: `Command failed: ${errorMessage}` });
+                    const isAbortError = error instanceof Error && error.name === 'AbortError';
+                    const isUserAbort = isAbortError || abortRequested;
+                    if (isUserAbort) {
+                        if (!abortFeedbackSent) {
+                            abortFeedbackSent = true;
+                            messageBuffer.addMessage('Aborted by user', 'status');
+                            session.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
+                            session.sendAgentMessage('codex', {
+                                type: 'turn_aborted',
+                                id: randomUUID(),
+                            });
+                        }
+                    } else {
+                        const errorMessage = formatUnknownCodexError(error);
+                        logger.debug('[Codex] Slash command failed:', error);
+                        const failureText = isCompactCommand
+                            ? (error instanceof Error && error.message ? `Compaction failed: ${error.message}` : 'Compaction failed')
+                            : `Command failed: ${errorMessage}`;
+                        messageBuffer.addMessage(failureText, 'status');
+                        session.sendSessionEvent({ type: 'message', message: failureText });
+                    }
                 } finally {
+                    abortRequested = false;
+                    abortFeedbackSent = false;
+                    activeCompactCommand = false;
+                    compactionStartedNotified = false;
                     thinking = false;
                     sendRemoteKeepAlive(thinking);
-                    sendReady();
+                    emitReadyIfIdle({
+                        pending,
+                        queueSize: () => messageQueue.size(),
+                        shouldExit,
+                        sendReady,
+                    });
+                    if (!shouldExit && !pending && messageQueue.size() === 0) {
+                        idleSubprocess?.arm();
+                    }
                 }
                 continue;
             }

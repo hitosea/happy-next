@@ -16,21 +16,30 @@ import { readTailLines } from '@/utils/readTailLines';
 
 type TranscriptRecord = {
   type?: string;
+  subtype?: string;
   isSidechain?: boolean;
   message?: { model?: string; usage?: { input_tokens?: number; context_usage_ratio?: number } };
 };
 
 /**
  * The context use of Qoder conversation `sessionId` after its latest request, or null
- * when qodercli has not recorded it.
+ * when qodercli has not recorded it or no main-chain request followed the latest compaction.
  */
 export async function readQoderContextUsage(sessionId: string): Promise<{ usedTokens: number; windowSize: number } | null> {
   const store = qoderTranscriptStore();
   const projectId = await findClaudeProjectId(sessionId, store);
   if (!projectId) return null;
   for (const line of await readTailLines(join(store.configDir, 'projects', projectId, `${sessionId}.jsonl`))) {
-    if (!line.includes('"context_usage_ratio"')) continue;
-    const record = JSON.parse(line) as TranscriptRecord;
+    if (!line.includes('"context_usage_ratio"') && !line.includes('"compact_boundary"')) continue;
+    let record: TranscriptRecord;
+    try {
+      record = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
+    if (record.type === 'system' && record.subtype === 'compact_boundary' && !record.isSidechain) {
+      return null;
+    }
     const ratio = record.message?.usage?.context_usage_ratio;
     if (record.type !== 'assistant' || record.isSidechain || typeof ratio !== 'number' || ratio <= 0) continue;
     const inputTokens = record.message?.usage?.input_tokens;

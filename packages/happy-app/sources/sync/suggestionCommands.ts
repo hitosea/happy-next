@@ -92,6 +92,16 @@ const CODEX_SUBCOMMANDS: Record<string, CommandItem[]> = {
     ],
 };
 
+// Commands implemented by Happy for Qoder / Qoder CN sessions
+const QODER_COMMANDS: CommandItem[] = [
+    { command: 'compact', description: 'Compact the conversation history', scope: 'SYSTEM', kind: 'command' },
+];
+
+// Commands supported by Antigravity sessions (also announced via ACP available_commands_update once started)
+const ANTIGRAVITY_COMMANDS: CommandItem[] = [
+    { command: 'compact', description: 'Compact the conversation history', scope: 'SYSTEM', kind: 'command' },
+];
+
 // Commands available for sessions with forkable history (Claude, Codex, Gemini, Qoder)
 const FORKABLE_COMMANDS: CommandItem[] = [
     { command: 'duplicate', description: 'Duplicate conversation from a specific point', scope: 'SYSTEM', kind: 'command' },
@@ -101,12 +111,10 @@ function shouldIgnoreCommand(item: CommandItem): boolean {
     return IGNORED_COMMANDS.includes(item.command) && (!item.scope || item.scope === 'SYSTEM');
 }
 
-function mergeCommand(commands: CommandItem[], item: CommandItem): void {
-    if (shouldIgnoreCommand(item)) return;
-
+function addBuiltInCommand(commands: CommandItem[], item: CommandItem): void {
     const existing = commands.find(c => c.command === item.command);
     if (!existing) {
-        commands.push(item);
+        commands.push({ ...item });
         return;
     }
 
@@ -116,6 +124,11 @@ function mergeCommand(commands: CommandItem[], item: CommandItem): void {
     existing.source = existing.source || item.source;
 }
 
+function mergeCommand(commands: CommandItem[], item: CommandItem): void {
+    if (shouldIgnoreCommand(item)) return;
+    addBuiltInCommand(commands, item);
+}
+
 // Get commands from session metadata
 function getCommandsFromSession(sessionId: string): CommandItem[] {
     const session = getSession(sessionId);
@@ -123,21 +136,32 @@ function getCommandsFromSession(sessionId: string): CommandItem[] {
         return DEFAULT_COMMANDS;
     }
 
-    const commands: CommandItem[] = [...DEFAULT_COMMANDS];
+    const commands: CommandItem[] = DEFAULT_COMMANDS.map((cmd) => ({ ...cmd }));
+    const flavor = session.metadata.flavor;
 
     // Add Claude-specific commands
-    if (session.metadata.claudeSessionId) {
-        commands.push(...CLAUDE_COMMANDS);
+    if (session.metadata.claudeSessionId || flavor === 'claude') {
+        for (const cmd of CLAUDE_COMMANDS) addBuiltInCommand(commands, cmd);
     }
 
     // Add Codex commands that Happy implements through the app-server RPC API.
-    if (session.metadata.flavor === 'codex') {
-        commands.push(...CODEX_COMMANDS);
+    if (flavor === 'codex' || session.metadata.codexSessionId) {
+        for (const cmd of CODEX_COMMANDS) addBuiltInCommand(commands, cmd);
+    }
+
+    // Add Qoder / Qoder CN commands (/compact supported via Happy wrapper).
+    if (flavor === 'qoder' || flavor === 'qodercn' || session.metadata.qoderSessionId) {
+        for (const cmd of QODER_COMMANDS) addBuiltInCommand(commands, cmd);
+    }
+
+    // Add Antigravity commands so /compact is available even before the lazy ACP subprocess reports capabilities.
+    if (flavor === 'antigravity' || session.metadata.antigravitySessionId) {
+        for (const cmd of ANTIGRAVITY_COMMANDS) addBuiltInCommand(commands, cmd);
     }
 
     // Add forkable commands for sessions with session history (Claude, Codex, Gemini, Qoder)
-    if (session.metadata.claudeSessionId || session.metadata.flavor === 'gemini' || session.metadata.codexSessionId || session.metadata.qoderSessionId) {
-        commands.push(...FORKABLE_COMMANDS);
+    if (session.metadata.claudeSessionId || flavor === 'gemini' || session.metadata.codexSessionId || session.metadata.qoderSessionId) {
+        for (const cmd of FORKABLE_COMMANDS) addBuiltInCommand(commands, cmd);
     }
 
     const capabilities = storage.getState().sessionCapabilities[sessionId]?.capabilities;

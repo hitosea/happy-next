@@ -38,7 +38,8 @@ import { startRealtimeSession, stopRealtimeSession } from '@/realtime/RealtimeSe
 import { sessionAbort, sessionSetSubsessionAutoCallback, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
 import { storage, useIsDataReady, useRealtimeStatus, useSessionMessages, useSessionMessagesFetching, useSessionPendingMessages, useSessionCanSteer, useSessionUsage, useSetting } from '@/sync/storage';
 import { useMachine, useRememberedModelMode, useSession } from '@/sync/storage';
-import { agentChoiceOf, type AgentType } from '@/utils/agentChoice';
+import { agentChoiceOf, agentDisplayName, type AgentType } from '@/utils/agentChoice';
+import { shouldBlockCompactInput } from '@/utils/compactCommandGate';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useAgentModels } from '@/hooks/useAgentModels';
@@ -1499,6 +1500,19 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
 
     const canEdit = canEditSession(session);
 
+    const blockUnsupportedCompact = React.useCallback((text: string): boolean => {
+        if (!shouldBlockCompactInput(text, session.metadata?.flavor)) {
+            return false;
+        }
+        Modal.alert(
+            t('session.compactUnsupportedTitle'),
+            t('session.compactUnsupportedMessage', {
+                agent: agentDisplayName(session.metadata?.flavor, session.metadata?.qoderBuild),
+            }),
+        );
+        return true;
+    }, [session.metadata?.flavor, session.metadata?.qoderBuild]);
+
     // Schedule what the user typed (plus any attached images) for later. The sheet's text is
     // authoritative: it was prefilled from the input and may have been edited there.
     const handleScheduleSubmit = React.useCallback(async (scheduledText: string, deliverAt: number) => {
@@ -1506,6 +1520,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             Modal.alert(t('sessionInfo.cliUpgradeAvailable'), t('sessionInfo.cliUpgradeSendBlocked'));
             return;
         }
+        if (blockUnsupportedCompact(scheduledText)) return;
         if (filesBlockSend()) return;
 
         const hasImages = images.length > 0;
@@ -1535,7 +1550,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         } finally {
             setIsUploadingImages(false);
         }
-    }, [clearDraft, clearImages, clearFiles, attachments, filesBlockSend, images, session.upgrading, sessionId, waitForImages]);
+    }, [blockUnsupportedCompact, clearDraft, clearImages, clearFiles, attachments, filesBlockSend, images, session.upgrading, sessionId, waitForImages]);
 
     handleStashPendingRef.current = async () => {
         if (session.upgrading) {
@@ -1550,6 +1565,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             inputRef.current?.focus();
             return;
         }
+        if (blockUnsupportedCompact(messageToStash)) return;
         if (filesBlockSend()) return;
 
         const hasImages = images.length > 0;
@@ -1643,11 +1659,14 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     }, [sessionId]);
 
     const handleSaveEditPending = React.useCallback(async (pendingId: string, newText: string) => {
+        if (blockUnsupportedCompact(newText)) {
+            return;
+        }
         const success = await sync.updatePendingMessageContent(sessionId, pendingId, newText);
         if (!success) {
             Modal.alert(t('common.error'), t('status.operationFailed'));
         }
-    }, [sessionId]);
+    }, [blockUnsupportedCompact, sessionId]);
 
     const pendingQueuePanel = pendingMessages.length > 0 ? (
         <PendingQueuePanel
@@ -1692,6 +1711,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 handleOpenDuplicateSheet();
                 return;
             }
+
+            if (blockUnsupportedCompact(messageToSend)) return;
 
             if (filesBlockSend()) return;
 

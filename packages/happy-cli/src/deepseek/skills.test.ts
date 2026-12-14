@@ -176,6 +176,7 @@ describe('discoverDeepSeekSlashCommandMetadata', () => {
 
     writeBundleSkill(join(repoRoot, '.agents', 'skills'), 'happy-ios-build', 'name: happy-ios-build\ndescription: Build iOS');
     writeBundleSkill(join(repoRoot, '.agents', 'skills'), 'plan', 'name: plan\ndescription: Custom plan skill');
+    writeBundleSkill(join(repoRoot, '.agents', 'skills'), 'compact', 'name: compact\ndescription: Custom compact skill');
 
     const capabilities = await discoverCapabilities('deepseek', repoRoot, homeDir);
     const byName = new Map((capabilities.slashCommandMetadata ?? []).map((entry) => [entry.name, entry]));
@@ -192,10 +193,24 @@ describe('discoverDeepSeekSlashCommandMetadata', () => {
       kind: 'command',
       scope: 'SYSTEM',
     });
+    expect(byName.get('compact')).toEqual({
+      name: 'compact',
+      description: 'Compact older conversation history',
+      kind: 'command',
+      scope: 'SYSTEM',
+    });
     expect(byName.get('preview-html')?.scope).toBe('SYSTEM');
 
     // Calling addDeepSeekSlashCommands repeatedly is idempotent
     const again = addDeepSeekSlashCommands(capabilities, repoRoot, { homeDir, env: {} });
     expect(again.slashCommandMetadata).toEqual(capabilities.slashCommandMetadata);
+
+    // When native compaction is unsupported, includeCompact: false omits the SYSTEM /compact command
+    const noCompactRepo = createTempDir();
+    mkdirSync(join(noCompactRepo, '.git'), { recursive: true });
+    const withCompact = addDeepSeekSlashCommands({}, noCompactRepo, { homeDir, env: {}, includeCompact: true });
+    expect((withCompact.slashCommandMetadata ?? []).some((entry) => entry.name === 'compact')).toBe(true);
+    const withoutCompact = addDeepSeekSlashCommands(withCompact, noCompactRepo, { homeDir, env: {}, includeCompact: false });
+    expect((withoutCompact.slashCommandMetadata ?? []).some((entry) => entry.name === 'compact')).toBe(false);
   });
 });

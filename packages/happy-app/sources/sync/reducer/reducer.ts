@@ -299,8 +299,13 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
             // Don't continue - let the event be processed normally to create a message
         }
 
-        // Handle compaction completed events - reset usage/context
-        if (msg.role === 'event' && msg.content.type === 'message' && msg.content.message === 'Compaction completed') {
+        // Handle compaction completed events - reset usage/context.
+        // Also accept legacy 'Context compacted' emitted by older Codex CLIs.
+        if (
+            msg.role === 'event'
+            && msg.content.type === 'message'
+            && (msg.content.message === 'Compaction completed' || msg.content.message === 'Context compacted')
+        ) {
             // Reset usage/context to zero
             state.latestUsage = {
                 inputTokens: 0,

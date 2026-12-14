@@ -101,6 +101,10 @@ export type ParsedPlanCommand =
   | { action: 'enter'; prompt: string | null }
   | { action: 'exit'; prompt: null };
 
+export type ParsedCompactCommand = {
+  args: string | null;
+};
+
 /** Parses `/plan`, `/plan off`, and `/plan <message>` matching DeepSeek Harness conventions. */
 export function parseDeepSeekPlanCommand(text: string): ParsedPlanCommand | null {
   const trimmed = text.trim();
@@ -110,6 +114,17 @@ export function parseDeepSeekPlanCommand(text: string): ParsedPlanCommand | null
   if (!rest) return { action: 'enter', prompt: null };
   if (rest.toLowerCase() === 'off') return { action: 'exit', prompt: null };
   return { action: 'enter', prompt: rest };
+}
+
+/** Parses `/compact` and `/compact <args>` (DeepSeek `/compact` rejects arguments). */
+export function parseDeepSeekCompactCommand(text: string): ParsedCompactCommand | null {
+  const trimmed = text.trim();
+  if (trimmed === '/compact') return { args: null };
+  if (!trimmed.startsWith('/compact ') && !trimmed.startsWith('/compact\t') && !trimmed.startsWith('/compact\n')) {
+    return null;
+  }
+  const rest = trimmed.slice('/compact'.length).trim();
+  return { args: rest || null };
 }
 
 /**
@@ -229,14 +244,21 @@ export async function runDeepSeek(opts: {
   // Typed through a cast: TS would otherwise narrow it to null, since only closures assign it.
   let steerBridge = null as DeepSeekSteerBridge | null;
   let canSteer = false;
+  let canCompact = false;
+  let compacting = false;
+  let activeManualCompactionAbort: AbortController | null = null;
+
+  const syncSessionCapabilities = (target: ApiSessionClient = session) => {
+    target.updateCapabilities((capabilities) => {
+      const base = addDeepSeekSlashCommands(capabilities, process.cwd(), { includeCompact: canCompact });
+      return canSteer ? { ...base, canSteer: true } : base;
+    });
+  };
 
   const adoptSession = (next: ApiSessionClient) => {
     session = next;
     permissionHandler?.updateSession(next);
-    next.updateCapabilities((capabilities) => {
-      const base = addDeepSeekSlashCommands(capabilities, process.cwd());
-      return canSteer ? { ...base, canSteer: true } : base;
-    });
+    syncSessionCapabilities(next);
   };
 
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
@@ -662,7 +684,12 @@ export async function runDeepSeek(opts: {
         }
         if (handleConfigMetadataEvent(msg.name, msg.payload, session.updateMetadata.bind(session), session.updateCapabilities.bind(session), {
           enrichCommands: (commands) => enrichAcpCommands(commands, { agent: 'deepseek', cwd: process.cwd() }),
-          preservedCommandNames: [...BUILTIN_SLASH_COMMANDS, ...ORCHESTRATOR_SLASH_COMMANDS, 'plan'],
+          preservedCommandNames: [
+            ...BUILTIN_SLASH_COMMANDS,
+            ...ORCHESTRATOR_SLASH_COMMANDS,
+            'plan',
+            ...(canCompact ? ['compact'] : []),
+          ],
         })) {
           break;
         }
@@ -706,10 +733,16 @@ export async function runDeepSeek(opts: {
     try {
       bridge = await DeepSeekSteerBridge.create({
         onReady: () => {
-          if (!canSteer) {
-            canSteer = true;
-            session.updateCapabilities((capabilities) => ({ ...capabilities, canSteer: true }));
+          const nextCanCompact = (bridge ?? steerBridge)?.hasCompaction() === true;
+          const changed = !canSteer || canCompact !== nextCanCompact;
+          canSteer = true;
+          canCompact = nextCanCompact;
+          if (changed) {
+            syncSessionCapabilities();
           }
+        },
+        onDisconnect: () => {
+          compacting = false;
         },
         onResult: (pendingId, outcome) => {
           // On the wall after what DeepSeek wrote before taking it in
@@ -720,6 +753,46 @@ export async function runDeepSeek(opts: {
           askUserQuestion: ({ callId, questions }) => handleAskUserQuestion(callId, questions),
           exitPlanMode: ({ callId, plan }) => handleExitPlanMode(callId, plan),
           onCancel: (callId) => permissionHandler?.cancelRequest(callId, 'Tool call aborted'),
+        },
+        compaction: {
+          onStart: () => {
+            flushResponse();
+            compacting = true;
+            messageBuffer.addMessage('Compaction started', 'status');
+            session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+          },
+          onEnd: (event) => {
+            compacting = false;
+            if (event.ok) {
+              const summary = event.summary?.trim() || 'Context compacted.';
+              const compactUsage = typeof event.usedTokens === 'number'
+                && typeof event.contextWindow === 'number'
+                && event.contextWindow > 0
+                ? { used: event.usedTokens, size: event.contextWindow }
+                : null;
+              if (compactUsage) {
+                contextUsage = compactUsage;
+              }
+              session.sendCompactSummary(summary);
+              void session.flush().catch(() => undefined).finally(() => {
+                messageBuffer.addMessage('Compaction completed', 'status');
+                session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
+                if (compactUsage) {
+                  session.sendAgentMessage('deepseek', {
+                    type: 'token_count',
+                    context_used_tokens: compactUsage.used,
+                    context_window_size: compactUsage.size,
+                    id: randomUUID(),
+                  });
+                }
+              });
+            } else {
+              const errDetail = event.error?.trim();
+              const errMsg = errDetail ? `Compaction failed: ${errDetail}` : 'Compaction failed';
+              messageBuffer.addMessage(errMsg, 'status');
+              session.sendSessionEvent({ type: 'message', message: errMsg });
+            }
+          },
         },
       });
       steerBridge = bridge;
@@ -802,6 +875,8 @@ export async function runDeepSeek(opts: {
     abortRequested = true;
     setThinking(false);
     messageQueue.reset();
+    activeManualCompactionAbort?.abort();
+    steerBridge?.cancelCompact();
     // Release any pending AskUserQuestion / ExitPlanMode MCP waits immediately
     permissionHandler?.reset();
     resetInteractiveCalls();
@@ -842,13 +917,14 @@ export async function runDeepSeek(opts: {
     const text = message.content.text;
     // Commands act on the session rather than talk to DeepSeek: they wait for their turn in the queue
     if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'command' };
+    if (compacting) return { accepted: false, reason: 'compacting' };
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : undefined;
     const promptForSteer = await stageAndAppendImagesToPrompt(process.cwd(), text, images);
     const backend = deepSeekBackend;
     const bridge = steerBridge;
     const sessionId = backend?.getSessionId();
-    if (!steerable || abortRequested || !backend || !sessionId || !bridge?.isReady()) {
-      return { accepted: false, reason: 'not_running' };
+    if (!steerable || compacting || abortRequested || !backend || !sessionId || !bridge?.isReady()) {
+      return { accepted: false, reason: compacting ? 'compacting' : 'not_running' };
     }
     const ack = await bridge.steer(sessionId, pendingId, promptForSteer);
     if (ack.accepted) {
@@ -978,6 +1054,96 @@ export async function runDeepSeek(opts: {
         continue;
       }
 
+      const compactCommand = parseDeepSeekCompactCommand(batch.mode.originalUserMessage)
+        ?? parseDeepSeekCompactCommand(batch.message);
+      if (compactCommand) {
+        messageBuffer.addMessage(batch.mode.originalUserMessage, 'user');
+        isProcessingMessage = true;
+        steerable = false;
+        abortRequested = false;
+        abortFeedbackSent = false;
+        setThinking(true);
+        try {
+          if (compactCommand.args !== null || (batch.mode.images && batch.mode.images.length > 0)) {
+            const rejectMsg = 'DeepSeek /compact does not accept arguments. Usage: /compact';
+            messageBuffer.addMessage(rejectMsg, 'status');
+            session.sendSessionEvent({ type: 'message', message: rejectMsg });
+          } else if (!hasSessionHistory) {
+            const noHistoryMsg = 'No conversation history to compact yet.';
+            messageBuffer.addMessage(noHistoryMsg, 'status');
+            session.sendSessionEvent({ type: 'message', message: noHistoryMsg });
+          } else {
+            compacting = true;
+            await ensureSandboxPermissionMode(batch.mode.permissionMode, batch.mode.appendSystemPrompt);
+            const backend = deepSeekBackend;
+            const sessionId = backend?.getSessionId();
+            const bridge = steerBridge;
+            if (!backend || !sessionId || !bridge?.hasCompaction()) {
+              const unavailableMsg = 'Context compaction is not available for this DeepSeek session.';
+              messageBuffer.addMessage(unavailableMsg, 'status');
+              session.sendSessionEvent({ type: 'message', message: unavailableMsg });
+            } else {
+              messageBuffer.addMessage('Compaction started', 'status');
+              session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+              const compactAbort = new AbortController();
+              activeManualCompactionAbort = compactAbort;
+              if (abortRequested) compactAbort.abort();
+              const result = await bridge.compact(sessionId, compactAbort.signal);
+              if (result.status === 'compacted') {
+                const summary = result.summary?.trim() || 'Context compacted.';
+                session.sendCompactSummary(summary);
+                await session.flush();
+                messageBuffer.addMessage('Compaction completed', 'status');
+                session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
+                if (typeof result.usedTokens === 'number' && typeof result.contextWindow === 'number' && result.contextWindow > 0) {
+                  contextUsage = { used: result.usedTokens, size: result.contextWindow };
+                  sendContextUsage();
+                }
+                await reportUsage(sessionId).catch((error) => logger.debug('[DeepSeek] Cannot report usage after compaction', error));
+              } else if (result.status === 'noop') {
+                const noopMsg = result.message?.trim() || 'No compactable history yet.';
+                messageBuffer.addMessage(noopMsg, 'status');
+                session.sendSessionEvent({ type: 'message', message: noopMsg });
+              } else if (result.status === 'cancelled' || abortRequested) {
+                const cancelMsg = 'Compaction cancelled.';
+                messageBuffer.addMessage(cancelMsg, 'status');
+                session.sendSessionEvent({ type: 'message', message: cancelMsg });
+              } else {
+                const errDetail = result.error?.trim();
+                const errMsg = errDetail ? `Compaction failed: ${errDetail}` : 'Compaction failed';
+                messageBuffer.addMessage(errMsg, 'status');
+                session.sendSessionEvent({ type: 'message', message: errMsg });
+              }
+            }
+          }
+        } catch (error) {
+          logger.debug('[DeepSeek] Manual compaction failed', error);
+          const errMsg = abortRequested
+            ? 'Compaction cancelled.'
+            : `Compaction failed: ${describeError(error)}`;
+          messageBuffer.addMessage(errMsg, 'status');
+          session.sendSessionEvent({ type: 'message', message: errMsg });
+        } finally {
+          activeManualCompactionAbort = null;
+          compacting = false;
+          session.sendAgentMessage('deepseek', {
+            type: abortRequested ? 'turn_aborted' : 'task_complete',
+            id: randomUUID(),
+          });
+          setThinking(false);
+          if (!shouldExit && messageQueue.size() === 0) {
+            sendReady();
+            idleSubprocess.arm();
+          }
+          isProcessingMessage = false;
+          if (pendingSessionSwap) {
+            adoptSession(pendingSessionSwap);
+            pendingSessionSwap = null;
+          }
+        }
+        continue;
+      }
+
       messageBuffer.addMessage(batch.mode.originalUserMessage, 'user');
       isProcessingMessage = true;
       abortRequested = false;
@@ -1026,6 +1192,7 @@ export async function runDeepSeek(opts: {
         if (!abortRequested) sendAgentText(describeError(error));
       } finally {
         steerable = false;
+        compacting = false;
         await new Promise((resolve) => setImmediate(resolve));
         steerBridge?.dropUnread();
         flushResponse();

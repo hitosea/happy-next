@@ -132,6 +132,7 @@ const TURN_PROGRESS_NOTIFICATIONS = new Set<string>([
   Methods.NOTIFY_TURN_PLAN,
   Methods.NOTIFY_PLAN_DELTA,
   Methods.NOTIFY_MCP_PROGRESS,
+  Methods.NOTIFY_THREAD_COMPACTED,
 ]);
 
 interface PendingApproval {
@@ -260,6 +261,13 @@ export class CodexAppServerBackend implements AgentBackend {
   private turnStartedAt = 0;
   private turnLastProgressAt = 0;
   private turnLastProgressEvent: string | null = null;
+  /** True while a manual thread/compact/start request is waiting for completion */
+  private awaitingCompactCompletion = false;
+  /** True once the compaction turn emitted turn/started, so turn/completed owns completion */
+  private compactTurnStarted = false;
+  /** Deduplicates item/completed(contextCompaction) and deprecated thread/compacted in one compaction */
+  private compactionCompletedInTurn = false;
+  private lastCompactedTurnId: string | null = null;
 
   constructor(private readonly options: CodexAppServerBackendOptions) {
     this.peer = new CodexJsonRpcPeer();
@@ -282,6 +290,10 @@ export class CodexAppServerBackend implements AgentBackend {
     this.peer.onNotification((method, params) => this.handleNotification(method, params));
     this.peer.onServerRequest((method, params, id) => this.handleServerRequest(method, params, id));
     this.peer.onClose(() => {
+      this.awaitingCompactCompletion = false;
+      this.compactTurnStarted = false;
+      this.compactionCompletedInTurn = false;
+      this.lastCompactedTurnId = null;
       if (!this.turnCompleteResolve) {
         return;
       }
@@ -424,10 +436,22 @@ export class CodexAppServerBackend implements AgentBackend {
     if (!this.threadId) {
       throw new Error('CodexAppServerBackend: no active thread');
     }
-    recordNativeThreadEmpty(this.threadId, false);
-    await this.peer.request(Methods.THREAD_COMPACT_START, {
-      threadId: this.threadId,
-    } satisfies ThreadCompactStartParams);
+    this.awaitingCompactCompletion = true;
+    this.compactTurnStarted = false;
+    this.compactionCompletedInTurn = false;
+    this.lastCompactedTurnId = null;
+    this.resetTurnComplete();
+    try {
+      recordNativeThreadEmpty(this.threadId, false);
+      await this.peer.request(Methods.THREAD_COMPACT_START, {
+        threadId: this.threadId,
+      } satisfies ThreadCompactStartParams);
+    } catch (error) {
+      this.awaitingCompactCompletion = false;
+      this.compactTurnStarted = false;
+      this.clearTurnComplete();
+      throw error;
+    }
   }
 
   async startReview(target: ReviewTarget): Promise<void> {
@@ -549,6 +573,10 @@ export class CodexAppServerBackend implements AgentBackend {
     this.pendingApprovals.clear();
 
     // Resolve any waitForResponseComplete
+    this.awaitingCompactCompletion = false;
+    this.compactTurnStarted = false;
+    this.compactionCompletedInTurn = false;
+    this.lastCompactedTurnId = null;
     this.endRunningTurn();
     this.resolveTurnComplete();
 
@@ -659,6 +687,12 @@ export class CodexAppServerBackend implements AgentBackend {
     resolve();
   }
 
+  private clearTurnComplete(): void {
+    this.turnCompleteResolve = null;
+    this.turnCompletePromise = null;
+    this.turnCompletionError = null;
+  }
+
   private markTurnProgress(notificationMethod: string): void {
     if (!this.turnCompleteResolve) return;
     this.turnLastProgressAt = Date.now();
@@ -721,12 +755,19 @@ export class CodexAppServerBackend implements AgentBackend {
         break;
 
       case Methods.NOTIFY_ITEM_COMPLETED:
-        this.handleItemCompleted(p.item);
+        this.handleItemCompleted(p.item, typeof p.turnId === 'string' ? p.turnId : null);
         break;
 
       // ── Turn lifecycle ──
       case Methods.NOTIFY_TURN_STARTED:
         this.runningTurnId = p.turn?.id ?? null;
+        if (p.turn?.id) {
+          this.currentTurnId = p.turn.id;
+        }
+        if (this.awaitingCompactCompletion) {
+          this.compactTurnStarted = true;
+        }
+        this.compactionCompletedInTurn = false;
         this.emit({ type: 'status', status: 'running' });
         break;
 
@@ -758,6 +799,9 @@ export class CodexAppServerBackend implements AgentBackend {
         break;
 
       case Methods.NOTIFY_THREAD_CLOSED:
+        this.awaitingCompactCompletion = false;
+        this.compactTurnStarted = false;
+        this.compactionCompletedInTurn = false;
         this.endRunningTurn();
         this.emit({ type: 'status', status: 'stopped' });
         this.resolveTurnComplete();
@@ -787,9 +831,21 @@ export class CodexAppServerBackend implements AgentBackend {
         this.handleTokenUsage(p.tokenUsage);
         break;
 
-      case Methods.NOTIFY_THREAD_COMPACTED:
-        this.emit({ type: 'event', name: 'context_compacted', payload: p });
+      case Methods.NOTIFY_THREAD_COMPACTED: {
+        const compactedTurnId = typeof p.turnId === 'string' ? p.turnId : null;
+        const alreadyReported = this.compactionCompletedInTurn
+          || (compactedTurnId !== null && compactedTurnId === this.lastCompactedTurnId);
+        if (!alreadyReported) {
+          this.compactionCompletedInTurn = true;
+          this.lastCompactedTurnId = compactedTurnId ?? this.runningTurnId;
+          this.emit({ type: 'event', name: 'context_compacted', payload: p });
+        }
+        if (this.awaitingCompactCompletion && !this.compactTurnStarted) {
+          this.awaitingCompactCompletion = false;
+          this.resolveTurnComplete();
+        }
         break;
+      }
 
       case Methods.NOTIFY_THREAD_GOAL_UPDATED:
         this.emit({ type: 'event', name: 'goal_updated', payload: p });
@@ -1105,11 +1161,16 @@ export class CodexAppServerBackend implements AgentBackend {
         }
         break;
 
+      case 'contextCompaction':
+        this.compactionCompletedInTurn = false;
+        this.lastCompactedTurnId = null;
+        this.emit({ type: 'event', name: 'context_compaction_started', payload: item });
+        break;
+
       case 'agentMessage':
       case 'reasoning':
       case 'plan':
       case 'imageGeneration':
-      case 'contextCompaction':
       case 'enteredReviewMode':
       case 'exitedReviewMode':
         // These items are handled via delta notifications or turn/completed. The review markers
@@ -1122,7 +1183,7 @@ export class CodexAppServerBackend implements AgentBackend {
     }
   }
 
-  private handleItemCompleted(item: Record<string, any> | undefined): void {
+  private handleItemCompleted(item: Record<string, any> | undefined, turnId: string | null = null): void {
     if (!item) return;
 
     switch (item.type) {
@@ -1217,7 +1278,11 @@ export class CodexAppServerBackend implements AgentBackend {
         break;
 
       case 'contextCompaction':
-        this.emit({ type: 'event', name: 'context_compacted', payload: item });
+        if (!this.compactionCompletedInTurn) {
+          this.compactionCompletedInTurn = true;
+          this.lastCompactedTurnId = turnId ?? this.runningTurnId;
+          this.emit({ type: 'event', name: 'context_compacted', payload: item });
+        }
         break;
 
       case 'imageGeneration': {
@@ -1281,6 +1346,9 @@ export class CodexAppServerBackend implements AgentBackend {
 
   private handleTurnCompleted(turn: Record<string, any> | undefined): void {
     // Reported before the turn's end
+    this.awaitingCompactCompletion = false;
+    this.compactTurnStarted = false;
+    this.compactionCompletedInTurn = false;
     this.endRunningTurn();
 
     if (!turn) {
@@ -1334,8 +1402,14 @@ export class CodexAppServerBackend implements AgentBackend {
     const error = params.error;
     const errorDetail = typeof error?.message === 'string' ? error.message : JSON.stringify(error);
     const message = errorDetail && errorDetail !== 'undefined' ? errorDetail : 'Codex error';
-    // Surface error to UI; don't resolve turn — let turn/completed handle lifecycle
+    // Surface error to UI; don't resolve normal turns — let turn/completed handle lifecycle.
+    // For standalone compaction that fails before any turn/started arrives and will not retry,
+    // unblock waitForResponseComplete() with the error.
     this.emit({ type: 'status', status: 'error', detail: message });
+    if (this.awaitingCompactCompletion && !this.compactTurnStarted && params.willRetry !== true) {
+      this.awaitingCompactCompletion = false;
+      this.resolveTurnComplete(new Error(message));
+    }
   }
 
   // ─── Server Request Handler (Approvals) ─────────────────────

@@ -10,6 +10,7 @@ import { ClientSideConnection, ndJsonStream, type AvailableCommand, type Session
 import { logger } from '@/ui/logger';
 import { listAcpModels, type AcpModel } from '@/agent/acp/listAcpModels';
 import { QODER_SDK_ISOLATION_ENV, resolveQoderCommand, type QoderBuild } from '@/qoder/constants';
+import { ensureQoderCompactCommand } from '@/qoder/compaction';
 import { withShortLivedProcess } from '@/utils/shortLivedProcess';
 
 const QODER_SESSION_OP_TIMEOUT_MS = 30_000;
@@ -63,7 +64,7 @@ export async function listQoderModelsOverAcp(cwd: string, build: QoderBuild, tim
 export async function listQoderCommands(cwd: string, build?: QoderBuild): Promise<AvailableCommand[]> {
   let announced: (commands: AvailableCommand[]) => void = () => {};
   const commands = new Promise<AvailableCommand[]>((resolve) => { announced = resolve; });
-  return withQoderConnection(
+  const rawCommands = await withQoderConnection(
     cwd,
     build,
     async (connection) => {
@@ -72,4 +73,5 @@ export async function listQoderCommands(cwd: string, build?: QoderBuild): Promis
     },
     ({ update }) => update.sessionUpdate === 'available_commands_update' && announced(update.availableCommands),
   );
+  return ensureQoderCompactCommand(rawCommands);
 }

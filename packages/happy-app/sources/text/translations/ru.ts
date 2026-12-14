@@ -1164,6 +1164,8 @@ export const ru: TranslationStructure = {
         scheduleMessage: 'Отложенное сообщение',
         stashToPending: 'Сохранить в очередь',
         pasteFromClipboard: 'Вставить из буфера обмена',
+        compactUnsupportedTitle: 'Сжатие контекста недоступно',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} не поддерживает /compact. Используйте /clear, чтобы начать с чистого контекста.`,
         sharing: {
             title: 'Общий доступ',
             directSharing: 'Прямой доступ',

@@ -956,6 +956,8 @@ export const ja: TranslationStructure = {
         scheduleMessage: 'メッセージを予約',
         stashToPending: '送信待ちに一時保存',
         pasteFromClipboard: 'クリップボードから貼り付け',
+        compactUnsupportedTitle: 'コンテキスト圧縮は利用できません',
+        compactUnsupportedMessage: ({ agent }: { agent: string }) => `${agent} は /compact に対応していません。コンテキストをリセットするには /clear を使用してください。`,
         sharing: {
             title: '共有',
             directSharing: 'ダイレクト共有',

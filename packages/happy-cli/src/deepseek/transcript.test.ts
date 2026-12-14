@@ -53,20 +53,21 @@ describe('DeepSeek transcript projection', () => {
     ]);
   });
 
-  it('sums assistant token usage strictly after the watermark seq', () => {
+  it('sums assistant and compaction/summary token usage strictly after the watermark seq', () => {
     const { lastSeq, tokens } = deepSeekUsageAfter([
       { seq: 1, type: 'assistant/message', data: { usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } } },
       { seq: 4, type: 'assistant/message', data: { usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 80, totalTokens: 250 } } },
+      { seq: 5, type: 'compaction/summary', data: { compactionId: 'c1', usage: { inputTokens: 400, outputTokens: 60, cacheReadTokens: 120, cacheWriteTokens: 10, totalTokens: 460 } } },
       { seq: 7, type: 'assistant/message', data: { usage: { inputTokens: 300, outputTokens: 10, cacheWriteTokens: 15, totalTokens: 310 } } },
     ], 1);
 
     expect(lastSeq).toBe(7);
     expect(tokens).toEqual({
-      total: 560,
-      input: 500,
-      output: 60,
-      cache_creation: 15,
-      cache_read: 80,
+      total: 1020,
+      input: 900,
+      output: 120,
+      cache_creation: 25,
+      cache_read: 200,
     });
   });
 });
