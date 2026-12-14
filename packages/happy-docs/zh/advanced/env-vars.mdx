@@ -77,11 +77,9 @@ description: "Happy Next 所有环境变量的完整参考。"
 
 | 变量 | 默认值 | 描述 |
 |----------|---------|-------------|
-| `VOLC_ASR_RESOURCE_ID` | `volc.seedasr.sauc.duration` | 语音转文字（ASR）资源 ID |
-| `VOLC_ASR_STREAM_MODE` | `2` | ASR 流式模式 |
-| `DOUBAO_MODEL` | `doubao-seed-2-0-lite-260428` | 语音代理 LLM（豆包） |
-| `VOLC_TTS_VOICE` | `zh_female_vv_uranus_bigtts` | TTS 音色/发音人 |
-| `VOLC_AGENT_TTS_RESOURCE_ID` | `seed-tts-2.0` | 实时代理 TTS 资源 ID |
+| `VOLC_SPEECH_API_KEY` | — | 火山引擎语音（豆包 Seeduplex 3.0 / Seed-TTS 3.0）API Key（必需） |
+| `VOLC_TTS_MODEL` | `doubao-seed-tts-3.0` | TTS 模型名称 |
+| `VOLC_TTS_VOICE` | `multi_female_tuanzi_v3_uranus_bigtts` | 默认 TTS 音色/发音人 |
 | `AGENT_WELCOME_MESSAGE` | — | 自定义欢迎消息 |
 
 ### RTC（火山引擎）

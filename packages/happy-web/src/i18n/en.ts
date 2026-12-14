@@ -25,8 +25,8 @@ export default {
     },
     step2: {
       title: 'Start a Session',
-      description: 'Launch any supported agent via happy (or happy codex, gemini, antigravity, deepseek, qoder).',
-      code: 'happy',
+      description: 'Launch any supported agent via happy (happy claude, happy codex, gemini, antigravity, deepseek, qoder, qodercn).',
+      code: 'happy claude',
     },
     step3: {
       title: 'Connect Any Device',
@@ -40,11 +40,11 @@ export default {
     items: [
       {
         title: 'Multi-Agent Control',
-        description: 'Claude Code, Codex, Gemini, Antigravity, DeepSeek, and Qoder as first-class agents — live model discovery, session fork, and usage tracking.',
+        description: 'Claude Code, Codex, Gemini, Antigravity, DeepSeek, and Qoder as first-class agents — live models, slash commands (/usage, /btw, /fork, /rename), and Quick Commands.',
       },
       {
-        title: 'Orchestrator',
-        description: 'Define multi-agent task DAGs, run shell commands across machines, and transfer files end-to-end encrypted.',
+        title: 'Subsessions & Orchestrator',
+        description: 'Delegate work to first-class parallel subsessions in a collapsible tree, run multi-machine shell commands, and transfer files end-to-end encrypted via the unified happy CLI.',
       },
       {
         title: 'Desktop & Direct Terminal',
@@ -60,7 +60,7 @@ export default {
       },
       {
         title: 'Voice Assistant',
-        description: 'Volcengine (Doubao) real-time voice gateway with streaming speech, native iOS voice calls, and selectable voice timbre and speed.',
+        description: 'Doubao Seeduplex 3.0 & Seed-TTS 3.0 real-time voice gateway with 244 voices, language filter, unified floating audio dock, and voice timeline.',
       },
       {
         title: 'Pending Queue & Steering',

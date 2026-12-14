@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": 50,
+      "date": "2026-12-14",
+      "summary": "Happy Next v2.38.0 brings client slash commands and a Quick Commands library, upgrades Voice to Doubao 3.0 with 244 voices and a unified floating audio dock, elevates orchestrator child runs into first-class subsessions with a unified `happy` platform CLI, and adds session avatars, fullscreen markdown tables and message stashing.",
+      "changes": [
+        "Slash commands & Quick Commands: use `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude and DeepSeek) and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, terminal, Workspace and Settings",
+        "Voice & Audio: upgraded to Doubao Seeduplex 3.0 and Seed-TTS 3.0 with 244 voices and a language filter, a unified floating audio dock, and a voice timeline view",
+        "Subsessions & unified CLI: orchestrator delegations now run as first-class subsessions in a collapsible tree with optional parent auto-report, cascade archiving and offline read/resume, backed by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`, plus `happy claude`, `happy qodercn`, `happy login` / `happy logout`)",
+        "Session naming & navigation: manual renames are pinned and synchronized across CLI/ACP titles and `happy session rename`, in-session jumps stack and pop back on revisit, and notification taps deep-link straight to the target session",
+        "Chat & sessions: customizable session avatars, fullscreen markdown table viewer without streaming row-height jitter, message stashing from the composer menu, web conversation minimap pagination, native `/compact` for DeepSeek and Qoder, streaming per-step context usage in ACP sessions, `new_archive` mode for scheduled tasks, and optional Claude idle pre-compaction (54 min) and subprocess release (60 min) controls",
+        "CLI: Happy CLI v0.30.0"
+      ],
+      "rawMarkdown": "## Version 50 - 2026-12-14\n\n\nHappy Next v2.38.0 brings client slash commands and a Quick Commands library, upgrades Voice to Doubao 3.0 with 244 voices and a unified floating audio dock, elevates orchestrator child runs into first-class subsessions with a unified `happy` platform CLI, and adds session avatars, fullscreen markdown tables and message stashing.\n\n- Slash commands & Quick Commands: use `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude and DeepSeek) and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, terminal, Workspace and Settings\n- Voice & Audio: upgraded to Doubao Seeduplex 3.0 and Seed-TTS 3.0 with 244 voices and a language filter, a unified floating audio dock, and a voice timeline view\n- Subsessions & unified CLI: orchestrator delegations now run as first-class subsessions in a collapsible tree with optional parent auto-report, cascade archiving and offline read/resume, backed by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`, plus `happy claude`, `happy qodercn`, `happy login` / `happy logout`)\n- Session naming & navigation: manual renames are pinned and synchronized across CLI/ACP titles and `happy session rename`, in-session jumps stack and pop back on revisit, and notification taps deep-link straight to the target session\n- Chat & sessions: customizable session avatars, fullscreen markdown table viewer without streaming row-height jitter, message stashing from the composer menu, web conversation minimap pagination, native `/compact` for DeepSeek and Qoder, streaming per-step context usage in ACP sessions, `new_archive` mode for scheduled tasks, and optional Claude idle pre-compaction (54 min) and subprocess release (60 min) controls\n- CLI: Happy CLI v0.30.0"
+    },
+    {
       "version": 49,
       "date": "2026-12-08",
       "summary": "Happy Next v2.37.2 sizes every chat image to the conversation width at its true proportions, so shared, agent-sent and markdown images are no longer cropped or stretched. It also includes the image gallery, minimap click and web cache changes introduced in v2.37.1.",
@@ -924,5 +938,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 49
+  "latestVersion": 50
 }

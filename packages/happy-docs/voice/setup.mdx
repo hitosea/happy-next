@@ -9,13 +9,13 @@ Voice is configured in the Happy mobile app under **Settings > Voice**.
 
 Happy Voice is built into the app and works out of the box — no additional setup or registration required. Just tap the microphone icon in any session to start a voice conversation.
 
-Happy Voice uses a voice gateway based on Volcengine (ByteDance Volcano Engine) RTC, with a Volc ASR → Doubao LLM → Volcano TTS pipeline. The hosted gateway is provided for all users by default.
+Happy Voice uses a voice gateway based on Volcengine (ByteDance Volcano Engine) RTC with Doubao Seeduplex 3.0 and Seed-TTS 3.0. The hosted gateway is provided for all users by default.
 
 ### Voice and speech rate
 
 You can personalize how Happy Voice sounds under **Settings > Voice**:
 
-- **Voice** — Pick from a range of built-in voices. Tap a voice to preview it before selecting; the default voice is used until you choose another.
+- **Voice** — Pick from 244 built-in voices with a language filter. Tap a voice to preview it before selecting; the default voice is used until you choose another.
 - **Speech rate** — A slider from slow to fast, with normal as the default. Adjust it to make spoken responses slower or quicker.
 
 <Info>
@@ -32,10 +32,10 @@ If you want full control over the voice pipeline — choosing your own STT, LLM,
 
 Requirements:
 - A Volcengine (ByteDance Volcano Engine) RTC "AI agent" app — `VOLC_RTC_APP_ID` / `VOLC_RTC_APP_KEY` — plus IAM access keys (`VOLC_ACCESS_KEY_ID` / `VOLC_SECRET_ACCESS_KEY`) for the RTC OpenAPI
-- Volcano big-model TTS credentials — `VOLC_TTS_APP_ID` / `VOLC_TTS_TOKEN`
+- A Volcengine Speech API key — `VOLC_SPEECH_API_KEY` (with optional `VOLC_TTS_MODEL` and `VOLC_TTS_VOICE`, defaulting to `doubao-seed-tts-3.0`)
 - A `VOICE_AUTH_SECRET` shared with your Happy server, used to sign the short-lived bearer tokens the app exchanges for gateway access
 
-The gateway runs a Volc seed ASR → Doubao LLM (via Ark) → Volcano big-model TTS pipeline; these providers are configured through the gateway's environment variables.
+The gateway runs Doubao Seeduplex 3.0 for live voice calls and Seed-TTS 3.0 for streaming read-aloud, configured through the gateway's environment variables.
 
 The Happy app discovers your gateway URL automatically from your Happy server's `/v1/app-config` — there is no Provider, Gateway URL, or Public Key to set in the app. Point your server at your deployed gateway and the app picks it up.
 

@@ -89,6 +89,7 @@ A multi-agent orchestration system that lets you define task dependency graphs a
 - **Selectable text**: text on the orchestrator pages can be selected and copied on web and desktop
 - **Conversation run filter**: opened from a conversation, the run filter lists only the machines and executor kinds its runs used
 - **Run timeline**: runs, tasks and attempts hang off one continuous rail with status dots — filled for running and done, rings for queued and cancelled — instead of separate cards
+- **First-class subsessions & unified `happy` CLI**: delegated tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, driven by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`)
 
 ## Pending Message Queue
 
@@ -122,7 +123,7 @@ Agent tasks that run on a schedule on your own machines.
 - **From a session**: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - **DooTask context**: tasks can carry DooTask context and pause automatically
 - **In-chat tools**: agents create and manage scheduled tasks with `scheduled_task_*` tools
-- **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode, and the model with its reasoning effort and context window
+- **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode (including `new_archive` to auto-archive each run's session), and the model with its reasoning effort and context window
 
 ## Multi-Agent Support
 
@@ -174,6 +175,8 @@ The original Happy only supported Claude Code. Happy Next treats Claude Code, Co
 - **Native system prompts for ACP agents**: Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively
 - **Antigravity compaction and task list**: compaction shows a summary and resets context usage; the task list shows as a checklist with skipped and failed steps marked
 - **Command scope badges**: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent; DeepSeek sessions also list the skills under the project's `.dsh/skills` and `.agents/skills` and your home directory's `skills` folders
+- **Client slash commands & Quick Commands**: built-in `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude, and DeepSeek), and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, terminal, Workspace, and Settings
+- **Native ACP compaction, idle controls & explicit CLI commands**: native `/compact` for DeepSeek and Qoder, per-step context usage streaming in ACP sessions, optional Claude idle pre-compaction (54 min) and subprocess release (60 min), explicit `happy claude`, `happy qodercn`, and `happy login` / `happy logout` shortcuts
 
 ## GitHub Integration
 - **Repository navigation**: browse connected repositories and navigate directly to GitHub-backed work from the app
@@ -206,6 +209,7 @@ Happy Next includes a complete voice gateway stack built on the Volcano (火山�
 - **Configurable welcome message** from app settings
 - **System prompt engineering**: English prompts, semantic XML separation, inline LLM hints
 - **Read-aloud for AI replies**: a voice button in the message footer synthesizes a message's text (using the message-playback Volcano TTS, `VOLC_TTS_*`) with **true streaming TTS** — audio is played as it is synthesized, so playback starts sooner and no longer dies mid-message or silently drops the tail, and it starts sooner still because the voice gateway token is cached and reused while the audio route switches in parallel with preparing the stream. A **global read-aloud queue** with a **draggable floating player** lets you line up messages and control playback from anywhere; the button shows **bouncing equalizer bars** while a reply plays and becomes a **stop button on web hover**. A **v4 text-cleanup prompt with a digest mode** keeps the meaning, speaks `<options>` choices in plain words and skips paths, hashes and URLs, condensing long messages for smoother narration
+- **Doubao 3.0 & unified audio dock**: upgraded to Doubao Seeduplex 3.0 and Seed-TTS 3.0 with 244 voices and a language filter, a unified floating audio dock, and a voice timeline view
 - **HLS read-aloud on iOS**: read-aloud streams as an HLS playlist, so a reconnect mid-playback resumes instead of restarting
 
 ## Multi-Repo Worktree Workspaces
@@ -424,6 +428,7 @@ Extensive improvements to the chat and session management experience.
 - **Docked glass composer**: on iOS a glass composer floats over every chat screen, docked to the keyboard, so new messages, short chats, and empty states stay in step as it opens and closes
 - **LegendList message list**: the native message list scrolls more smoothly, follows new messages to the end even in bursts, and starts short chats at the top
 - **Read state and presence**: an open session is no longer marked read while the window is unfocused or idle, and archived sessions stay offline
+- **Session avatars, markdown tables, stashing & naming**: customizable session avatars, fullscreen markdown table viewer without streaming row-height jitter, message stashing from the composer add menu, web conversation minimap pagination, unified session naming with pinned manual renames (`happy session rename`), stacked in-session jump navigation, and direct session deep-linking from push notifications
 
 - **Machine-scoped session list**: a machine rail beside the list on tablets and desktop and a machine switcher sheet on phones; shared sessions fold into their own sections, and machines can be reordered by dragging in Settings
 - **Project naming**: projects are named by their directory, with the machine or parent directory added only where two projects would read the same; a setting brings back full paths

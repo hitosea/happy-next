@@ -124,14 +124,17 @@ Task 4: "Run tests" (Gemini, gemini-3.5-pro-preview)  depends on Task 2 + 3
 
 Tasks 2 and 3 run in parallel after Task 1 completes. Task 4 waits for both.
 
-## Shell execution & encrypted file transfer
+## First-class subsessions & unified `happy` platform CLI
 
-Beyond AI agent tasks, the Orchestrator includes two direct cross-machine tools:
+Delegated tasks run as first-class child subsessions displayed in a collapsible tree under the parent session, with optional parent auto-report, cascade archiving, and offline read/resume. Agents and scripts can orchestrate work directly through the unified `happy` CLI:
 
-- **`orchestrator_exec`** — Run a shell command directly on one or all online machines (no AI model invoked) and collect each machine's exit code, stdout, and stderr.
-- **`orchestrator_transfer`** — Copy files or directories (up to 2 GiB) between machines with end-to-end encryption and SHA-256 verification.
+- **`happy subsession`** — Spawn, list, read, message, or archive parallel child subsessions across installed providers
+- **`happy session`** — Collaborate across independent peer sessions (list, read, send, create, and `happy session rename`)
+- **`happy exec`** — Run shell commands directly on one or all online machines (no AI model invoked) and collect exit code, stdout, and stderr
+- **`happy transfer`** — Copy files or directories (up to 2 GiB) between machines with end-to-end encryption and SHA-256 verification
+- **`happy schedule` / `happy context`** — Manage scheduled tasks and inspect online machines, installed providers, and available models
 
-All orchestrator task titles, prompts, commands, working directories, and target routing are **end-to-end encrypted** — the server cannot read them and only dispatches to machines whose CLI can decrypt the payload.
+All task titles, prompts, commands, working directories, and target routing are **end-to-end encrypted** — the server cannot read them and only dispatches to machines whose CLI can decrypt the payload.
 
 ## Monitoring
 

@@ -136,6 +136,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Search runs by title and filter them by status, agent and machine, each run showing its agent's icon
 - Text on the orchestrator pages can be selected and copied on web and desktop
 - Opened from a conversation, the run filter lists only the machines and executor kinds its runs used
+- Delegated child tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, powered by the unified `happy` platform CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`)
 
 ### Pending Message Queue
 - Messages sent while the CLI is busy are queued server-side and auto-dispatched
@@ -155,7 +156,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Retention: a task keeps at most 200 finished runs — older than 90 days are dropped, while the newest 20 always stay — and each task picks its notifications (always, on error or never)
 - From a session: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
-- Runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode, and the model with its reasoning effort and context window
+- Runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode (including `new_archive` to auto-archive each run's session), and the model with its reasoning effort and context window
 
 ### Multi-Agent Support
 - Every supported agent is a first-class citizen with session resume, duplicate/fork, and history
@@ -183,6 +184,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one consistent order: Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN
 - Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively; Antigravity reports context compaction with a summary and resets its context usage, and its task list shows as a checklist with skipped and failed steps marked
 - `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent; DeepSeek sessions also list the skills under the project's `.dsh/skills` and `.agents/skills` and your home directory's `skills` folders
+- Native client slash commands (`/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` for account quota across Codex/Antigravity/Claude/DeepSeek, and `/btw` for side questions without interrupting Claude or Codex), plus native `/compact` for DeepSeek and Qoder, per-step ACP context streaming, and optional Claude idle pre-compaction (54 min) and subprocess release (60 min) controls
+- Global and repo-scoped Quick Commands library accessible from chat, terminal, Workspace (mobile), and Settings (tablet/desktop), supporting reusable prompts and terminal commands with optional auto-submit
 
 ### Voice Assistant (Happy Voice)
 - Voice gateway auth now uses short-lived tokens for improved security
@@ -195,6 +198,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Context-aware voice: app state is injected into the voice LLM automatically
 - Read any AI reply aloud with a one-tap voice button in the message footer — true streaming text-to-speech starts playback as audio is synthesized, and starts sooner because the voice gateway token is cached and the audio route switches while the stream is prepared, backed by a global read-aloud queue and a draggable floating player so you can line up messages and control playback from anywhere; the button shows bouncing equalizer bars while a reply plays and becomes a stop button on web hover; a v4 text-cleanup prompt with a digest mode keeps the meaning, speaks `<options>` choices and skips paths, hashes and URLs instead of spelling them out, condensing long messages for smoother narration
 - Manage sessions by voice — start, switch, and message a session through dedicated voice tools with a single session-settings mode parameter, clearer titles, and an auto-close countdown on the session-picker cancel button
+- Upgraded to Doubao Seeduplex 3.0 and Seed-TTS 3.0 with 244 voices and a language filter, a unified floating audio dock, and a voice timeline view
 - iOS read-aloud streams as HLS, so a reconnect mid-playback resumes instead of restarting from the beginning
 
 ### GitHub Integration
@@ -347,6 +351,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - On iOS a glass composer floats over every chat screen, docked to the keyboard, so new messages, short chats, and empty states stay in step as it opens and closes
 - The native message list runs on LegendList for smoother scrolling, follows new messages to the end even in bursts, and starts short chats at the top
 - An open session is no longer marked read while the window is unfocused or idle, and archived sessions stay offline
+- Customizable session avatars, fullscreen markdown table viewer without streaming row-height jitter, message stashing from the composer add menu, web conversation minimap pagination, unified session naming with pinned manual renames (`happy session rename`), stacked in-session jump navigation, and direct session deep-linking from push notifications
 
 - The session list is scoped by machine — a machine rail beside the list on tablets and desktop, a machine switcher sheet on phones — with shared sessions folded into their own sections and machines reorderable by dragging in Settings
 - Projects are named by their directory, with the machine or parent directory added only where two projects would read the same, and a setting brings back full paths

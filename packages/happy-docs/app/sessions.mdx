@@ -36,8 +36,17 @@ In a session, type a message at the bottom of the screen and send it. The messag
 You can also:
 - **Attach images & files** — Stage up to 20 images (with swipeable image viewer) or attach files directly to your prompt; agents can also display images and send downloadable files back in chat
 - **Paste from clipboard** — Paste screenshots or text directly into the composer
-- **Schedule a message** — From the composer's add menu, schedule a message to send in 30 minutes, 1 hour, after a usage-limit reset, or at a custom time
+- **Schedule or stash a message** — From the composer's add menu, schedule a message to send in 30 minutes, 1 hour, after a usage-limit reset, or at a custom time — or stash a draft message for later
 - **Configure session MCP tools** — Select or import MCP servers (including GitHub, DooTask PAT, curated presets, or JSON snippets) directly for a session
+
+## Slash commands & Quick Commands
+
+Type `/` in the composer to trigger built-in client slash commands alongside each agent's own commands and skills:
+
+- **Session & controls** — `/fork`, `/rename` (pins your custom title across CLI/ACP updates), `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`
+- **Account quota (`/usage`)** — Inspect live quota and reset windows across Codex, Antigravity, Claude, and DeepSeek
+- **Side questions (`/btw`)** — Ask a quick side question on Claude or Codex without interrupting or polluting the active conversation thread
+- **Quick Commands library** — Save reusable global or repo-scoped prompts and terminal commands, trigger them from the chat toolbar or terminal bar, and manage them in **Workspace** (mobile) or **Settings** (tablet/desktop)
 
 ## Creating a new session
 
@@ -63,6 +72,7 @@ Long-press a session card or use the session menu for additional actions:
 - **Fork** — Start a new session from a specific point in the conversation
 - **Resume** — Resume an ended session
 - **Delete** — Remove the session permanently
+- **Custom avatar & subsession tree** — Assign a custom avatar to any session, and expand delegated child subsessions directly in a collapsible tree under their parent session
 
 ## Pending queue
 

@@ -77,11 +77,9 @@ description: "Complete reference for all Happy Next environment variables."
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `VOLC_ASR_RESOURCE_ID` | `volc.seedasr.sauc.duration` | Speech-to-text (ASR) resource ID |
-| `VOLC_ASR_STREAM_MODE` | `2` | ASR streaming mode |
-| `DOUBAO_MODEL` | `doubao-seed-2-0-lite-260428` | Voice agent LLM (Doubao) |
-| `VOLC_TTS_VOICE` | `zh_female_vv_uranus_bigtts` | TTS voice/speaker |
-| `VOLC_AGENT_TTS_RESOURCE_ID` | `seed-tts-2.0` | Live-agent TTS resource ID |
+| `VOLC_SPEECH_API_KEY` | — | Volcengine Speech (Doubao Seeduplex 3.0 / Seed-TTS 3.0) API key (required) |
+| `VOLC_TTS_MODEL` | `doubao-seed-tts-3.0` | TTS model name |
+| `VOLC_TTS_VOICE` | `multi_female_tuanzi_v3_uranus_bigtts` | Default TTS voice/speaker |
 | `AGENT_WELCOME_MESSAGE` | — | Custom greeting message |
 
 ### RTC (Volcengine)

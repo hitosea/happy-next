@@ -41,25 +41,27 @@ npm i -g happy-next-cli
 ```
 
 <h3 align="center">
-第三步：用 `happy` 启动你的 AI 编程 Agent
+第三步：登录并用 `happy` 启动你的 AI 编程 Agent
 </h3>
 
 ```bash
-# 默认启动 Claude Code：
-happy
+# 将本机与你的 Happy 账号配对（打印二维码）：
+happy login
 
-# 或启动其他受支持的 Agent CLI：
+# 启动任意受支持的 Agent CLI：
+happy claude
 happy codex
 happy gemini
 happy antigravity
 happy deepseek
 happy qoder
+happy qodercn   # 中国版（别名：happy qoder-cn）
 ```
 
-运行 `happy` 会打印一个二维码用于设备配对。
+运行 `happy login`（或首次启动 Agent 会话）会打印一个二维码用于设备配对。
 
 - 用第一步下载的应用扫描二维码（或在浏览器中打开 [app.happy-next.com](https://app.happy-next.com/)）。
-- 前提：安装你想控制的 AI 编程 Agent CLI（如 `claude`、`codex`、`gemini`、`agy`、`dsh` 或 `qodercli`）。
+- 前提：安装你想控制的 AI 编程 Agent CLI（如 `claude`、`codex`、`gemini`、`agy`、`dsh`、`qodercli` 或 `qoderclicn`）。
 
 <div align="center"><img src="/.github/mascot.png" width="200" title="Happy Next" alt="Happy Next"/></div>
 
@@ -67,12 +69,12 @@ happy qoder
 
 | Agent | 原生 CLI | Happy 命令 | 说明 |
 |-------|----------|------------|------|
-| **Claude Code** | `claude` | `happy`（默认）/ `happy claude` | Anthropic 编程 Agent |
+| **Claude Code** | `claude` | `happy claude` | Anthropic 编程 Agent |
 | **Codex** | `codex` | `happy codex` | OpenAI 编程 Agent |
 | **Gemini CLI** | `gemini` | `happy gemini` | Google 终端编程 Agent |
 | **Antigravity** | `agy` | `happy antigravity` | Google 多模型 Agent（ACP） |
 | **DeepSeek** | `dsh` | `happy deepseek` | DeepSeek Harness（ACP） |
-| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` | 国际版与中国版（ACP） |
+| **Qoder / Qoder CN** | `qodercli` / `qoderclicn` | `happy qoder` / `happy qodercn` | 国际版与中国版（ACP） |
 
 > 没有你常用的 Agent？[**点击提交新 Agent 支持请求 →**](https://github.com/hitosea/happy-next/issues/new?template=feature_request.md&title=feat%3A%20support%20%3Cagent-name%3E)
 
@@ -95,7 +97,7 @@ happy qoder
 
 ## 工作原理
 
-在电脑上通过 `happy` 包装器启动你的 AI 编程 Agent（例如 `happy`、`happy codex`、`happy gemini`、`happy antigravity`、`happy deepseek` 或 `happy qoder`）。当你想从手机上操控 Agent 时，它会无缝切换到远程模式。要切换回电脑，只需按键盘上的任意键。
+在电脑上通过 `happy` 包装器启动你的 AI 编程 Agent（例如 `happy claude`、`happy codex`、`happy gemini`、`happy antigravity`、`happy deepseek`、`happy qoder` 或 `happy qodercn`）。当你想从手机上操控 Agent 时，它会无缝切换到远程模式。要切换回电脑，只需按键盘上的任意键。
 
 ## Happy Next 新特性
 
@@ -136,6 +138,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 可按标题搜索运行记录，并按状态、Agent 和机器筛选，每条运行记录显示其 Agent 图标
 - 编排器页面的文字可在 Web 和桌面端选择、复制
 - 从会话打开时，运行筛选只列出这个会话的运行用过的机器和执行器类型
+- 委派子任务升级为一等公民子会话，在可折叠子会话树中展示，支持父会话自动汇报开关、级联归档与离线读取/恢复，并由统一 `happy` 平台 CLI 驱动（`happy subsession`、`happy session`、`happy exec`、`happy transfer`、`happy schedule`、`happy context`）
 
 ### 待发消息队列
 - CLI 繁忙时消息在服务端排队，就绪后自动分发
@@ -155,7 +158,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 保留与通知：每个任务最多保留 200 条已结束的运行——超过 90 天的会被清理，但最新 20 条始终保留；每个任务可选择通知策略（总是、仅出错、从不）
 - 从会话创建：在会话详情页创建定时任务，默认继续使用该会话；详情页也会列出会话绑定或来源的任务
 - Agent 可在聊天中通过 `scheduled_task_*` 工具创建和管理定时任务
-- 运行在一段时间无活动后超时（默认 60 分钟）；详情页显示离线策略、会话模式，以及按 Agent 方式显示的模型与推理强度、上下文窗口
+- 运行在一段时间无活动后超时（默认 60 分钟）；详情页显示离线策略、会话模式（新增 `new_archive` 自动归档每次运行会话），以及按 Agent 方式显示的模型与推理强度、上下文窗口
 
 ### 多 Agent 支持
 - 所有受支持的 Agent 均为一等公民，支持会话恢复、复制/分叉和历史记录
@@ -183,6 +186,8 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 所有多 Agent 选择器、历史标签页、用量视图、编排列表、手表名称与 CLI 输出统一按 Claude、Codex、Gemini、Antigravity、DeepSeek、Qoder、Qoder CN 排序
 - Antigravity、Qoder 和 DeepSeek 会话以原生方式接收 Happy 的系统提示；Antigravity 上下文压缩时给出摘要并重置上下文用量，其任务清单以勾选列表显示，并标出跳过和失败的步骤
 - 所有 Agent 的 `/` 命令和 `$` skill 都标注作用域（项目、用户、插件、内置）；DeepSeek 会话还会列出项目 `.dsh/skills`、`.agents/skills` 以及家目录下 `skills` 目录里的 skill
+- 内置客户端斜杠命令（`/fork`、`/rename`、`/plan`、`/default`、`/model`、`/effort`、`/resume`、`/context`、`/new`、`/compact`、`/usage` 账号额度查询以及 `/btw` 不打断主对话的旁白提问），同时支持 DeepSeek / Qoder 原生 `/compact`、ACP 按步实时上下文用量上报，以及可选的 Claude 空闲预压缩（54 分钟）与子进程释放（60 分钟）控制
+- 全局与仓库级快捷命令库，支持在聊天输入栏、终端、工作台（手机）与设置（平板/桌面）一键插入或自动发送常用提示词与终端命令
 
 ### 语音助手（Happy Voice）
 - 语音网关认证改用短效 token，安全性提升
@@ -195,6 +200,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - 上下文感知语音：应用状态自动注入到语音 LLM
 - 在消息底部一键朗读任意 AI 回复——真流式合成边生成边播放,语音网关 token 会被缓存、切换音频通路与准备语音流并行,首音更快;配合全局朗读队列与可拖拽悬浮播放器,可排队多条消息并在任意界面控制播放;播放时按钮显示跳动的均衡器柱,Web 上悬浮变为停止按钮;v4 清洗提示词带 digest 模式,保留原意、用口语带出 `<options>` 选项,并跳过路径、哈希和网址,长消息会被凝练以获得更顺畅的朗读
 - 语音管理会话——通过专用语音工具启动、切换、向会话发送消息，会话设置收敛为单一 mode 参数，标题更清晰，会话选择器取消按钮带自动关闭倒计时
+- 升级至豆包 Seeduplex 3.0 与 Seed-TTS 3.0，内置 244 种音色与语言筛选、统一悬浮语音条与语音时间线视图
 - iOS 朗读改为 HLS 流式播放，播放中途重连会接着播，不再从头开始
 
 ### GitHub 集成
@@ -347,6 +353,7 @@ Happy Next 是原版 Happy 的重大演进，以下是亮点：
 - iOS 上每个聊天页面都有悬浮的玻璃输入框，停靠在键盘上，新消息、短对话和空状态随键盘开合保持同步
 - 原生消息列表改用 LegendList，滚动更顺滑，连续到达的新消息也能跟随到底，短对话从顶部开始显示
 - 窗口失焦或空闲时，打开的会话不再被标记为已读；已归档的会话保持离线
+- 支持自定义会话头像、无流式抖动的 Markdown 表格全屏查看器、输入区菜单暂存消息、Web 对话小地图分页、手动重命名固定与跨 CLI/ACP 标题同步（`happy session rename`）、会话内跳转栈返回以及推送通知直达目标会话
 
 - 会话列表按机器划分——平板和桌面端在列表旁显示机器栏，手机端通过底部面板切换机器；共享会话折叠为独立分组，机器可在设置中拖动排序
 - 项目按目录名命名，仅在两个项目同名时补充机器或上级目录加以区分，并可通过设置恢复显示完整路径

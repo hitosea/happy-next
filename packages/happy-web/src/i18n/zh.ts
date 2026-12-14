@@ -25,8 +25,8 @@ export default {
     },
     step2: {
       title: '启动会话',
-      description: '通过 happy 启动任意受支持的 Agent（如 happy、happy codex、gemini、antigravity、deepseek、qoder）。',
-      code: 'happy',
+      description: '通过 happy 启动任意受支持的 Agent（happy claude、happy codex、gemini、antigravity、deepseek、qoder、qodercn）。',
+      code: 'happy claude',
     },
     step3: {
       title: '连接任意设备',
@@ -40,11 +40,11 @@ export default {
     items: [
       {
         title: '多 Agent 操控',
-        description: 'Claude Code、Codex、Gemini、Antigravity、DeepSeek 与 Qoder（含中国版）皆为一等公民，支持动态模型发现、会话分叉与用量统计。',
+        description: 'Claude Code、Codex、Gemini、Antigravity、DeepSeek 与 Qoder（含中国版）皆为一等公民，支持动态模型、斜杠命令（/usage、/btw、/fork、/rename）与快捷命令库。',
       },
       {
-        title: '多 Agent 编排器',
-        description: '定义任务依赖图（DAG），支持多机 Shell 执行与端到端加密的跨机文件传输，自动调度执行。',
+        title: '子会话与多 Agent 编排',
+        description: '将任务委派为一等公民并行子会话树，支持统一 happy CLI 跨会话协作、多机 Shell 执行与端到端加密文件传输。',
       },
       {
         title: '桌面端与直连终端',
@@ -60,7 +60,7 @@ export default {
       },
       {
         title: '实时语音助手',
-        description: '基于火山引擎（豆包）实时语音网关，支持流式语音、iOS 原生通话内语音、可选音色与语速，像通话一样指挥 Agent。',
+        description: '基于豆包 Seeduplex 3.0 与 Seed-TTS 3.0 实时语音网关，内置 244 种音色与语言筛选、统一悬浮语音条与语音时间线。',
       },
       {
         title: '待发队列与插话',
