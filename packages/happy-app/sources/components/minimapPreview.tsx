@@ -1,16 +1,20 @@
 import * as React from 'react';
-import { Animated, LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { AskUserQuestionMessage, MinimapMessage, readAskUserQuestionAnswer, UserTextMessage } from '@/sync/typesMessage';
 import { formatMessageTime } from '@/utils/messageTime';
 import { t } from '@/text';
+import { computePrependScrollOffset, remapIndexById } from './minimapPrepend';
 
 export const PREVIEW_WIDTH = 260;
 /** Wider than the tooltip: the list is read row by row, so a row gets more room than a preview. */
 export const LIST_CARD_WIDTH = 300;
 /** Each row in the hover card is one line of the same height, so the rail can mirror the card. */
 export const LIST_ROW_HEIGHT = 36;
+/** Height of the top "load older landmarks" strip shown while older pages remain. */
+export const LIST_LOAD_MORE_HEIGHT = 28;
 export const LIST_CARD_VERTICAL_PADDING = 6;
+const AUTO_LOAD_TOP_THRESHOLD = 4;
 const MAX_PREVIEW_CHARS = 180;
 /** How fast the list glides after the rail: about 95% of the way in three of these. */
 const GLIDE_TIME_CONSTANT_MS = 45;
@@ -212,6 +216,12 @@ export type MinimapListCardProps = {
      * card must not hide meanwhile; `pointerInside` says where the drag let go.
      */
     onThumbDrag?: (dragging: boolean, pointerInside: boolean) => void;
+    /** Whether older landmarks beyond `messages` can be paged in. */
+    hasMore?: boolean;
+    /** True while an older-landmarks page is currently being fetched. */
+    loadingMore?: boolean;
+    /** Request the next older page of landmarks. */
+    onLoadMore?: () => void;
 };
 
 /** Inset of the scroll track from the card's top, bottom and right edges. */
@@ -379,16 +389,24 @@ const ListRow = React.memo(function ListRow({ message, index, isActive, isHovere
  * pointer is named in full by a preview card beside the list.
  */
 // Memoized: the rail re-renders as the list scrolls, and this list can hold hundreds of rows.
-export const MinimapListCard = React.memo(function MinimapListCard({ messages, activeMessageId, hoveredIndex, onHoverIndex, onJump, maxHeight, visible, followHovered, onVisibleRange, onThumbDrag }: MinimapListCardProps) {
+export const MinimapListCard = React.memo(function MinimapListCard({ messages, activeMessageId, hoveredIndex, onHoverIndex, onJump, maxHeight, visible, followHovered, onVisibleRange, onThumbDrag, hasMore, loadingMore, onLoadMore }: MinimapListCardProps) {
     const { theme } = useUnistyles();
     const linkColor = theme.colors.textLink;
     const palette = useMinimapPalette();
     const scrollRef = React.useRef<ScrollView>(null);
+    const showLoadMore = !!(hasMore && onLoadMore);
+    const headerOffset = LIST_CARD_VERTICAL_PADDING + (showLoadMore ? LIST_LOAD_MORE_HEIGHT : 0);
+    const headerOffsetRef = React.useRef(headerOffset);
+    headerOffsetRef.current = headerOffset;
+    const messagesLengthRef = React.useRef(messages.length);
+    messagesLengthRef.current = messages.length;
+    const [loadMoreHovered, setLoadMoreHovered] = React.useState(false);
     // The row the pointer is on in this list, as opposed to `hoveredIndex`, which may come from the
     // rail: the tooltip names a row only once the pointer is actually over it. Its top is fixed when
     // the row is entered, so scrolling does not re-render the list on every frame.
     const [tooltip, setTooltip] = React.useState<{ index: number; top: number } | null>(null);
     const scrollYRef = React.useRef(0);
+    const prevScrollYRef = React.useRef(0);
     const viewportRef = React.useRef(maxHeight);
     // The scroll position again, for the thumb: set on every scroll without a render.
     const scrollAnim = React.useRef(new Animated.Value(0)).current;
@@ -401,6 +419,29 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     const [cardHeight, setCardHeight] = React.useState(maxHeight);
     const onHoverIndexRef = React.useRef(onHoverIndex);
     onHoverIndexRef.current = onHoverIndex;
+    const onLoadMoreRef = React.useRef(onLoadMore);
+    onLoadMoreRef.current = onLoadMore;
+    const showLoadMoreRef = React.useRef(showLoadMore);
+    showLoadMoreRef.current = showLoadMore;
+    const loadingMoreRef = React.useRef(!!loadingMore);
+    loadingMoreRef.current = !!loadingMore;
+    const visibleRef = React.useRef(visible);
+    visibleRef.current = visible;
+    // Loading lock so scrolling/wheeling at the top triggers at most one load-more per cycle.
+    const loadMoreLockRef = React.useRef(false);
+    React.useEffect(() => {
+        if (!loadingMore) {
+            loadMoreLockRef.current = false;
+        }
+    }, [loadingMore, messages.length]);
+
+    const triggerLoadMore = React.useCallback(() => {
+        if (!visibleRef.current || !showLoadMoreRef.current || loadingMoreRef.current || loadMoreLockRef.current) {
+            return;
+        }
+        loadMoreLockRef.current = true;
+        onLoadMoreRef.current?.();
+    }, []);
 
     // The card hides by clearing the hover; a tooltip left over would greet the next visit.
     React.useEffect(() => {
@@ -419,13 +460,14 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     const onVisibleRangeRef = React.useRef(onVisibleRange);
     onVisibleRangeRef.current = onVisibleRange;
     const reportRange = React.useCallback(() => {
-        if (messages.length === 0) return;
-        const y = scrollYRef.current - LIST_CARD_VERTICAL_PADDING;
-        const last = messages.length - 1;
+        const count = messagesLengthRef.current;
+        if (count === 0) return;
+        const y = scrollYRef.current - headerOffsetRef.current;
+        const last = count - 1;
         const first = Math.max(0, Math.min(last, Math.floor(y / LIST_ROW_HEIGHT)));
         const lastShown = Math.max(first, Math.min(last, Math.floor((y + viewportRef.current - 1) / LIST_ROW_HEIGHT)));
         onVisibleRangeRef.current(first, lastShown);
-    }, [messages.length]);
+    }, []);
 
     // Each time the card comes up it opens on the reader's own row, in the middle of the list —
     // the list is then browsed by scrolling, which the rail follows.
@@ -438,9 +480,10 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     const centreActive = React.useCallback(() => {
         const viewport = viewportRef.current;
         const maxScroll = Math.max(0, contentHeightRef.current - viewport);
-        const rowCentre = LIST_CARD_VERTICAL_PADDING + activeIndexRef.current * LIST_ROW_HEIGHT + LIST_ROW_HEIGHT / 2;
+        const rowCentre = headerOffsetRef.current + activeIndexRef.current * LIST_ROW_HEIGHT + LIST_ROW_HEIGHT / 2;
         const target = Math.max(0, Math.min(maxScroll, rowCentre - viewport / 2));
         scrollYRef.current = target;
+        prevScrollYRef.current = target;
         scrollAnim.setValue(target);
         scrollRef.current?.scrollTo({ y: target, animated: false });
         reportRange();
@@ -476,6 +519,7 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             const gap = goal - current;
             const next = Math.abs(gap) < 0.5 ? goal : current + gap * (1 - Math.exp(-dt / GLIDE_TIME_CONSTANT_MS));
             scrollYRef.current = next;
+            prevScrollYRef.current = next;
             scrollAnim.setValue(next);
             scrollRef.current?.scrollTo({ y: next, animated: false });
             reportRange();
@@ -495,7 +539,7 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         if (!followHovered || hoveredIndex === null || contentHeightRef.current === 0) return;
         const viewport = viewportRef.current;
         const maxScroll = Math.max(0, contentHeightRef.current - viewport);
-        const rowCentre = LIST_CARD_VERTICAL_PADDING + hoveredIndex * LIST_ROW_HEIGHT + LIST_ROW_HEIGHT / 2;
+        const rowCentre = headerOffsetRef.current + hoveredIndex * LIST_ROW_HEIGHT + LIST_ROW_HEIGHT / 2;
         glideTo(Math.max(0, Math.min(maxScroll, rowCentre - viewport / 2)));
     }, [followHovered, hoveredIndex, glideTo]);
 
@@ -504,14 +548,62 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         scrollRef.current?.scrollTo({ y, animated: false });
     }, [stopGlide]);
     const getScrollY = React.useCallback(() => scrollYRef.current, []);
+    const wasVisibleRef = React.useRef(false);
     React.useEffect(() => {
-        if (visible) centreActive();
+        const opened = visible && !wasVisibleRef.current;
+        wasVisibleRef.current = visible;
+        if (opened) centreActive();
     }, [visible, centreActive]);
+
+    // When older landmarks are prepended while the card is open (or the top "load older" bar
+    // disappears on the final page), compensate scrollY synchronously before paint so the reader's
+    // gaze, scroll thumb, and the row under the pointer stay pinned in place.
+    const prevIdsRef = React.useRef<string[]>(messages.map((m) => m.id));
+    const prevHeaderOffsetRef = React.useRef(headerOffset);
+    React.useLayoutEffect(() => {
+        const nextIds = messages.map((m) => m.id);
+        const prevIds = prevIdsRef.current;
+        const prevHeader = prevHeaderOffsetRef.current;
+        prevIdsRef.current = nextIds;
+        prevHeaderOffsetRef.current = headerOffset;
+
+        if (!visibleRef.current || prevIds.length === 0) return;
+        const expectedContentHeight = LIST_CARD_VERTICAL_PADDING * 2
+            + (showLoadMore ? LIST_LOAD_MORE_HEIGHT : 0)
+            + nextIds.length * LIST_ROW_HEIGHT;
+        const comp = computePrependScrollOffset({
+            prevIds,
+            nextIds,
+            prevScrollY: scrollYRef.current,
+            prevHeaderOffset: prevHeader,
+            nextHeaderOffset: headerOffset,
+            rowHeight: LIST_ROW_HEIGHT,
+            viewportHeight: viewportRef.current,
+            nextContentHeight: expectedContentHeight,
+        });
+        if (!comp) return;
+        contentHeightRef.current = expectedContentHeight;
+        setScrollMetrics((prev) => (prev.content === expectedContentHeight ? prev : { ...prev, content: expectedContentHeight }));
+        if (glideTargetRef.current !== null) {
+            const maxScroll = Math.max(0, expectedContentHeight - viewportRef.current);
+            glideTargetRef.current = Math.max(0, Math.min(maxScroll, glideTargetRef.current + comp.deltaY));
+        }
+        scrollYRef.current = comp.nextScrollY;
+        prevScrollYRef.current = comp.nextScrollY;
+        scrollAnim.setValue(comp.nextScrollY);
+        scrollRef.current?.scrollTo({ y: comp.nextScrollY, animated: false });
+        setTooltip((prev) => {
+            if (!prev) return null;
+            const remapped = remapIndexById(prevIds, nextIds, prev.index);
+            return remapped === null ? null : { index: remapped, top: prev.top };
+        });
+        reportRange();
+    }, [messages, headerOffset, showLoadMore, reportRange, scrollAnim]);
 
     const handleRowHover = React.useCallback((index: number) => {
         // The pointer is in the list now; a glide still running would pull the rows from under it.
         stopGlide();
-        const top = LIST_CARD_VERTICAL_PADDING + index * LIST_ROW_HEIGHT - scrollYRef.current;
+        const top = headerOffsetRef.current + index * LIST_ROW_HEIGHT - scrollYRef.current;
         setTooltip((prev) => (prev && prev.index === index && prev.top === top ? prev : { index, top }));
         onHoverIndexRef.current(index);
     }, [stopGlide]);
@@ -520,17 +612,24 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     // follows the move. It keeps its last row while fading out, and comes back in place.
     const highlightIndexRef = React.useRef(0);
     if (hoveredIndex !== null) highlightIndexRef.current = hoveredIndex;
-    const highlightTop = LIST_CARD_VERTICAL_PADDING + highlightIndexRef.current * LIST_ROW_HEIGHT;
+    const highlightTop = headerOffset + highlightIndexRef.current * LIST_ROW_HEIGHT;
 
     const tooltipMessage = tooltip !== null ? messages[tooltip.index] : undefined;
     const tooltipTop = tooltip === null
         ? 0
         : Math.max(0, Math.min(tooltip.top, Math.min(cardHeight, maxHeight) - tooltipHeight));
 
+    const handleCardWheel = React.useCallback((event: any) => {
+        if (event?.deltaY < 0 && scrollYRef.current <= AUTO_LOAD_TOP_THRESHOLD) {
+            triggerLoadMore();
+        }
+    }, [triggerLoadMore]);
+
     return (
         <View style={{ width: LIST_CARD_WIDTH }}>
             <View
                 ref={cardRef}
+                {...({ onWheel: handleCardWheel } as any)}
                 onLayout={(event) => setCardHeight(event.nativeEvent.layout.height)}
                 style={{
                     width: LIST_CARD_WIDTH,
@@ -557,10 +656,15 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                         // While gliding the glide owns the position: a scroll event reports the
                         // frame before, and taking it would pull the list back a step each frame.
                         if (glideFrameRef.current !== null) return;
+                        const prevY = prevScrollYRef.current;
                         const y = event.nativeEvent.contentOffset.y;
                         scrollYRef.current = y;
+                        prevScrollYRef.current = y;
                         scrollAnim.setValue(y);
                         reportRange();
+                        if (prevY > AUTO_LOAD_TOP_THRESHOLD && y <= AUTO_LOAD_TOP_THRESHOLD) {
+                            triggerLoadMore();
+                        }
                     }}
                     onLayout={(event) => {
                         const height = event.nativeEvent.layout.height;
@@ -594,6 +698,48 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                             transitionTimingFunction: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
                         } as any}
                     />
+                    {showLoadMore ? (
+                        <Pressable
+                            onPress={triggerLoadMore}
+                            onHoverIn={() => {
+                                setLoadMoreHovered(true);
+                                setTooltip(null);
+                                onHoverIndexRef.current(null);
+                            }}
+                            onHoverOut={() => setLoadMoreHovered(false)}
+                            disabled={!!loadingMore}
+                            accessibilityRole="button"
+                            accessibilityLabel={loadingMore ? t('session.minimapLoadingOlder') : t('session.minimapLoadOlder')}
+                            style={{
+                                height: LIST_LOAD_MORE_HEIGHT,
+                                marginHorizontal: 4,
+                                paddingLeft: 10,
+                                paddingRight: 26,
+                                borderRadius: 8,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 6,
+                                backgroundColor: loadMoreHovered && !loadingMore ? palette.highlight : 'transparent',
+                                cursor: (loadingMore ? 'default' : 'pointer') as any,
+                                transitionProperty: 'background-color',
+                                transitionDuration: '140ms',
+                            } as any}
+                        >
+                            {loadingMore ? (
+                                <ActivityIndicator size="small" color={palette.textFaint} style={{ transform: [{ scale: 0.7 }] }} />
+                            ) : null}
+                            <Text
+                                numberOfLines={1}
+                                style={{
+                                    fontSize: 11,
+                                    color: loadMoreHovered && !loadingMore ? palette.text : palette.textFaint,
+                                }}
+                            >
+                                {loadingMore ? t('session.minimapLoadingOlder') : t('session.minimapLoadOlder')}
+                            </Text>
+                        </Pressable>
+                    ) : null}
                     {messages.map((message, index) => (
                         <ListRow
                             key={message.id}

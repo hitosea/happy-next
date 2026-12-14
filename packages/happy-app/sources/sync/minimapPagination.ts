@@ -1,0 +1,517 @@
+import { userPromptText } from 'happy-wire';
+import {
+    ASK_USER_QUESTION_TOOL,
+    AskUserQuestionMessage,
+    buildAskUserQuestionMessage,
+    buildPreviewHtmlMessage,
+    MinimapMessage,
+    normalizePreviewHtmlToolName,
+    PREVIEW_HTML_TOOL,
+    PreviewHtmlMessage,
+    UserTextMessage,
+} from './typesMessage';
+import type { NormalizedMessage } from './typesRaw';
+
+/** Initial seed caps per kind so first open stays fast and guarantees every kind is represented. */
+export const MINIMAP_MAX_PROMPTS = 50;
+export const MINIMAP_MAX_QUESTIONS = 50;
+export const MINIMAP_MAX_PREVIEWS = 50;
+
+/** Scan budgets for initial seed (local offline cache and remote server). */
+export const MINIMAP_MAX_LOCAL_SCAN = 5000;
+export const MINIMAP_MAX_REMOTE_SCAN = 1500;
+/** Largest page the v3 messages route serves. */
+export const MINIMAP_REMOTE_PAGE = 500;
+
+/** Scan budgets and caps for incremental "load older" pagination. */
+export const MINIMAP_LOAD_MORE_LOCAL_SCAN = 1000;
+export const MINIMAP_LOAD_MORE_REMOTE_SCAN = 1500;
+export const MINIMAP_MAX_TOTAL_LANDMARKS = 900;
+/** Minimum new landmarks to collect in one load-more step before stopping early. */
+export const MINIMAP_LOAD_MORE_TARGET = 50;
+/** Maximum landmarks surfaced in a single load-more step so growth stays smooth. */
+export const MINIMAP_LOAD_MORE_STEP_MAX = 100;
+
+export type MinimapMessagesResult = {
+    messages: MinimapMessage[];
+    hasMore: boolean;
+};
+
+/** A question or preview call seen while scanning, waiting for the scan so its answer can attach. */
+export type MinimapPendingLandmark = {
+    id: string;
+    localId: string | null;
+    createdAt: number;
+    seq?: number | null;
+    input: unknown;
+    toolUseId: string | null;
+};
+
+export type MinimapCollector = {
+    prompts: UserTextMessage[];
+    questions: MinimapPendingLandmark[];
+    previews: MinimapPendingLandmark[];
+    /** Answers land in a newer record than the call they answer, so they are carried forward across pages. */
+    resultsByToolUseId: Map<string, unknown>;
+    /** Rows already collected in this pass, so duplicates add nothing. */
+    seen: Set<string>;
+};
+
+export type MinimapKindCounts = {
+    prompts: number;
+    questions: number;
+    previews: number;
+};
+
+/** Persistent per-session traversal state for the minimap (seed + incremental older pagination). */
+export type MinimapSessionState = {
+    headSignature: string;
+    headMessages: MinimapMessage[];
+    olderMessages: MinimapMessage[];
+    overflowMessages: MinimapMessage[];
+    resultsByToolUseId: Map<string, unknown>;
+    localNextBeforeSeq: number | null;
+    localExhausted: boolean;
+    lowestFullLocalSeq: number | null;
+    remoteNextBeforeSeq: number | null;
+    oldestSeq: number | null;
+    sawFilteredPage: boolean;
+    filteredExhausted: boolean;
+    fullScanActive: boolean;
+    fullScanNextBeforeSeq: number | null;
+    fullScanDone: boolean;
+    initialRemoteDone: boolean;
+    remoteExhausted: boolean;
+};
+
+export function createMinimapCollector(initialResults?: ReadonlyMap<string, unknown>): MinimapCollector {
+    return {
+        prompts: [],
+        questions: [],
+        previews: [],
+        resultsByToolUseId: initialResults ? new Map(initialResults) : new Map(),
+        seen: new Set(),
+    };
+}
+
+export function createMinimapSessionState(headSignature: string): MinimapSessionState {
+    return {
+        headSignature,
+        headMessages: [],
+        olderMessages: [],
+        overflowMessages: [],
+        resultsByToolUseId: new Map(),
+        localNextBeforeSeq: null,
+        localExhausted: false,
+        lowestFullLocalSeq: null,
+        remoteNextBeforeSeq: null,
+        oldestSeq: null,
+        sawFilteredPage: false,
+        filteredExhausted: false,
+        fullScanActive: false,
+        fullScanNextBeforeSeq: null,
+        fullScanDone: false,
+        initialRemoteDone: false,
+        remoteExhausted: false,
+    };
+}
+
+export function minimapKindsFilled(collector: MinimapCollector): boolean {
+    return collector.prompts.length >= MINIMAP_MAX_PROMPTS
+        && collector.questions.length >= MINIMAP_MAX_QUESTIONS
+        && collector.previews.length >= MINIMAP_MAX_PREVIEWS;
+}
+
+export function minimapCounts(messages: readonly MinimapMessage[]): MinimapKindCounts {
+    const counts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0 };
+    for (const message of messages) {
+        if (message.kind === 'user-text') {
+            counts.prompts += 1;
+        } else if (message.kind === 'ask-user-question') {
+            counts.questions += 1;
+        } else {
+            counts.previews += 1;
+        }
+    }
+    return counts;
+}
+
+export function minimapFilled(...groups: readonly (readonly MinimapMessage[])[]): boolean {
+    let prompts = 0;
+    let questions = 0;
+    let previews = 0;
+    for (const messages of groups) {
+        const counts = minimapCounts(messages);
+        prompts += counts.prompts;
+        questions += counts.questions;
+        previews += counts.previews;
+    }
+    return prompts >= MINIMAP_MAX_PROMPTS
+        && questions >= MINIMAP_MAX_QUESTIONS
+        && previews >= MINIMAP_MAX_PREVIEWS;
+}
+
+export function collectMinimapMessage(
+    collector: MinimapCollector,
+    normalized: NormalizedMessage,
+    seq: number | null,
+    sentBy: string | null | undefined,
+    sentByName: string | null | undefined,
+): void {
+    if (normalized.isSidechain || collector.seen.has(normalized.id)) {
+        return;
+    }
+    collector.seen.add(normalized.id);
+    if (normalized.role === 'user') {
+        if (normalized.meta?.isCompactSummary || normalized.meta?.subsessionCallback) {
+            return;
+        }
+        const hasImages = normalized.content.type === 'mixed' && (normalized.content.images?.length ?? 0) > 0;
+        const hasAttachments = (normalized.meta?.attachments?.length ?? 0) > 0;
+        const promptText = normalized.meta?.displayText ?? normalized.content.text;
+        if (!hasImages && !hasAttachments && userPromptText(promptText) === null) {
+            return;
+        }
+        collector.prompts.push({
+            kind: 'user-text',
+            id: normalized.id,
+            localId: normalized.localId,
+            createdAt: normalized.createdAt,
+            seq,
+            text: normalized.content.text,
+            ...(normalized.meta?.displayText ? { displayText: normalized.meta.displayText } : {}),
+            ...(normalized.content.type === 'mixed' ? { images: normalized.content.images } : {}),
+            meta: normalized.meta,
+            sentBy,
+            sentByName,
+        });
+        return;
+    }
+    if (normalized.role !== 'agent') {
+        return;
+    }
+    for (const content of normalized.content) {
+        if (content.type === 'tool-call' && content.name === ASK_USER_QUESTION_TOOL) {
+            collector.questions.push({
+                id: normalized.id,
+                localId: normalized.localId,
+                createdAt: normalized.createdAt,
+                seq,
+                input: content.input,
+                toolUseId: content.id ?? null,
+            });
+        } else if (content.type === 'tool-call' && normalizePreviewHtmlToolName(content.name) === PREVIEW_HTML_TOOL) {
+            collector.previews.push({
+                id: normalized.id,
+                localId: normalized.localId,
+                createdAt: normalized.createdAt,
+                seq,
+                input: content.input,
+                toolUseId: content.id ?? null,
+            });
+        } else if (content.type === 'tool-result' && content.tool_use_id) {
+            collector.resultsByToolUseId.set(content.tool_use_id, content.content);
+        }
+    }
+}
+
+const bySeqThenCreatedAt = (a: MinimapMessage, b: MinimapMessage) =>
+    (a.seq ?? 0) - (b.seq ?? 0) || a.createdAt - b.createdAt;
+
+const byCreatedAtThenSeq = (a: MinimapMessage, b: MinimapMessage) =>
+    a.createdAt - b.createdAt || (a.seq ?? 0) - (b.seq ?? 0);
+
+function materializeCollectorKinds(collector: MinimapCollector): {
+    prompts: UserTextMessage[];
+    questions: AskUserQuestionMessage[];
+    previews: PreviewHtmlMessage[];
+} {
+    const questions = collector.questions
+        .map((pending) => buildAskUserQuestionMessage({
+            id: pending.id,
+            localId: pending.localId,
+            createdAt: pending.createdAt,
+            seq: pending.seq,
+            input: pending.input,
+            result: pending.toolUseId !== null ? collector.resultsByToolUseId.get(pending.toolUseId) : undefined,
+        }))
+        .filter((message): message is AskUserQuestionMessage => message !== null);
+
+    const previews = collector.previews
+        .map((pending) => buildPreviewHtmlMessage({
+            id: pending.id,
+            localId: pending.localId,
+            createdAt: pending.createdAt,
+            seq: pending.seq,
+            input: pending.input,
+            completed: pending.toolUseId !== null && collector.resultsByToolUseId.has(pending.toolUseId),
+        }))
+        .filter((message): message is PreviewHtmlMessage => message !== null);
+
+    return {
+        prompts: [...collector.prompts],
+        questions,
+        previews,
+    };
+}
+
+/**
+ * Seed-stage builder: keeps up to the remaining per-kind seed cap (default 50 each) in `seed`
+ * and preserves all older landmarks in `overflow` (both oldest->newest) so nothing decrypted
+ * during seeding is lost when the user later loads older landmarks.
+ */
+export function buildMinimapSeedAndOverflow(
+    collector: MinimapCollector,
+    existingCounts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0 },
+): { seed: MinimapMessage[]; overflow: MinimapMessage[] } {
+    const { prompts, questions, previews } = materializeCollectorKinds(collector);
+
+    const splitNewest = (items: MinimapMessage[], cap: number) => {
+        const sorted = items.sort(bySeqThenCreatedAt);
+        const keep = Math.max(0, cap);
+        if (keep === 0) {
+            return { kept: [] as MinimapMessage[], dropped: sorted };
+        }
+        if (sorted.length <= keep) {
+            return { kept: sorted, dropped: [] as MinimapMessage[] };
+        }
+        const cut = sorted.length - keep;
+        return {
+            kept: sorted.slice(cut),
+            dropped: sorted.slice(0, cut),
+        };
+    };
+
+    const p = splitNewest(prompts, MINIMAP_MAX_PROMPTS - existingCounts.prompts);
+    const q = splitNewest(questions, MINIMAP_MAX_QUESTIONS - existingCounts.questions);
+    const v = splitNewest(previews, MINIMAP_MAX_PREVIEWS - existingCounts.previews);
+
+    const seed = [...p.kept, ...q.kept, ...v.kept].sort(bySeqThenCreatedAt);
+    const overflow = [...p.dropped, ...q.dropped, ...v.dropped].sort(bySeqThenCreatedAt);
+    return { seed, overflow };
+}
+
+/** Append-stage builder: keeps all landmarks without per-kind trimming so no category develops gaps. */
+export function buildMinimapAppendMessages(collector: MinimapCollector): MinimapMessage[] {
+    const { prompts, questions, previews } = materializeCollectorKinds(collector);
+    return [...prompts, ...questions, ...previews].sort(bySeqThenCreatedAt);
+}
+
+/** Merge two landmark lists (first copy of each id wins), ordered oldest->newest. */
+export function mergeMinimapMessages(
+    primary: readonly MinimapMessage[],
+    extra: readonly MinimapMessage[],
+): MinimapMessage[] {
+    const seen = new Set<string>();
+    const merged: MinimapMessage[] = [];
+    for (const message of primary) {
+        if (seen.has(message.id)) continue;
+        seen.add(message.id);
+        merged.push(message);
+    }
+    for (const message of extra) {
+        if (seen.has(message.id)) continue;
+        seen.add(message.id);
+        merged.push(message);
+    }
+    return merged.sort(byCreatedAtThenSeq);
+}
+
+/** Keep at most `maxTotal` newest landmarks (expects oldest->newest input). */
+export function capMinimapMessagesTotal(
+    messages: readonly MinimapMessage[],
+    maxTotal: number = MINIMAP_MAX_TOTAL_LANDMARKS,
+): MinimapMessage[] {
+    if (messages.length <= maxTotal) {
+        return [...messages];
+    }
+    return messages.slice(messages.length - maxTotal);
+}
+
+/** Current visible minimap landmarks for a session, capped at the total limit. */
+export function getVisibleMinimapMessages(
+    state: MinimapSessionState,
+    maxTotal: number = MINIMAP_MAX_TOTAL_LANDMARKS,
+): MinimapMessage[] {
+    return capMinimapMessagesTotal(
+        mergeMinimapMessages(state.headMessages, state.olderMessages),
+        maxTotal,
+    );
+}
+
+/** Merge new tool-result entries into the session state's map. */
+export function mergeToolResults(
+    target: Map<string, unknown>,
+    source: ReadonlyMap<string, unknown>,
+): void {
+    for (const [key, value] of source.entries()) {
+        if (!target.has(key)) {
+            target.set(key, value);
+        }
+    }
+}
+
+/**
+ * Apply a fresh head local scan to an existing session state without regressing already-loaded
+ * pagination depth when a new message bumps the local cache signature.
+ */
+export function applyHeadLocalScan(
+    state: MinimapSessionState,
+    params: {
+        signature: string;
+        seed: MinimapMessage[];
+        overflow: MinimapMessage[];
+        nextBeforeSeq: number | null;
+        localExhausted: boolean;
+        resultsByToolUseId: ReadonlyMap<string, unknown>;
+    },
+): void {
+    const prevHeadMessages = state.headMessages;
+    state.headSignature = params.signature;
+    state.headMessages = params.seed;
+    mergeToolResults(state.resultsByToolUseId, params.resultsByToolUseId);
+
+    if (state.olderMessages.length > 0 && prevHeadMessages.length > 0) {
+        const newHeadIds = new Set(params.seed.map((m) => m.id));
+        const displaced = prevHeadMessages.filter((m) => !newHeadIds.has(m.id));
+        if (displaced.length > 0) {
+            state.olderMessages = mergeMinimapMessages(state.olderMessages, displaced);
+        }
+    }
+
+    if (state.localNextBeforeSeq === null) {
+        state.localNextBeforeSeq = params.nextBeforeSeq;
+        state.localExhausted = params.localExhausted;
+    } else if (params.nextBeforeSeq !== null && params.nextBeforeSeq < state.localNextBeforeSeq) {
+        state.localNextBeforeSeq = params.nextBeforeSeq;
+        state.localExhausted = params.localExhausted;
+    }
+
+    if (params.nextBeforeSeq !== null) {
+        if (state.lowestFullLocalSeq === null || params.nextBeforeSeq < state.lowestFullLocalSeq) {
+            state.lowestFullLocalSeq = params.nextBeforeSeq;
+        }
+    }
+
+    const visibleIds = new Set<string>();
+    for (const m of state.headMessages) visibleIds.add(m.id);
+    for (const m of state.olderMessages) visibleIds.add(m.id);
+    state.overflowMessages = mergeMinimapMessages(state.overflowMessages, params.overflow)
+        .filter((m) => !visibleIds.has(m.id));
+}
+
+/**
+ * Release up to `maxCount` newest landmarks from `state.overflowMessages` into `state.olderMessages`
+ * so pagination stays contiguous going backwards in time.
+ */
+export function popOverflowToOlder(
+    state: MinimapSessionState,
+    maxCount: number = MINIMAP_LOAD_MORE_STEP_MAX,
+    maxTotal: number = MINIMAP_MAX_TOTAL_LANDMARKS,
+): number {
+    if (state.overflowMessages.length === 0 || maxCount <= 0) {
+        return 0;
+    }
+    const visible = getVisibleMinimapMessages(state, maxTotal);
+    const remainingCapacity = Math.max(0, maxTotal - visible.length);
+    const take = Math.min(state.overflowMessages.length, maxCount, remainingCapacity);
+    if (take <= 0) {
+        return 0;
+    }
+    const cut = state.overflowMessages.length - take;
+    const promoted = state.overflowMessages.slice(cut);
+    state.overflowMessages = state.overflowMessages.slice(0, cut);
+    state.olderMessages = mergeMinimapMessages(state.olderMessages, promoted);
+    return promoted.length;
+}
+
+/**
+ * Add newly discovered older landmarks from a load-more scan step: up to `remainingStepBudget`
+ * newest landmarks go directly into `state.olderMessages` (respecting `maxTotal`), and any
+ * remaining older landmarks from that page are stashed in `state.overflowMessages`.
+ */
+export function appendDiscoveredLandmarks(
+    state: MinimapSessionState,
+    discovered: readonly MinimapMessage[],
+    remainingStepBudget: number,
+    maxTotal: number = MINIMAP_MAX_TOTAL_LANDMARKS,
+): number {
+    if (discovered.length === 0) {
+        return 0;
+    }
+    const existingIds = new Set<string>();
+    for (const m of state.headMessages) existingIds.add(m.id);
+    for (const m of state.olderMessages) existingIds.add(m.id);
+    for (const m of state.overflowMessages) existingIds.add(m.id);
+
+    const fresh = discovered
+        .filter((m) => !existingIds.has(m.id))
+        .sort(bySeqThenCreatedAt);
+    if (fresh.length === 0) {
+        return 0;
+    }
+
+    const visibleCount = getVisibleMinimapMessages(state, maxTotal).length;
+    const remainingCapacity = Math.max(0, maxTotal - visibleCount);
+    const surfaceCount = Math.min(fresh.length, Math.max(0, remainingStepBudget), remainingCapacity);
+
+    if (surfaceCount > 0) {
+        const cut = fresh.length - surfaceCount;
+        const surfaced = fresh.slice(cut);
+        const stashed = fresh.slice(0, cut);
+        state.olderMessages = mergeMinimapMessages(state.olderMessages, surfaced);
+        if (stashed.length > 0) {
+            state.overflowMessages = mergeMinimapMessages(state.overflowMessages, stashed);
+        }
+        return surfaced.length;
+    }
+
+    if (remainingCapacity > 0) {
+        state.overflowMessages = mergeMinimapMessages(state.overflowMessages, fresh);
+    }
+    return 0;
+}
+
+/** Whether a legacy unmarked full scan is needed after the filtered `landmark=any` walk ends. */
+export function shouldRunUnmarkedFullScan(state: MinimapSessionState): boolean {
+    if (!state.sawFilteredPage || !state.filteredExhausted || state.fullScanDone) {
+        return false;
+    }
+    if (state.oldestSeq === null) {
+        return false;
+    }
+    if (state.lowestFullLocalSeq !== null && state.lowestFullLocalSeq <= state.oldestSeq) {
+        return false;
+    }
+    let oldestMarkSeq: number | null = null;
+    for (const group of [state.headMessages, state.olderMessages, state.overflowMessages]) {
+        for (const message of group) {
+            if (message.seq != null && (oldestMarkSeq === null || message.seq < oldestMarkSeq)) {
+                oldestMarkSeq = message.seq;
+            }
+        }
+    }
+    return oldestMarkSeq === null || oldestMarkSeq > state.oldestSeq;
+}
+
+/** Synchronize local cursor downwards when remote scanning has already moved past it. */
+export function advanceRemoteCursor(state: MinimapSessionState, pageMinSeq: number): void {
+    state.remoteNextBeforeSeq = state.remoteNextBeforeSeq === null
+        ? pageMinSeq
+        : Math.min(state.remoteNextBeforeSeq, pageMinSeq);
+    if (state.localNextBeforeSeq !== null && pageMinSeq <= state.localNextBeforeSeq) {
+        state.localNextBeforeSeq = pageMinSeq;
+    }
+}
+
+/** Whether more older landmarks may still exist and can be loaded. */
+export function computeMinimapHasMore(
+    state: MinimapSessionState,
+    maxTotal: number = MINIMAP_MAX_TOTAL_LANDMARKS,
+): boolean {
+    const visibleCount = getVisibleMinimapMessages(state, maxTotal).length;
+    if (visibleCount >= maxTotal) {
+        return false;
+    }
+    return state.overflowMessages.length > 0 || !state.localExhausted || !state.remoteExhausted;
+}

@@ -10,7 +10,8 @@ import {
     MIN_ITEMS,
     windowStartFor,
 } from './minimapScrubber';
-import { LIST_CARD_VERTICAL_PADDING, LIST_CARD_WIDTH, LIST_ROW_HEIGHT, MinimapListCard } from './minimapPreview';
+import { LIST_CARD_VERTICAL_PADDING, LIST_CARD_WIDTH, LIST_LOAD_MORE_HEIGHT, LIST_ROW_HEIGHT, MinimapListCard } from './minimapPreview';
+import { remapIndexById, remapRangeById } from './minimapPrepend';
 import { ConversationMinimapTouch } from './ConversationMinimapTouch';
 import { proxyStripWidthPx } from './proxyScrollbarWidth';
 
@@ -53,6 +54,12 @@ export type ConversationMinimapProps = {
      * used on web, where the rail is driven by hover.
      */
     onRegisterMinimapEdgeTouch?: (listener: ConversationMinimapEdgeTouch | null) => void;
+    /** Whether older landmarks beyond `userMessages` can be loaded (used on web). */
+    hasMore?: boolean;
+    /** True while an older-landmarks page is currently being loaded (used on web). */
+    loadingMore?: boolean;
+    /** Request the next older page of minimap landmarks (used on web). */
+    onLoadMore?: () => void;
 };
 
 const HIT_WIDTH = 44;
@@ -218,12 +225,15 @@ function WebMinimap(props: ConversationMinimapProps) {
         onJumpRef.current(message);
     }, []);
 
+    const showLoadMore = !!(props.hasMore && props.onLoadMore);
     const cardMaxHeight = Math.max(180, Math.min(availableHeight, 420));
     // The rail keeps one pitch whatever the count: few landmarks make a short rail rather than marks
     // stretched apart to fill the card. It fits inside the card (its rows plus padding, capped) with
     // a narrow band of card left above and below; more marks than that band holds slide the window.
     const cardHeight = Math.min(
-        LIST_CARD_VERTICAL_PADDING * 2 + props.userMessages.length * LIST_ROW_HEIGHT,
+        LIST_CARD_VERTICAL_PADDING * 2
+        + (showLoadMore ? LIST_LOAD_MORE_HEIGHT : 0)
+        + props.userMessages.length * LIST_ROW_HEIGHT,
         cardMaxHeight,
     );
     const railBand = Math.max(MARKER_SLOT_HEIGHT, cardHeight - RAIL_EDGE_INSET * 2);
@@ -238,15 +248,44 @@ function WebMinimap(props: ConversationMinimapProps) {
         : activeIndex;
 
     const frozenStartRef = React.useRef(0);
+    const frozenAnchorIdRef = React.useRef<string | null>(null);
+    const prevIdsRef = React.useRef<string[]>(listMessages.map((m) => m.id));
+    React.useLayoutEffect(() => {
+        const nextIds = listMessages.map((m) => m.id);
+        const prevIds = prevIdsRef.current;
+        prevIdsRef.current = nextIds;
+        if (prevIds.length === 0 || nextIds.length === 0) return;
+        const shiftedStart = remapIndexById(prevIds, nextIds, frozenStartRef.current);
+        if (shiftedStart !== null) {
+            frozenStartRef.current = shiftedStart;
+        }
+        setHoveredIndex((prev) => {
+            if (prev === null) return null;
+            return remapIndexById(prevIds, nextIds, prev);
+        });
+        setCardRange((prev) => {
+            if (prev === null) return null;
+            return remapRangeById(prevIds, nextIds, prev) ?? prev;
+        });
+    }, [listMessages]);
+
     const visibleWindow = React.useMemo(() => {
         const total = props.userMessages.length;
         const maxStart = Math.max(0, total - railSlots);
+        let frozenStart = frozenStartRef.current;
+        if (pointerOnRail && frozenAnchorIdRef.current !== null) {
+            const anchorIdx = props.userMessages.findIndex((item) => item.message.id === frozenAnchorIdRef.current);
+            if (anchorIdx >= 0) {
+                frozenStart = anchorIdx;
+            }
+        }
         const start = pointerOnRail
-            ? Math.min(frozenStartRef.current, maxStart)
+            ? Math.min(frozenStart, maxStart)
             : windowStartFor(railFocus, railSlots, total);
         return { start, end: start + railSlots, items: props.userMessages.slice(start, start + railSlots) };
     }, [props.userMessages, railFocus, railSlots, pointerOnRail]);
     frozenStartRef.current = visibleWindow.start;
+    frozenAnchorIdRef.current = props.userMessages[visibleWindow.start]?.message.id ?? null;
 
     const railHitWidth = cardVisible ? HIT_WIDTH_BESIDE_CARD : HIT_WIDTH_AT_REST;
     const webHoverHandlers = {
@@ -382,6 +421,9 @@ function WebMinimap(props: ConversationMinimapProps) {
                             followHovered={pointerOnRail}
                             onVisibleRange={handleVisibleRange}
                             onThumbDrag={handleThumbDrag}
+                            hasMore={props.hasMore}
+                            loadingMore={props.loadingMore}
+                            onLoadMore={props.onLoadMore}
                         />
                     </View>
                 </HoverCardLayer>

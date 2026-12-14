@@ -10,6 +10,7 @@ describe('userPromptText', () => {
     it('leaves out the prompts Happy, the agent or its CLI wrote', () => {
         for (const text of [
             '<orchestrator-callback>\nRun "x" reached terminal state: completed.\n</orchestrator-callback>',
+            '<subsession-callback subsession_id="sub-1" status="completed">\nSubsession finished.\n</subsession-callback>',
             '<task-notification>done</task-notification>',
             '<local-command-stdout>Compacted</local-command-stdout>',
             '<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>',

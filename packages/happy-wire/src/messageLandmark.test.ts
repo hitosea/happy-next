@@ -10,6 +10,8 @@ describe('messageLandmark', () => {
         expect(messageLandmark({ role: 'user', content: { type: 'text', text: 'hello' } })).toBe('prompt');
         expect(messageLandmark({ role: 'user', content: { type: 'mixed', text: 'look', images: [] } })).toBe('prompt');
         expect(messageLandmark({ role: 'user', content: { type: 'text', text: 'summary' }, meta: { isCompactSummary: true } })).toBeNull();
+        expect(messageLandmark({ role: 'user', content: { type: 'text', text: 'Subsession done' }, meta: { subsessionCallback: { subsessionId: 'sub-1', status: 'completed' } } })).toBeNull();
+        expect(messageLandmark({ role: 'user', content: { type: 'text', text: '<subsession-callback subsession_id="sub-1" status="completed">\ndone\n</subsession-callback>' } })).toBeNull();
         expect(messageLandmark({ role: 'user', content: { type: 'text', text: '[Request interrupted by user]' } })).toBeNull();
         expect(messageLandmark({ role: 'user', content: { type: 'text', text: '   ' } })).toBeNull();
     });

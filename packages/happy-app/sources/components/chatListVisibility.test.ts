@@ -167,6 +167,28 @@ describe('shouldHideMessageInMinimap', () => {
         }))).toBe(true);
     });
 
+    it('drops subsession callbacks and other system-generated user envelopes', () => {
+        expect(shouldHideMessageInMinimap(userText(
+            '<subsession-callback subsession_id="sub-1" status="completed">\nSubsession finished.\n</subsession-callback>',
+        ))).toBe(true);
+        expect(shouldHideMessageInMinimap(userText('Subsession finished', {
+            meta: {
+                subsessionCallback: {
+                    subsessionId: 'sub-1',
+                    status: 'completed',
+                },
+            },
+        }))).toBe(true);
+        expect(shouldHideMessageInMinimap(userText(
+            '<orchestrator-callback>\nDone.\n</orchestrator-callback>',
+        ))).toBe(true);
+        expect(shouldHideMessageInMinimap(userText(
+            '<task-notification>Finished</task-notification>',
+        ))).toBe(true);
+        // Mentioning the tag inside a normal user prompt stays visible.
+        expect(shouldHideMessageInMinimap(userText('Why does <subsession-callback> appear?'))).toBe(false);
+    });
+
     it('keeps image placeholders that carry an image, matching the list', () => {
         const withImage = userText(imagePlaceholder('1080x2344', '922x2000', '1.17'), {
             images: [{ type: 'image', url: 'https://example.com/a.jpg', width: 1568, height: 1400, mimeType: 'image/jpeg' }],

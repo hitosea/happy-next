@@ -973,6 +973,8 @@ export const zhHans: TranslationStructure = {
         initialMessage: '想做点什么？',
         locatingMessage: '正在定位消息…',
         minimapNavigator: '消息导航条',
+        minimapLoadOlder: '加载更早的标记',
+        minimapLoadingOlder: '正在加载更早的标记…',
         archived: {
             title: '此会话已归档',
             archivedAgo: ({ time }: { time: string }) => `${time}归档`,

@@ -10,6 +10,7 @@
 const GENERATED_TAGS = [
     'task-notification',
     'orchestrator-callback',
+    'subsession-callback',
     'local-command-stdout',
     'local-command-stderr',
     'local-command-caveat',

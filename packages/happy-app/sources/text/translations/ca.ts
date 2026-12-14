@@ -971,6 +971,8 @@ export const ca: TranslationStructure = {
         initialMessage: 'En què t\'agradaria treballar?',
         locatingMessage: 'Localitzant el missatge…',
         minimapNavigator: 'Navegador de missatges',
+        minimapLoadOlder: 'Carregar marcadors anteriors',
+        minimapLoadingOlder: 'Carregant marcadors anteriors…',
         archived: {
             title: 'Aquesta sessió està arxivada',
             archivedAgo: ({ time }: { time: string }) => `Arxivada ${time}`,

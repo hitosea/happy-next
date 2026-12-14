@@ -1181,6 +1181,8 @@ export const ru: TranslationStructure = {
         initialMessage: 'Над чем вы хотите поработать?',
         locatingMessage: 'Поиск сообщения…',
         minimapNavigator: 'Навигатор по сообщениям',
+        minimapLoadOlder: 'Загрузить более ранние метки',
+        minimapLoadingOlder: 'Загрузка более ранних меток…',
         archived: {
             title: 'Эта сессия в архиве',
             archivedAgo: ({ time }: { time: string }) => `В архиве с ${time}`,

@@ -972,6 +972,8 @@ export const zhHant: TranslationStructure = {
         initialMessage: '想做些什麼？',
         locatingMessage: '正在定位訊息…',
         minimapNavigator: '訊息導覽列',
+        minimapLoadOlder: '載入更早的標記',
+        minimapLoadingOlder: '正在載入更早的標記…',
         archived: {
             title: '此會話已封存',
             archivedAgo: ({ time }: { time: string }) => `${time}封存`,

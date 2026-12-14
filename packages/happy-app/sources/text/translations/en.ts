@@ -987,6 +987,8 @@ export const en: TranslationStructure = {
         initialMessage: 'What would you like to work on?',
         locatingMessage: 'Locating message…',
         minimapNavigator: 'Message navigator',
+        minimapLoadOlder: 'Load older landmarks',
+        minimapLoadingOlder: 'Loading older landmarks…',
         archived: {
             title: 'This session is archived',
             archivedAgo: ({ time }: { time: string }) => `Archived ${time}`,

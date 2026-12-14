@@ -971,6 +971,8 @@ export const pt: TranslationStructure = {
         initialMessage: 'No que você gostaria de trabalhar?',
         locatingMessage: 'Localizando mensagem…',
         minimapNavigator: 'Navegador de mensagens',
+        minimapLoadOlder: 'Carregar marcadores anteriores',
+        minimapLoadingOlder: 'Carregando marcadores anteriores…',
         archived: {
             title: 'Esta sessão está arquivada',
             archivedAgo: ({ time }: { time: string }) => `Arquivada ${time}`,

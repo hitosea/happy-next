@@ -1,6 +1,6 @@
 import { isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MinimapMessage } from '@/sync/typesMessage';
 import { isTitleChangeEvent } from '@/sync/reducer/messageToEvent';
-import { getSendFileSharedFiles, isSendFileToolName } from 'happy-wire';
+import { getSendFileSharedFiles, isSendFileToolName, userPromptText } from 'happy-wire';
 
 const LOCAL_COMMAND_STDOUT_PATTERN = /^<local-command-stdout>[\s\S]*<\/local-command-stdout>$/;
 
@@ -136,11 +136,20 @@ export function shouldHideMessageInMinimap(message: MinimapMessage): boolean {
     if (message.kind === 'ask-user-question' || message.kind === 'preview-html') {
         return false;
     }
-    if (message.meta?.isCompactSummary === true) {
+    if (message.meta?.isCompactSummary === true || message.meta?.subsessionCallback) {
         return true;
     }
     // Thinking rows are never user rows, so the setting cannot matter here.
-    return shouldHideMessageInChatList(message, true);
+    if (shouldHideMessageInChatList(message, true)) {
+        return true;
+    }
+    if (message.images?.length || message.meta?.attachments?.length) {
+        return false;
+    }
+    // Leave automated system/CLI-generated user envelopes (e.g. <subsession-callback>,
+    // <orchestrator-callback>, <task-notification>) off the rail so they do not drown out real prompts.
+    const text = message.displayText ?? message.text;
+    return userPromptText(text) === null;
 }
 
 /** One landmark row: the id the rail keys its mark by, and its index in the list's newest-first order. */

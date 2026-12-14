@@ -1385,6 +1385,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const [minimapItems, setMinimapItems] = React.useState<ConversationMinimapItem[]>([]);
     const [minimapActiveMessageId, setMinimapActiveMessageId] = React.useState<string | null>(null);
     const [minimapCachedMessages, setMinimapCachedMessages] = React.useState<MinimapMessage[]>([]);
+    const [minimapHasMore, setMinimapHasMore] = React.useState(false);
+    const [minimapLoadingMore, setMinimapLoadingMore] = React.useState(false);
+    const minimapLoadingMoreRef = React.useRef(false);
     const [contentAreaWidth, setContentAreaWidth] = React.useState(0);
     const minimapJumpRef = React.useRef<((target: MessageJumpTarget) => void | Promise<void>) | null>(null);
     const [isJumpReady, setIsJumpReady] = React.useState(false);
@@ -1442,7 +1445,10 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             let cancelled = false;
             if (cachedMinimapSessionRef.current !== sessionId) {
                 cachedMinimapSessionRef.current = sessionId;
+                minimapLoadingMoreRef.current = false;
                 setMinimapCachedMessages([]);
+                setMinimapHasMore(false);
+                setMinimapLoadingMore(false);
             }
             void (async () => {
                 try {
@@ -1451,7 +1457,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                     setMinimapCachedMessages(cached);
                     const completed = await sync.getRemoteMinimapMessages(sessionId);
                     if (!cancelled) {
-                        setMinimapCachedMessages(completed);
+                        setMinimapCachedMessages(completed.messages);
+                        setMinimapHasMore(completed.hasMore);
                     }
                 } catch {
                     // Minimap simply falls back to loaded messages; never surface an error.
@@ -1459,10 +1466,34 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             })();
             return () => {
                 cancelled = true;
+                minimapLoadingMoreRef.current = false;
+                setMinimapLoadingMore(false);
                 sync.cancelRemoteMinimap(sessionId);
             };
         }, [sessionId])
     );
+
+    const handleMinimapLoadMore = React.useCallback(() => {
+        if (minimapLoadingMoreRef.current) return;
+        const targetSessionId = sessionId;
+        minimapLoadingMoreRef.current = true;
+        setMinimapLoadingMore(true);
+        void (async () => {
+            try {
+                const result = await sync.loadMoreMinimapMessages(targetSessionId);
+                if (cachedMinimapSessionRef.current !== targetSessionId) return;
+                setMinimapCachedMessages(result.messages);
+                setMinimapHasMore(result.hasMore);
+            } catch {
+                // Keep existing landmarks; user can retry.
+            } finally {
+                if (cachedMinimapSessionRef.current === targetSessionId) {
+                    minimapLoadingMoreRef.current = false;
+                    setMinimapLoadingMore(false);
+                }
+            }
+        })();
+    }, [sessionId]);
 
     const handleLoadMore = React.useCallback(() => {
         return sync.fetchOlderMessages(sessionId);
@@ -2109,6 +2140,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 onJumpToMessage={handleMinimapJump}
                 contentWidth={contentAreaWidth}
                 onRegisterMinimapEdgeTouch={handleRegisterMinimapEdgeTouch}
+                hasMore={minimapHasMore}
+                loadingMore={minimapLoadingMore}
+                onLoadMore={handleMinimapLoadMore}
             />
 
             {/* Back button for landscape phone mode when header is hidden */}

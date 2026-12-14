@@ -973,6 +973,8 @@ export const ja: TranslationStructure = {
         initialMessage: '何をしましょう？',
         locatingMessage: 'メッセージを移動中…',
         minimapNavigator: 'メッセージナビゲーター',
+        minimapLoadOlder: '以前のマーカーを読み込む',
+        minimapLoadingOlder: '以前のマーカーを読み込み中…',
         archived: {
             title: 'このセッションはアーカイブ済みです',
             archivedAgo: ({ time }: { time: string }) => `${time}にアーカイブ`,

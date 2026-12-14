@@ -52,7 +52,7 @@ export function messageLandmark(record: unknown, toolNames: Map<string, string> 
     if (!message || typeof message !== 'object') return null;
 
     if (message.role === 'user') {
-        if (message.meta?.isCompactSummary === true) return null;
+        if (message.meta?.isCompactSummary === true || message.meta?.subsessionCallback) return null;
         const content = message.content;
         if (content?.type !== 'text' && content?.type !== 'mixed') return null;
         if (typeof content.text === 'string' && userPromptText(content.text) !== null) return 'prompt';
