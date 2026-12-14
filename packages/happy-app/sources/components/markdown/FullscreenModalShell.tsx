@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { Typography } from '@/constants/Typography';
+import { ToastHost } from '@/components/Toast';
 import { t } from '@/text';
 
 export type FullscreenModalShellProps = {
@@ -142,6 +143,9 @@ export const FullscreenModalShell = React.memo(function FullscreenModalShell({
                         </View>
                     ) : null}
                 </View>
+
+                {/* Native modals render in their own OS window above the root ToastHost. */}
+                {Platform.OS !== 'web' ? <ToastHost /> : null}
             </View>
         </NativeModal>
     );

@@ -33,7 +33,8 @@ export type MarkdownBlock = {
 } | {
     type: 'table',
     headers: MarkdownSpan[][],
-    rows: MarkdownSpan[][][]
+    rows: MarkdownSpan[][][],
+    raw: string
 } | {
     type: 'blockquote',
     content: { depth: number, spans: MarkdownSpan[], list?: 'bullet' }[]

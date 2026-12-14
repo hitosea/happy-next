@@ -1,13 +1,16 @@
 import * as React from 'react';
-import { ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { t } from '@/text';
 import { FullscreenModalShell } from './FullscreenModalShell';
 
 export type TableFullscreenModalProps = {
     visible: boolean;
     onClose: () => void;
+    /** Optional copy action rendered in the top-right toolbar next to the close button. */
+    onCopy?: () => void;
     /** The rendered table grid; the modal supplies the full-screen scroll surface. */
     children: React.ReactNode;
 };
@@ -23,6 +26,7 @@ export type TableFullscreenModalProps = {
 export const TableFullscreenModal = React.memo(function TableFullscreenModal({
     visible,
     onClose,
+    onCopy,
     children,
 }: TableFullscreenModalProps) {
     const { theme } = useUnistyles();
@@ -34,6 +38,21 @@ export const TableFullscreenModal = React.memo(function TableFullscreenModal({
             title={t('markdown.tableTitle')}
             backgroundColor={theme.colors.surface}
             onClose={onClose}
+            actions={onCopy ? (
+                <Pressable
+                    style={({ pressed }) => [
+                        styles.iconButton,
+                        pressed && { backgroundColor: theme.colors.surfacePressed },
+                    ]}
+                    onPress={onCopy}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.copy')}
+                    {...(Platform.OS === 'web' ? { title: t('common.copy') } : {})}
+                >
+                    <Ionicons name="copy-outline" size={19} color={theme.colors.text} />
+                </Pressable>
+            ) : undefined}
         >
             <ScrollView
                 style={styles.scroll}
@@ -55,6 +74,13 @@ export const TableFullscreenModal = React.memo(function TableFullscreenModal({
 });
 
 const styles = StyleSheet.create(() => ({
+    iconButton: {
+        width: 36,
+        height: 36,
+        borderRadius: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     scroll: {
         flex: 1,
     },

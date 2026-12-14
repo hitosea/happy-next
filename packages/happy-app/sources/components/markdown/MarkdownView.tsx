@@ -139,7 +139,7 @@ export const MarkdownView = React.memo((props: {
         } else if (block.type === 'image') {
             return <RenderImageBlock url={block.url} alt={block.alt} slot={`${index}`} key={index} />;
         } else if (block.type === 'table') {
-            return <RenderTableBlock headers={block.headers} rows={block.rows} key={index} first={index === 0} last={index === blocks.length - 1} />;
+            return <RenderTableBlock headers={block.headers} rows={block.rows} raw={block.raw} key={index} first={index === 0} last={index === blocks.length - 1} />;
         } else {
             return null;
         }
@@ -746,20 +746,143 @@ function RenderSpans(props: { spans: MarkdownSpan[], baseStyle?: any, isHeader?:
     </>)
 }
 
-// Table rendering: column-first layout for natural column widths, with synchronized row heights.
-// Each cell measures its inner text container's natural height independently of the synced minHeight,
-// so row alignment works regardless of parent/child onLayout ordering and adapts during streaming.
-function TableGrid(props: {
+const TABLE_LINE_HEIGHT = 24;
+
+function countCellLines(spans: MarkdownSpan[] | undefined): number {
+    if (!spans || spans.length === 0) return 1;
+    let lines = 1;
+    for (const span of spans) {
+        for (let i = 0; i < span.text.length; i++) {
+            if (span.text[i] === '\n') lines++;
+        }
+    }
+    return lines;
+}
+
+function estimateTableRowHeight(cells: (MarkdownSpan[] | undefined)[]): number {
+    let maxLines = 1;
+    for (const cell of cells) {
+        const lines = countCellLines(cell);
+        if (lines > maxLines) maxLines = lines;
+    }
+    return maxLines * TABLE_LINE_HEIGHT;
+}
+
+// Web table rendering: native HTML table lets the browser compute column widths and synchronized
+// row heights in a single synchronous layout pass (zero async onLayout jump, zero streaming jitter,
+// and natural row-major text selection).
+function WebTableGrid(props: {
     headers: MarkdownSpan[][],
     rows: MarkdownSpan[][][],
-    /** Full screen: share spare width between columns so the table fills the frame. */
+    fillWidth?: boolean,
+}) {
+    const { theme } = useUnistyles();
+    const columnCount = props.headers.length;
+    const rowCount = props.rows.length;
+    const { scrollViewProps, wheelProps } = useWebHorizontalScroll();
+    const dividerBorder = `1px solid ${theme.colors.divider}`;
+
+    return (
+        <ScrollView
+            {...scrollViewProps}
+            {...wheelProps}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            nestedScrollEnabled={true}
+            style={style.tableScrollView}
+            contentContainerStyle={props.fillWidth ? style.tableFillScrollContent : undefined}
+        >
+            {/* @ts-ignore - Web-only semantic table for synchronous single-pass layout */}
+            <table
+                style={{
+                    borderCollapse: 'separate',
+                    borderSpacing: 0,
+                    width: 'max-content',
+                    minWidth: props.fillWidth ? '100%' : undefined,
+                    flexGrow: props.fillWidth ? 1 : undefined,
+                    flexShrink: 0,
+                }}
+            >
+                <thead>
+                    <tr>
+                        {props.headers.map((headerSpans, colIndex) => (
+                            <th
+                                key={`header-${colIndex}`}
+                                style={{
+                                    padding: '8px 12px',
+                                    backgroundColor: theme.colors.surfaceHigh,
+                                    borderBottom: rowCount > 0 ? dividerBorder : 'none',
+                                    borderRight: colIndex < columnCount - 1 ? dividerBorder : 'none',
+                                    textAlign: 'left',
+                                    verticalAlign: 'middle',
+                                    fontWeight: 'normal',
+                                    boxSizing: 'border-box',
+                                }}
+                            >
+                                <Text style={style.tableHeaderText}>
+                                    <RenderSpans spans={headerSpans} baseStyle={style.tableHeaderText} disableCodeLineHeight={true} />
+                                </Text>
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                {rowCount > 0 && (
+                    <tbody>
+                        {props.rows.map((row, rowIndex) => {
+                            const isLast = rowIndex === rowCount - 1;
+                            return (
+                                <tr key={`row-${rowIndex}`}>
+                                    {props.headers.map((_, colIndex) => (
+                                        <td
+                                            key={`cell-${rowIndex}-${colIndex}`}
+                                            style={{
+                                                padding: '8px 12px',
+                                                borderBottom: isLast ? 'none' : dividerBorder,
+                                                borderRight: colIndex < columnCount - 1 ? dividerBorder : 'none',
+                                                textAlign: 'left',
+                                                verticalAlign: 'middle',
+                                                boxSizing: 'border-box',
+                                            }}
+                                        >
+                                            <Text style={style.tableCellText}>
+                                                <RenderSpans spans={row[colIndex] ?? []} baseStyle={style.tableCellText} disableCodeLineHeight={true} />
+                                            </Text>
+                                        </td>
+                                    ))}
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                )}
+            </table>
+        </ScrollView>
+    );
+}
+
+// Native table rendering: column-first layout for natural column widths, with synchronized row heights.
+// Synchronous line-count estimates align rows on the first frame before onLayout fires; onLayout then
+// refines any row whose measured height differs (e.g. font scaling or reflow during streaming).
+function NativeTableGrid(props: {
+    headers: MarkdownSpan[][],
+    rows: MarkdownSpan[][][],
     fillWidth?: boolean,
 }) {
     const columnCount = props.headers.length;
     const rowCount = props.rows.length;
     const totalRows = 1 + rowCount; // header + data rows
 
-    // Track measured natural content heights: rowHeights[rowIndex] = max content height across columns
+    const estimatedRowHeights = React.useMemo(() => {
+        const estimates: number[] = [estimateTableRowHeight(props.headers)];
+        for (let rowIndex = 0; rowIndex < props.rows.length; rowIndex++) {
+            estimates.push(estimateTableRowHeight(props.rows[rowIndex]));
+        }
+        return estimates;
+    }, [props.headers, props.rows]);
+
+    const estimatedRowHeightsRef = React.useRef(estimatedRowHeights);
+    estimatedRowHeightsRef.current = estimatedRowHeights;
+
+    // Track measured natural content heights: rowHeights[rowIndex] = synced max height once measured
     const [rowHeights, setRowHeights] = React.useState<(number | undefined)[]>(() => new Array(totalRows).fill(undefined));
     const measuredRef = React.useRef<number[][]>(
         Array.from({ length: totalRows }, () => new Array(columnCount).fill(0))
@@ -773,18 +896,10 @@ function TableGrid(props: {
 
     React.useEffect(() => {
         setRowHeights((old) => {
-            const next = Array.from({ length: totalRows }, (_, rowIndex) => {
-                const row = measuredRef.current[rowIndex];
-                if (!row || row.length === 0) return undefined;
-                const maxH = Math.max(...row);
-                return maxH > 0 ? maxH : undefined;
-            });
-            if (old.length === next.length && old.every((h, i) => h === next[i])) {
-                return old;
-            }
-            return next;
+            if (old.length === totalRows) return old;
+            return Array.from({ length: totalRows }, (_, rowIndex) => old[rowIndex]);
         });
-    }, [totalRows, columnCount]);
+    }, [totalRows]);
 
     const handleCellContentLayout = React.useCallback((rowIndex: number, colIndex: number, height: number) => {
         const normalizedHeight = Math.ceil(height);
@@ -795,10 +910,16 @@ function TableGrid(props: {
         if (grid[rowIndex][colIndex] === normalizedHeight) return;
         grid[rowIndex][colIndex] = normalizedHeight;
 
-        const maxH = Math.max(...grid[rowIndex]);
-        if (maxH <= 0) return;
+        const measuredMax = Math.max(...grid[rowIndex]);
+        if (measuredMax <= 0) return;
+
+        // Avoid shrinking a row below its synchronous estimate before sibling columns report layout.
+        const allMeasured = grid[rowIndex].every((h) => h > 0);
+        const estimated = estimatedRowHeightsRef.current[rowIndex] ?? 0;
+        const targetHeight = allMeasured ? measuredMax : Math.max(measuredMax, estimated);
 
         setRowHeights((old) => {
+            const currentHeight = old[rowIndex] ?? estimatedRowHeightsRef.current[rowIndex];
             // A cell can measure one point taller or shorter purely because its text frame lands on
             // a different pixel boundary while the message re-renders mid-stream. Applying that
             // change re-lays out the centered text, which often produces the opposite measurement
@@ -807,13 +928,13 @@ function TableGrid(props: {
             // can only ever leave the row one point off; a real reflow is a whole line (24).
             if (
                 old.length === totalRows &&
-                old[rowIndex] != null &&
-                Math.abs(old[rowIndex]! - maxH) <= 1
+                currentHeight != null &&
+                Math.abs(currentHeight - targetHeight) <= 1
             ) {
                 return old;
             }
             const next = Array.from({ length: totalRows }, (_, i) => old[i]);
-            next[rowIndex] = maxH;
+            next[rowIndex] = targetHeight;
             return next;
         });
     }, [totalRows]);
@@ -826,7 +947,7 @@ function TableGrid(props: {
             {...scrollViewProps}
             {...wheelProps}
             horizontal
-            showsHorizontalScrollIndicator={Platform.OS !== 'web'}
+            showsHorizontalScrollIndicator={true}
             nestedScrollEnabled={true}
             style={style.tableScrollView}
             contentContainerStyle={props.fillWidth ? style.tableFillScrollContent : undefined}
@@ -851,7 +972,7 @@ function TableGrid(props: {
                             <View
                                 style={[
                                     style.tableCellInner,
-                                    rowHeights[0] != null ? { minHeight: rowHeights[0] } : undefined,
+                                    { minHeight: rowHeights[0] ?? estimatedRowHeights[0] },
                                 ]}
                             >
                                 <View
@@ -876,7 +997,7 @@ function TableGrid(props: {
                                 <View
                                     style={[
                                         style.tableCellInner,
-                                        rowHeights[rowIndex + 1] != null ? { minHeight: rowHeights[rowIndex + 1] } : undefined,
+                                        { minHeight: rowHeights[rowIndex + 1] ?? estimatedRowHeights[rowIndex + 1] },
                                     ]}
                                 >
                                     <View
@@ -897,19 +1018,42 @@ function TableGrid(props: {
     );
 }
 
+function TableGrid(props: {
+    headers: MarkdownSpan[][],
+    rows: MarkdownSpan[][][],
+    /** Full screen: share spare width between columns so the table fills the frame. */
+    fillWidth?: boolean,
+}) {
+    if (Platform.OS === 'web') {
+        return <WebTableGrid {...props} />;
+    }
+    return <NativeTableGrid {...props} />;
+}
+
 function RenderTableBlock(props: {
     headers: MarkdownSpan[][],
     rows: MarkdownSpan[][][],
+    raw: string,
     first: boolean,
     last: boolean,
 }) {
     const { theme } = useUnistyles();
     const isTouchDevice = useIsTouchDevice();
     const [isHovered, setIsHovered] = React.useState(false);
+    const [isCopyHovered, setIsCopyHovered] = React.useState(false);
     const [isExpandHovered, setIsExpandHovered] = React.useState(false);
     const [isFullscreen, setIsFullscreen] = React.useState(false);
 
     const openFullscreen = () => setIsFullscreen(true);
+    const copyTable = React.useCallback(async () => {
+        try {
+            await Clipboard.setStringAsync(props.raw);
+            hapticsLight(); showCopiedToast();
+        } catch (error) {
+            console.error('Failed to copy table:', error);
+            Modal.alert(t('common.error'), t('markdown.copyFailed'), [{ text: t('common.ok'), style: 'cancel' }]);
+        }
+    }, [props.raw]);
 
     return (
         <View
@@ -935,31 +1079,54 @@ function RenderTableBlock(props: {
                     <Text style={style.tableExpandBarText}>{t('markdown.mermaidTapToExpand')}</Text>
                 </Pressable>
             ) : (
-                // Desktop pointer: the top-right control fades in semi-transparent while the
-                // table is hovered, and only reaches full opacity under the pointer itself.
-                <Pressable
-                    style={[
-                        style.tableExpandButton,
-                        !isHovered && style.tableExpandButtonHidden,
-                        isHovered && !isExpandHovered && style.tableExpandButtonDimmed,
-                    ]}
-                    onPress={openFullscreen}
-                    hitSlop={8}
+                // Desktop pointer: the top-right controls fade in semi-transparent while the
+                // table is hovered, and each button reaches full opacity under the pointer itself.
+                <View
+                    style={style.tableActionGroup}
                     pointerEvents={isHovered ? 'auto' : 'none'}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('files.preview.fullscreen')}
-                    // @ts-ignore - Web only events
-                    onMouseEnter={() => setIsExpandHovered(true)}
-                    // @ts-ignore - Web only events
-                    onMouseLeave={() => setIsExpandHovered(false)}
-                    {...(Platform.OS === 'web' ? { title: t('files.preview.fullscreen') } : {})}
                 >
-                    <Ionicons name="expand-outline" size={16} color={theme.colors.textSecondary} />
-                </Pressable>
+                    <Pressable
+                        style={[
+                            style.tableActionButton,
+                            !isHovered && style.tableActionButtonHidden,
+                            isHovered && !isCopyHovered && style.tableActionButtonDimmed,
+                        ]}
+                        onPress={copyTable}
+                        hitSlop={4}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.copy')}
+                        // @ts-ignore - Web only events
+                        onMouseEnter={() => setIsCopyHovered(true)}
+                        // @ts-ignore - Web only events
+                        onMouseLeave={() => setIsCopyHovered(false)}
+                        {...(Platform.OS === 'web' ? { title: t('common.copy') } : {})}
+                    >
+                        <Ionicons name="copy-outline" size={16} color={theme.colors.textSecondary} />
+                    </Pressable>
+                    <Pressable
+                        style={[
+                            style.tableActionButton,
+                            !isHovered && style.tableActionButtonHidden,
+                            isHovered && !isExpandHovered && style.tableActionButtonDimmed,
+                        ]}
+                        onPress={openFullscreen}
+                        hitSlop={4}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('files.preview.fullscreen')}
+                        // @ts-ignore - Web only events
+                        onMouseEnter={() => setIsExpandHovered(true)}
+                        // @ts-ignore - Web only events
+                        onMouseLeave={() => setIsExpandHovered(false)}
+                        {...(Platform.OS === 'web' ? { title: t('files.preview.fullscreen') } : {})}
+                    >
+                        <Ionicons name="expand-outline" size={16} color={theme.colors.textSecondary} />
+                    </Pressable>
+                </View>
             )}
             <TableFullscreenModal
                 visible={isFullscreen}
                 onClose={() => setIsFullscreen(false)}
+                onCopy={copyTable}
             >
                 <TableGrid headers={props.headers} rows={props.rows} fillWidth />
             </TableFullscreenModal>
@@ -1255,11 +1422,16 @@ const style = StyleSheet.create((theme) => ({
     tableScrollView: {
         flexGrow: 0,
     },
-    tableExpandButton: {
+    tableActionGroup: {
         position: 'absolute',
         top: 4,
         right: 4,
         zIndex: 2,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    tableActionButton: {
         width: 28,
         height: 28,
         borderRadius: 6,
@@ -1275,16 +1447,17 @@ const style = StyleSheet.create((theme) => ({
         elevation: 2,
         ...Platform.select({
             web: {
+                cursor: 'pointer',
                 transitionProperty: 'opacity',
                 transitionDuration: '160ms',
                 transitionTimingFunction: 'ease-out',
             } as any,
         }),
     },
-    tableExpandButtonHidden: {
+    tableActionButtonHidden: {
         opacity: 0,
     },
-    tableExpandButtonDimmed: {
+    tableActionButtonDimmed: {
         // Slightly see-through while the pointer is on the table, like the code block's copy
         // button — still clearly readable, full opacity only under the pointer.
         opacity: 0.9,

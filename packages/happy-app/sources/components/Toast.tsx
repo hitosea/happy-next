@@ -2,25 +2,33 @@ import * as React from 'react';
 import { Animated, Text, StyleSheet, Platform, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { t } from '@/text';
+import { ToastPortal } from './ToastPortal';
 
 /** Leading icon name, or `null` for a plain info toast with no icon. */
 type ToastIcon = keyof typeof Ionicons.glyphMap | null;
+type ShowFn = (message?: string, icon?: ToastIcon) => void;
 
 const DEFAULT_ICON: ToastIcon = 'checkmark-circle';
 
-let _show: ((message?: string, icon?: ToastIcon) => void) | null = null;
+// Stack of mounted ToastHosts so a host mounted inside a native Modal window
+// takes precedence while open and restores the root host on unmount.
+const _hosts: ShowFn[] = [];
+
+function getActiveHost(): ShowFn | null {
+    return _hosts.length > 0 ? _hosts[_hosts.length - 1] : null;
+}
 
 /**
  * Show a brief toast. Defaults to a checkmark icon and "Copied" text.
  * Pass `{ icon: null }` for a plain info toast with no leading icon.
  */
 export function showToast(message?: string, options?: { icon?: ToastIcon }) {
-    _show?.(message, options?.icon === undefined ? DEFAULT_ICON : options.icon);
+    getActiveHost()?.(message, options?.icon === undefined ? DEFAULT_ICON : options.icon);
 }
 
 /** Shorthand: show the "Copied" toast. */
 export function showCopiedToast() {
-    _show?.();
+    getActiveHost()?.();
 }
 
 /**
@@ -65,9 +73,10 @@ export function ToastHost() {
     }, [opacity]);
 
     React.useEffect(() => {
-        _show = show;
+        _hosts.push(show);
         return () => {
-            _show = null;
+            const idx = _hosts.lastIndexOf(show);
+            if (idx !== -1) _hosts.splice(idx, 1);
             if (timeout.current) clearTimeout(timeout.current);
         };
     }, [show]);
@@ -75,10 +84,12 @@ export function ToastHost() {
     if (!visible) return null;
 
     return (
-        <Animated.View pointerEvents="none" style={[toastStyles.container, { opacity, transform: [{ translateY: keyboardTranslation }] }]}>
-            {icon ? <Ionicons name={icon} size={16} color="#fff" style={{ marginRight: 6 }} /> : null}
-            <Text style={toastStyles.text}>{message}</Text>
-        </Animated.View>
+        <ToastPortal>
+            <Animated.View pointerEvents="none" style={[toastStyles.container, { opacity, transform: [{ translateY: keyboardTranslation }] }]}>
+                {icon ? <Ionicons name={icon} size={16} color="#fff" style={{ marginRight: 6 }} /> : null}
+                <Text style={toastStyles.text}>{message}</Text>
+            </Animated.View>
+        </ToastPortal>
     );
 }
 
@@ -93,7 +104,7 @@ const toastStyles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 10,
         borderRadius: 20,
-        zIndex: 9999,
+        zIndex: 100000,
     },
     text: {
         color: '#fff',

@@ -22,23 +22,79 @@ function parseTableCell(cell: string) {
     return [{ styles: [], text: EMPTY_TABLE_CELL_PLACEHOLDER, url: null }];
 }
 
-// Split a table row by '|', stripping leading/trailing pipes but preserving empty cells in between
+function hasUnescapedPipe(line: string): boolean {
+    let backslashCount = 0;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '\\') {
+            backslashCount++;
+            continue;
+        }
+        if (ch === '|' && backslashCount % 2 === 0) {
+            return true;
+        }
+        backslashCount = 0;
+    }
+    return false;
+}
+
+// Split a table row by unescaped '|', stripping outer unescaped pipes, preserving empty cells,
+// and unescaping '\|' -> '|' per GFM 4.10 (including inside inline code spans).
 export function splitTableRow(line: string): string[] {
-    // Remove leading/trailing pipe and whitespace
-    let s = line;
-    if (s.startsWith('|')) s = s.slice(1);
-    if (s.endsWith('|')) s = s.slice(0, -1);
-    // If nothing left after stripping pipes, no cells
-    if (s.trim().length === 0 && !line.includes('|')) return [];
-    return s.split('|').map(cell => cell.trim());
+    const trimmed = line.trim();
+    if (!trimmed) return [];
+
+    const rawCells: string[] = [];
+    let current = '';
+    let backslashCount = 0;
+    let startedWithUnescapedPipe = false;
+    let endedWithUnescapedPipe = false;
+
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+        if (ch === '\\') {
+            backslashCount++;
+            current += ch;
+            continue;
+        }
+        if (ch === '|') {
+            if (backslashCount % 2 === 1) {
+                // Escaped pipe: drop the single escaping backslash and keep literal '|'
+                current = current.slice(0, -1) + '|';
+            } else {
+                if (i === 0) {
+                    startedWithUnescapedPipe = true;
+                }
+                if (i === trimmed.length - 1) {
+                    endedWithUnescapedPipe = true;
+                }
+                rawCells.push(current);
+                current = '';
+            }
+            backslashCount = 0;
+            continue;
+        }
+        backslashCount = 0;
+        current += ch;
+    }
+    rawCells.push(current);
+
+    if (startedWithUnescapedPipe && rawCells.length > 1) {
+        rawCells.shift();
+    }
+    if (endedWithUnescapedPipe && rawCells.length > 1) {
+        rawCells.pop();
+    }
+
+    return rawCells.map(cell => cell.trim());
 }
 
 function parseTable(lines: string[], startIndex: number): { table: MarkdownBlock | null; nextIndex: number } {
     let index = startIndex;
     const tableLines: string[] = [];
 
-    // Collect consecutive lines that contain pipe characters to identify potential table rows
-    while (index < lines.length && lines[index].includes('|')) {
+    // Collect consecutive lines that contain unescaped pipe characters to identify potential table rows
+    while (index < lines.length && hasUnescapedPipe(lines[index])) {
         tableLines.push(lines[index]);
         index++;
     }
@@ -70,7 +126,7 @@ function parseTable(lines: string[], startIndex: number): { table: MarkdownBlock
     const rows: ReturnType<typeof parseMarkdownSpans>[][] = [];
     for (let i = 2; i < tableLines.length; i++) {
         const rowLine = tableLines[i].trim();
-        if (rowLine.includes('|')) {
+        if (hasUnescapedPipe(rowLine)) {
             const rowCells = splitTableRow(rowLine);
 
             // Include rows that contain at least one cell
@@ -84,7 +140,8 @@ function parseTable(lines: string[], startIndex: number): { table: MarkdownBlock
     const table: MarkdownBlock = {
         type: 'table',
         headers,
-        rows
+        rows,
+        raw: tableLines.join('\n'),
     };
 
     return { table, nextIndex: index };

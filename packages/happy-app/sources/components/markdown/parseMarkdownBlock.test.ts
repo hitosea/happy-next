@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMarkdownBlock } from './parseMarkdownBlock';
+import { parseMarkdownBlock, splitTableRow } from './parseMarkdownBlock';
 
 describe('parseMarkdownBlock', () => {
     it('preserves indentation depth for nested bullet and numbered lists', () => {
@@ -119,6 +119,55 @@ describe('parseMarkdownBlock', () => {
             { styles: ['code'], text: '<br>', url: null },
             { styles: [], text: '\n3. baz', url: null },
         ]);
+    });
+
+    it('keeps escaped pipes inside table cells (including inline code spans) and unescapes them', () => {
+        const markdown = [
+            '| 优先级 | 命令 | 核心功能 |',
+            '|---|---|---|',
+            '| **P2** | **`/review [base\\|commit\\|custom]`** | 跨 Agent 统一代码审查命令 |',
+            '| **P2** | f\\|oo | b\\\\|c |',
+        ].join('\n');
+
+        const blocks = parseMarkdownBlock(markdown);
+
+        expect(blocks).toHaveLength(1);
+        const table = blocks[0];
+        expect(table.type).toBe('table');
+        if (table.type !== 'table') throw new Error('Expected table block');
+
+        expect(table.rows[0]).toHaveLength(3);
+        expect(table.rows[0][0]).toEqual([{ styles: ['bold'], text: 'P2', url: null }]);
+        expect(table.rows[0][1]).toEqual([
+            { styles: ['bold', 'code'], text: '/review [base|commit|custom]', url: null },
+        ]);
+        expect(table.rows[0][2]).toEqual([{ styles: [], text: '跨 Agent 统一代码审查命令', url: null }]);
+
+        // Single escaped pipe stays in cell; double backslash before pipe is a real delimiter
+        expect(table.rows[1]).toHaveLength(4);
+        expect(table.rows[1][1]).toEqual([{ styles: [], text: 'f|oo', url: null }]);
+        expect(table.rows[1][2]).toEqual([{ styles: [], text: 'b\\\\', url: null }]);
+        expect(table.rows[1][3]).toEqual([{ styles: [], text: 'c', url: null }]);
+
+        // Trailing escaped pipe is cell content, not an outer delimiter; trailing \\| closes the row
+        expect(splitTableRow('| a | b\\|')).toEqual(['a', 'b|']);
+        expect(splitTableRow('| a | b\\\\|')).toEqual(['a', 'b\\\\']);
+        expect(splitTableRow('| a | b\\\\\\|c |')).toEqual(['a', 'b\\\\|c']);
+    });
+
+    it('does not absorb a trailing line with only escaped pipes into a table', () => {
+        const markdown = [
+            '| Col A | Col B |',
+            '| --- | --- |',
+            '| 1 | 2 |',
+            'plain \\| text',
+        ].join('\n');
+
+        const blocks = parseMarkdownBlock(markdown);
+
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0].type).toBe('table');
+        expect(blocks[1].type).toBe('text');
     });
 
     it('keeps nested markdown fences with an explicit inner language', () => {
