@@ -563,7 +563,7 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
     },
     actionButtonsLeft: {
         flexDirection: 'row',
-        gap: 8,
+        gap: 4,
         flex: 1,
         overflow: 'hidden',
     },
@@ -2698,8 +2698,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                             opacity: p.pressed ? 0.7 : 1,
                                         })}
                                     >
-                                        <Ionicons
-                                            name="flash-outline"
+                                        <Octicons
+                                            name="zap"
                                             size={16}
                                             color={theme.colors.button.secondary.tint}
                                         />

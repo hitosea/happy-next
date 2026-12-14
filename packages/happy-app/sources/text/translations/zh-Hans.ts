@@ -873,7 +873,7 @@ export const zhHans: TranslationStructure = {
 
     quickCommands: {
         title: '快捷命令库',
-        subtitle: '全局与仓库级常用 Prompt 与终端命令模板',
+        subtitle: '常用提示词与终端命令',
         manage: '管理',
         newTitle: '新建快捷命令',
         editTitle: '编辑快捷命令',

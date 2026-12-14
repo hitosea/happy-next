@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { Ionicons, FontAwesome6 } from '@expo/vector-icons';
+import { Ionicons, FontAwesome6, Octicons } from '@expo/vector-icons';
 import { useUnistyles } from 'react-native-unistyles';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
@@ -68,6 +68,12 @@ export const WorkspaceView = React.memo(function WorkspaceView() {
                     subtitle={t('settings.terminalSubtitle')}
                     icon={<FontAwesome6 name="terminal" size={22} color="#5856D6" />}
                     onPress={openTerminals}
+                />
+                <Item
+                    title={t('quickCommands.title')}
+                    subtitle={t('quickCommands.subtitle')}
+                    icon={<Octicons name="zap" size={26} color="#FF9500" />}
+                    onPress={() => router.push('/quick-commands')}
                 />
             </ItemGroup>
 

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, Octicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { t, type TranslationKey } from '@/text';
 
@@ -101,9 +101,9 @@ export const QuickCommandSuggestion = React.memo(({ name, content, scope, autoSu
     return (
         <View style={styles.suggestionContainer}>
             <View style={[styles.iconContainer, styles.quickIconContainer]}>
-                <Ionicons
-                    name={autoSubmit ? 'flash' : 'flash-outline'}
-                    size={16}
+                <Octicons
+                    name="zap"
+                    size={15}
                     color={styles.quickBadgeText.color}
                 />
             </View>

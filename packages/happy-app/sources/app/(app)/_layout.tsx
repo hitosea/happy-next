@@ -104,6 +104,22 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="quick-commands/index"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('quickCommands.title'),
+                }}
+            />
+            <Stack.Screen
+                name="quick-commands/[id]"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('quickCommands.title'),
+                }}
+            />
+            <Stack.Screen
                 name="inbox/notice/[id]"
                 options={{
                     ...softHeaderOptions,

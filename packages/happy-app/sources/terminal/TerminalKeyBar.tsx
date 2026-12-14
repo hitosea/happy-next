@@ -1,9 +1,11 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Octicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUnistyles } from 'react-native-unistyles';
 import { useKeyboardSpace } from '@/hooks/useKeyboardVisible';
 import { resolveTerminalBarBottomPadding } from './terminalBarPadding';
+import { t } from '@/text';
 import type { QuickCommand } from '@/utils/quickCommands';
 
 /**
@@ -129,7 +131,8 @@ export const TerminalKeyBar = memo(({
                 {onOpenQuickCommands ? (
                     <BarButton
                         colors={barColors}
-                        label="⚡"
+                        accessibilityLabel={t('quickCommands.title')}
+                        icon={<Octicons name="zap" size={14} color={barColors.label} />}
                         onPress={onOpenQuickCommands}
                     />
                 ) : null}
@@ -162,11 +165,15 @@ interface BarColors {
 
 function BarButton({
     label,
+    icon,
+    accessibilityLabel,
     onPress,
     colors,
     active = false,
 }: {
-    label: string;
+    label?: string;
+    icon?: ReactNode;
+    accessibilityLabel?: string;
     onPress: () => void;
     colors: BarColors;
     active?: boolean;
@@ -174,6 +181,7 @@ function BarButton({
     return (
         <Pressable
             accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel ?? label}
             onPress={onPress}
             style={({ pressed }) => [
                 styles.button,
@@ -181,7 +189,9 @@ function BarButton({
                 pressed && styles.buttonPressed,
             ]}
         >
-            <Text style={[styles.buttonLabel, { color: active ? '#FFFFFF' : colors.label }]}>{label}</Text>
+            {icon ?? (
+                <Text style={[styles.buttonLabel, { color: active ? '#FFFFFF' : colors.label }]}>{label}</Text>
+            )}
         </Pressable>
     );
 }

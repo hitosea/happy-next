@@ -3,13 +3,15 @@ import {
     Keyboard,
     Platform,
     Pressable,
+    ScrollView,
     Text,
     TextInput,
     View,
+    useWindowDimensions,
 } from 'react-native';
-import { BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import { BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput, BottomSheetView } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, Octicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { AppBottomSheet } from '@/components/AppBottomSheet';
 import { sheetFill, sheetSafeAreaBottom } from '@/components/glassSheet';
@@ -48,7 +50,39 @@ export interface QuickCommandsSheetProps {
 type ViewState = 'list' | 'edit';
 
 const SheetTextInput = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
-const SNAP_POINTS = ['75%'];
+
+function SheetContent({
+    children,
+    maxHeight,
+    bottomPadding,
+}: {
+    children: React.ReactNode;
+    maxHeight: number;
+    bottomPadding: number;
+}) {
+    const contentContainerStyle = { paddingBottom: bottomPadding };
+    if (Platform.OS === 'web') {
+        return (
+            <BottomSheetView>
+                <ScrollView
+                    style={{ maxHeight }}
+                    contentContainerStyle={contentContainerStyle}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {children}
+                </ScrollView>
+            </BottomSheetView>
+        );
+    }
+    return (
+        <BottomSheetScrollView
+            contentContainerStyle={contentContainerStyle}
+            keyboardShouldPersistTaps="handled"
+        >
+            {children}
+        </BottomSheetScrollView>
+    );
+}
 
 function validationErrorMessage(code: QuickCommandValidationError): string {
     switch (code) {
@@ -77,6 +111,7 @@ export const QuickCommandsSheet = React.memo(({
 }: QuickCommandsSheetProps) => {
     const { theme } = useUnistyles();
     const safeArea = useSafeAreaInsets();
+    const { height: windowHeight } = useWindowDimensions();
     const sheetRef = React.useRef<BottomSheetModal>(null);
     const presentedRef = React.useRef(false);
     const [quickCommands, setQuickCommands] = useSettingMutable('quickCommands');
@@ -94,6 +129,7 @@ export const QuickCommandsSheet = React.memo(({
         mode === 'terminal-command' ? 'terminal-command' : 'agent-prompt',
     );
     const [autoSubmit, setAutoSubmit] = React.useState(mode === 'terminal-command');
+    const [editingRepoKey, setEditingRepoKey] = React.useState(false);
     const [formError, setFormError] = React.useState<string | null>(null);
 
     React.useEffect(() => {
@@ -127,6 +163,7 @@ export const QuickCommandsSheet = React.memo(({
         setContent('');
         setScope(repoKey ? 'repo' : 'global');
         setCustomRepoKey(repoKey ?? '');
+        setEditingRepoKey(false);
         const defaultAction: QuickCommandAction = mode === 'terminal-command' ? 'terminal-command' : 'agent-prompt';
         setAction(defaultAction);
         setAutoSubmit(defaultAction === 'terminal-command');
@@ -140,6 +177,7 @@ export const QuickCommandsSheet = React.memo(({
         setContent(item.content);
         setScope(item.scope);
         setCustomRepoKey(item.repoKey ?? repoKey ?? '');
+        setEditingRepoKey(false);
         setAction(item.action);
         setAutoSubmit(item.autoSubmit ?? item.action === 'terminal-command');
         setFormError(null);
@@ -175,15 +213,28 @@ export const QuickCommandsSheet = React.memo(({
         setQuickCommands(removeQuickCommand(quickCommands, item.id));
     }, [quickCommands, setQuickCommands]);
 
-    const filteredCommands = React.useMemo(() => {
+    const surfaceAction = mode === 'manage' ? 'all' : mode;
+    const baseVisibleCommands = React.useMemo(() => {
         return filterQuickCommands(quickCommands, {
-            action: isManaging ? 'all' : mode === 'manage' ? 'all' : mode,
+            action: surfaceAction,
             repoKey,
             repoKeys,
-            includeAllRepos: isManaging || mode === 'manage',
+            includeAllRepos: mode === 'manage',
+        });
+    }, [quickCommands, surfaceAction, repoKey, repoKeys, mode]);
+
+    const filteredCommands = React.useMemo(() => {
+        if (!searchQuery.trim()) {
+            return baseVisibleCommands;
+        }
+        return filterQuickCommands(baseVisibleCommands, {
+            action: surfaceAction,
+            repoKey,
+            repoKeys,
+            includeAllRepos: mode === 'manage',
             query: searchQuery,
         });
-    }, [quickCommands, isManaging, mode, repoKey, repoKeys, searchQuery]);
+    }, [baseVisibleCommands, surfaceAction, repoKey, repoKeys, mode, searchQuery]);
 
     const repoCommands = React.useMemo(
         () => filteredCommands.filter((item) => item.scope === 'repo'),
@@ -195,8 +246,22 @@ export const QuickCommandsSheet = React.memo(({
     );
 
     const repoLabel = formatRepoKeyLabel(repoKey);
+    const activeRepoKeyValue = customRepoKey.trim() || repoKey || '';
+    const activeRepoLabel = formatRepoKeyLabel(activeRepoKeyValue);
+    const showActionPicker = mode === 'manage';
+    const showRepoKeyInput = scope === 'repo' && (editingRepoKey || !activeRepoKeyValue);
+    const canSaveForm = name.trim().length > 0 && content.trim().length > 0;
+    const hasVisibleCommands = baseVisibleCommands.length > 0;
+    const showSearchBox = baseVisibleCommands.length > 5 || searchQuery.length > 0;
+
+    React.useEffect(() => {
+        if (!hasVisibleCommands && isManaging && mode !== 'manage') {
+            setIsManaging(false);
+        }
+    }, [hasVisibleCommands, isManaging, mode]);
     const controlFill = sheetFill(theme.colors.surface);
-    const bottomPadding = sheetSafeAreaBottom(safeArea.bottom) + 16;
+    const bottomPadding = sheetSafeAreaBottom(safeArea.bottom) + 20;
+    const maxSheetHeight = Math.max(360, Math.round(windowHeight * 0.82));
 
     const renderCommandRow = (item: QuickCommand) => {
         const canTrigger = !isManaging && mode !== 'manage' && !!onTrigger;
@@ -219,9 +284,9 @@ export const QuickCommandsSheet = React.memo(({
                 ]}
             >
                 <View style={styles.commandIconBox}>
-                    <Ionicons
-                        name={isTerminal ? 'terminal-outline' : 'flash-outline'}
-                        size={16}
+                    <Octicons
+                        name={isTerminal ? 'terminal' : 'zap'}
+                        size={15}
                         color={isTerminal ? theme.colors.textSecondary : theme.colors.textLink}
                     />
                 </View>
@@ -279,42 +344,54 @@ export const QuickCommandsSheet = React.memo(({
         );
     };
 
-    return (
-        <AppBottomSheet
-            ref={sheetRef}
-            snapPoints={SNAP_POINTS}
-            enableDynamicSizing={false}
-            onDismiss={handleDismiss}
-        >
-            <View style={styles.container}>
+    const sheetInner = (
+        <View style={styles.container}>
+            {viewState === 'edit' ? (
+                <View style={styles.editHeader}>
+                    <Pressable
+                        onPress={() => setViewState('list')}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.back')}
+                        style={({ pressed }) => [
+                            styles.headerIconBtn,
+                            { backgroundColor: controlFill },
+                            pressed && styles.pressed,
+                        ]}
+                    >
+                        <Ionicons name="chevron-back" size={20} color={theme.colors.text} />
+                    </Pressable>
+                    <View pointerEvents="none" style={styles.editHeaderTitleOverlay}>
+                        <Text style={styles.editHeaderTitle} numberOfLines={1}>
+                            {editingId ? t('quickCommands.editTitle') : t('quickCommands.newTitle')}
+                        </Text>
+                    </View>
+                    <Pressable
+                        onPress={handleSave}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.save')}
+                        style={({ pressed }) => [
+                            styles.headerSaveBtn,
+                            !canSaveForm && styles.headerSaveBtnMuted,
+                            pressed && styles.pressed,
+                        ]}
+                    >
+                        <Text style={styles.headerSaveBtnLabel}>{t('common.save')}</Text>
+                    </Pressable>
+                </View>
+            ) : (
                 <View style={styles.header}>
                     <View style={styles.headerLeft}>
-                        {viewState === 'edit' && (
-                            <Pressable
-                                onPress={() => setViewState('list')}
-                                hitSlop={8}
-                                style={({ pressed }) => [
-                                    styles.headerIconBtn,
-                                    { backgroundColor: controlFill },
-                                    pressed && styles.pressed,
-                                ]}
-                            >
-                                <Ionicons name="chevron-back" size={20} color={theme.colors.text} />
-                            </Pressable>
-                        )}
-                        <Text style={styles.title}>
-                            {viewState === 'edit'
-                                ? (editingId ? t('quickCommands.editTitle') : t('quickCommands.newTitle'))
-                                : t('quickCommands.title')}
-                        </Text>
-                        {viewState === 'list' && (
+                        <Text style={styles.title}>{t('quickCommands.title')}</Text>
+                        {hasVisibleCommands && (
                             <Text style={[styles.countBadge, { backgroundColor: controlFill }]}>
-                                {quickCommands.length}/{MAX_QUICK_COMMANDS}
+                                {baseVisibleCommands.length}
                             </Text>
                         )}
                     </View>
                     <View style={styles.headerRight}>
-                        {viewState === 'list' && mode !== 'manage' && (
+                        {(hasVisibleCommands || isManaging) && mode !== 'manage' && (
                             <Pressable
                                 onPress={() => setIsManaging((prev) => !prev)}
                                 hitSlop={6}
@@ -329,7 +406,7 @@ export const QuickCommandsSheet = React.memo(({
                                 </Text>
                             </Pressable>
                         )}
-                        {viewState === 'list' && (
+                        {hasVisibleCommands && (
                             <Pressable
                                 onPress={openNewEditor}
                                 hitSlop={6}
@@ -359,9 +436,11 @@ export const QuickCommandsSheet = React.memo(({
                         </Pressable>
                     </View>
                 </View>
+            )}
 
-                {viewState === 'list' ? (
-                    <>
+            {viewState === 'list' ? (
+                <>
+                    {showSearchBox && (
                         <View style={[styles.searchBox, { backgroundColor: controlFill }]}>
                             <Ionicons name="search-outline" size={16} color={theme.colors.textSecondary} />
                             <SheetTextInput
@@ -377,76 +456,151 @@ export const QuickCommandsSheet = React.memo(({
                                 </Pressable>
                             )}
                         </View>
+                    )}
 
-                        <BottomSheetScrollView
-                            style={styles.listScroll}
-                            contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
-                            keyboardShouldPersistTaps="handled"
-                        >
-                            {filteredCommands.length === 0 ? (
-                                <View style={styles.emptyBox}>
-                                    <Ionicons name="flash-outline" size={28} color={theme.colors.textSecondary} />
-                                    <Text style={styles.emptyTitle}>{t('quickCommands.emptyTitle')}</Text>
-                                    <Text style={styles.emptySubtitle}>{t('quickCommands.emptySubtitle')}</Text>
-                                    <Pressable
-                                        onPress={openNewEditor}
-                                        style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                                    >
-                                        <Text style={styles.primaryBtnText}>{t('quickCommands.createFirst')}</Text>
-                                    </Pressable>
+                    <View style={[styles.listContent, filteredCommands.length === 0 && styles.listContentEmpty]}>
+                        {filteredCommands.length === 0 ? (
+                            <View style={styles.emptyBox}>
+                                <View style={styles.emptyIconBadge}>
+                                    <Octicons name="zap" size={22} color={theme.colors.textLink} />
                                 </View>
-                            ) : (
-                                <>
-                                    {repoCommands.length > 0 && (
-                                        <View style={styles.section}>
-                                            <Text style={styles.sectionTitle}>
-                                                {repoLabel && !isManaging
-                                                    ? t('quickCommands.scopeRepoNamed', { repo: repoLabel })
-                                                    : t('quickCommands.scopeRepo')}
-                                            </Text>
-                                            {repoCommands.map(renderCommandRow)}
-                                        </View>
-                                    )}
-                                    {globalCommands.length > 0 && (
-                                        <View style={styles.section}>
-                                            <Text style={styles.sectionTitle}>{t('quickCommands.scopeGlobal')}</Text>
-                                            {globalCommands.map(renderCommandRow)}
-                                        </View>
-                                    )}
-                                </>
-                            )}
-                        </BottomSheetScrollView>
-                    </>
-                ) : (
-                    <BottomSheetScrollView
-                        style={styles.listScroll}
-                        contentContainerStyle={[styles.formContent, { paddingBottom: bottomPadding }]}
-                        keyboardShouldPersistTaps="handled"
-                    >
-                        <View style={styles.field}>
-                            <Text style={styles.fieldLabel}>{t('quickCommands.nameLabel')}</Text>
-                            <SheetTextInput
-                                value={name}
-                                onChangeText={setName}
-                                placeholder={t('quickCommands.namePlaceholder')}
-                                placeholderTextColor={theme.colors.textSecondary}
-                                maxLength={MAX_QUICK_COMMAND_NAME_LENGTH}
-                                style={[styles.textInput, { backgroundColor: controlFill }]}
-                            />
-                        </View>
-
-                        <View style={styles.field}>
-                            <Text style={styles.fieldLabel}>{t('quickCommands.scopeLabel')}</Text>
-                            <View style={styles.segmentedRow}>
+                                <Text style={styles.emptyTitle}>{t('quickCommands.emptyTitle')}</Text>
+                                <Text style={styles.emptySubtitle}>{t('quickCommands.emptySubtitle')}</Text>
                                 <Pressable
-                                    onPress={() => setScope('global')}
+                                    onPress={openNewEditor}
+                                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                                >
+                                    <Text style={styles.primaryBtnText}>{t('quickCommands.createFirst')}</Text>
+                                </Pressable>
+                            </View>
+                        ) : (
+                            <>
+                                {repoCommands.length > 0 && (
+                                    <View style={styles.section}>
+                                        <Text style={styles.sectionTitle}>
+                                            {repoLabel && !isManaging
+                                                ? t('quickCommands.scopeRepoNamed', { repo: repoLabel })
+                                                : t('quickCommands.scopeRepo')}
+                                        </Text>
+                                        {repoCommands.map(renderCommandRow)}
+                                    </View>
+                                )}
+                                {globalCommands.length > 0 && (
+                                    <View style={styles.section}>
+                                        <Text style={styles.sectionTitle}>{t('quickCommands.scopeGlobal')}</Text>
+                                        {globalCommands.map(renderCommandRow)}
+                                    </View>
+                                )}
+                            </>
+                        )}
+                    </View>
+                </>
+            ) : (
+                <View style={styles.formContent}>
+                    {/* Card 1: Name + Content */}
+                    <View style={[styles.groupCard, { backgroundColor: controlFill }]}>
+                        <SheetTextInput
+                            value={name}
+                            onChangeText={(text) => {
+                                setName(text);
+                                if (formError) setFormError(null);
+                            }}
+                            placeholder={t('quickCommands.namePlaceholder')}
+                            placeholderTextColor={theme.colors.textSecondary}
+                            maxLength={MAX_QUICK_COMMAND_NAME_LENGTH}
+                            returnKeyType="next"
+                            style={styles.cardNameInput}
+                        />
+                        <View style={styles.cardDivider} />
+                        <View style={styles.cardTextAreaWrap}>
+                            <SheetTextInput
+                                value={content}
+                                onChangeText={(text) => {
+                                    setContent(text);
+                                    if (formError) setFormError(null);
+                                }}
+                                placeholder={action === 'terminal-command'
+                                    ? t('quickCommands.contentPlaceholderTerminal')
+                                    : t('quickCommands.contentPlaceholderPrompt')}
+                                placeholderTextColor={theme.colors.textSecondary}
+                                multiline
+                                textAlignVertical="top"
+                                maxLength={MAX_QUICK_COMMAND_CONTENT_LENGTH}
+                                style={styles.cardTextArea}
+                            />
+                            <Text style={styles.charCounter}>
+                                {content.length}/{MAX_QUICK_COMMAND_CONTENT_LENGTH}
+                            </Text>
+                        </View>
+                    </View>
+
+                    {/* Card 2: Scope, Action (manage mode only), Auto-submit */}
+                    <View style={[styles.groupCard, { backgroundColor: controlFill }]}>
+                        {showActionPicker && (
+                            <>
+                                <View style={styles.settingRow}>
+                                    <Text style={styles.settingTitle}>{t('quickCommands.actionLabel')}</Text>
+                                    <View style={styles.segTrack}>
+                                        <Pressable
+                                            onPress={() => setAction('agent-prompt')}
+                                            style={[
+                                                styles.segOption,
+                                                action === 'agent-prompt' && styles.segOptionActive,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.segLabel,
+                                                    action === 'agent-prompt' && styles.segLabelActive,
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {t('quickCommands.actionPrompt')}
+                                            </Text>
+                                        </Pressable>
+                                        <Pressable
+                                            onPress={() => setAction('terminal-command')}
+                                            style={[
+                                                styles.segOption,
+                                                action === 'terminal-command' && styles.segOptionActive,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.segLabel,
+                                                    action === 'terminal-command' && styles.segLabelActive,
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {t('quickCommands.actionTerminal')}
+                                            </Text>
+                                        </Pressable>
+                                    </View>
+                                </View>
+                                <View style={styles.cardDivider} />
+                            </>
+                        )}
+
+                        <View style={styles.settingRow}>
+                            <Text style={styles.settingTitle}>{t('quickCommands.scopeLabel')}</Text>
+                            <View style={styles.segTrack}>
+                                <Pressable
+                                    onPress={() => {
+                                        setScope('global');
+                                        setEditingRepoKey(false);
+                                    }}
                                     style={[
-                                        styles.segmentBtn,
-                                        { backgroundColor: controlFill },
-                                        scope === 'global' && styles.segmentBtnActive,
+                                        styles.segOption,
+                                        scope === 'global' && styles.segOptionActive,
                                     ]}
                                 >
-                                    <Text style={[styles.segmentLabel, scope === 'global' && styles.segmentLabelActive]}>
+                                    <Text
+                                        style={[
+                                            styles.segLabel,
+                                            scope === 'global' && styles.segLabelActive,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
                                         {t('quickCommands.scopeGlobal')}
                                     </Text>
                                 </Pressable>
@@ -456,124 +610,90 @@ export const QuickCommandsSheet = React.memo(({
                                         if (!customRepoKey && repoKey) setCustomRepoKey(repoKey);
                                     }}
                                     style={[
-                                        styles.segmentBtn,
-                                        { backgroundColor: controlFill },
-                                        scope === 'repo' && styles.segmentBtnActive,
+                                        styles.segOption,
+                                        scope === 'repo' && styles.segOptionActive,
                                     ]}
                                 >
-                                    <Text style={[styles.segmentLabel, scope === 'repo' && styles.segmentLabelActive]}>
+                                    <Text
+                                        style={[
+                                            styles.segLabel,
+                                            scope === 'repo' && styles.segLabelActive,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
                                         {t('quickCommands.scopeRepo')}
                                     </Text>
                                 </Pressable>
                             </View>
                         </View>
 
-                        {scope === 'repo' && (
-                            <View style={styles.field}>
-                                <Text style={styles.fieldLabel}>{t('quickCommands.repoKeyLabel')}</Text>
+                        {scope === 'repo' && !showRepoKeyInput && (
+                            <Pressable
+                                onPress={() => setEditingRepoKey(true)}
+                                style={({ pressed }) => [styles.repoSummaryRow, pressed && styles.pressed]}
+                            >
+                                <View style={styles.repoChip}>
+                                    <Ionicons name="folder-outline" size={13} color={theme.colors.textSecondary} />
+                                    <Text style={styles.repoChipText} numberOfLines={1}>
+                                        {activeRepoLabel}
+                                    </Text>
+                                </View>
+                                <Ionicons name="create-outline" size={15} color={theme.colors.textLink} />
+                            </Pressable>
+                        )}
+
+                        {showRepoKeyInput && (
+                            <View style={styles.repoInputWrap}>
                                 <SheetTextInput
                                     value={customRepoKey}
-                                    onChangeText={setCustomRepoKey}
+                                    onChangeText={(text) => {
+                                        setCustomRepoKey(text);
+                                        if (formError) setFormError(null);
+                                    }}
                                     placeholder={repoKey || t('quickCommands.repoKeyPlaceholder')}
                                     placeholderTextColor={theme.colors.textSecondary}
-                                    style={[styles.textInput, { backgroundColor: controlFill }]}
+                                    style={styles.repoInlineInput}
                                     autoCapitalize="none"
                                     autoCorrect={false}
                                 />
                             </View>
                         )}
 
-                        <View style={styles.field}>
-                            <Text style={styles.fieldLabel}>{t('quickCommands.actionLabel')}</Text>
-                            <View style={styles.segmentedRow}>
-                                <Pressable
-                                    onPress={() => setAction('agent-prompt')}
-                                    style={[
-                                        styles.segmentBtn,
-                                        { backgroundColor: controlFill },
-                                        action === 'agent-prompt' && styles.segmentBtnActive,
-                                    ]}
-                                >
-                                    <Text style={[styles.segmentLabel, action === 'agent-prompt' && styles.segmentLabelActive]}>
-                                        {t('quickCommands.actionPrompt')}
-                                    </Text>
-                                </Pressable>
-                                <Pressable
-                                    onPress={() => setAction('terminal-command')}
-                                    style={[
-                                        styles.segmentBtn,
-                                        { backgroundColor: controlFill },
-                                        action === 'terminal-command' && styles.segmentBtnActive,
-                                    ]}
-                                >
-                                    <Text style={[styles.segmentLabel, action === 'terminal-command' && styles.segmentLabelActive]}>
-                                        {t('quickCommands.actionTerminal')}
-                                    </Text>
-                                </Pressable>
-                            </View>
-                        </View>
+                        <View style={styles.cardDivider} />
 
-                        <View style={styles.field}>
-                            <View style={styles.fieldLabelRow}>
-                                <Text style={styles.fieldLabel}>{t('quickCommands.contentLabel')}</Text>
-                                <Text style={styles.charCounter}>
-                                    {content.length}/{MAX_QUICK_COMMAND_CONTENT_LENGTH}
-                                </Text>
-                            </View>
-                            <SheetTextInput
-                                value={content}
-                                onChangeText={setContent}
-                                placeholder={action === 'terminal-command'
-                                    ? t('quickCommands.contentPlaceholderTerminal')
-                                    : t('quickCommands.contentPlaceholderPrompt')}
-                                placeholderTextColor={theme.colors.textSecondary}
-                                multiline
-                                textAlignVertical="top"
-                                maxLength={MAX_QUICK_COMMAND_CONTENT_LENGTH}
-                                style={[styles.textInput, styles.textArea, { backgroundColor: controlFill }]}
-                            />
-                        </View>
-
-                        <View style={[styles.switchRow, { backgroundColor: controlFill }]}>
+                        <View style={styles.settingRow}>
                             <View style={styles.switchInfo}>
-                                <Text style={styles.fieldLabel}>{t('quickCommands.autoSubmitLabel')}</Text>
+                                <Text style={styles.settingTitle}>{t('quickCommands.autoSubmitLabel')}</Text>
                                 <Text style={styles.switchHint}>{t('quickCommands.autoSubmitHint')}</Text>
                             </View>
                             <Switch value={autoSubmit} onValueChange={setAutoSubmit} />
                         </View>
+                    </View>
 
-                        {formError && (
-                            <Text style={styles.errorText}>{formError}</Text>
-                        )}
+                    {formError && (
+                        <Text style={styles.errorText}>{formError}</Text>
+                    )}
+                </View>
+            )}
+        </View>
+    );
 
-                        <View style={styles.formButtons}>
-                            <Pressable
-                                onPress={() => setViewState('list')}
-                                style={({ pressed }) => [
-                                    styles.secondaryBtn,
-                                    { backgroundColor: controlFill },
-                                    pressed && styles.pressed,
-                                ]}
-                            >
-                                <Text style={styles.secondaryBtnText}>{t('common.cancel')}</Text>
-                            </Pressable>
-                            <Pressable
-                                onPress={handleSave}
-                                style={({ pressed }) => [styles.primaryBtn, styles.saveBtn, pressed && styles.pressed]}
-                            >
-                                <Text style={styles.primaryBtnText}>{t('common.save')}</Text>
-                            </Pressable>
-                        </View>
-                    </BottomSheetScrollView>
-                )}
-            </View>
+    return (
+        <AppBottomSheet
+            ref={sheetRef}
+            enableDynamicSizing
+            maxDynamicContentSize={maxSheetHeight}
+            onDismiss={handleDismiss}
+        >
+            <SheetContent maxHeight={maxSheetHeight} bottomPadding={bottomPadding}>
+                {sheetInner}
+            </SheetContent>
         </AppBottomSheet>
     );
 });
 
-const styles = StyleSheet.create((theme) => ({
+const styles = StyleSheet.create((theme, runtime) => ({
     container: {
-        flex: 1,
         paddingHorizontal: 16,
         paddingTop: 4,
     },
@@ -581,7 +701,47 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        minHeight: 34,
         marginBottom: 12,
+    },
+    editHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        minHeight: 34,
+        marginBottom: 14,
+        position: 'relative',
+    },
+    editHeaderTitleOverlay: {
+        position: 'absolute',
+        left: 72,
+        right: 72,
+        top: 0,
+        bottom: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    editHeaderTitle: {
+        textAlign: 'center',
+        fontSize: 16,
+        color: theme.colors.text,
+        ...Typography.default('semiBold'),
+    },
+    headerSaveBtn: {
+        height: 32,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: theme.colors.textLink,
+    },
+    headerSaveBtnMuted: {
+        opacity: 0.45,
+    },
+    headerSaveBtnLabel: {
+        fontSize: 13,
+        color: '#FFFFFF',
+        ...Typography.default('semiBold'),
     },
     headerLeft: {
         flexDirection: 'row',
@@ -642,12 +802,13 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.text,
         ...Typography.default(),
     },
-    listScroll: {
-        flex: 1,
-    },
     listContent: {
         gap: 14,
-        paddingBottom: 8,
+        paddingBottom: 4,
+    },
+    listContentEmpty: {
+        flexGrow: 1,
+        justifyContent: 'center',
     },
     section: {
         gap: 6,
@@ -734,139 +895,198 @@ const styles = StyleSheet.create((theme) => ({
         backgroundColor: theme.colors.surfaceHighest,
     },
     emptyBox: {
+        minHeight: 224,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 28,
-        paddingHorizontal: 16,
-        gap: 8,
+        paddingTop: 18,
+        paddingBottom: 12,
+        paddingHorizontal: 20,
+        gap: 10,
+    },
+    emptyIconBadge: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(10, 132, 255, 0.16)'
+            : 'rgba(0, 122, 255, 0.10)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 2,
     },
     emptyTitle: {
-        fontSize: 15,
+        fontSize: 16,
         color: theme.colors.text,
         ...Typography.default('semiBold'),
     },
     emptySubtitle: {
         fontSize: 13,
+        lineHeight: 19,
         color: theme.colors.textSecondary,
         textAlign: 'center',
-        marginBottom: 4,
+        maxWidth: 280,
+        marginBottom: 6,
         ...Typography.default(),
     },
     formContent: {
-        gap: 12,
-        paddingBottom: 8,
+        gap: 14,
+        paddingBottom: 2,
     },
-    field: {
-        gap: 6,
+    groupCard: {
+        borderRadius: 14,
+        overflow: 'hidden',
     },
-    fieldLabelRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
+    cardDivider: {
+        height: Platform.OS === 'web' ? 1 : StyleSheet.hairlineWidth,
+        backgroundColor: theme.colors.floatingOverlay.divider,
+        marginHorizontal: 14,
     },
-    fieldLabel: {
-        fontSize: 13,
+    cardNameInput: {
+        paddingHorizontal: 14,
+        paddingVertical: 13,
+        fontSize: 15,
         color: theme.colors.text,
         ...Typography.default('semiBold'),
+    },
+    cardTextAreaWrap: {
+        paddingHorizontal: 14,
+        paddingTop: 11,
+        paddingBottom: 9,
+        gap: 4,
+    },
+    cardTextArea: {
+        minHeight: 96,
+        fontSize: 14,
+        lineHeight: 20,
+        color: theme.colors.text,
+        ...Typography.default(),
     },
     charCounter: {
         fontSize: 11,
         color: theme.colors.textSecondary,
+        textAlign: 'right',
         ...Typography.default(),
     },
-    textInput: {
-        backgroundColor: theme.colors.surfaceHigh,
-        borderRadius: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        fontSize: 14,
-        color: theme.colors.text,
-        ...Typography.default(),
-    },
-    textArea: {
-        minHeight: 100,
-    },
-    segmentedRow: {
-        flexDirection: 'row',
-        gap: 8,
-    },
-    segmentBtn: {
-        flex: 1,
-        paddingVertical: 8,
-        paddingHorizontal: 10,
-        borderRadius: 10,
-        backgroundColor: theme.colors.surfaceHigh,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    segmentBtnActive: {
-        backgroundColor: theme.colors.textLink,
-    },
-    segmentLabel: {
-        fontSize: 13,
-        color: theme.colors.text,
-        ...Typography.default('semiBold'),
-    },
-    segmentLabelActive: {
-        color: '#FFFFFF',
-    },
-    switchRow: {
+    settingRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
-        backgroundColor: theme.colors.surfaceHigh,
-        borderRadius: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        minHeight: 48,
+    },
+    settingTitle: {
+        fontSize: 14,
+        color: theme.colors.text,
+        ...Typography.default('semiBold'),
+    },
+    segTrack: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(0, 0, 0, 0.28)'
+            : 'rgba(118, 118, 128, 0.14)',
+        borderRadius: 9,
+        padding: 2,
+        gap: 2,
+    },
+    segOption: {
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+        borderRadius: 7,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    segOptionActive: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(255, 255, 255, 0.20)'
+            : '#FFFFFF',
+        shadowColor: '#000',
+        shadowOpacity: runtime.themeName === 'dark' ? 0.3 : 0.12,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 1,
+    },
+    segLabel: {
+        fontSize: 12,
+        color: theme.colors.textSecondary,
+        ...Typography.default('semiBold'),
+    },
+    segLabelActive: {
+        color: theme.colors.text,
+    },
+    repoSummaryRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        height: 44,
+        paddingHorizontal: 14,
+        paddingBottom: 12,
+    },
+    repoChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        height: 32,
+        flexShrink: 1,
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(0, 0, 0, 0.24)'
+            : 'rgba(118, 118, 128, 0.10)',
+        paddingHorizontal: 10,
+        borderRadius: 9,
+    },
+    repoChipText: {
+        fontSize: 12,
+        color: theme.colors.text,
+        flexShrink: 1,
+        ...Typography.default(),
+    },
+    repoInputWrap: {
+        height: 44,
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        paddingBottom: 12,
+    },
+    repoInlineInput: {
+        height: 32,
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(0, 0, 0, 0.24)'
+            : 'rgba(118, 118, 128, 0.10)',
+        borderRadius: 9,
+        paddingHorizontal: 10,
+        paddingVertical: 0,
+        fontSize: 12,
+        color: theme.colors.text,
+        ...Typography.default(),
     },
     switchInfo: {
         flex: 1,
         gap: 2,
     },
     switchHint: {
-        fontSize: 11,
+        fontSize: 12,
         color: theme.colors.textSecondary,
         ...Typography.default(),
     },
     errorText: {
         fontSize: 12,
         color: theme.colors.status.error,
+        paddingHorizontal: 4,
         ...Typography.default(),
-    },
-    formButtons: {
-        flexDirection: 'row',
-        gap: 10,
-        marginTop: 4,
     },
     primaryBtn: {
         backgroundColor: theme.colors.textLink,
-        borderRadius: 10,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
+        borderRadius: 20,
+        paddingHorizontal: 20,
+        paddingVertical: 11,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    saveBtn: {
-        flex: 1,
     },
     primaryBtnText: {
         fontSize: 14,
         color: '#FFFFFF',
-        ...Typography.default('semiBold'),
-    },
-    secondaryBtn: {
-        flex: 1,
-        backgroundColor: theme.colors.surfaceHigh,
-        borderRadius: 10,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    secondaryBtnText: {
-        fontSize: 14,
-        color: theme.colors.text,
         ...Typography.default('semiBold'),
     },
     pressed: {

@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import * as React from 'react';
 import { Text } from '@/components/StyledText';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, Octicons } from '@expo/vector-icons';
 import { MachineIcon } from './MachineAvatar';
 import Constants from 'expo-constants';
 import { isTauriDesktop } from '@/utils/tauri';
@@ -29,7 +29,6 @@ import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
-import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
 
 const machineKey = (machine: Machine) => machine.id;
 // A machine's CLI update icon stands where Item's chevron would be, centered on it
@@ -43,8 +42,6 @@ export const SettingsView = React.memo(function SettingsView() {
     const isTablet = useIsTablet();
     const appVersion = Constants.expoConfig?.version || '1.0.0';
     const [devModeEnabled, setDevModeEnabled] = useLocalSettingMutable('devModeEnabled');
-    const [quickCommandsVisible, setQuickCommandsVisible] = React.useState(false);
-    const quickCommands = useSetting('quickCommands');
     const experiments = useSetting('experiments');
     // Already in the shared machine order; reordered with the action beside the title.
     const machines = useAllMachines();
@@ -165,7 +162,6 @@ export const SettingsView = React.memo(function SettingsView() {
     } = useDooTaskConnection();
 
     return (
-        <>
         <ItemList style={{ paddingTop: 0 }} containerStyle={{ paddingBottom: tabBottomPadding }}>
             {/* App Info Header */}
             <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
@@ -345,13 +341,14 @@ export const SettingsView = React.memo(function SettingsView() {
                         onPress={() => router.push('/settings/notifications')}
                     />
                 )}
-                <Item
-                    title={t('quickCommands.title')}
-                    subtitle={t('quickCommands.subtitle')}
-                    detail={quickCommands.length > 0 ? String(quickCommands.length) : undefined}
-                    icon={<Ionicons name="flash-outline" size={29} color="#FF9500" />}
-                    onPress={() => setQuickCommandsVisible(true)}
-                />
+                {isTablet && (
+                    <Item
+                        title={t('quickCommands.title')}
+                        subtitle={t('quickCommands.subtitle')}
+                        icon={<Octicons name="zap" size={26} color="#FF9500" />}
+                        onPress={() => router.push('/quick-commands')}
+                    />
+                )}
                 <Item
                     title={t('settings.featuresTitle')}
                     subtitle={t('settings.featuresSubtitle')}
@@ -428,11 +425,5 @@ export const SettingsView = React.memo(function SettingsView() {
             </ItemGroup>
 
         </ItemList>
-        <QuickCommandsSheet
-            visible={quickCommandsVisible}
-            mode="manage"
-            onClose={() => setQuickCommandsVisible(false)}
-        />
-        </>
     );
 });

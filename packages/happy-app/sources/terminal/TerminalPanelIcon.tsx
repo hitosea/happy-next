@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { Octicons } from '@expo/vector-icons';
 import Svg, { Path, Rect } from 'react-native-svg';
 
 /**
@@ -64,10 +65,6 @@ export const TerminalPanelIcon = memo(({ name, color, size = 16 }: {
                 </Svg>
             );
         case 'quick':
-            return (
-                <Svg height={size} viewBox="0 0 24 24" width={size}>
-                    <Path {...line} d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" strokeWidth={1.6} />
-                </Svg>
-            );
+            return <Octicons name="zap" size={size} color={color} />;
     }
 });

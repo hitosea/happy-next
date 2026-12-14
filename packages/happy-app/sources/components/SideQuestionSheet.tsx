@@ -88,6 +88,7 @@ function formatErrorMessage(code: SideQuestionErrorCode, fallback?: string): str
 
 const SheetTextInput = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
 const SNAP_POINTS = ['80%'];
+const BODY_SCROLL_CONTENT_STYLE = { flexGrow: 1 } as const;
 
 export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     visible,
@@ -354,7 +355,7 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     }, []);
 
     const controlFill = sheetFill(theme.colors.surface);
-    const composerBottomPadding = Math.max(sheetSafeAreaBottom(insets.bottom), 12);
+    const composerBottomPadding = Math.max(sheetSafeAreaBottom(insets.bottom), 14);
 
     return (
         <AppBottomSheet
@@ -405,100 +406,102 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
                 <BottomSheetScrollView
                     ref={scrollViewRef}
                     style={styles.body}
-                    contentContainerStyle={styles.bodyContent}
+                    contentContainerStyle={BODY_SCROLL_CONTENT_STYLE}
                     keyboardShouldPersistTaps="handled"
                 >
-                    {turns.length === 0 ? (
-                        <View style={styles.emptyState}>
-                            <Ionicons
-                                name="sparkles-outline"
-                                size={28}
-                                color={theme.colors.textSecondary}
-                            />
-                            <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
-                                {t('sideQuestion.emptyTitle')}
-                            </Text>
-                            <Text style={[styles.emptySubtitle, { color: theme.colors.textSecondary }]}>
-                                {t('sideQuestion.emptySubtitle')}
-                            </Text>
-                        </View>
-                    ) : (
-                        turns.map((turn) => (
-                            <View key={turn.id} style={styles.turnBlock}>
-                                <View style={[styles.questionBubble, { backgroundColor: controlFill }]}>
-                                    <Text style={[styles.questionText, { color: theme.colors.text }]}>
-                                        {turn.question}
-                                    </Text>
-                                </View>
-
-                                <View style={styles.answerArea}>
-                                    {turn.response.length > 0 && (
-                                        <MarkdownView markdown={turn.response} hideOptions />
-                                    )}
-
-                                    {turn.status === 'running' && (
-                                        <View style={styles.progressRow}>
-                                            <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                                            <Text style={[styles.progressText, { color: theme.colors.textSecondary }]}>
-                                                {turn.progressText ?? t('sideQuestion.thinking')}
-                                            </Text>
-                                            <Pressable
-                                                onPress={handleCancel}
-                                                disabled={cancelling}
-                                                style={[
-                                                    styles.cancelPill,
-                                                    { borderColor: theme.colors.divider },
-                                                    cancelling && { opacity: 0.5 },
-                                                ]}
-                                                accessibilityRole="button"
-                                            >
-                                                <Text style={[styles.cancelPillText, { color: theme.colors.text }]}>
-                                                    {t('sideQuestion.cancel')}
-                                                </Text>
-                                            </Pressable>
-                                        </View>
-                                    )}
-
-                                    {turn.status === 'completed' && turn.response.length > 0 && (
-                                        <View style={styles.answerActions}>
-                                            <Pressable
-                                                onPress={() => void handleCopyResponse(turn.response)}
-                                                style={styles.copyButton}
-                                                accessibilityRole="button"
-                                            >
-                                                <Ionicons name="copy-outline" size={14} color={theme.colors.textSecondary} />
-                                                <Text style={[styles.copyButtonText, { color: theme.colors.textSecondary }]}>
-                                                    {t('sideQuestion.copy')}
-                                                </Text>
-                                            </Pressable>
-                                        </View>
-                                    )}
-
-                                    {(turn.status === 'cancelled' || turn.status === 'error') && (
-                                        <View style={[styles.statusNotice, { backgroundColor: controlFill }]}>
-                                            <Ionicons
-                                                name={turn.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
-                                                size={16}
-                                                color={turn.status === 'cancelled' ? theme.colors.textSecondary : theme.colors.status.error}
-                                            />
-                                            <Text
-                                                style={[
-                                                    styles.statusNoticeText,
-                                                    {
-                                                        color: turn.status === 'cancelled'
-                                                            ? theme.colors.textSecondary
-                                                            : theme.colors.status.error,
-                                                    },
-                                                ]}
-                                            >
-                                                {turn.error ?? (turn.status === 'cancelled' ? t('sideQuestion.cancelled') : t('sideQuestion.genericError'))}
-                                            </Text>
-                                        </View>
-                                    )}
-                                </View>
+                    <View style={styles.bodyContent}>
+                        {turns.length === 0 ? (
+                            <View style={styles.emptyState}>
+                                <Ionicons
+                                    name="sparkles-outline"
+                                    size={28}
+                                    color={theme.colors.textSecondary}
+                                />
+                                <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
+                                    {t('sideQuestion.emptyTitle')}
+                                </Text>
+                                <Text style={[styles.emptySubtitle, { color: theme.colors.textSecondary }]}>
+                                    {t('sideQuestion.emptySubtitle')}
+                                </Text>
                             </View>
-                        ))
-                    )}
+                        ) : (
+                            turns.map((turn) => (
+                                <View key={turn.id} style={styles.turnBlock}>
+                                    <View style={[styles.questionBubble, { backgroundColor: controlFill }]}>
+                                        <Text style={[styles.questionText, { color: theme.colors.text }]}>
+                                            {turn.question}
+                                        </Text>
+                                    </View>
+
+                                    <View style={styles.answerArea}>
+                                        {turn.response.length > 0 && (
+                                            <MarkdownView markdown={turn.response} hideOptions />
+                                        )}
+
+                                        {turn.status === 'running' && (
+                                            <View style={styles.progressRow}>
+                                                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                                                <Text style={[styles.progressText, { color: theme.colors.textSecondary }]}>
+                                                    {turn.progressText ?? t('sideQuestion.thinking')}
+                                                </Text>
+                                                <Pressable
+                                                    onPress={handleCancel}
+                                                    disabled={cancelling}
+                                                    style={[
+                                                        styles.cancelPill,
+                                                        { borderColor: theme.colors.divider },
+                                                        cancelling && { opacity: 0.5 },
+                                                    ]}
+                                                    accessibilityRole="button"
+                                                >
+                                                    <Text style={[styles.cancelPillText, { color: theme.colors.text }]}>
+                                                        {t('sideQuestion.cancel')}
+                                                    </Text>
+                                                </Pressable>
+                                            </View>
+                                        )}
+
+                                        {turn.status === 'completed' && turn.response.length > 0 && (
+                                            <View style={styles.answerActions}>
+                                                <Pressable
+                                                    onPress={() => void handleCopyResponse(turn.response)}
+                                                    style={styles.copyButton}
+                                                    accessibilityRole="button"
+                                                >
+                                                    <Ionicons name="copy-outline" size={14} color={theme.colors.textSecondary} />
+                                                    <Text style={[styles.copyButtonText, { color: theme.colors.textSecondary }]}>
+                                                        {t('sideQuestion.copy')}
+                                                    </Text>
+                                                </Pressable>
+                                            </View>
+                                        )}
+
+                                        {(turn.status === 'cancelled' || turn.status === 'error') && (
+                                            <View style={[styles.statusNotice, { backgroundColor: controlFill }]}>
+                                                <Ionicons
+                                                    name={turn.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
+                                                    size={16}
+                                                    color={turn.status === 'cancelled' ? theme.colors.textSecondary : theme.colors.status.error}
+                                                />
+                                                <Text
+                                                    style={[
+                                                        styles.statusNoticeText,
+                                                        {
+                                                            color: turn.status === 'cancelled'
+                                                                ? theme.colors.textSecondary
+                                                                : theme.colors.status.error,
+                                                        },
+                                                    ]}
+                                                >
+                                                    {turn.error ?? (turn.status === 'cancelled' ? t('sideQuestion.cancelled') : t('sideQuestion.genericError'))}
+                                                </Text>
+                                            </View>
+                                        )}
+                                    </View>
+                                </View>
+                            ))
+                        )}
+                    </View>
                 </BottomSheetScrollView>
 
                 {/* Plain-text follow-up composer */}
@@ -508,25 +511,19 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
                         onChangeText={setInput}
                         placeholder={t('sideQuestion.placeholder')}
                         placeholderTextColor={theme.colors.textSecondary}
-                        multiline
                         maxLength={8000}
                         editable={!activeRequestId}
+                        returnKeyType="send"
+                        blurOnSubmit={false}
+                        onSubmitEditing={handleSubmitInput}
                         style={[
                             styles.composerInput,
                             {
                                 color: theme.colors.text,
                                 backgroundColor: controlFill,
+                                borderColor: theme.colors.divider,
                             },
                         ]}
-                        onKeyPress={(event) => {
-                            if (Platform.OS === 'web') {
-                                const nativeEvent = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean };
-                                if (nativeEvent.key === 'Enter' && !nativeEvent.shiftKey) {
-                                    event.preventDefault();
-                                    handleSubmitInput();
-                                }
-                            }
-                        }}
                     />
                     {activeRequestId ? (
                         <Pressable
@@ -687,7 +684,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 4,
         paddingVertical: 4,
-        paddingHorizontal: 6,
+        paddingRight: 8,
         borderRadius: 6,
     },
     copyButtonText: {
@@ -707,26 +704,25 @@ const styles = StyleSheet.create({
     },
     composer: {
         flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 8,
-        paddingHorizontal: 12,
-        paddingTop: 10,
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 16,
+        paddingTop: 12,
         borderTopWidth: StyleSheet.hairlineWidth,
     },
     composerInput: {
         flex: 1,
-        minHeight: 40,
-        maxHeight: 120,
-        borderRadius: 16,
+        height: 40,
+        borderRadius: 20,
+        borderWidth: StyleSheet.hairlineWidth,
         paddingHorizontal: 14,
-        paddingVertical: 10,
+        paddingVertical: 0,
         fontSize: 14,
-        lineHeight: 20,
     },
     sendButton: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         alignItems: 'center',
         justifyContent: 'center',
     },
