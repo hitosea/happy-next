@@ -177,6 +177,7 @@ export type ReducerState = {
         contextWindowSize?: number;
         timestamp: number;
     };
+    latestUsageSeq?: number | null;
 };
 
 export function createReducer(): ReducerState {
@@ -288,14 +289,17 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
         // Handle context reset events - reset state and let the message be shown
         if (msg.role === 'event' && msg.content.type === 'message' && msg.content.message === 'Context was reset') {
             // Reset usage to zero
-            state.latestUsage = {
-                inputTokens: 0,
-                outputTokens: 0,
-                cacheCreation: 0,
-                cacheRead: 0,
-                contextSize: 0,
-                timestamp: msg.createdAt  // Use message timestamp to avoid blocking older usage data
-            };
+            if (shouldUpdateLatestUsage(state, msg.createdAt, msg.seq)) {
+                state.latestUsage = {
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    cacheCreation: 0,
+                    cacheRead: 0,
+                    contextSize: 0,
+                    timestamp: msg.createdAt  // Use message timestamp to avoid blocking older usage data
+                };
+                state.latestUsageSeq = typeof msg.seq === 'number' ? msg.seq : null;
+            }
             // Don't continue - let the event be processed normally to create a message
         }
 
@@ -307,14 +311,17 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
             && (msg.content.message === 'Compaction completed' || msg.content.message === 'Context compacted')
         ) {
             // Reset usage/context to zero
-            state.latestUsage = {
-                inputTokens: 0,
-                outputTokens: 0,
-                cacheCreation: 0,
-                cacheRead: 0,
-                contextSize: 0,
-                timestamp: msg.createdAt  // Use message timestamp to avoid blocking older usage data
-            };
+            if (shouldUpdateLatestUsage(state, msg.createdAt, msg.seq)) {
+                state.latestUsage = {
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    cacheCreation: 0,
+                    cacheRead: 0,
+                    contextSize: 0,
+                    timestamp: msg.createdAt  // Use message timestamp to avoid blocking older usage data
+                };
+                state.latestUsageSeq = typeof msg.seq === 'number' ? msg.seq : null;
+            }
             // Don't continue - let the event be processed normally to create a message
         }
 
@@ -646,7 +653,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
             // subagent messages the tracer fails to link still carry isSidechain=true,
             // and their usage must not override the main session's context window.
             if (msg.usage && !msg.isSidechain) {
-                processUsageData(state, msg.usage, msg.createdAt, msg.contextWindowSize);
+                processUsageData(state, msg.usage, msg.createdAt, msg.contextWindowSize, msg.seq);
             }
 
             // Process text and thinking content (tool calls handled in Phase 2)
@@ -1192,9 +1199,33 @@ function allocateId() {
     return Math.random().toString(36).substring(2, 15);
 }
 
-function processUsageData(state: ReducerState, usage: UsageData, timestamp: number, contextWindowSize?: number) {
+function shouldUpdateLatestUsage(state: ReducerState, timestamp: number, seq?: number | null): boolean {
+    if (!state.latestUsage) {
+        return true;
+    }
+    if (timestamp > state.latestUsage.timestamp) {
+        return true;
+    }
+    if (timestamp < state.latestUsage.timestamp) {
+        return false;
+    }
+    // Same millisecond: use seq as authoritative order when both messages carry one;
+    // otherwise allow the later-arriving update so consecutive same-ms updates are not dropped.
+    if (typeof seq === 'number' && typeof state.latestUsageSeq === 'number') {
+        return seq > state.latestUsageSeq;
+    }
+    return true;
+}
+
+function processUsageData(
+    state: ReducerState,
+    usage: UsageData,
+    timestamp: number,
+    contextWindowSize?: number,
+    seq?: number | null,
+) {
     // Only update if this is newer than the current latest usage
-    if (!state.latestUsage || timestamp > state.latestUsage.timestamp) {
+    if (shouldUpdateLatestUsage(state, timestamp, seq)) {
         state.latestUsage = {
             inputTokens: usage.input_tokens,
             outputTokens: usage.output_tokens,
@@ -1204,6 +1235,7 @@ function processUsageData(state: ReducerState, usage: UsageData, timestamp: numb
             ...(contextWindowSize ? { contextWindowSize } : {}),
             timestamp: timestamp
         };
+        state.latestUsageSeq = typeof seq === 'number' ? seq : null;
     }
 }
 

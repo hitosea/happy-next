@@ -105,6 +105,80 @@ export type ParsedCompactCommand = {
   args: string | null;
 };
 
+export type DeepSeekContextUsage = { used: number; size: number };
+
+export function parseDeepSeekContextUsage(payload: unknown): DeepSeekContextUsage | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const { used, size } = payload as { used?: unknown; size?: unknown };
+  if (
+    typeof used !== 'number'
+    || typeof size !== 'number'
+    || !Number.isFinite(used)
+    || !Number.isFinite(size)
+    || used <= 0
+    || size <= 0
+  ) {
+    return null;
+  }
+  return { used, size };
+}
+
+function isSameDeepSeekContextUsage(a: DeepSeekContextUsage | null, b: DeepSeekContextUsage | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.used === b.used && a.size === b.size;
+}
+
+export class DeepSeekContextUsageTracker {
+  contextUsage: DeepSeekContextUsage | null = null;
+  lastSentContextUsage: DeepSeekContextUsage | null = null;
+
+  constructor(private readonly send: (usage: DeepSeekContextUsage) => void) {}
+
+  reset(): void {
+    this.contextUsage = null;
+    this.lastSentContextUsage = null;
+  }
+
+  handleUsageUpdate(payload: unknown, compacting: boolean): boolean {
+    const valid = parseDeepSeekContextUsage(payload);
+    if (!valid) return false;
+    this.contextUsage = valid;
+    if (compacting) return false;
+    return this.sendIfChanged();
+  }
+
+  sendIfChanged(force = false): boolean {
+    if (!this.contextUsage) return false;
+    if (!force && isSameDeepSeekContextUsage(this.contextUsage, this.lastSentContextUsage)) {
+      return false;
+    }
+    const next = { used: this.contextUsage.used, size: this.contextUsage.size };
+    this.lastSentContextUsage = next;
+    this.send(next);
+    return true;
+  }
+
+  preparePostCompactionUsage(usage: DeepSeekContextUsage | null): void {
+    if (usage) {
+      const next = { used: usage.used, size: usage.size };
+      this.contextUsage = next;
+      this.lastSentContextUsage = next;
+    } else {
+      this.reset();
+    }
+  }
+
+  sendPostCompactionUsage(usage: DeepSeekContextUsage): void {
+    const next = { used: usage.used, size: usage.size };
+    if (!this.contextUsage) {
+      this.contextUsage = next;
+    }
+    this.lastSentContextUsage = next;
+    this.send(next);
+  }
+}
+
 /** Parses `/plan`, `/plan off`, and `/plan <message>` matching DeepSeek Harness conventions. */
 export function parseDeepSeekPlanCommand(text: string): ParsedPlanCommand | null {
   const trimmed = text.trim();
@@ -534,7 +608,14 @@ export async function runDeepSeek(opts: {
   let appliedModel: string | null = null;
   let appliedEffort: string | null = null;
   let defaultModel: string | null = null;
-  let contextUsage: { used: number; size: number } | null = null;
+  const contextUsageTracker = new DeepSeekContextUsageTracker((usage) => {
+    session.sendAgentMessage('deepseek', {
+      type: 'token_count',
+      context_used_tokens: usage.used,
+      context_window_size: usage.size,
+      id: randomUUID(),
+    });
+  });
   let usageReportedThrough = -1;
 
   let accumulatedResponse = '';
@@ -573,14 +654,8 @@ export async function runDeepSeek(opts: {
     if (tokens.total > 0) session.sendUsageReport({ key: 'deepseek-session', tokens: { ...tokens }, cost: { total: 0 } });
   };
 
-  const sendContextUsage = () => {
-    if (!contextUsage) return;
-    session.sendAgentMessage('deepseek', {
-      type: 'token_count',
-      context_used_tokens: contextUsage.used,
-      context_window_size: contextUsage.size,
-      id: randomUUID(),
-    });
+  const sendContextUsage = (force = false) => {
+    contextUsageTracker.sendIfChanged(force);
   };
 
   const describeError = (error: unknown): string => {
@@ -660,7 +735,7 @@ export async function runDeepSeek(opts: {
 
       case 'event': {
         if (msg.name === 'usage_update') {
-          contextUsage = msg.payload as { used: number; size: number };
+          contextUsageTracker.handleUsageUpdate(msg.payload, compacting);
           break;
         }
         if (msg.name === 'config_options_update') {
@@ -770,20 +845,13 @@ export async function runDeepSeek(opts: {
                 && event.contextWindow > 0
                 ? { used: event.usedTokens, size: event.contextWindow }
                 : null;
-              if (compactUsage) {
-                contextUsage = compactUsage;
-              }
+              contextUsageTracker.preparePostCompactionUsage(compactUsage);
               session.sendCompactSummary(summary);
               void session.flush().catch(() => undefined).finally(() => {
                 messageBuffer.addMessage('Compaction completed', 'status');
                 session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
                 if (compactUsage) {
-                  session.sendAgentMessage('deepseek', {
-                    type: 'token_count',
-                    context_used_tokens: compactUsage.used,
-                    context_window_size: compactUsage.size,
-                    id: randomUUID(),
-                  });
+                  contextUsageTracker.sendPostCompactionUsage(compactUsage);
                 }
               });
             } else {
@@ -812,7 +880,7 @@ export async function runDeepSeek(opts: {
     appliedModel = null;
     appliedEffort = null;
     appliedSystemPrompt = undefined;
-    contextUsage = null;
+    contextUsageTracker.reset();
     try {
       await backend.startSession();
     } catch (error) {
@@ -983,7 +1051,7 @@ export async function runDeepSeek(opts: {
       if (updates.length > 0) {
         await session.sendBackfillBatch(buildAcpBackfillMessages(updates, resumeSessionId, 'deepseek'), 'replace');
       }
-      sendContextUsage();
+      sendContextUsage(true);
       messageBuffer.addMessage('Resumed previous DeepSeek conversation', 'status');
     }
   } catch (error) {
@@ -1044,6 +1112,7 @@ export async function runDeepSeek(opts: {
           appliedSystemPrompt = undefined;
           hasSessionHistory = false;
           deepSeekSessionId = undefined;
+          contextUsageTracker.reset();
           closeSteerBridge();
           await previous?.dispose();
         });
@@ -1096,8 +1165,11 @@ export async function runDeepSeek(opts: {
                 messageBuffer.addMessage('Compaction completed', 'status');
                 session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
                 if (typeof result.usedTokens === 'number' && typeof result.contextWindow === 'number' && result.contextWindow > 0) {
-                  contextUsage = { used: result.usedTokens, size: result.contextWindow };
-                  sendContextUsage();
+                  const compactUsage = { used: result.usedTokens, size: result.contextWindow };
+                  contextUsageTracker.preparePostCompactionUsage(compactUsage);
+                  contextUsageTracker.sendPostCompactionUsage(compactUsage);
+                } else {
+                  contextUsageTracker.reset();
                 }
                 await reportUsage(sessionId).catch((error) => logger.debug('[DeepSeek] Cannot report usage after compaction', error));
               } else if (result.status === 'noop') {

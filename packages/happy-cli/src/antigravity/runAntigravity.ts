@@ -86,6 +86,262 @@ type AntigravityMode = {
 
 const INTERRUPTED_MESSAGE = '[Request interrupted by user]';
 
+export type AntigravityContextUsage = { used: number; size: number };
+
+export function parseAntigravityContextUsage(payload: unknown): AntigravityContextUsage | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const { used, size } = payload as { used?: unknown; size?: unknown };
+  if (
+    typeof used !== 'number'
+    || typeof size !== 'number'
+    || !Number.isFinite(used)
+    || !Number.isFinite(size)
+    || used <= 0
+    || size <= 0
+  ) {
+    return null;
+  }
+  return { used, size };
+}
+
+function isSameAntigravityContextUsage(a: AntigravityContextUsage | null, b: AntigravityContextUsage | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.used === b.used && a.size === b.size;
+}
+
+export function extractReplayedAntigravityContextUsage(
+  replayed: readonly SessionNotification['update'][],
+): AntigravityContextUsage | null {
+  for (let i = replayed.length - 1; i >= 0; i--) {
+    const update = replayed[i] as { sessionUpdate?: string; used?: unknown; size?: unknown } | undefined;
+    if (update?.sessionUpdate !== 'usage_update') continue;
+    const valid = parseAntigravityContextUsage(update);
+    if (valid) return valid;
+  }
+  return null;
+}
+
+export class AntigravityContextUsageTracker {
+  contextUsage: AntigravityContextUsage | null = null;
+  lastSentContextUsage: AntigravityContextUsage | null = null;
+  private staleCompactionUsage: AntigravityContextUsage | null = null;
+  private suppressedCompactionUsageCount = 0;
+
+  constructor(private readonly send: (usage: AntigravityContextUsage) => void) {}
+
+  beginTurn(): void {
+    this.staleCompactionUsage = null;
+    this.suppressedCompactionUsageCount = 0;
+  }
+
+  reset(): void {
+    this.contextUsage = null;
+    this.lastSentContextUsage = null;
+    this.staleCompactionUsage = null;
+    this.suppressedCompactionUsageCount = 0;
+  }
+
+  /**
+   * Returns true when a valid usage_update reports strictly fewer tokens than the previous known
+   * reading — the primary in-turn signal that agy just completed an automatic compaction.
+   */
+  isUsageDrop(payload: unknown): boolean {
+    const valid = parseAntigravityContextUsage(payload);
+    if (!valid || !this.contextUsage) return false;
+    return valid.used < this.contextUsage.used;
+  }
+
+  handleUsageUpdate(payload: unknown, compacting: boolean): boolean {
+    const valid = parseAntigravityContextUsage(payload);
+    if (!valid) return false;
+    if (compacting) {
+      this.suppressedCompactionUsageCount += 1;
+      if (this.suppressedCompactionUsageCount === 1) {
+        // agy's first usage_update in a /compact turn carries the pre-compaction summarization
+        // total. Keep it only as a turn-end fallback in case compaction fails without a checkpoint.
+        this.contextUsage = valid;
+        this.staleCompactionUsage = valid;
+        return false;
+      }
+      // A second usage_update in the same turn means compaction already finished and agy moved on
+      // to the follow-up task (e.g. `/compact <instructions>`). Stream it live immediately.
+      this.staleCompactionUsage = null;
+      this.contextUsage = valid;
+      return this.sendIfChanged();
+    }
+    this.staleCompactionUsage = null;
+    this.contextUsage = valid;
+    return this.sendIfChanged();
+  }
+
+  /**
+   * Called right after `Compaction completed` is emitted (which resets the app's usage bar).
+   * If we still only hold the stale pre-compaction reading, clear it so the bar stays reset until
+   * a fresh post-compaction reading arrives. If a fresh post-compaction reading already arrived
+   * before the transcript scan finished, re-emit it immediately so the bar reflects the new value.
+   */
+  afterCompactionCompleted(): boolean {
+    if (!this.contextUsage || isSameAntigravityContextUsage(this.contextUsage, this.staleCompactionUsage)) {
+      this.reset();
+      return false;
+    }
+    this.lastSentContextUsage = null;
+    return this.sendIfChanged();
+  }
+
+  initFromReplayed(replayed: readonly SessionNotification['update'][]): AntigravityContextUsage | null {
+    const replayedUsage = extractReplayedAntigravityContextUsage(replayed);
+    if (replayedUsage) {
+      this.staleCompactionUsage = null;
+      this.contextUsage = replayedUsage;
+    }
+    return replayedUsage;
+  }
+
+  sendIfChanged(): boolean {
+    if (!this.contextUsage || isSameAntigravityContextUsage(this.contextUsage, this.lastSentContextUsage)) {
+      return false;
+    }
+    const next = { used: this.contextUsage.used, size: this.contextUsage.size };
+    this.lastSentContextUsage = next;
+    this.send(next);
+    return true;
+  }
+}
+
+export interface AntigravityCompactionCoordinatorDeps {
+  readTranscript: (sessionId: string) => Promise<Awaited<ReturnType<typeof readAntigravityTranscript>>>;
+  readSummary: (sessionId: string, stepIndex: number, fallbackContent?: string) => Promise<string | null>;
+  onAutoCompactionStarted: () => void;
+  onCompactSummary: (summary: string) => void;
+  flushSession: () => Promise<void>;
+  onCompactionCompleted: () => void;
+  onMidTurnCompactionSettled: () => void;
+  retryDelayMs?: number;
+}
+
+export interface AntigravityTurnCompactionOutcome {
+  shouldResetContextUsage: boolean;
+  compactionFailed: boolean;
+}
+
+/**
+ * Reports Antigravity `CHECKPOINT` compactions as soon as they land in `transcript.jsonl`
+ * (including mid-turn for `/compact <follow-up>` and automatic compactions), while deduplicating
+ * across mid-turn scans and the turn-end `finally` fallback.
+ */
+export class AntigravityCompactionCoordinator {
+  checkpointReportedThrough = -1;
+  private turnActive = false;
+  private isCompactCommand = false;
+  private turnCheckpointsReported = 0;
+  private compactionCompletedEmitted = false;
+  private scanChain: Promise<void> = Promise.resolve();
+  private retryTimer: NodeJS.Timeout | null = null;
+  private readonly retryDelayMs: number;
+
+  constructor(private readonly deps: AntigravityCompactionCoordinatorDeps) {
+    this.retryDelayMs = deps.retryDelayMs ?? 200;
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  resetSession(lastStep = -1): void {
+    this.clearRetryTimer();
+    this.checkpointReportedThrough = lastStep;
+    this.turnActive = false;
+    this.isCompactCommand = false;
+    this.turnCheckpointsReported = 0;
+    this.compactionCompletedEmitted = false;
+  }
+
+  beginTurn(isCompactCommand: boolean): void {
+    this.clearRetryTimer();
+    this.turnActive = true;
+    this.isCompactCommand = isCompactCommand;
+    this.turnCheckpointsReported = 0;
+    this.compactionCompletedEmitted = false;
+  }
+
+  scheduleMidTurnCheck(sessionId: string | undefined, options?: { retryIfEmpty?: boolean }): Promise<void> {
+    if (!sessionId || !this.turnActive) return this.scanChain;
+    const next = this.scanChain
+      .catch(() => {})
+      .then(async () => {
+        if (!this.turnActive) return;
+        const steps = await this.deps.readTranscript(sessionId).catch(() => []);
+        const { checkpoints } = antigravityCheckpointsAfter(steps, this.checkpointReportedThrough);
+        if (checkpoints.length > 0) {
+          this.clearRetryTimer();
+          this.checkpointReportedThrough = checkpoints[checkpoints.length - 1]!.step_index;
+          if (!this.isCompactCommand && this.turnCheckpointsReported === 0) {
+            this.deps.onAutoCompactionStarted();
+          }
+          for (const checkpoint of checkpoints) {
+            const summary = await this.deps.readSummary(sessionId, checkpoint.step_index, checkpoint.content);
+            this.deps.onCompactSummary(summary ?? 'Context compacted.');
+            this.turnCheckpointsReported += 1;
+          }
+          await this.deps.flushSession();
+          this.deps.onCompactionCompleted();
+          this.compactionCompletedEmitted = true;
+          this.deps.onMidTurnCompactionSettled();
+          return;
+        }
+        if (options?.retryIfEmpty && this.turnActive && !this.retryTimer) {
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            void this.scheduleMidTurnCheck(sessionId, { retryIfEmpty: false });
+          }, this.retryDelayMs);
+          this.retryTimer.unref?.();
+        }
+      });
+    this.scanChain = next;
+    return next;
+  }
+
+  async finishTurn(params: {
+    sessionId: string | undefined;
+    steps: Awaited<ReturnType<typeof readAntigravityTranscript>>;
+    abortRequested: boolean;
+  }): Promise<AntigravityTurnCompactionOutcome> {
+    this.turnActive = false;
+    this.clearRetryTimer();
+    await this.scanChain.catch(() => {});
+
+    let shouldResetContextUsage = false;
+    if (params.sessionId) {
+      const { checkpoints, hasPlannerResponseAfterLastCheckpoint } = antigravityCheckpointsAfter(
+        params.steps,
+        this.checkpointReportedThrough,
+      );
+      if (checkpoints.length > 0) {
+        this.checkpointReportedThrough = checkpoints[checkpoints.length - 1]!.step_index;
+        if (!this.isCompactCommand && this.turnCheckpointsReported === 0) {
+          this.deps.onAutoCompactionStarted();
+        }
+        for (const checkpoint of checkpoints) {
+          const summary = await this.deps.readSummary(params.sessionId, checkpoint.step_index, checkpoint.content);
+          this.deps.onCompactSummary(summary ?? 'Context compacted.');
+          this.turnCheckpointsReported += 1;
+        }
+        if (!hasPlannerResponseAfterLastCheckpoint && !this.compactionCompletedEmitted) {
+          shouldResetContextUsage = true;
+        }
+      }
+    }
+
+    const compactionFailed = this.isCompactCommand && this.turnCheckpointsReported === 0 && !params.abortRequested;
+    return { shouldResetContextUsage, compactionFailed };
+  }
+}
+
 export async function runAntigravity(opts: {
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
@@ -253,11 +509,23 @@ export async function runAntigravity(opts: {
   let appliedEffort: string | null = null;
   // The model a fresh agy session starts with, used when the app asks for the default.
   let defaultModel: string | null = null;
-  // How full the context window is, as agy last reported it; sent to the app after each turn.
-  let contextUsage: { used: number; size: number } | null = null;
+  // How full the context window is, as agy last reported it; streamed per model step with deduplication.
+  const contextUsageTracker = new AntigravityContextUsageTracker((usage) => {
+    session.sendAgentMessage('antigravity', {
+      type: 'token_count',
+      context_used_tokens: usage.used,
+      context_window_size: usage.size,
+      id: randomUUID(),
+    });
+  });
   // The last step of agy's transcript whose tokens are in the usage report. A restored session
   // starts from its last step, so the history it brings is not counted again.
   let usageReportedThrough = -1;
+
+  // Queued messages steered into the running turn ("插话")
+  let steerable = false;
+  let compacting = false;
+  let mainPromptInFlight = false;
 
   let accumulatedResponse = '';
   let accumulatedThinking = '';
@@ -293,9 +561,42 @@ export async function runAntigravity(opts: {
     accumulatedResponse = '';
   };
 
+  const compactionCoordinator = new AntigravityCompactionCoordinator({
+    readTranscript: (sessionId) => readAntigravityTranscript(sessionId),
+    readSummary: (sessionId, stepIndex, fallbackContent) => readAntigravityCompactSummary(sessionId, stepIndex, fallbackContent),
+    onAutoCompactionStarted: () => {
+      flushResponse();
+      messageBuffer.addMessage('Compaction started', 'status');
+      session.sendSessionEvent({ type: 'message', message: 'Compaction started' });
+    },
+    onCompactSummary: (summary) => {
+      session.sendCompactSummary(summary);
+    },
+    flushSession: () => session.flush(),
+    onCompactionCompleted: () => {
+      messageBuffer.addMessage('Compaction completed', 'status');
+      session.sendSessionEvent({ type: 'message', message: 'Compaction completed' });
+    },
+    onMidTurnCompactionSettled: () => {
+      compacting = false;
+      if (mainPromptInFlight) {
+        steerable = true;
+      }
+      contextUsageTracker.afterCompactionCompleted();
+    },
+  });
+
+  const exitCompactingPhase = () => {
+    if (!compacting) return;
+    compacting = false;
+    if (mainPromptInFlight) {
+      steerable = true;
+    }
+    void compactionCoordinator.scheduleMidTurnCheck(antigravityBackend?.getSessionId() ?? undefined);
+  };
+
   const sendContextUsage = () => {
-    if (!contextUsage) return;
-    session.sendAgentMessage('antigravity', { type: 'token_count', context_used_tokens: contextUsage.used, context_window_size: contextUsage.size, id: randomUUID() });
+    contextUsageTracker.sendIfChanged();
   };
 
   const describeError = (error: unknown): string => {
@@ -312,6 +613,7 @@ export async function runAntigravity(opts: {
     switch (msg.type) {
       case 'model-output':
         if (!msg.textDelta) break;
+        exitCompactingPhase();
         flushThinking();
         if (accumulatedResponse) {
           messageBuffer.updateLastMessage(msg.textDelta, 'assistant');
@@ -333,6 +635,7 @@ export async function runAntigravity(opts: {
         break;
 
       case 'tool-call': {
+        exitCompactingPhase();
         flushResponse();
         const input = inlinePreviewHtmlFileArgs(msg.toolName, msg.args) ?? {};
         if (msg.toolName === 'TodoWrite' && Array.isArray((input as { todos?: unknown }).todos)) {
@@ -355,6 +658,7 @@ export async function runAntigravity(opts: {
       }
 
       case 'fs-edit':
+        exitCompactingPhase();
         messageBuffer.addMessage(`File edit: ${msg.description}`, 'tool');
         session.sendAgentMessage('antigravity', { type: 'file-edit', description: msg.description, filePath: msg.path || 'unknown', id: randomUUID() });
         break;
@@ -389,7 +693,28 @@ export async function runAntigravity(opts: {
           break;
         }
         if (msg.name === 'usage_update') {
-          contextUsage = msg.payload as { used: number; size: number };
+          const wasCompacting = compacting;
+          const usageDropped = !wasCompacting && contextUsageTracker.isUsageDrop(msg.payload);
+          const emitted = contextUsageTracker.handleUsageUpdate(msg.payload, wasCompacting);
+          const currentSessionId = antigravityBackend?.getSessionId() ?? undefined;
+          if (wasCompacting) {
+            if (emitted) {
+              // 2nd+ usage_update during a /compact turn: compaction already finished and agy
+              // moved on to the follow-up task. Lift suppression and flush any checkpoint summary.
+              compacting = false;
+              if (mainPromptInFlight) {
+                steerable = true;
+              }
+              void compactionCoordinator.scheduleMidTurnCheck(currentSessionId);
+            } else if (parseAntigravityContextUsage(msg.payload)) {
+              // 1st usage_update from compaction summarization: check transcript right away
+              // (with one short retry in case agy flushes transcript.jsonl right after the event).
+              void compactionCoordinator.scheduleMidTurnCheck(currentSessionId, { retryIfEmpty: true });
+            }
+          } else if (usageDropped) {
+            // Token count dropped mid-turn: likely automatic compaction; surface checkpoint promptly.
+            void compactionCoordinator.scheduleMidTurnCheck(currentSessionId, { retryIfEmpty: true });
+          }
           break;
         }
         if (msg.name === 'config_options_update') {
@@ -434,6 +759,7 @@ export async function runAntigravity(opts: {
         }
         if (msg.name === 'thinking') {
           const text = String((msg.payload as { text?: string } | undefined)?.text ?? '');
+          if (text) exitCompactingPhase();
           messageBuffer.updateLastMessage(`[Thinking] ${text.substring(0, 100)}...`, 'system');
           if (accumulatedResponse) flushResponse();
           accumulatedThinking += text;
@@ -475,7 +801,7 @@ export async function runAntigravity(opts: {
     appliedModel = null;
     appliedEffort = null;
     appliedSystemPrompt = undefined;
-    contextUsage = null;
+    contextUsageTracker.reset();
     lastPlanSignature = null;
     try {
       await backend.startSession();
@@ -488,7 +814,9 @@ export async function runAntigravity(opts: {
     defaultModel ??= appliedModel;
     const antigravitySessionId = backend.getSessionId() ?? undefined;
     session.updateMetadata((current) => ({ ...current, antigravitySessionId }));
-    usageReportedThrough = antigravityUsageAfter(antigravitySessionId ? await readAntigravityTranscript(antigravitySessionId) : [], -1).lastStep;
+    const initialSteps = antigravitySessionId ? await readAntigravityTranscript(antigravitySessionId) : [];
+    usageReportedThrough = antigravityUsageAfter(initialSteps, -1).lastStep;
+    compactionCoordinator.resetSession(usageReportedThrough);
     logger.debug('[Antigravity] Session started', { antigravitySessionId, resumeSessionId, appliedMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return replayed;
   };
@@ -551,9 +879,6 @@ export async function runAntigravity(opts: {
     }
   };
 
-  // Queued messages steered into the running turn ("插话")
-  let steerable = false;
-  let compacting = false;
   const steering = new AntigravitySteering({
     sessionId: () => antigravityBackend?.getSessionId() ?? null,
     report: (pendingId, outcome) => {
@@ -626,6 +951,7 @@ export async function runAntigravity(opts: {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'antigravity'), 'replace');
+      contextUsageTracker.initFromReplayed(replayed);
       sendContextUsage();
       messageBuffer.addMessage('Resumed previous Antigravity conversation', 'status');
     } else if (resumeSessionId) {
@@ -689,6 +1015,8 @@ export async function runAntigravity(opts: {
         idleResumeSessionId = undefined;
         appliedSystemPrompt = undefined;
         hasSessionHistory = false;
+        contextUsageTracker.reset();
+        compactionCoordinator.resetSession(-1);
         lastPlanSignature = null;
         permissionHandler.reset();
         permissionHandler.clearSessionApprovals();
@@ -704,6 +1032,8 @@ export async function runAntigravity(opts: {
       }
       isProcessingMessage = true;
       compacting = isCompactCommand;
+      contextUsageTracker.beginTurn();
+      compactionCoordinator.beginTurn(isCompactCommand);
       abortRequested = false;
       abortFeedbackSent = false;
       taskStartedSent = false;
@@ -758,6 +1088,7 @@ export async function runAntigravity(opts: {
         await applyPermissionMode(backend, batch.mode.permissionMode);
 
         const promptToSend = await stageAndAppendImagesToPrompt(process.cwd(), batch.message, batch.mode.images);
+        mainPromptInFlight = true;
         steerable = !isCompactCommand;
         hasSessionHistory = true;
         const mainPrompt = backend.sendPrompt(backend.getSessionId()!, promptToSend);
@@ -765,6 +1096,7 @@ export async function runAntigravity(opts: {
         await mainPrompt;
         // Wait for any steered prompts that took over the turn before closing it.
         await steering.settle();
+        mainPromptInFlight = false;
         steerable = false;
         // The ACP SDK dispatches notifications without awaiting them, so the last
         // chunks of the turn can still be queued when the prompt response resolves.
@@ -775,14 +1107,14 @@ export async function runAntigravity(opts: {
         if (!abortRequested) sendAgentText(describeError(error));
       } finally {
         await steering.settle();
+        mainPromptInFlight = false;
         steerable = false;
         compacting = false;
         permissionHandler.reset();
         const usageSessionId = antigravityBackend?.getSessionId();
-        let shouldResetContextUsage = false;
-        let compactionFailed = false;
+        let steps: Awaited<ReturnType<typeof readAntigravityTranscript>> = [];
         if (usageSessionId) {
-          const steps = await readAntigravityTranscript(usageSessionId).catch((error) => {
+          steps = await readAntigravityTranscript(usageSessionId).catch((error) => {
             logger.debug('[Antigravity] Cannot read transcript', error);
             return [];
           });
@@ -790,25 +1122,15 @@ export async function runAntigravity(opts: {
           const { lastStep, tokens } = antigravityUsageAfter(steps, previousStep);
           usageReportedThrough = lastStep;
           if (tokens.total > 0) session.sendUsageReport({ key: 'antigravity-session', tokens, cost: { total: 0 } });
-
-          const { checkpoints, hasPlannerResponseAfterLastCheckpoint } = antigravityCheckpointsAfter(steps, previousStep);
-          if (checkpoints.length > 0) {
-            for (const checkpoint of checkpoints) {
-              const summary = await readAntigravityCompactSummary(usageSessionId, checkpoint.step_index, checkpoint.content);
-              session.sendCompactSummary(summary ?? 'Context compacted.');
-            }
-            messageBuffer.addMessage('Compaction completed', 'status');
-            if (!hasPlannerResponseAfterLastCheckpoint) {
-              // agy's usage_update for a standalone /compact reports the pre-compaction context
-              // used to generate the checkpoint summary, not the compacted window size.
-              contextUsage = null;
-              shouldResetContextUsage = true;
-            }
-          } else if (isCompactCommand && !abortRequested) {
-            compactionFailed = true;
-          }
-        } else if (isCompactCommand && !abortRequested) {
-          compactionFailed = true;
+        }
+        const { shouldResetContextUsage, compactionFailed } = await compactionCoordinator.finishTurn({
+          sessionId: usageSessionId ?? undefined,
+          steps,
+          abortRequested,
+        });
+        if (shouldResetContextUsage) {
+          messageBuffer.addMessage('Compaction completed', 'status');
+          contextUsageTracker.reset();
         }
 
         flushResponse();
