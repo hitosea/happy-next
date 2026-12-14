@@ -43,6 +43,8 @@ import {
     fetchClaudeAccountUsage,
     registerSessionUsageHandler,
 } from '@/accountUsage';
+import { SideQuestionRpcController } from '@/modules/common/sideQuestion';
+import { createClaudeSideQuestionProvider, hasClaudeSideQuestionCapability } from './claudeSideQuestion';
 
 /** JavaScript runtime to use for spawning Claude Code */
 export type JsRuntime = 'node' | 'bun'
@@ -291,6 +293,34 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     });
     registerSessionUsageHandler(session.rpcHandlerManager, claudeUsageController);
 
+    // Native Claude /btw side_question RPC controller registered at session scope so
+    // local mode returns `no_conversation` instead of `unsupported`, and remote mode
+    // reuses the same controller against `currentSession?.activeQuery`.
+    let sideQuestionSupported: boolean | null = null;
+    const claudeSideQuestionController = new SideQuestionRpcController(
+        createClaudeSideQuestionProvider({
+            getQuery: () => currentSession?.activeQuery ?? null,
+            isSupported: () => {
+                const activeInit = currentSession?.activeQuery?.getInitializeResponse();
+                if (activeInit) {
+                    return hasClaudeSideQuestionCapability(activeInit);
+                }
+                return sideQuestionSupported !== false;
+            },
+            onUnsupportedDetected: () => {
+                logger.debug('[start] Claude CLI rejected side_question; downgrading capability');
+                if (sideQuestionSupported === false) return;
+                sideQuestionSupported = false;
+                session.updateCapabilities((currentCapabilities) => ({
+                    ...currentCapabilities,
+                    supportsSideQuestion: false,
+                    sideQuestionMode: undefined,
+                }));
+            },
+        }),
+    );
+    claudeSideQuestionController.attach(session.rpcHandlerManager);
+
     // Extract SDK metadata in background and update session when ready
     extractSDKMetadataAsync(async (sdkMetadata) => {
         logger.debug('[start] SDK metadata extracted, updating session:', sdkMetadata);
@@ -304,8 +334,12 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
                 ...(sdkMetadata.slashCommandMetadata ? { slashCommandMetadata: sdkMetadata.slashCommandMetadata } : {}),
                 supportsAccountUsage: true,
                 accountUsageMode: currentCapabilities.accountUsageMode ?? 'live-pull',
-                supportsSideQuestion,
-                sideQuestionMode: supportsSideQuestion ? 'cache-safe' : undefined,
+                ...(currentCapabilities.supportsSideQuestion === undefined && sdkMetadata.supportsSideQuestion !== undefined
+                    ? {
+                        supportsSideQuestion,
+                        sideQuestionMode: supportsSideQuestion ? 'cache-safe' : undefined,
+                    }
+                    : {}),
             }));
             logger.debug('[start] Session capabilities updated with SDK capabilities');
         } catch (error) {
@@ -618,6 +652,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
                 }));
                 
                 // Cleanup session resources (intervals, callbacks)
+                await claudeSideQuestionController.dispose();
                 currentSession?.cleanup();
 
                 // Send session death message
@@ -692,6 +727,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
     // Cleanup session resources (intervals, callbacks) - prevents memory leak
     // Note: currentSession is set by onSessionReady callback during loop()
+    await claudeSideQuestionController.dispose();
     (currentSession as Session | null)?.cleanup();
 
     // Claude exited on its own (/exit, Ctrl-D): the session ended, so the app must not list it as

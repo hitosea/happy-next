@@ -46,6 +46,8 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
     const terminalTheme = useTerminalTheme();
     const colors = useMemo(() => resolveTerminalPanelColors(terminalTheme), [terminalTheme]);
     const pathname = usePathname();
+    const panelContext = useMemo(() => resolveTerminalPanelContext(pathname), [pathname]);
+    const contextSessionId = panelContext?.kind === 'session' ? panelContext.sessionId : null;
     const focus = useTerminalPanelFocus();
     // A panel restored open with the app leaves the keyboard with the page until it is used.
     const engaged = useTerminalPanelEngaged();
@@ -318,6 +320,7 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
                                     <TerminalScreen
                                         active={isActive && open}
                                         autoFocus={engaged}
+                                        contextSessionId={contextSessionId}
                                         cwd={tab.terminal.cwd}
                                         keyBar={false}
                                         machineId={tab.machineId}

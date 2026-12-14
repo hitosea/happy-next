@@ -70,6 +70,8 @@ interface ActiveRun {
   waiters: Set<Waiter>;
   deltaNotifyTimer: ReturnType<typeof setTimeout> | null;
   settled: boolean;
+  finalResult: SideQuestionAskResponse | null;
+  providerDone: Promise<void>;
 }
 
 function clampWaitMs(value: number | undefined, fallback: number): number {
@@ -115,8 +117,25 @@ export function registerUnsupportedSideQuestionHandlers(rpcHandlerManager: RpcHa
 export class SideQuestionRpcController {
   private activeRun: ActiveRun | null = null;
   private completedRuns = new Map<string, SideQuestionAskResponse>();
+  private pendingLifecycleOp: Promise<void> | null = null;
 
   constructor(private readonly provider: SideQuestionProvider) {}
+
+  private runLifecycleOp<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.pendingLifecycleOp;
+    const run = prev ? prev.then(fn, fn) : (async () => await fn())();
+    const tracked = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pendingLifecycleOp = tracked;
+    void tracked.finally(() => {
+      if (this.pendingLifecycleOp === tracked) {
+        this.pendingLifecycleOp = null;
+      }
+    });
+    return run;
+  }
 
   attach(rpcHandlerManager: RpcHandlerManager): void {
     rpcHandlerManager.registerHandler(SIDE_QUESTION_ASK_RPC, (params) => this.handleAsk(params));
@@ -133,6 +152,12 @@ export class SideQuestionRpcController {
         code: 'invalid_request',
         error: 'Side question must be a non-empty plain-text string.',
       };
+    }
+
+    // Serialize against in-flight cancel/dispose so an immediate re-ask does not fail
+    // with `side_question_busy` or get torn down by an older close.
+    while (this.pendingLifecycleOp) {
+      await this.pendingLifecycleOp;
     }
 
     if (this.activeRun) {
@@ -155,6 +180,8 @@ export class SideQuestionRpcController {
       waiters: new Set(),
       deltaNotifyTimer: null,
       settled: false,
+      finalResult: null,
+      providerDone: Promise.resolve(),
     };
 
     this.activeRun = run;
@@ -177,7 +204,7 @@ export class SideQuestionRpcController {
       }
     };
 
-    void this.provider.ask({
+    run.providerDone = this.provider.ask({
       question: parsed.data.question,
       history: parsed.data.history,
       signal: run.abortController.signal,
@@ -250,7 +277,7 @@ export class SideQuestionRpcController {
     );
 
     await this.waitForUpdate(run, waitMs, /* wakeOnMeaningfulProgress */ true);
-    return this.snapshotFor(requestId, 0);
+    return run.finalResult ?? this.snapshotFor(requestId, 0);
   }
 
   async handlePoll(rawParams: unknown): Promise<SideQuestionAskResponse> {
@@ -285,7 +312,7 @@ export class SideQuestionRpcController {
       await this.waitForUpdate(run, waitMs, /* wakeOnMeaningfulProgress */ false);
     }
 
-    return this.snapshotFor(requestId, afterSeq);
+    return run.finalResult ?? this.snapshotFor(requestId, afterSeq);
   }
 
   async handleCancel(rawParams: unknown): Promise<SideQuestionCancelResponse> {
@@ -299,29 +326,33 @@ export class SideQuestionRpcController {
       };
     }
 
-    const run = this.activeRun;
-    if (!run || (parsed.data.requestId && run.requestId !== parsed.data.requestId)) {
+    return this.runLifecycleOp(async () => {
+      const run = this.activeRun;
+      if (!run || (parsed.data.requestId && run.requestId !== parsed.data.requestId)) {
+        return {
+          ok: true,
+          cancelled: false,
+          ...(parsed.data.requestId ? { requestId: parsed.data.requestId } : {}),
+        };
+      }
+
+      const requestId = run.requestId;
+      run.abortController.abort(new SideQuestionError('side_question_cancelled', 'Side question cancelled'));
+      this.finishRun(run, {
+        status: 'cancelled',
+        requestId,
+        code: 'side_question_cancelled',
+        error: 'Side question cancelled',
+      });
+
+      await run.providerDone;
+
       return {
         ok: true,
-        cancelled: false,
-        ...(parsed.data.requestId ? { requestId: parsed.data.requestId } : {}),
+        cancelled: true,
+        requestId,
       };
-    }
-
-    const requestId = run.requestId;
-    run.abortController.abort(new SideQuestionError('side_question_cancelled', 'Side question cancelled'));
-    this.finishRun(run, {
-      status: 'cancelled',
-      requestId,
-      code: 'side_question_cancelled',
-      error: 'Side question cancelled',
     });
-
-    return {
-      ok: true,
-      cancelled: true,
-      requestId,
-    };
   }
 
   async handleClose(rawParams?: unknown): Promise<SideQuestionCloseResponse> {
@@ -334,29 +365,33 @@ export class SideQuestionRpcController {
   }
 
   async dispose(): Promise<void> {
-    const run = this.activeRun;
-    if (run) {
-      run.abortController.abort(new SideQuestionError('side_question_cancelled', 'Side question closed'));
-      this.finishRun(run, {
-        status: 'cancelled',
-        requestId: run.requestId,
-        code: 'side_question_cancelled',
-        error: 'Side question closed',
-      });
-    }
-    this.completedRuns.clear();
-    if (this.provider.close) {
-      try {
-        await this.provider.close();
-      } catch (error) {
-        logger.debug('[SideQuestion] Provider close failed:', error);
+    return this.runLifecycleOp(async () => {
+      const run = this.activeRun;
+      if (run) {
+        run.abortController.abort(new SideQuestionError('side_question_cancelled', 'Side question closed'));
+        this.finishRun(run, {
+          status: 'cancelled',
+          requestId: run.requestId,
+          code: 'side_question_cancelled',
+          error: 'Side question closed',
+        });
+        await run.providerDone;
       }
-    }
+      this.completedRuns.clear();
+      if (this.provider.close) {
+        try {
+          await this.provider.close();
+        } catch (error) {
+          logger.debug('[SideQuestion] Provider close failed:', error);
+        }
+      }
+    });
   }
 
   private finishRun(run: ActiveRun, result: SideQuestionAskResponse): void {
     if (run.settled) return;
     run.settled = true;
+    run.finalResult = result;
     if (run.deltaNotifyTimer) {
       clearTimeout(run.deltaNotifyTimer);
       run.deltaNotifyTimer = null;

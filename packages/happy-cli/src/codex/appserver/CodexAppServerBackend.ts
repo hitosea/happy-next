@@ -280,6 +280,14 @@ export class CodexAppServerBackend implements AgentBackend {
   /** Active in-memory ephemeral side thread forked from `this.threadId` for native `/side` (`/btw`). */
   private sideThreadId: string | null = null;
   private sideThreadSourceId: string | null = null;
+  /** Recently closed side threads so late notifications/requests never leak to main thread. */
+  private closedSideThreadIds = new Set<string>();
+  /** Recently cancelled side turn IDs whose delayed notifications must not pollute or cancel a new turn. */
+  private ignoredSideTurnIds = new Set<string>();
+  /** Serializes side-question lifecycle operations (cancel / close) against new asks. */
+  private pendingSideOp: Promise<void> | null = null;
+  /** Monotonic counter incremented on closeSideQuestion() so an in-flight fork cannot resurrect a closed side thread. */
+  private sideCloseGeneration = 0;
   private activeSideTurn: {
     turnId: string | null;
     text: string;
@@ -317,8 +325,12 @@ export class CodexAppServerBackend implements AgentBackend {
       this.compactionCompletedInTurn = false;
       this.lastCompactedTurnId = null;
       this.failActiveSideTurn(new Error('Codex app-server closed before side question completed'));
+      if (this.sideThreadId) {
+        this.rememberClosedSideThreadId(this.sideThreadId);
+      }
       this.sideThreadId = null;
       this.sideThreadSourceId = null;
+      this.ignoredSideTurnIds.clear();
       if (!this.turnCompleteResolve) {
         return;
       }
@@ -552,6 +564,58 @@ export class CodexAppServerBackend implements AgentBackend {
     return this.sideThreadId;
   }
 
+  private rememberClosedSideThreadId(threadId: string): void {
+    this.closedSideThreadIds.add(threadId);
+    while (this.closedSideThreadIds.size > 32) {
+      const oldest = this.closedSideThreadIds.values().next().value;
+      if (oldest !== undefined) {
+        this.closedSideThreadIds.delete(oldest);
+      } else {
+        break;
+      }
+    }
+  }
+
+  private rememberIgnoredSideTurnId(turnId: string): void {
+    this.ignoredSideTurnIds.add(turnId);
+    while (this.ignoredSideTurnIds.size > 32) {
+      const oldest = this.ignoredSideTurnIds.values().next().value;
+      if (oldest !== undefined) {
+        this.ignoredSideTurnIds.delete(oldest);
+      } else {
+        break;
+      }
+    }
+  }
+
+  private runSideLifecycleOp<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.pendingSideOp;
+    const run = prev ? prev.then(fn, fn) : (async () => await fn())();
+    const tracked = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pendingSideOp = tracked;
+    void tracked.finally(() => {
+      if (this.pendingSideOp === tracked) {
+        this.pendingSideOp = null;
+      }
+    });
+    return run;
+  }
+
+  private async unsubscribeSideThread(sideThreadId: string): Promise<void> {
+    this.rememberClosedSideThreadId(sideThreadId);
+    if (!this.peer.isAlive) return;
+    try {
+      await this.peer.request(Methods.THREAD_UNSUBSCRIBE, {
+        threadId: sideThreadId,
+      } satisfies ThreadUnsubscribeParams, 3000);
+    } catch {
+      logger.debug('[CodexBackend] Side thread unsubscribe failed (already closed or exited)');
+    }
+  }
+
   private async ensureSideThread(): Promise<string> {
     if (!this.threadId || !this.peer.isAlive) {
       throw new Error('CodexAppServerBackend: no active thread');
@@ -560,9 +624,14 @@ export class CodexAppServerBackend implements AgentBackend {
       return this.sideThreadId;
     }
     if (this.sideThreadId) {
-      await this.closeSideQuestion();
+      const staleSideThreadId = this.sideThreadId;
+      this.sideThreadId = null;
+      this.sideThreadSourceId = null;
+      this.ignoredSideTurnIds.clear();
+      await this.unsubscribeSideThread(staleSideThreadId);
     }
 
+    const generation = this.sideCloseGeneration;
     const sourceThreadId = this.threadId;
     const forked = await this.peer.request<ThreadForkResponse>(Methods.THREAD_FORK, {
       threadId: sourceThreadId,
@@ -573,18 +642,27 @@ export class CodexAppServerBackend implements AgentBackend {
     } satisfies ThreadForkParams);
     const sideThreadId = forked.thread.id;
 
+    if (generation !== this.sideCloseGeneration || this.disposed) {
+      await this.unsubscribeSideThread(sideThreadId);
+      throw new Error('side_question_cancelled');
+    }
+
     try {
       await this.peer.request(Methods.THREAD_INJECT_ITEMS, {
         threadId: sideThreadId,
         items: buildCodexSideConversationInjectItems(),
       } satisfies ThreadInjectItemsParams);
     } catch (error) {
-      await this.peer.request(Methods.THREAD_UNSUBSCRIBE, {
-        threadId: sideThreadId,
-      } satisfies ThreadUnsubscribeParams, 3000).catch(() => {});
+      await this.unsubscribeSideThread(sideThreadId);
       throw error;
     }
 
+    if (generation !== this.sideCloseGeneration || this.disposed) {
+      await this.unsubscribeSideThread(sideThreadId);
+      throw new Error('side_question_cancelled');
+    }
+
+    this.closedSideThreadIds.delete(sideThreadId);
     this.sideThreadId = sideThreadId;
     this.sideThreadSourceId = sourceThreadId;
     return sideThreadId;
@@ -597,16 +675,14 @@ export class CodexAppServerBackend implements AgentBackend {
     onApiRetry?: (info?: { attempt?: number; maxRetries?: number; retryDelayMs?: number; error?: string }) => void;
     onDelta?: (delta: string) => void;
   }): Promise<{ response: string; cancelled: boolean }> {
+    while (this.pendingSideOp) {
+      await this.pendingSideOp;
+    }
+    if (params.signal?.aborted) {
+      return { response: '', cancelled: true };
+    }
     if (this.activeSideTurn) {
       throw new Error('side_question_busy: a side question is already in progress');
-    }
-    if (params.signal?.aborted) {
-      return { response: '', cancelled: true };
-    }
-
-    const sideThreadId = await this.ensureSideThread();
-    if (params.signal?.aborted) {
-      return { response: '', cancelled: true };
     }
 
     return new Promise<{ response: string; cancelled: boolean }>((resolve, reject) => {
@@ -648,20 +724,48 @@ export class CodexAppServerBackend implements AgentBackend {
 
       this.activeSideTurn = turnState;
 
-      void this.peer.request<TurnStartResponse>(Methods.TURN_START, {
-        threadId: sideThreadId,
-        input: [{ type: 'text', text: params.question }],
-      } satisfies TurnStartParams).then(
-        (result) => {
-          if (this.activeSideTurn === turnState) {
-            turnState.turnId = result.turn.id;
-            if (turnState.cancelled) {
-              void this.interruptSideTurn(sideThreadId, result.turn.id);
-            }
+      void this.ensureSideThread().then(
+        (sideThreadId) => {
+          if (turnState.cancelled || params.signal?.aborted) {
+            turnState.resolve({ response: '', cancelled: true });
+            return;
           }
+
+          void this.peer.request<TurnStartResponse>(Methods.TURN_START, {
+            threadId: sideThreadId,
+            input: [{ type: 'text', text: params.question }],
+          } satisfies TurnStartParams).then(
+            (result) => {
+              const startedTurnId = result?.turn?.id ?? null;
+              if (startedTurnId && !turnState.turnId) {
+                turnState.turnId = startedTurnId;
+              }
+              if (turnState.cancelled) {
+                if (startedTurnId) {
+                  this.rememberIgnoredSideTurnId(startedTurnId);
+                  void this.interruptSideTurn(sideThreadId, startedTurnId);
+                }
+                return;
+              }
+              if (startedTurnId) {
+                this.ignoredSideTurnIds.delete(startedTurnId);
+              }
+            },
+            (error) => {
+              if (turnState.cancelled) {
+                turnState.resolve({ response: '', cancelled: true });
+              } else {
+                turnState.reject(error instanceof Error ? error : new Error(String(error)));
+              }
+            },
+          );
         },
         (error) => {
-          turnState.reject(error instanceof Error ? error : new Error(String(error)));
+          if (turnState.cancelled || params.signal?.aborted) {
+            turnState.resolve({ response: '', cancelled: true });
+          } else {
+            turnState.reject(error instanceof Error ? error : new Error(String(error)));
+          }
         },
       );
     });
@@ -679,33 +783,38 @@ export class CodexAppServerBackend implements AgentBackend {
     }
   }
 
-  async cancelSideQuestion(): Promise<void> {
+  private async cancelActiveSideTurn(): Promise<void> {
     const turn = this.activeSideTurn;
     const sideThreadId = this.sideThreadId;
     if (!turn) return;
     turn.cancelled = true;
+    if (turn.turnId) {
+      this.rememberIgnoredSideTurnId(turn.turnId);
+    }
     if (sideThreadId) {
       await this.interruptSideTurn(sideThreadId, turn.turnId);
     }
     turn.resolve({ response: '', cancelled: true });
   }
 
+  async cancelSideQuestion(): Promise<void> {
+    return this.runSideLifecycleOp(async () => {
+      await this.cancelActiveSideTurn();
+    });
+  }
+
   async closeSideQuestion(): Promise<void> {
-    if (this.activeSideTurn) {
-      await this.cancelSideQuestion();
-    }
-    const sideThreadId = this.sideThreadId;
-    this.sideThreadId = null;
-    this.sideThreadSourceId = null;
-    if (sideThreadId && this.peer.isAlive) {
-      try {
-        await this.peer.request(Methods.THREAD_UNSUBSCRIBE, {
-          threadId: sideThreadId,
-        } satisfies ThreadUnsubscribeParams, 3000);
-      } catch {
-        logger.debug('[CodexBackend] Side thread unsubscribe failed (already closed or exited)');
+    this.sideCloseGeneration += 1;
+    return this.runSideLifecycleOp(async () => {
+      await this.cancelActiveSideTurn();
+      const sideThreadId = this.sideThreadId;
+      this.sideThreadId = null;
+      this.sideThreadSourceId = null;
+      this.ignoredSideTurnIds.clear();
+      if (sideThreadId) {
+        await this.unsubscribeSideThread(sideThreadId);
       }
-    }
+    });
   }
 
   private failActiveSideTurn(error: Error): void {
@@ -719,34 +828,66 @@ export class CodexAppServerBackend implements AgentBackend {
   }
 
   private handleSideThreadNotification(method: string, p: Record<string, any>): void {
+    if (method === Methods.NOTIFY_THREAD_CLOSED) {
+      if (this.sideThreadId) {
+        this.rememberClosedSideThreadId(this.sideThreadId);
+      }
+      this.sideThreadId = null;
+      this.sideThreadSourceId = null;
+      this.ignoredSideTurnIds.clear();
+      this.failActiveSideTurn(new Error('Side thread closed unexpectedly'));
+      return;
+    }
+
+    const notificationTurnId = typeof p.turnId === 'string'
+      ? p.turnId
+      : (typeof p.turn?.id === 'string' ? p.turn.id : null);
+
+    if (notificationTurnId && this.ignoredSideTurnIds.has(notificationTurnId)) {
+      return;
+    }
+
     const turn = this.activeSideTurn;
+    if (!turn) {
+      return;
+    }
+    if (notificationTurnId && turn.turnId && notificationTurnId !== turn.turnId) {
+      return;
+    }
+
     switch (method) {
       case Methods.NOTIFY_TURN_STARTED:
-        if (turn) {
-          if (typeof p.turn?.id === 'string') {
-            turn.turnId = p.turn.id;
+        if (turn.cancelled) {
+          if (notificationTurnId) {
+            this.rememberIgnoredSideTurnId(notificationTurnId);
           }
-          turn.onStarted?.();
+          break;
         }
+        if (notificationTurnId && !turn.turnId) {
+          turn.turnId = notificationTurnId;
+        }
+        turn.onStarted?.();
         break;
 
       case Methods.NOTIFY_AGENT_MESSAGE_DELTA:
-        if (turn && typeof p.delta === 'string' && p.delta.length > 0) {
+        if (!turn.cancelled && typeof p.delta === 'string' && p.delta.length > 0) {
           turn.text += p.delta;
           turn.onDelta?.(p.delta);
         }
         break;
 
       case Methods.NOTIFY_ITEM_COMPLETED:
-        if (turn && p.item?.type === 'agentMessage' && typeof p.item?.text === 'string' && !turn.text) {
+        if (!turn.cancelled && p.item?.type === 'agentMessage' && typeof p.item?.text === 'string' && !turn.text) {
           turn.text = p.item.text;
         }
         break;
 
       case Methods.NOTIFY_TURN_COMPLETED: {
-        if (!turn) break;
         const status = p.turn?.status;
         if (turn.cancelled || status === 'interrupted') {
+          if (notificationTurnId) {
+            this.rememberIgnoredSideTurnId(notificationTurnId);
+          }
           turn.resolve({ response: '', cancelled: true });
         } else if (status === 'failed') {
           const message = typeof p.turn?.error?.message === 'string'
@@ -760,7 +901,7 @@ export class CodexAppServerBackend implements AgentBackend {
       }
 
       case Methods.NOTIFY_ERROR: {
-        if (!turn) break;
+        if (turn.cancelled) break;
         const message = typeof p.error?.message === 'string' ? p.error.message : 'Codex side question error';
         if (p.willRetry === true) {
           turn.onApiRetry?.({ error: message });
@@ -769,12 +910,6 @@ export class CodexAppServerBackend implements AgentBackend {
         }
         break;
       }
-
-      case Methods.NOTIFY_THREAD_CLOSED:
-        this.sideThreadId = null;
-        this.sideThreadSourceId = null;
-        this.failActiveSideTurn(new Error('Side thread closed unexpectedly'));
-        break;
 
       default:
         // Intentionally drop all other ephemeral side-thread notifications so main thread state is untouched.
@@ -1088,11 +1223,26 @@ export class CodexAppServerBackend implements AgentBackend {
     const p = (params ?? {}) as Record<string, any>;
     const notificationThreadId = typeof p.threadId === 'string'
       ? p.threadId
-      : (typeof p.thread?.id === 'string' ? p.thread.id : null);
+      : (typeof p.thread?.id === 'string'
+        ? p.thread.id
+        : (typeof p.conversationId === 'string' ? p.conversationId : null));
 
     // Strictly isolate ephemeral side-thread notifications from main thread state & listeners.
     if (this.sideThreadId && notificationThreadId === this.sideThreadId) {
       this.handleSideThreadNotification(method, p);
+      return;
+    }
+
+    // Never let notifications from closed side threads or any non-active thread fall through
+    // to main thread handlers (e.g. `thread/closed` from an unsubscribed ephemeral side thread).
+    if (
+      notificationThreadId !== null
+      && (
+        this.closedSideThreadIds.has(notificationThreadId)
+        || (this.threadId !== null && notificationThreadId !== this.threadId)
+      )
+    ) {
+      logger.debug(`[CodexBackend] Dropping notification for non-main thread ${notificationThreadId}: ${method}`);
       return;
     }
 
@@ -1802,8 +1952,21 @@ export class CodexAppServerBackend implements AgentBackend {
     const p = (params ?? {}) as Record<string, any>;
     const requestThreadId = typeof p.threadId === 'string'
       ? p.threadId
-      : (typeof p.conversationId === 'string' ? p.conversationId : null);
+      : (typeof p.conversationId === 'string'
+        ? p.conversationId
+        : (typeof p.thread?.id === 'string' ? p.thread.id : null));
     if (this.sideThreadId && requestThreadId === this.sideThreadId) {
+      this.handleSideThreadServerRequest(method, id);
+      return;
+    }
+    if (
+      requestThreadId !== null
+      && (
+        this.closedSideThreadIds.has(requestThreadId)
+        || (this.threadId !== null && requestThreadId !== this.threadId)
+      )
+    ) {
+      logger.debug(`[CodexBackend] Auto-declining server request for non-main thread ${requestThreadId}: ${method}`);
       this.handleSideThreadServerRequest(method, id);
       return;
     }

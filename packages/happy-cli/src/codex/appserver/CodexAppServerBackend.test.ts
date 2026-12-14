@@ -1600,3 +1600,344 @@ describe('CodexAppServerBackend compaction lifecycle', () => {
     expect(messages.filter((m) => m.type === 'event' && m.name === 'context_compacted')).toHaveLength(2);
   });
 });
+
+describe('CodexAppServerBackend side-thread isolation and cancel/reask serialization', () => {
+  function createSideTestBackend(permissionHandler?: { handleToolCall: ReturnType<typeof vi.fn> }) {
+    let notificationHandler: ((method: string, params: unknown) => void) | null = null;
+    let serverRequestHandler: ((method: string, params: unknown, id: number | string) => void) | null = null;
+
+    const peer = {
+      isAlive: true,
+      spawn: vi.fn().mockResolvedValue(undefined),
+      request: vi.fn(),
+      notify: vi.fn(),
+      respond: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+      onNotification: vi.fn((cb: (method: string, params: unknown) => void) => {
+        notificationHandler = cb;
+      }),
+      onServerRequest: vi.fn((cb: (method: string, params: unknown, id: number | string) => void) => {
+        serverRequestHandler = cb;
+      }),
+      onClose: vi.fn(),
+      emitNotification(method: string, params: unknown) {
+        notificationHandler?.(method, params);
+      },
+      emitServerRequest(method: string, params: unknown, id: number | string) {
+        serverRequestHandler?.(method, params, id);
+      },
+    };
+
+    const backend = new CodexAppServerBackend({
+      cwd: '/tmp/project',
+      command: 'codex',
+      permissionHandler,
+    });
+    (backend as any).peer = peer;
+
+    const messages: any[] = [];
+    backend.onMessage((msg) => messages.push(msg));
+
+    const startMain = async (threadId = 'thread-main-1') => {
+      peer.request.mockImplementation(async (method: string) => {
+        if (method === Methods.INITIALIZE) return { userAgent: 'codex-app-server/0.177.4' };
+        if (method === Methods.THREAD_START) {
+          return {
+            thread: { id: threadId, ephemeral: false, turns: [], cwd: '/tmp/project' },
+            model: 'gpt-5.4',
+            modelProvider: 'openai',
+            cwd: '/tmp/project',
+            approvalPolicy: 'on-request',
+            sandbox: 'workspace-write',
+          };
+        }
+        return {};
+      });
+      await backend.startSession();
+      messages.length = 0;
+      peer.request.mockReset();
+    };
+
+    return { backend, peer, messages, startMain };
+  }
+
+  it('drops thread/closed and late notifications from closed/non-main threads without stopping main thread', async () => {
+    const { backend, peer, messages, startMain } = createSideTestBackend();
+    await startMain('thread-main-1');
+
+    // Start a main thread turn that is still waiting for completion
+    const anyBackend = backend as any;
+    anyBackend.resetTurnComplete();
+    peer.emitNotification(Methods.NOTIFY_TURN_STARTED, {
+      threadId: 'thread-main-1',
+      turn: { id: 'main-turn-1', status: 'inProgress', items: [] },
+    });
+    messages.length = 0;
+
+    let mainWaitSettled = false;
+    const mainWait = backend.waitForResponseComplete().then(() => {
+      mainWaitSettled = true;
+    });
+
+    peer.request.mockImplementation(async (method: string) => {
+      if (method === Methods.THREAD_FORK) {
+        return { thread: { id: 'thread-side-1', ephemeral: true, turns: [], cwd: '/tmp/project' } };
+      }
+      if (method === Methods.THREAD_INJECT_ITEMS) return {};
+      if (method === Methods.TURN_START) return { turn: { id: 'side-turn-1', status: 'inProgress', items: [] } };
+      if (method === Methods.THREAD_UNSUBSCRIBE) {
+        // Codex emits thread/closed asynchronously for the unsubscribed side thread
+        peer.emitNotification(Methods.NOTIFY_THREAD_CLOSED, { threadId: 'thread-side-1' });
+        return { status: 'unsubscribed' };
+      }
+      return {};
+    });
+
+    const askPromise = backend.askSideQuestion({ question: 'Quick side question' });
+    await vi.waitFor(() => expect(peer.request).toHaveBeenCalledWith(Methods.TURN_START, expect.anything()));
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-1',
+      delta: 'Side answer',
+    });
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-1',
+      turn: { id: 'side-turn-1', status: 'completed', items: [] },
+    });
+    await expect(askPromise).resolves.toEqual({ response: 'Side answer', cancelled: false });
+
+    // Close side thread — triggers thread/closed for thread-side-1 after sideThreadId was cleared
+    await backend.closeSideQuestion();
+
+    // Also emit a post-close thread/closed and a foreign thread notification
+    peer.emitNotification(Methods.NOTIFY_THREAD_CLOSED, { threadId: 'thread-side-1' });
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, { threadId: 'thread-side-1', delta: 'leaked' });
+    peer.emitNotification(Methods.NOTIFY_THREAD_CLOSED, { threadId: 'thread-other-999' });
+
+    await Promise.resolve();
+    expect(mainWaitSettled).toBe(false);
+    expect(messages).toHaveLength(0);
+
+    // Completing the real main thread turn resolves waitForResponseComplete normally
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-main-1',
+      turn: { id: 'main-turn-1', status: 'completed', items: [] },
+    });
+    await mainWait;
+    expect(mainWaitSettled).toBe(true);
+  });
+
+  it('auto-declines server requests from closed side threads or other non-main threads', async () => {
+    const permissionHandler = {
+      handleToolCall: vi.fn().mockResolvedValue({ decision: 'approved' }),
+    };
+    const { backend, peer, startMain } = createSideTestBackend(permissionHandler);
+    await startMain('thread-main-1');
+
+    peer.request.mockImplementation(async (method: string) => {
+      if (method === Methods.THREAD_FORK) {
+        return { thread: { id: 'thread-side-1', ephemeral: true, turns: [], cwd: '/tmp/project' } };
+      }
+      if (method === Methods.THREAD_INJECT_ITEMS) return {};
+      if (method === Methods.TURN_START) return { turn: { id: 'side-turn-1', status: 'inProgress', items: [] } };
+      if (method === Methods.THREAD_UNSUBSCRIBE) return { status: 'unsubscribed' };
+      return {};
+    });
+
+    const askPromise = backend.askSideQuestion({ question: 'Check' });
+    await vi.waitFor(() => expect(peer.request).toHaveBeenCalledWith(Methods.TURN_START, expect.anything()));
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-1',
+      turn: { id: 'side-turn-1', status: 'completed', items: [] },
+    });
+    await askPromise;
+    await backend.closeSideQuestion();
+
+    // Late server request from the now-closed side thread must be auto-declined, never prompted
+    peer.emitServerRequest(
+      Methods.COMMAND_EXECUTION_APPROVAL,
+      { threadId: 'thread-side-1', turnId: 'side-turn-1', itemId: 'item-1', command: 'rm -rf .' },
+      101,
+    );
+    // Server request from any other unknown thread must also be auto-declined
+    peer.emitServerRequest(
+      Methods.FILE_CHANGE_APPROVAL,
+      { threadId: 'thread-foreign-2', turnId: 'turn-x', itemId: 'item-2' },
+      102,
+    );
+
+    expect(permissionHandler.handleToolCall).not.toHaveBeenCalled();
+    expect(peer.respond).toHaveBeenCalledWith(101, { decision: 'decline' });
+    expect(peer.respond).toHaveBeenCalledWith(102, { decision: 'decline' });
+  });
+
+  it('always interrupts a cancelled side turn whose turn/start resolves late, even after a new turn starts', async () => {
+    const { backend, peer, startMain } = createSideTestBackend();
+    await startMain('thread-main-1');
+
+    let resolveFirstTurnStart!: (value: any) => void;
+    let turnStartCount = 0;
+
+    peer.request.mockImplementation((method: string) => {
+      if (method === Methods.THREAD_FORK) {
+        return Promise.resolve({ thread: { id: 'thread-side-1', ephemeral: true, turns: [], cwd: '/tmp/project' } });
+      }
+      if (method === Methods.THREAD_INJECT_ITEMS) return Promise.resolve({});
+      if (method === Methods.TURN_START) {
+        turnStartCount += 1;
+        if (turnStartCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirstTurnStart = resolve;
+          });
+        }
+        return Promise.resolve({ turn: { id: 'side-turn-2', status: 'inProgress', items: [] } });
+      }
+      if (method === Methods.TURN_INTERRUPT) return Promise.resolve({});
+      return Promise.resolve({});
+    });
+
+    const ask1 = backend.askSideQuestion({ question: 'First question' });
+    await vi.waitFor(() => expect(turnStartCount).toBe(1));
+
+    // Cancel BEFORE turn/start resolves
+    await backend.cancelSideQuestion();
+    await expect(ask1).resolves.toEqual({ response: '', cancelled: true });
+
+    // Start a second side question immediately
+    const ask2 = backend.askSideQuestion({ question: 'Second question' });
+    await vi.waitFor(() => expect(turnStartCount).toBe(2));
+
+    // Now the first turn's turn/start resolves late
+    resolveFirstTurnStart({ turn: { id: 'side-turn-1', status: 'inProgress', items: [] } });
+
+    await vi.waitFor(() =>
+      expect(peer.request).toHaveBeenCalledWith(
+        Methods.TURN_INTERRUPT,
+        { threadId: 'thread-side-1', turnId: 'side-turn-1' },
+        3000,
+      ),
+    );
+
+    // Delayed notifications from side-turn-1 must NOT pollute or cancel side-turn-2
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-1',
+      delta: 'OLD POLLUTION ',
+    });
+    peer.emitNotification(Methods.NOTIFY_ITEM_COMPLETED, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-1',
+      item: { id: 'item-old', type: 'agentMessage', text: 'OLD FULL TEXT' },
+    });
+    peer.emitNotification(Methods.NOTIFY_ERROR, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-1',
+      error: { message: 'Old turn error' },
+      willRetry: false,
+    });
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-1',
+      turn: { id: 'side-turn-1', status: 'interrupted', items: [] },
+    });
+
+    // Deliver the real response for side-turn-2
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-2',
+      delta: 'Clean answer 2',
+    });
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-1',
+      turn: { id: 'side-turn-2', status: 'completed', items: [] },
+    });
+
+    await expect(ask2).resolves.toEqual({ response: 'Clean answer 2', cancelled: false });
+  });
+
+  it('serializes askSideQuestion behind an in-flight cancelSideQuestion and closeSideQuestion', async () => {
+    const { backend, peer, startMain } = createSideTestBackend();
+    await startMain('thread-main-1');
+
+    let resolveInterrupt!: () => void;
+    let resolveUnsubscribe!: () => void;
+    let forkCount = 0;
+    let turnStartCount = 0;
+
+    peer.request.mockImplementation((method: string) => {
+      if (method === Methods.THREAD_FORK) {
+        forkCount += 1;
+        return Promise.resolve({
+          thread: { id: `thread-side-${forkCount}`, ephemeral: true, turns: [], cwd: '/tmp/project' },
+        });
+      }
+      if (method === Methods.THREAD_INJECT_ITEMS) return Promise.resolve({});
+      if (method === Methods.TURN_START) {
+        turnStartCount += 1;
+        return Promise.resolve({ turn: { id: `side-turn-${turnStartCount}`, status: 'inProgress', items: [] } });
+      }
+      if (method === Methods.TURN_INTERRUPT) {
+        return new Promise<Record<string, never>>((resolve) => {
+          resolveInterrupt = () => resolve({});
+        });
+      }
+      if (method === Methods.THREAD_UNSUBSCRIBE) {
+        return new Promise<Record<string, string>>((resolve) => {
+          resolveUnsubscribe = () => resolve({ status: 'unsubscribed' });
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    // 1. Start ask1, kick off cancelSideQuestion (in-flight), then immediately call ask2
+    const ask1 = backend.askSideQuestion({ question: 'Q1' });
+    await vi.waitFor(() => expect(turnStartCount).toBe(1));
+
+    const cancelPromise = backend.cancelSideQuestion();
+    const ask2 = backend.askSideQuestion({ question: 'Q2' });
+
+    // Wait a tick: ask2 must wait on cancelPromise, not fail with side_question_busy
+    await Promise.resolve();
+    expect(turnStartCount).toBe(1);
+
+    resolveInterrupt();
+    await cancelPromise;
+    await expect(ask1).resolves.toEqual({ response: '', cancelled: true });
+
+    await vi.waitFor(() => expect(turnStartCount).toBe(2));
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, {
+      threadId: 'thread-side-1',
+      turnId: 'side-turn-2',
+      delta: 'Answer 2',
+    });
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-1',
+      turn: { id: 'side-turn-2', status: 'completed', items: [] },
+    });
+    await expect(ask2).resolves.toEqual({ response: 'Answer 2', cancelled: false });
+
+    // 2. Kick off closeSideQuestion (in-flight unsubscribe), then immediately call ask3
+    const closePromise = backend.closeSideQuestion();
+    const ask3 = backend.askSideQuestion({ question: 'Q3' });
+
+    await Promise.resolve();
+    expect(forkCount).toBe(1);
+
+    resolveUnsubscribe();
+    await closePromise;
+
+    await vi.waitFor(() => expect(turnStartCount).toBe(3));
+    expect(forkCount).toBe(2);
+    expect(backend.getSideThreadId()).toBe('thread-side-2');
+
+    peer.emitNotification(Methods.NOTIFY_AGENT_MESSAGE_DELTA, {
+      threadId: 'thread-side-2',
+      turnId: 'side-turn-3',
+      delta: 'Answer 3',
+    });
+    peer.emitNotification(Methods.NOTIFY_TURN_COMPLETED, {
+      threadId: 'thread-side-2',
+      turn: { id: 'side-turn-3', status: 'completed', items: [] },
+    });
+    await expect(ask3).resolves.toEqual({ response: 'Answer 3', cancelled: false });
+  });
+});

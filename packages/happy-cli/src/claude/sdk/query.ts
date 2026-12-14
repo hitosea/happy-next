@@ -296,7 +296,15 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
             throw new Error('getUsage requires --input-format stream-json')
         }
         const init = await this.initialize(Math.min(timeoutMs, 3000))
-        const supported = Array.isArray(init?.capabilities)
+        if (!init) {
+            return {
+                supported: false,
+                initialize: null,
+                usage: null,
+                error: 'Claude CLI initialize timed out or failed',
+            }
+        }
+        const supported = Array.isArray(init.capabilities)
             && init.capabilities.includes(CLAUDE_GET_USAGE_DETACHED_CAPABILITY)
         if (!supported) {
             return {

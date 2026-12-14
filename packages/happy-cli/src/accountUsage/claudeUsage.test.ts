@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { Query } from '@/claude/sdk/query';
@@ -5,6 +8,7 @@ import {
     ClaudeRateLimitCache,
     buildClaudeAccountQuotaSnapshot,
     fetchClaudeAccountUsage,
+    probeClaudeAccountUsageStandalone,
 } from './claudeUsage';
 
 describe('claudeUsage', () => {
@@ -241,5 +245,151 @@ describe('claudeUsage', () => {
         });
 
         childStdout.end();
+    });
+
+    it('classifies real errors and initialize===null via error path instead of cliTooOld', () => {
+        const spawnFailure = buildClaudeAccountQuotaSnapshot({
+            supported: false,
+            initialize: null,
+            error: 'Failed to start Claude CLI for usage query: spawn claude ENOENT',
+            rateLimitCache: new ClaudeRateLimitCache(),
+            now: 1_797_220_000_000,
+        });
+        expect(spawnFailure.errorKind).toBe('failed');
+        expect(spawnFailure.errorMessage).toContain('ENOENT');
+
+        const authFailure = buildClaudeAccountQuotaSnapshot({
+            supported: false,
+            initialize: null,
+            error: 'Unauthorized (401): Please login first',
+            rateLimitCache: new ClaudeRateLimitCache(),
+            now: 1_797_220_000_000,
+        });
+        expect(authFailure.errorKind).toBe('notLoggedIn');
+
+        const nullInitWithoutError = buildClaudeAccountQuotaSnapshot({
+            supported: false,
+            initialize: null,
+            rateLimitCache: new ClaudeRateLimitCache(),
+            now: 1_797_220_000_000,
+        });
+        expect(nullInitWithoutError.errorKind).toBe('failed');
+        expect(nullInitWithoutError.errorMessage).toBeTruthy();
+
+        const realLegacyCli = buildClaudeAccountQuotaSnapshot({
+            supported: false,
+            initialize: { capabilities: [] },
+            rateLimitCache: new ClaudeRateLimitCache(),
+            now: 1_797_220_000_000,
+        });
+        expect(realLegacyCli.errorKind).toBe('cliTooOld');
+    });
+
+    it('returns failed (not cliTooOld) when live Query.initialize() times out during fetchClaudeAccountUsage', async () => {
+        const childStdin = new PassThrough();
+        const childStdout = new PassThrough();
+        const q = new Query(childStdin, childStdout, Promise.resolve());
+
+        const snapshot = await fetchClaudeAccountUsage({
+            getQuery: () => q,
+            rateLimitCache: new ClaudeRateLimitCache(),
+            timeoutMs: 50,
+            now: () => 1_797_220_000_000,
+        });
+
+        expect(snapshot.errorKind).toBe('failed');
+        expect(snapshot.errorMessage).toContain('initialize timed out or failed');
+        childStdout.end();
+    });
+
+    it('returns aborted immediately before spawning when signal is already aborted', async () => {
+        const controller = new AbortController();
+        controller.abort();
+
+        const result = await probeClaudeAccountUsageStandalone({
+            claudeExecutable: '/definitely/nonexistent/claude-binary',
+            signal: controller.signal,
+        });
+
+        expect(result).toEqual({
+            supported: false,
+            initialize: null,
+            usage: null,
+            error: 'Claude usage query aborted.',
+        });
+    });
+
+    it('launches .cjs executable via process.execPath and survives immediate child exit without stdin EPIPE crash', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'happy-claude-usage-'));
+        try {
+            // 1. Valid .cjs fake Claude CLI implementing stream-json initialize -> get_usage
+            const okScript = join(dir, 'fake-claude-ok.cjs');
+            writeFileSync(
+                okScript,
+                `
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.request && msg.request.subtype === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      type: 'control_response',
+      response: {
+        request_id: msg.request_id,
+        subtype: 'success',
+        response: { capabilities: ['get_usage_detached_v1'], account: { subscriptionType: 'pro' } },
+      },
+    }) + '\\n');
+  } else if (msg.request && msg.request.subtype === 'get_usage') {
+    process.stdout.write(JSON.stringify({
+      type: 'control_response',
+      response: {
+        request_id: msg.request_id,
+        subtype: 'success',
+        response: {
+          subscription_type: 'pro',
+          rate_limits_available: true,
+          rate_limits: { five_hour: { utilization: 25, resets_at: 1797225000 } },
+        },
+      },
+    }) + '\\n');
+  }
+});
+`,
+            );
+
+            const okResult = await probeClaudeAccountUsageStandalone({
+                claudeExecutable: okScript,
+                timeoutMs: 5000,
+            });
+            expect(okResult.error).toBeUndefined();
+            expect(okResult.supported).toBe(true);
+            expect(okResult.usage?.rate_limits?.five_hour?.utilization).toBe(25);
+
+            // 2. Nonexistent binary triggers spawn error + stdin EPIPE without crashing the process
+            const missingResult = await probeClaudeAccountUsageStandalone({
+                claudeExecutable: join(dir, 'does-not-exist-binary'),
+                timeoutMs: 5000,
+            });
+            expect(missingResult.supported).toBe(false);
+            expect(missingResult.initialize).toBeNull();
+            expect(missingResult.error).toContain('Failed to start Claude CLI');
+
+            // 3. .cjs script that exits immediately with stderr (closes stdin early) without crashing
+            const crashScript = join(dir, 'fake-claude-exit.cjs');
+            writeFileSync(
+                crashScript,
+                `process.stderr.write('not logged in\\n'); process.exit(1);\n`,
+            );
+            const exitResult = await probeClaudeAccountUsageStandalone({
+                claudeExecutable: crashScript,
+                timeoutMs: 5000,
+            });
+            expect(exitResult.supported).toBe(false);
+            expect(exitResult.initialize).toBeNull();
+            expect(exitResult.error).toContain('not logged in');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

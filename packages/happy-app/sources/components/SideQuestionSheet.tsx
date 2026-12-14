@@ -110,9 +110,7 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     const turnsRef = React.useRef<SideQuestionTurn[]>([]);
     turnsRef.current = turns;
     const activeRequestIdRef = React.useRef<string | null>(null);
-    activeRequestIdRef.current = activeRequestId;
-    const visibleRef = React.useRef(visible);
-    visibleRef.current = visible;
+    const pendingCloseRef = React.useRef<Promise<void> | null>(null);
     const runEpochRef = React.useRef(0);
     const scrollViewRef = React.useRef<BottomSheetScrollViewMethods | null>(null);
 
@@ -123,22 +121,38 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     }, []);
 
     const notifyClose = React.useCallback((reason: string) => {
-        void sessionSideQuestionClose(sessionId, { reason }).catch(() => {
-            // Best-effort cleanup; ignore offline/disconnected errors
-        });
+        const previous = pendingCloseRef.current;
+        const next = (previous ? previous.catch(() => {}) : Promise.resolve())
+            .then(() => sessionSideQuestionClose(sessionId, { reason }))
+            .then(() => undefined)
+            .catch(() => {
+                // Best-effort cleanup; ignore offline/disconnected errors
+            })
+            .finally(() => {
+                if (pendingCloseRef.current === next) {
+                    pendingCloseRef.current = null;
+                }
+            });
+        pendingCloseRef.current = next;
+        return next;
     }, [sessionId]);
 
-    const handleDismiss = React.useCallback(() => {
-        if (!presentedRef.current) return;
-        presentedRef.current = false;
+    const cleanupOnClose = React.useCallback(() => {
         runEpochRef.current += 1;
+        activeRequestIdRef.current = null;
         setActiveRequestId(null);
         setCancelling(false);
         setTurns([]);
         setInput('');
         notifyClose('sheet_closed');
+    }, [notifyClose]);
+
+    const handleDismiss = React.useCallback(() => {
+        if (!presentedRef.current) return;
+        presentedRef.current = false;
+        cleanupOnClose();
         onClose();
-    }, [notifyClose, onClose]);
+    }, [cleanupOnClose, onClose]);
 
     const handleClose = React.useCallback(() => {
         sheetRef.current?.dismiss();
@@ -146,6 +160,7 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
 
     const handleClear = React.useCallback(() => {
         runEpochRef.current += 1;
+        activeRequestIdRef.current = null;
         setActiveRequestId(null);
         setCancelling(false);
         setTurns([]);
@@ -171,6 +186,8 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
 
         const epoch = runEpochRef.current;
         const requestId = `sq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        // Synchronously claim the active request slot before any await to prevent double-submit races.
+        activeRequestIdRef.current = requestId;
         const history = turnsRef.current
             .filter((item) => item.status === 'completed' && item.response.length > 0)
             .map((item) => ({ question: item.question, response: item.response }));
@@ -232,26 +249,31 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
         };
 
         try {
+            const pendingClose = pendingCloseRef.current;
+            if (pendingClose) {
+                await pendingClose;
+                if (runEpochRef.current !== epoch || activeRequestIdRef.current !== requestId) return;
+            }
             let response = await sessionSideQuestionAsk(sessionId, {
                 requestId,
                 question,
                 ...(history.length > 0 ? { history } : {}),
                 waitMs: 1500,
             });
-            if (runEpochRef.current !== epoch) return;
+            if (runEpochRef.current !== epoch || activeRequestIdRef.current !== requestId) return;
 
             let step = applyResponse(response);
-            while (!step.done && runEpochRef.current === epoch) {
+            while (!step.done && runEpochRef.current === epoch && activeRequestIdRef.current === requestId) {
                 response = await sessionSideQuestionPoll(sessionId, {
                     requestId,
                     afterSeq: step.seq,
                     waitMs: 12000,
                 });
-                if (runEpochRef.current !== epoch) return;
+                if (runEpochRef.current !== epoch || activeRequestIdRef.current !== requestId) return;
                 step = applyResponse(response);
             }
         } catch (error) {
-            if (runEpochRef.current !== epoch) return;
+            if (runEpochRef.current !== epoch || activeRequestIdRef.current !== requestId) return;
             updateTurn({
                 status: 'error',
                 progressText: undefined,
@@ -260,7 +282,8 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
                     : t('sideQuestion.genericError'),
             });
         } finally {
-            if (runEpochRef.current === epoch) {
+            if (runEpochRef.current === epoch && activeRequestIdRef.current === requestId) {
+                activeRequestIdRef.current = null;
                 setActiveRequestId(null);
                 setCancelling(false);
             }
@@ -282,9 +305,10 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
             sheetRef.current?.present();
         } else if (!visible && presentedRef.current) {
             presentedRef.current = false;
+            cleanupOnClose();
             sheetRef.current?.dismiss();
         }
-    }, [visible]);
+    }, [visible, cleanupOnClose]);
 
     // Trigger initial question whenever the overlay opens with a prompt
     React.useEffect(() => {
@@ -311,8 +335,10 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     // Clean up ephemeral server-side state if the host unmounts while open
     React.useEffect(() => {
         return () => {
-            if (visibleRef.current) {
+            if (presentedRef.current) {
+                presentedRef.current = false;
                 runEpochRef.current += 1;
+                activeRequestIdRef.current = null;
                 notifyClose('unmount');
             }
         };

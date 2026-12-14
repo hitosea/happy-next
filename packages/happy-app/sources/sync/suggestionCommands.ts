@@ -156,6 +156,10 @@ const SIDE_QUESTION_COMMANDS: CommandItem[] = [
     { command: 'side', description: 'Ask a quick side question (alias for /btw)', scope: 'SYSTEM', kind: 'command' },
 ];
 
+function normalizeCommandName(name: string): string {
+    return name.trim().replace(/^\/+/, '');
+}
+
 function shouldIgnoreCommand(item: CommandItem): boolean {
     return IGNORED_COMMANDS.includes(item.command) && (!item.scope || item.scope === 'SYSTEM');
 }
@@ -250,17 +254,21 @@ function getCommandsFromSession(sessionId: string, options?: CommandLookupOption
     }
 
     const slashCommandMetadata = capabilities?.slashCommandMetadata || session.metadata.slashCommandMetadata;
+    const metadataCommandNames = new Set<string>();
 
     // Prefer structured command metadata when available so autocomplete can display scope labels.
     if (slashCommandMetadata) {
         for (const cmd of slashCommandMetadata) {
-            if (cmd.name === 'compact' && getCompactSupportForAgent(flavor) === 'unsupported') {
+            const normalizedName = normalizeCommandName(cmd.name);
+            if (!normalizedName) continue;
+            metadataCommandNames.add(normalizedName);
+            if (normalizedName === 'compact' && getCompactSupportForAgent(flavor) === 'unsupported') {
                 continue;
             }
-            if (!supportsSideQuestion && isSideQuestionCommandName(cmd.name)) continue;
-            const compactMode = cmd.name === 'compact' ? getCompactSupportForAgent(flavor) : null;
+            if (!supportsSideQuestion && isSideQuestionCommandName(normalizedName)) continue;
+            const compactMode = normalizedName === 'compact' ? getCompactSupportForAgent(flavor) : null;
             mergeCommand(commands, {
-                command: cmd.name,
+                command: normalizedName,
                 description: cmd.description,
                 argumentHint: cmd.argumentHint ?? (compactMode === 'with-args' ? COMPACT_ARGUMENT_HINT : undefined),
                 supportsArguments: cmd.supportsArguments ?? (compactMode === 'with-args' ? true : compactMode === 'bare-only' ? false : undefined),
@@ -272,10 +280,15 @@ function getCommandsFromSession(sessionId: string, options?: CommandLookupOption
     }
     
     // Add commands from metadata.slashCommands (filter with ignore list). This remains as a
-    // backward-compatible fallback for older CLIs and non-Claude backends.
+    // backward-compatible fallback for older CLIs and non-Claude backends for commands not
+    // already described by structured slashCommandMetadata.
     const slashCommands = capabilities?.slashCommands || session.metadata.slashCommands;
     if (slashCommands) {
-        for (const cmd of slashCommands) {
+        for (const rawCmd of slashCommands) {
+            const cmd = normalizeCommandName(rawCmd);
+            if (!cmd || metadataCommandNames.has(cmd)) {
+                continue;
+            }
             if (cmd === 'compact' && getCompactSupportForAgent(flavor) === 'unsupported') {
                 continue;
             }

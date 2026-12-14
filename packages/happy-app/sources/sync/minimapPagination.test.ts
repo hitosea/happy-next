@@ -14,9 +14,11 @@ import {
     computeMinimapHasMore,
     createMinimapCollector,
     createMinimapSessionState,
+    getInitialFullScanBeforeSeq,
     getVisibleMinimapMessages,
     mergeToolResults,
     popOverflowToOlder,
+    pruneMinimapToolResult,
     shouldRunUnmarkedFullScan,
 } from './minimapPagination';
 
@@ -153,6 +155,84 @@ describe('minimapPagination', () => {
             const preview = appended.find((m) => m.kind === 'preview-html');
             expect(question?.kind === 'ask-user-question' && question.answers).toEqual({ 'Pick one': 'Option A' });
             expect(preview?.kind === 'preview-html' && preview.title).toBe('Demo Card');
+            // Delta-only collector must not clone `state.resultsByToolUseId`
+            expect(olderCollector.resultsByToolUseId.size).toBe(0);
+        });
+
+        it('prunes raw Bash/Read/Grep tool outputs to sentinel true while preserving AskUserQuestion answers and preview_html completion', () => {
+            const hugeStdout = 'x'.repeat(100_000);
+            const collector = createMinimapCollector();
+            collectMinimapMessage(collector, {
+                id: 'r-big',
+                localId: null,
+                createdAt: 30_000,
+                role: 'agent',
+                isSidechain: false,
+                content: [
+                    { type: 'tool-result', tool_use_id: 'tu-bash', content: hugeStdout, is_error: false, uuid: 'u1', parentUUID: null },
+                    { type: 'tool-result', tool_use_id: 'tu-read', content: { file: '/a.ts', text: hugeStdout }, is_error: false, uuid: 'u2', parentUUID: null },
+                    { type: 'tool-result', tool_use_id: 'tu-grep', content: [{ type: 'text', text: hugeStdout }], is_error: false, uuid: 'u3', parentUUID: null },
+                    { type: 'tool-result', tool_use_id: 'tu-preview', content: { ok: true, blob: hugeStdout }, is_error: false, uuid: 'u4', parentUUID: null },
+                    {
+                        type: 'tool-result',
+                        tool_use_id: 'tu-ask',
+                        content: { answers: { 'Choose': 'Yes' }, extraDebugDump: hugeStdout },
+                        is_error: false,
+                        uuid: 'u5',
+                        parentUUID: null,
+                    },
+                ],
+            }, 30, null, null);
+
+            expect(collector.resultsByToolUseId.get('tu-bash')).toBe(true);
+            expect(collector.resultsByToolUseId.get('tu-read')).toBe(true);
+            expect(collector.resultsByToolUseId.get('tu-grep')).toBe(true);
+            expect(collector.resultsByToolUseId.get('tu-preview')).toBe(true);
+            expect(collector.resultsByToolUseId.get('tu-ask')).toEqual({ answers: { Choose: 'Yes' } });
+            expect(pruneMinimapToolResult({ answers: {} })).toBe(true);
+            expect(pruneMinimapToolResult(null)).toBe(true);
+
+            // Carry pruned results via read-only fallback without cloning into the next page collector
+            const state = createMinimapSessionState('sig-1');
+            mergeToolResults(state.resultsByToolUseId, collector.resultsByToolUseId);
+            const nextPageCollector = createMinimapCollector(state.resultsByToolUseId);
+            expect(nextPageCollector.resultsByToolUseId.size).toBe(0);
+
+            collectMinimapMessage(nextPageCollector, {
+                id: 'c-older',
+                localId: null,
+                createdAt: 10_000,
+                role: 'agent',
+                isSidechain: false,
+                content: [
+                    {
+                        type: 'tool-call',
+                        id: 'tu-ask',
+                        name: 'AskUserQuestion',
+                        input: { questions: [{ question: 'Choose', header: 'Q', options: [{ label: 'Yes', description: 'Y' }], multiSelect: false }] },
+                        description: null,
+                        uuid: 'u6',
+                        parentUUID: null,
+                    },
+                    {
+                        type: 'tool-call',
+                        id: 'tu-preview',
+                        name: 'mcp__happy__preview_html',
+                        input: { title: 'Chart', html: '<svg/>' },
+                        description: null,
+                        uuid: 'u7',
+                        parentUUID: null,
+                    },
+                ],
+            }, 10, null, null);
+
+            const appended = buildMinimapAppendMessages(nextPageCollector);
+            expect(appended).toHaveLength(2);
+            const question = appended.find((m) => m.kind === 'ask-user-question');
+            const preview = appended.find((m) => m.kind === 'preview-html');
+            expect(question?.kind === 'ask-user-question' && question.answers).toEqual({ Choose: 'Yes' });
+            expect(preview?.kind === 'preview-html' && preview.title).toBe('Chart');
+            expect(nextPageCollector.resultsByToolUseId.size).toBe(0);
         });
     });
 
@@ -212,6 +292,69 @@ describe('minimapPagination', () => {
             expect(visible[visible.length - 1].seq).toBe(201);
             expect(visible.some((m) => m.seq === 151)).toBe(true);
             expect(state.overflowMessages).toHaveLength(0);
+        });
+
+        it('keeps localExhausted true and clamps localNextBeforeSeq when remote is already exhausted', () => {
+            const state = createMinimapSessionState('sig-1');
+            state.remoteExhausted = true;
+            state.remoteNextBeforeSeq = 1;
+            state.localExhausted = true;
+            state.localNextBeforeSeq = null;
+            state.olderMessages = [makePrompt(2), makePrompt(10)];
+
+            applyHeadLocalScan(state, {
+                signature: 'sig-2',
+                seed: Array.from({ length: 50 }, (_, i) => makePrompt(151 + i)),
+                overflow: [],
+                nextBeforeSeq: 150,
+                localExhausted: false,
+                resultsByToolUseId: new Map(),
+            });
+
+            expect(state.localExhausted).toBe(true);
+            expect(state.localNextBeforeSeq).toBe(1);
+            expect(computeMinimapHasMore(state)).toBe(false);
+        });
+
+        it('keeps localExhausted true even when a head scan walks past localNextBeforeSeq after remoteExhausted', () => {
+            const state = createMinimapSessionState('sig-1');
+            state.remoteExhausted = true;
+            state.remoteNextBeforeSeq = 10;
+            state.localNextBeforeSeq = 10;
+            state.localExhausted = true;
+
+            applyHeadLocalScan(state, {
+                signature: 'sig-2',
+                seed: [makePrompt(10), makePrompt(20)],
+                overflow: [],
+                nextBeforeSeq: 5,
+                localExhausted: false,
+                resultsByToolUseId: new Map(),
+            });
+
+            expect(state.localExhausted).toBe(true);
+            expect(state.localNextBeforeSeq).toBe(5);
+            expect(computeMinimapHasMore(state)).toBe(false);
+        });
+
+        it('clamps localNextBeforeSeq and keeps localExhausted true when remoteNextBeforeSeq already passed local head', () => {
+            const state = createMinimapSessionState('sig-1');
+            state.remoteExhausted = false;
+            state.remoteNextBeforeSeq = 40;
+            state.localNextBeforeSeq = null;
+            state.localExhausted = true;
+
+            applyHeadLocalScan(state, {
+                signature: 'sig-2',
+                seed: Array.from({ length: 50 }, (_, i) => makePrompt(151 + i)),
+                overflow: [],
+                nextBeforeSeq: 150,
+                localExhausted: false,
+                resultsByToolUseId: new Map(),
+            });
+
+            expect(state.localNextBeforeSeq).toBe(40);
+            expect(state.localExhausted).toBe(true);
         });
     });
 
@@ -277,6 +420,61 @@ describe('minimapPagination', () => {
             state.filteredExhausted = true;
 
             expect(shouldRunUnmarkedFullScan(state)).toBe(true);
+        });
+
+        it('skips unmarked full scan when remoteNextBeforeSeq already reached oldestSeq', () => {
+            const state = createMinimapSessionState('sig-1');
+            // e.g. seq 1 was returned by landmark=any (e.g. skipped envelope), so oldest kept mark is seq 2
+            state.headMessages = [makePrompt(2), makePrompt(10)];
+            state.lowestFullLocalSeq = 40;
+            state.remoteNextBeforeSeq = 1;
+            state.oldestSeq = 1;
+            state.sawFilteredPage = true;
+            state.filteredExhausted = true;
+
+            expect(shouldRunUnmarkedFullScan(state)).toBe(false);
+        });
+
+        it('starts unmarked full scan at oldestMarkSeq (not newest) for Codex-like session where seq 1 is non-landmark and seq 2 is marked', () => {
+            const state = createMinimapSessionState('sig-1');
+            state.headMessages = [makePrompt(50), makePrompt(60)];
+            state.olderMessages = [makePrompt(2), makePrompt(20)];
+            state.lowestFullLocalSeq = 40;
+            state.remoteNextBeforeSeq = 2;
+            state.oldestSeq = 1;
+            state.sawFilteredPage = true;
+            state.filteredExhausted = true;
+
+            expect(shouldRunUnmarkedFullScan(state)).toBe(true);
+            expect(getInitialFullScanBeforeSeq(state)).toBe(2);
+
+            // Once full scan checks seq < 2 and hits oldestSeq = 1, full scan is done
+            state.fullScanNextBeforeSeq = 1;
+            state.fullScanDone = true;
+            expect(shouldRunUnmarkedFullScan(state)).toBe(false);
+        });
+
+        it('computes getInitialFullScanBeforeSeq from min of covered cursors and falls back to null when none exist', () => {
+            const emptyState = createMinimapSessionState('sig-empty');
+            expect(getInitialFullScanBeforeSeq(emptyState)).toBeNull();
+
+            const localOnly = createMinimapSessionState('sig-local');
+            localOnly.headMessages = [makePrompt(120)];
+            localOnly.lowestFullLocalSeq = 100;
+            expect(getInitialFullScanBeforeSeq(localOnly)).toBe(100);
+
+            const markLower = createMinimapSessionState('sig-mark');
+            markLower.headMessages = [makePrompt(120)];
+            markLower.olderMessages = [makePrompt(30)];
+            markLower.lowestFullLocalSeq = 100;
+            markLower.remoteNextBeforeSeq = 30;
+            expect(getInitialFullScanBeforeSeq(markLower)).toBe(30);
+
+            const remoteLower = createMinimapSessionState('sig-remote');
+            remoteLower.headMessages = [makePrompt(120)];
+            remoteLower.lowestFullLocalSeq = 100;
+            remoteLower.remoteNextBeforeSeq = 15;
+            expect(getInitialFullScanBeforeSeq(remoteLower)).toBe(15);
         });
 
         it('advances local cursor downwards when remote skips past it', () => {

@@ -4,8 +4,10 @@ import { StyleSheet } from 'react-native-unistyles';
 import type { AccountQuotaSnapshot, UsageProvider } from 'happy-wire';
 import { Text } from '@/components/StyledText';
 import { storage } from '@/sync/storage';
+import { sync } from '@/sync/sync';
 import { sessionGetUsage } from '@/sync/ops';
 import {
+    resolveSessionUsageProvider,
     selectActiveQuotaSessions,
     type ActiveUsageSessionCandidate,
 } from '@/utils/usageCommandGate';
@@ -56,8 +58,32 @@ export const SettingsAccountQuotaSection: React.FC<SettingsAccountQuotaSectionPr
     const [loadingBySession, setLoadingBySession] = useState<Record<string, boolean>>({});
     const [refreshingBySession, setRefreshingBySession] = useState<Record<string, boolean>>({});
     const lastRefreshNonceRef = useRef(refreshNonce);
+    const reqSeqBySessionRef = useRef<Record<string, number>>({});
+    const mountedRef = useRef(true);
+    const fetchedDeepSeekCapsRef = useRef<Set<string>>(new Set());
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    // DeepSeek only supports native `/usage` in API-key mode, which is reported via sessionCapabilities.
+    // Lazily fetch capabilities once for any online DeepSeek session that has not loaded them yet.
+    useEffect(() => {
+        for (const session of Object.values(sessions)) {
+            if (session.presence !== 'online') continue;
+            if (resolveSessionUsageProvider(session.metadata) !== 'deepseek') continue;
+            if (sessionCapabilities[session.id] || fetchedDeepSeekCapsRef.current.has(session.id)) continue;
+            fetchedDeepSeekCapsRef.current.add(session.id);
+            void sync.fetchSessionCapabilities(session.id).catch(() => {});
+        }
+    }, [sessions, sessionCapabilities]);
 
     const fetchCandidate = useCallback(async (candidate: ActiveUsageSessionCandidate, forceRefresh: boolean) => {
+        const seq = (reqSeqBySessionRef.current[candidate.sessionId] ?? 0) + 1;
+        reqSeqBySessionRef.current[candidate.sessionId] = seq;
         if (forceRefresh) {
             setRefreshingBySession((prev) => ({ ...prev, [candidate.sessionId]: true }));
         } else {
@@ -65,10 +91,13 @@ export const SettingsAccountQuotaSection: React.FC<SettingsAccountQuotaSectionPr
         }
         try {
             const snap = await sessionGetUsage(candidate.sessionId, { forceRefresh }, candidate.provider);
+            if (!mountedRef.current || reqSeqBySessionRef.current[candidate.sessionId] !== seq) return;
             setSnapshots((prev) => ({ ...prev, [candidate.sessionId]: snap }));
         } finally {
-            setLoadingBySession((prev) => ({ ...prev, [candidate.sessionId]: false }));
-            setRefreshingBySession((prev) => ({ ...prev, [candidate.sessionId]: false }));
+            if (mountedRef.current && reqSeqBySessionRef.current[candidate.sessionId] === seq) {
+                setLoadingBySession((prev) => ({ ...prev, [candidate.sessionId]: false }));
+                setRefreshingBySession((prev) => ({ ...prev, [candidate.sessionId]: false }));
+            }
         }
     }, []);
 

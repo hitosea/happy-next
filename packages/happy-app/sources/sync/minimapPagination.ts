@@ -5,6 +5,7 @@ import {
     buildAskUserQuestionMessage,
     buildPreviewHtmlMessage,
     MinimapMessage,
+    normalizeAskUserQuestionAnswers,
     normalizePreviewHtmlToolName,
     PREVIEW_HTML_TOOL,
     PreviewHtmlMessage,
@@ -47,12 +48,31 @@ export type MinimapPendingLandmark = {
     toolUseId: string | null;
 };
 
+/** Pruned tool-result entry: keeps only AskUserQuestion `answers` or a lightweight completion sentinel. */
+export type MinimapToolResult = { answers: Record<string, string> } | true;
+
+/**
+ * Strip raw tool outputs (Bash/Read/Grep payloads) down to only what minimap builders read:
+ * `{ answers }` for AskUserQuestion results, or `true` as a completion sentinel for `preview_html`.
+ */
+export function pruneMinimapToolResult(rawResult: unknown): MinimapToolResult {
+    if (rawResult !== null && typeof rawResult === 'object' && !Array.isArray(rawResult) && 'answers' in rawResult) {
+        const answers = normalizeAskUserQuestionAnswers((rawResult as { answers?: unknown }).answers);
+        if (answers !== null) {
+            return { answers };
+        }
+    }
+    return true;
+}
+
 export type MinimapCollector = {
     prompts: UserTextMessage[];
     questions: MinimapPendingLandmark[];
     previews: MinimapPendingLandmark[];
-    /** Answers land in a newer record than the call they answer, so they are carried forward across pages. */
-    resultsByToolUseId: Map<string, unknown>;
+    /** Newly discovered pruned tool results from this pass (delta only). */
+    resultsByToolUseId: Map<string, MinimapToolResult>;
+    /** Read-only fallback map of tool results carried over from earlier newer pages. */
+    existingResults?: ReadonlyMap<string, MinimapToolResult>;
     /** Rows already collected in this pass, so duplicates add nothing. */
     seen: Set<string>;
 };
@@ -69,7 +89,7 @@ export type MinimapSessionState = {
     headMessages: MinimapMessage[];
     olderMessages: MinimapMessage[];
     overflowMessages: MinimapMessage[];
-    resultsByToolUseId: Map<string, unknown>;
+    resultsByToolUseId: Map<string, MinimapToolResult>;
     localNextBeforeSeq: number | null;
     localExhausted: boolean;
     lowestFullLocalSeq: number | null;
@@ -84,12 +104,15 @@ export type MinimapSessionState = {
     remoteExhausted: boolean;
 };
 
-export function createMinimapCollector(initialResults?: ReadonlyMap<string, unknown>): MinimapCollector {
+export function createMinimapCollector(
+    existingResults?: ReadonlyMap<string, MinimapToolResult>,
+): MinimapCollector {
     return {
         prompts: [],
         questions: [],
         previews: [],
-        resultsByToolUseId: initialResults ? new Map(initialResults) : new Map(),
+        resultsByToolUseId: new Map(),
+        existingResults,
         seen: new Set(),
     };
 }
@@ -210,7 +233,7 @@ export function collectMinimapMessage(
                 toolUseId: content.id ?? null,
             });
         } else if (content.type === 'tool-result' && content.tool_use_id) {
-            collector.resultsByToolUseId.set(content.tool_use_id, content.content);
+            collector.resultsByToolUseId.set(content.tool_use_id, pruneMinimapToolResult(content.content));
         }
     }
 }
@@ -220,6 +243,19 @@ const bySeqThenCreatedAt = (a: MinimapMessage, b: MinimapMessage) =>
 
 const byCreatedAtThenSeq = (a: MinimapMessage, b: MinimapMessage) =>
     a.createdAt - b.createdAt || (a.seq ?? 0) - (b.seq ?? 0);
+
+function getCollectorToolResult(collector: MinimapCollector, toolUseId: string): MinimapToolResult | undefined {
+    const local = collector.resultsByToolUseId.get(toolUseId);
+    if (local !== undefined) {
+        return local;
+    }
+    return collector.existingResults?.get(toolUseId);
+}
+
+function hasCollectorToolResult(collector: MinimapCollector, toolUseId: string): boolean {
+    return collector.resultsByToolUseId.has(toolUseId)
+        || (collector.existingResults?.has(toolUseId) ?? false);
+}
 
 function materializeCollectorKinds(collector: MinimapCollector): {
     prompts: UserTextMessage[];
@@ -233,7 +269,7 @@ function materializeCollectorKinds(collector: MinimapCollector): {
             createdAt: pending.createdAt,
             seq: pending.seq,
             input: pending.input,
-            result: pending.toolUseId !== null ? collector.resultsByToolUseId.get(pending.toolUseId) : undefined,
+            result: pending.toolUseId !== null ? getCollectorToolResult(collector, pending.toolUseId) : undefined,
         }))
         .filter((message): message is AskUserQuestionMessage => message !== null);
 
@@ -244,7 +280,7 @@ function materializeCollectorKinds(collector: MinimapCollector): {
             createdAt: pending.createdAt,
             seq: pending.seq,
             input: pending.input,
-            completed: pending.toolUseId !== null && collector.resultsByToolUseId.has(pending.toolUseId),
+            completed: pending.toolUseId !== null && hasCollectorToolResult(collector, pending.toolUseId),
         }))
         .filter((message): message is PreviewHtmlMessage => message !== null);
 
@@ -339,10 +375,10 @@ export function getVisibleMinimapMessages(
     );
 }
 
-/** Merge new tool-result entries into the session state's map. */
+/** Merge new pruned tool-result entries into the session state's map. */
 export function mergeToolResults(
-    target: Map<string, unknown>,
-    source: ReadonlyMap<string, unknown>,
+    target: Map<string, MinimapToolResult>,
+    source: ReadonlyMap<string, MinimapToolResult>,
 ): void {
     for (const [key, value] of source.entries()) {
         if (!target.has(key)) {
@@ -363,7 +399,7 @@ export function applyHeadLocalScan(
         overflow: MinimapMessage[];
         nextBeforeSeq: number | null;
         localExhausted: boolean;
-        resultsByToolUseId: ReadonlyMap<string, unknown>;
+        resultsByToolUseId: ReadonlyMap<string, MinimapToolResult>;
     },
 ): void {
     const prevHeadMessages = state.headMessages;
@@ -379,7 +415,21 @@ export function applyHeadLocalScan(
         }
     }
 
-    if (state.localNextBeforeSeq === null) {
+    const remoteAlreadyPastLocalHead = state.remoteExhausted
+        || (state.remoteNextBeforeSeq !== null
+            && params.nextBeforeSeq !== null
+            && state.remoteNextBeforeSeq <= params.nextBeforeSeq);
+
+    if (remoteAlreadyPastLocalHead) {
+        const cursorCandidates: number[] = [];
+        if (state.localNextBeforeSeq !== null) cursorCandidates.push(state.localNextBeforeSeq);
+        if (state.remoteNextBeforeSeq !== null) cursorCandidates.push(state.remoteNextBeforeSeq);
+        if (params.nextBeforeSeq !== null) cursorCandidates.push(params.nextBeforeSeq);
+        if (cursorCandidates.length > 0) {
+            state.localNextBeforeSeq = Math.min(...cursorCandidates);
+        }
+        state.localExhausted = true;
+    } else if (state.localNextBeforeSeq === null) {
         state.localNextBeforeSeq = params.nextBeforeSeq;
         state.localExhausted = params.localExhausted;
     } else if (params.nextBeforeSeq !== null && params.nextBeforeSeq < state.localNextBeforeSeq) {
@@ -472,6 +522,18 @@ export function appendDiscoveredLandmarks(
     return 0;
 }
 
+function getOldestMarkSeq(state: MinimapSessionState): number | null {
+    let oldestMarkSeq: number | null = null;
+    for (const group of [state.headMessages, state.olderMessages, state.overflowMessages]) {
+        for (const message of group) {
+            if (message.seq != null && (oldestMarkSeq === null || message.seq < oldestMarkSeq)) {
+                oldestMarkSeq = message.seq;
+            }
+        }
+    }
+    return oldestMarkSeq;
+}
+
 /** Whether a legacy unmarked full scan is needed after the filtered `landmark=any` walk ends. */
 export function shouldRunUnmarkedFullScan(state: MinimapSessionState): boolean {
     if (!state.sawFilteredPage || !state.filteredExhausted || state.fullScanDone) {
@@ -483,15 +545,25 @@ export function shouldRunUnmarkedFullScan(state: MinimapSessionState): boolean {
     if (state.lowestFullLocalSeq !== null && state.lowestFullLocalSeq <= state.oldestSeq) {
         return false;
     }
-    let oldestMarkSeq: number | null = null;
-    for (const group of [state.headMessages, state.olderMessages, state.overflowMessages]) {
-        for (const message of group) {
-            if (message.seq != null && (oldestMarkSeq === null || message.seq < oldestMarkSeq)) {
-                oldestMarkSeq = message.seq;
-            }
-        }
+    if (state.remoteNextBeforeSeq !== null && state.remoteNextBeforeSeq <= state.oldestSeq) {
+        return false;
     }
+    const oldestMarkSeq = getOldestMarkSeq(state);
     return oldestMarkSeq === null || oldestMarkSeq > state.oldestSeq;
+}
+
+/**
+ * Compute the starting `before_seq` cursor for the unmarked full-scan fallback so it starts
+ * below the already-covered range (local full-scan coverage and `landmark=any` marked coverage)
+ * instead of re-scanning from the newest message.
+ */
+export function getInitialFullScanBeforeSeq(state: MinimapSessionState): number | null {
+    const candidates: number[] = [];
+    const oldestMarkSeq = getOldestMarkSeq(state);
+    if (oldestMarkSeq !== null) candidates.push(oldestMarkSeq);
+    if (state.lowestFullLocalSeq !== null) candidates.push(state.lowestFullLocalSeq);
+    if (state.remoteNextBeforeSeq !== null) candidates.push(state.remoteNextBeforeSeq);
+    return candidates.length > 0 ? Math.min(...candidates) : null;
 }
 
 /** Synchronize local cursor downwards when remote scanning has already moved past it. */

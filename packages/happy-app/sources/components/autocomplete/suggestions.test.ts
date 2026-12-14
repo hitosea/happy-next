@@ -173,7 +173,7 @@ describe('getSuggestions', () => {
         expect(builtIn?.key).toBe('cmd-plan');
     });
 
-    it('surfaces matching agent-prompt Quick Commands in / autocomplete as a separate group', async () => {
+    it('surfaces matching agent-prompt Quick Commands after slash commands in / autocomplete', async () => {
         getAllCommands.mockReturnValue([
             { command: 'compact', description: 'Compact history', argumentHint: '[instructions]', scope: 'SYSTEM', kind: 'command' },
         ]);
@@ -183,9 +183,48 @@ describe('getSuggestions', () => {
         );
 
         const suggestions = await getSuggestions('session', '/');
-        expect(suggestions.map((s) => s.key)).toEqual(['quick-qc-1', 'cmd-compact']);
-        expect(suggestions[0].kind).toBe('quick-command');
-        expect(suggestions[0].quickCommand?.id).toBe('qc-1');
+        expect(suggestions.map((s) => s.key)).toEqual(['cmd-compact', 'quick-qc-1']);
+        expect(suggestions[1].kind).toBe('quick-command');
+        expect(suggestions[1].quickCommand?.id).toBe('qc-1');
+    });
+
+    it('ranks built-in /plan ahead of Quick Commands and only matches Quick Command names (not content or repoKey)', async () => {
+        getAllCommands.mockReturnValue([
+            { command: 'plan', description: 'Enter plan mode', scope: 'SYSTEM', kind: 'command' },
+        ]);
+        quickCommandsList.push(
+            {
+                id: 'qc-body-only',
+                name: 'Audit Diff',
+                scope: 'repo',
+                repoKey: 'org/repo',
+                action: 'agent-prompt',
+                content: 'Create a detailed implementation plan before editing files',
+                autoSubmit: true,
+            },
+            {
+                id: 'qc-name-match',
+                name: 'Plan Release',
+                scope: 'global',
+                action: 'agent-prompt',
+                content: 'Draft release checklist',
+                autoSubmit: false,
+            },
+        );
+
+        const suggestions = await getSuggestions('session', '/plan');
+        expect(suggestions.map((s) => s.key)).toEqual(['cmd-plan', 'quick-qc-name-match']);
+        expect(suggestions.some((s) => s.key === 'quick-qc-body-only')).toBe(false);
+    });
+
+    it('matches repo-scoped Quick Commands saved with either githubRepo or filesystem path', async () => {
+        quickCommandsList.push(
+            { id: 'qc-path', name: 'Local Path Cmd', scope: 'repo', repoKey: '/repo', action: 'agent-prompt', content: 'Check local path' },
+            { id: 'qc-other', name: 'Other Repo Cmd', scope: 'repo', repoKey: '/other', action: 'agent-prompt', content: 'Other' },
+        );
+
+        const suggestions = await getSuggestions('session', '/');
+        expect(suggestions.map((s) => s.key)).toEqual(['quick-qc-path']);
     });
 });
 

@@ -10,8 +10,7 @@ import { Future } from "@/utils/future";
 import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
 import { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage, SDKUserMessage } from "./sdk";
 import type { SDKCommandInfo, SDKInitializeResult } from "./sdk/types";
-import { createClaudeSideQuestionProvider, hasClaudeSideQuestionCapability } from "./claudeSideQuestion";
-import { SideQuestionRpcController } from "@/modules/common/sideQuestion";
+import { hasClaudeSideQuestionCapability } from "./claudeSideQuestion";
 import { formatClaudeMessageForInk } from "@/ui/messageFormatterInk";
 import { isDebug } from "@/utils/env";
 import { logger } from "@/ui/logger";
@@ -85,7 +84,11 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         if (!currentQuery || !session.sessionId) return;
         const query = currentQuery;
         const claudeSessionId = session.sessionId;
-        void applyLiveControl(query.renameSession(title, claudeSessionId), 'renameSession');
+        void applyLiveControl(query.renameSession(title, claudeSessionId), 'renameSession').then((ok) => {
+            if (ok) {
+                lastProviderTitle = title;
+            }
+        });
     };
     session.client.on('title-changed', handleExternalTitleChanged);
 
@@ -170,28 +173,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     // When to abort
     session.client.rpcHandlerManager.registerHandler('abort', doAbort); // When abort clicked
     session.client.rpcHandlerManager.registerHandler('switch', doSwitch); // When switch clicked
-    // Native Claude /btw side_question RPC controller (isolated from main SessionMessage stream)
+    // Track last synced `supportsSideQuestion` value; SideQuestionRpcController is registered at session scope in runClaude.ts.
     let sideQuestionSupported: boolean | null = null;
-    const syncSideQuestionCapability = (supported: boolean) => {
-        if (sideQuestionSupported === supported) return;
-        sideQuestionSupported = supported;
-        session.client.updateCapabilities((currentCapabilities) => ({
-            ...currentCapabilities,
-            supportsSideQuestion: supported,
-            sideQuestionMode: supported ? 'cache-safe' : undefined,
-        }));
-    };
-    const sideQuestionController = new SideQuestionRpcController(
-        createClaudeSideQuestionProvider({
-            getQuery: () => currentQuery,
-            isSupported: () => sideQuestionSupported !== false,
-            onUnsupportedDetected: () => {
-                logger.debug('[remote]: Claude CLI rejected side_question; downgrading capability');
-                syncSideQuestionCapability(false);
-            },
-        }),
-    );
-    sideQuestionController.attach(session.client.rpcHandlerManager);
     // Removed catch-all stdin handler - now handled by RemoteModeDisplay keyboard handlers
 
     // Create permission handler
@@ -308,8 +291,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
     function syncInitCapabilities(init: SDKSystemMessage, initResult: SDKInitializeResult | null) {
         const sdkCommands: SDKCommandInfo[] = Array.isArray(initResult?.commands) ? initResult.commands : [];
-        const supportsSideQuestion = hasClaudeSideQuestionCapability(initResult);
-        const sideQuestionChanged = sideQuestionSupported !== supportsSideQuestion;
+        const supportsSideQuestion = initResult !== null ? hasClaudeSideQuestionCapability(initResult) : undefined;
+        const sideQuestionChanged = supportsSideQuestion !== undefined && sideQuestionSupported !== supportsSideQuestion;
         const nextModel = init.model && init.model !== currentSyncedModel ? init.model : undefined;
         const toolsSig = init.tools ? JSON.stringify(init.tools) : undefined;
         const slashCommandsSig = init.slash_commands ? JSON.stringify(init.slash_commands) : undefined;
@@ -867,7 +850,6 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 logger.debug('[remote]: launch finally');
                 currentQuery = null;
                 session.activeQuery = null;
-                await sideQuestionController.dispose();
 
                 // Terminate all ongoing tool calls
                 for (let [toolCallId, { parentToolCallId }] of ongoingToolCalls) {
@@ -901,7 +883,6 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             session.client.off('title-changed', handleExternalTitleChanged);
             idleCompaction.dispose();
             idleSubprocess.dispose();
-            await sideQuestionController.dispose();
         }
     } finally {
 

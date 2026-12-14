@@ -372,4 +372,119 @@ rl.on('line', (line) => {
       await backend.dispose();
     }
   });
+
+  it('suppresses baseline session_info_update emitted BEFORE the session/resume JSON-RPC response returns', async () => {
+    const preResponseTitleScript = `
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') {
+    send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  } else if (method === 'session/resume') {
+    // Baseline arrives BEFORE the JSON-RPC response to session/resume
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Pre-Response Baseline Title' } },
+    });
+    setTimeout(() => {
+      send({ jsonrpc: '2.0', id, result: {} });
+    }, 30);
+  } else if (method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Live Title After Resume' } },
+    });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+    const titleEvents: Array<{ title: string; explicitRename: boolean }> = [];
+    const backend = new AcpBackend({
+      agentName: 'fake-acp',
+      cwd: process.cwd(),
+      command: process.execPath,
+      args: ['-e', preResponseTitleScript],
+      resumeSessionId: 'resumed-pre-response-1',
+      resumeMethod: 'resume',
+      transportHandler: {
+        agentName: 'fake-acp',
+        getInitTimeout: () => 5000,
+        getToolPatterns: () => [],
+      },
+    });
+    backend.onMessage((msg) => {
+      if (msg.type === 'event' && msg.name === 'session_info_update') {
+        titleEvents.push(msg.payload as { title: string; explicitRename: boolean });
+      }
+    });
+    try {
+      const { sessionId } = await backend.startSession();
+      expect(titleEvents).toEqual([]);
+
+      await backend.sendPrompt(sessionId, 'Continue work');
+      expect(titleEvents).toEqual([{ title: 'Live Title After Resume', explicitRename: false }]);
+    } finally {
+      await backend.dispose();
+    }
+  });
+
+  it('does not swallow the first post-restore session_info_update after sendPrompt when restore emitted no baseline', async () => {
+    const noBaselineScript = `
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') {
+    send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  } else if (method === 'session/resume' || method === 'session/load') {
+    // No baseline session_info_update emitted during restore
+    send({ jsonrpc: '2.0', id, result: {} });
+  } else if (method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'First Real Post-Restore Title' } },
+    });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+    for (const resumeMethod of ['resume', 'load'] as const) {
+      const titleEvents: Array<{ title: string; explicitRename: boolean }> = [];
+      const backend = new AcpBackend({
+        agentName: 'fake-acp',
+        cwd: process.cwd(),
+        command: process.execPath,
+        args: ['-e', noBaselineScript],
+        resumeSessionId: `restored-no-baseline-${resumeMethod}`,
+        resumeMethod,
+        transportHandler: {
+          agentName: 'fake-acp',
+          getInitTimeout: () => 5000,
+          getToolPatterns: () => [],
+        },
+      });
+      backend.onMessage((msg) => {
+        if (msg.type === 'event' && msg.name === 'session_info_update') {
+          titleEvents.push(msg.payload as { title: string; explicitRename: boolean });
+        }
+      });
+      try {
+        const { sessionId } = await backend.startSession();
+        expect(titleEvents).toEqual([]);
+
+        await backend.sendPrompt(sessionId, 'Build metrics dashboard');
+        expect(titleEvents).toEqual([{ title: 'First Real Post-Restore Title', explicitRename: false }]);
+      } finally {
+        await backend.dispose();
+      }
+    }
+  });
 });

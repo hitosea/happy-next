@@ -649,10 +649,22 @@ export async function runCodex(opts: {
         const title = event?.title?.trim();
         if (!title || title === lastProviderTitle) return;
         const activeBackend = backend;
-        if (!activeBackend || typeof activeBackend.renameThread !== 'function') return;
-        void activeBackend.renameThread(title).catch((error: unknown) => {
-            logger.debug('[Codex] Failed to sync renamed title back to Codex:', error);
-        });
+        if (
+            !activeBackend
+            || typeof activeBackend.renameThread !== 'function'
+            || !activeBackend.isAlive
+            || !activeBackend.getConversationId?.()
+        ) {
+            return;
+        }
+        void activeBackend.renameThread(title).then(
+            () => {
+                lastProviderTitle = title;
+            },
+            (error: unknown) => {
+                logger.debug('[Codex] Failed to sync renamed title back to Codex:', error);
+            },
+        );
     };
     session.on('title-changed', handleExternalTitleChanged);
 

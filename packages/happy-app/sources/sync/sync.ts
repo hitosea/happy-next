@@ -90,6 +90,7 @@ import {
     computeMinimapHasMore,
     createMinimapCollector,
     createMinimapSessionState,
+    getInitialFullScanBeforeSeq,
     getVisibleMinimapMessages,
     mergeMinimapMessages,
     mergeToolResults,
@@ -310,6 +311,7 @@ class Sync {
     private messageCacheResetPromises = new Map<string, Promise<void>>();
     /** Per-session minimap traversal state (seed + paginated older landmarks, cursors, tool results). */
     private minimapStates = new Map<string, MinimapSessionState>();
+    private static readonly MINIMAP_STATE_CACHE_MAX = 20;
     /** One initial remote seed walk per session at a time; refocusing joins the one under way. */
     private minimapRemoteInFlight = new Map<string, Promise<MinimapMessagesResult>>();
     /** One explicit "load older" pagination walk per session at a time. */
@@ -3508,6 +3510,39 @@ class Sync {
     // loaded into the message list yet. This deliberately does NOT touch `sessionReceivedMessages`
     // (the dedup set used by `decryptAndNormalizeMessages`): if it did, the real fetch paths would
     // later treat these messages as "already received" and skip applying them to the list.
+    private getMinimapState = (sessionId: string): MinimapSessionState | undefined => {
+        const state = this.minimapStates.get(sessionId);
+        if (state) {
+            // Touch for LRU ordering (Map preserves insertion order).
+            this.minimapStates.delete(sessionId);
+            this.minimapStates.set(sessionId, state);
+        }
+        return state;
+    }
+
+    private setMinimapState = (sessionId: string, state: MinimapSessionState): void => {
+        if (this.minimapStates.has(sessionId)) {
+            this.minimapStates.delete(sessionId);
+        }
+        this.minimapStates.set(sessionId, state);
+        if (this.minimapStates.size <= Sync.MINIMAP_STATE_CACHE_MAX) {
+            return;
+        }
+        for (const candidateId of this.minimapStates.keys()) {
+            if (this.minimapStates.size <= Sync.MINIMAP_STATE_CACHE_MAX) {
+                break;
+            }
+            if (
+                candidateId === sessionId
+                || this.minimapRemoteInFlight.has(candidateId)
+                || this.minimapLoadMoreInFlight.has(candidateId)
+            ) {
+                continue;
+            }
+            this.minimapStates.delete(candidateId);
+        }
+    }
+
     getCachedMinimapMessages = async (sessionId: string): Promise<MinimapMessage[]> => {
         const accountKey = this.getMessageAccountKey();
         if (!accountKey) {
@@ -3517,15 +3552,19 @@ class Sync {
         if (!encryption) {
             return [];
         }
+        const cacheGen = this.getMessageCacheGeneration(sessionId);
 
         // Skip the (expensive) scan+decrypt when the cache hasn't changed since we last computed it.
         // The cache state's updatedAt bumps on every write, so it's a cheap freshness signature —
         // this keeps refocusing the same session from re-decrypting the whole history each time.
         const cacheState = await this.getCachedMessageState(sessionId);
+        if (!this.isMessageCacheGenerationCurrent(sessionId, cacheGen)) {
+            return [];
+        }
         const signature = cacheState
             ? `${cacheState.updatedAt}:${cacheState.contiguousMinSeq}:${cacheState.contiguousMaxSeq}:${cacheState.oldestLoadedSeq}`
             : 'empty';
-        const existing = this.minimapStates.get(sessionId);
+        const existing = this.getMinimapState(sessionId);
         if (existing && existing.headSignature === signature) {
             return getVisibleMinimapMessages(existing);
         }
@@ -3544,6 +3583,9 @@ class Sync {
                     break;
                 }
                 const loaded = await this.readCachedMessagePage(sessionId, encryption, beforeSeq, PAGE);
+                if (!this.isMessageCacheGenerationCurrent(sessionId, cacheGen)) {
+                    return [];
+                }
                 if (!loaded) {
                     localExhausted = true;
                     break;
@@ -3565,14 +3607,20 @@ class Sync {
             }
         } catch (error) {
             console.warn(`Failed to read cached messages for minimap ${sessionId}:`, error);
+            if (!this.isMessageCacheGenerationCurrent(sessionId, cacheGen)) {
+                return [];
+            }
             return existing ? getVisibleMinimapMessages(existing) : [];
+        }
+        if (!this.isMessageCacheGenerationCurrent(sessionId, cacheGen)) {
+            return [];
         }
         if (hitScanCap && collector.prompts.length < MINIMAP_MAX_PROMPTS) {
             log.log(`💬 getCachedMinimapMessages scanned MINIMAP_MAX_LOCAL_SCAN=${MINIMAP_MAX_LOCAL_SCAN} cached messages for ${sessionId} without reaching ${MINIMAP_MAX_PROMPTS} prompts; older prompts are omitted from the minimap`);
         }
 
         const { seed, overflow } = buildMinimapSeedAndOverflow(collector);
-        const state = existing ?? createMinimapSessionState(signature);
+        const state = this.getMinimapState(sessionId) ?? existing ?? createMinimapSessionState(signature);
         applyHeadLocalScan(state, {
             signature,
             seed,
@@ -3581,7 +3629,7 @@ class Sync {
             localExhausted,
             resultsByToolUseId: collector.resultsByToolUseId,
         });
-        this.minimapStates.set(sessionId, state);
+        this.setMinimapState(sessionId, state);
         return getVisibleMinimapMessages(state);
     }
 
@@ -3663,7 +3711,7 @@ class Sync {
             .catch(async (error) => {
                 console.warn(`Failed to complete the minimap from the server for ${sessionId}:`, error);
                 const messages = await this.getCachedMinimapMessages(sessionId);
-                const state = this.minimapStates.get(sessionId);
+                const state = this.getMinimapState(sessionId);
                 return {
                     messages,
                     hasMore: state ? computeMinimapHasMore(state) : false,
@@ -3692,7 +3740,7 @@ class Sync {
             .catch(async (error) => {
                 console.warn(`Failed to load older minimap messages for ${sessionId}:`, error);
                 const messages = await this.getCachedMinimapMessages(sessionId);
-                const state = this.minimapStates.get(sessionId);
+                const state = this.getMinimapState(sessionId);
                 return {
                     messages,
                     hasMore: state ? computeMinimapHasMore(state) : false,
@@ -3741,12 +3789,16 @@ class Sync {
         state: MinimapSessionState,
         collector: ReturnType<typeof createMinimapCollector>,
         data: SessionMessagesResponse,
+        isCurrent?: () => boolean,
     ): Promise<ApiMessage[]> => {
         const rows = data.messages ?? [];
+        const decrypted = await encryption.decryptMessages(rows);
+        if (isCurrent && !isCurrent()) {
+            return rows;
+        }
         if (typeof data.oldestSeq === 'number') {
             state.oldestSeq = data.oldestSeq;
         }
-        const decrypted = await encryption.decryptMessages(rows);
         for (const message of decrypted) {
             if (!message?.content) continue;
             const normalized = this.normalizeMessageCached(message.id, message.localId ?? null, message.createdAt, message.content);
@@ -3776,7 +3828,7 @@ class Sync {
         const generation = this.minimapRemoteGeneration.get(sessionId) ?? 0;
         const isCurrent = () => (this.minimapRemoteGeneration.get(sessionId) ?? 0) === generation;
         const local = await this.getCachedMinimapMessages(sessionId);
-        const state = this.minimapStates.get(sessionId);
+        const state = this.getMinimapState(sessionId);
         if (!isCurrent()) {
             return { messages: local, hasMore: state ? computeMinimapHasMore(state) : false };
         }
@@ -3818,9 +3870,12 @@ class Sync {
                 if (!isCurrent()) {
                     return { messages: getVisibleMinimapMessages(state), hasMore: computeMinimapHasMore(state) };
                 }
-                if (data.landmark === 'any') state.sawFilteredPage = true;
                 const collector = createMinimapCollector(state.resultsByToolUseId);
-                const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data);
+                const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data, isCurrent);
+                if (!isCurrent()) {
+                    return { messages: getVisibleMinimapMessages(state), hasMore: computeMinimapHasMore(state) };
+                }
+                if (data.landmark === 'any') state.sawFilteredPage = true;
                 scanned += rows.length;
                 if (rows.length === 0) {
                     state.filteredExhausted = true;
@@ -3840,6 +3895,9 @@ class Sync {
 
         if (isCurrent() && !hadFetchError && shouldRunUnmarkedFullScan(state)) {
             if (!minimapFilled(state.headMessages, state.olderMessages)) {
+                if (state.fullScanNextBeforeSeq === null) {
+                    state.fullScanNextBeforeSeq = getInitialFullScanBeforeSeq(state);
+                }
                 state.fullScanActive = true;
                 try {
                     while (scanned < MINIMAP_MAX_REMOTE_SCAN) {
@@ -3847,7 +3905,8 @@ class Sync {
                         const data = await this.fetchMinimapRemotePage(sessionId, state.fullScanNextBeforeSeq, false);
                         if (!isCurrent()) break;
                         const collector = createMinimapCollector(state.resultsByToolUseId);
-                        const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data);
+                        const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data, isCurrent);
+                        if (!isCurrent()) break;
                         scanned += rows.length;
                         if (rows.length === 0) {
                             state.fullScanDone = true;
@@ -3855,7 +3914,9 @@ class Sync {
                             break;
                         }
                         const pageMin = Math.min(...rows.map((row) => row.seq));
-                        state.fullScanNextBeforeSeq = pageMin;
+                        state.fullScanNextBeforeSeq = state.fullScanNextBeforeSeq === null
+                            ? pageMin
+                            : Math.min(state.fullScanNextBeforeSeq, pageMin);
                         advanceRemoteCursor(state, pageMin);
                         commitSeedPage(collector);
                         if (!data.hasMore || (state.oldestSeq !== null && pageMin <= state.oldestSeq)) {
@@ -3887,7 +3948,7 @@ class Sync {
             await initialInFlight;
         }
         if (!isCurrent()) {
-            const state = this.minimapStates.get(sessionId);
+            const state = this.getMinimapState(sessionId);
             return {
                 messages: state ? getVisibleMinimapMessages(state) : [],
                 hasMore: state ? computeMinimapHasMore(state) : false,
@@ -3895,7 +3956,7 @@ class Sync {
         }
 
         const local = await this.getCachedMinimapMessages(sessionId);
-        const state = this.minimapStates.get(sessionId);
+        const state = this.getMinimapState(sessionId);
         if (!isCurrent() || !state) {
             return { messages: local, hasMore: state ? computeMinimapHasMore(state) : false };
         }
@@ -3984,9 +4045,12 @@ class Sync {
                     if (!isCurrent()) {
                         return { messages: getVisibleMinimapMessages(state), hasMore: computeMinimapHasMore(state) };
                     }
-                    if (data.landmark === 'any') state.sawFilteredPage = true;
                     const collector = createMinimapCollector(state.resultsByToolUseId);
-                    const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data);
+                    const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data, isCurrent);
+                    if (!isCurrent()) {
+                        return { messages: getVisibleMinimapMessages(state), hasMore: computeMinimapHasMore(state) };
+                    }
+                    if (data.landmark === 'any') state.sawFilteredPage = true;
                     remoteScanned += rows.length;
                     if (rows.length === 0) {
                         state.filteredExhausted = true;
@@ -4012,6 +4076,9 @@ class Sync {
                 && added < MINIMAP_LOAD_MORE_TARGET
                 && getVisibleMinimapMessages(state).length < MINIMAP_MAX_TOTAL_LANDMARKS
             ) {
+                if (state.fullScanNextBeforeSeq === null) {
+                    state.fullScanNextBeforeSeq = getInitialFullScanBeforeSeq(state);
+                }
                 state.fullScanActive = true;
                 try {
                     while (
@@ -4023,7 +4090,8 @@ class Sync {
                         const data = await this.fetchMinimapRemotePage(sessionId, state.fullScanNextBeforeSeq, false);
                         if (!isCurrent()) break;
                         const collector = createMinimapCollector(state.resultsByToolUseId);
-                        const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data);
+                        const rows = await this.decryptRemotePageIntoCollector(encryption, state, collector, data, isCurrent);
+                        if (!isCurrent()) break;
                         remoteScanned += rows.length;
                         if (rows.length === 0) {
                             state.fullScanDone = true;
@@ -4031,7 +4099,9 @@ class Sync {
                             break;
                         }
                         const pageMin = Math.min(...rows.map((row) => row.seq));
-                        state.fullScanNextBeforeSeq = pageMin;
+                        state.fullScanNextBeforeSeq = state.fullScanNextBeforeSeq === null
+                            ? pageMin
+                            : Math.min(state.fullScanNextBeforeSeq, pageMin);
                         advanceRemoteCursor(state, pageMin);
                         added += appendDiscoveredLandmarks(state, buildMinimapAppendMessages(collector), MINIMAP_LOAD_MORE_STEP_MAX - added);
                         if (!data.hasMore || (state.oldestSeq !== null && pageMin <= state.oldestSeq)) {

@@ -66,17 +66,46 @@ export function normalizeRepoKey(value: string | null | undefined): string | und
 }
 
 /**
+ * Derive all distinct normalized repository scope keys for a session
+ * (ordered by preference: `githubRepo`, `worktreeBasePath`, `path`).
+ */
+export function resolveSessionRepoKeys(
+    metadata: Pick<Metadata, 'githubRepo' | 'worktreeBasePath' | 'path'> | null | undefined,
+): string[] {
+    if (!metadata) return [];
+    const seen = new Set<string>();
+    const keys: string[] = [];
+    for (const raw of [metadata.githubRepo, metadata.worktreeBasePath, metadata.path]) {
+        const normalized = normalizeRepoKey(raw);
+        if (normalized && !seen.has(normalized)) {
+            seen.add(normalized);
+            keys.push(normalized);
+        }
+    }
+    return keys;
+}
+
+/**
  * Derive the repository scope key for a session (preferring `githubRepo`, then `worktreeBasePath`, then `path`).
  */
 export function resolveSessionRepoKey(metadata: Pick<Metadata, 'githubRepo' | 'worktreeBasePath' | 'path'> | null | undefined): string | undefined {
-    if (!metadata) return undefined;
-    if (metadata.githubRepo?.trim()) {
-        return normalizeRepoKey(metadata.githubRepo);
+    return resolveSessionRepoKeys(metadata)[0];
+}
+
+/**
+ * Derive normalized repository scope keys for a terminal tab by combining the associated
+ * session's repo keys (if any) with the terminal's current working directory.
+ */
+export function resolveTerminalRepoKeys(
+    cwd?: string | null,
+    contextSessionMetadata?: Pick<Metadata, 'githubRepo' | 'worktreeBasePath' | 'path'> | null,
+): string[] {
+    const keys = resolveSessionRepoKeys(contextSessionMetadata);
+    const normalizedCwd = normalizeRepoKey(cwd);
+    if (normalizedCwd && !keys.includes(normalizedCwd)) {
+        keys.push(normalizedCwd);
     }
-    if (metadata.worktreeBasePath?.trim()) {
-        return normalizeRepoKey(metadata.worktreeBasePath);
-    }
-    return normalizeRepoKey(metadata.path);
+    return keys;
 }
 
 /**
@@ -96,30 +125,55 @@ export function formatRepoKeyLabel(repoKey: string | null | undefined): string {
 
 /**
  * Filter quick commands applicable to a surface (`agent-prompt`, `terminal-command`, or `all`),
- * matching `global` plus current `repoKey` commands, ordered repo-first then alphabetically.
+ * matching `global` plus current `repoKey` / `repoKeys` commands, ordered repo-first then alphabetically.
  */
 export function filterQuickCommands(
     commands: readonly QuickCommand[],
     options: {
         action?: QuickCommandAction | 'all';
         repoKey?: string | null;
+        repoKeys?: readonly (string | null | undefined)[];
         includeAllRepos?: boolean;
         query?: string;
+        matchNameOnly?: boolean;
     } = {},
 ): QuickCommand[] {
-    const { action = 'all', repoKey, includeAllRepos = false, query } = options;
-    const normalizedRepoKey = normalizeRepoKey(repoKey);
+    const {
+        action = 'all',
+        repoKey,
+        repoKeys,
+        includeAllRepos = false,
+        query,
+        matchNameOnly = false,
+    } = options;
+    const candidateRepoKeys = new Set<string>();
+    const normalizedSingle = normalizeRepoKey(repoKey);
+    if (normalizedSingle) {
+        candidateRepoKeys.add(normalizedSingle);
+    }
+    if (repoKeys) {
+        for (const key of repoKeys) {
+            const normalized = normalizeRepoKey(key);
+            if (normalized) {
+                candidateRepoKeys.add(normalized);
+            }
+        }
+    }
     const q = query?.trim().toLowerCase() ?? '';
 
     return commands
         .filter((cmd) => {
             if (action !== 'all' && cmd.action !== action) return false;
             if (!includeAllRepos && cmd.scope === 'repo') {
-                if (!normalizedRepoKey || normalizeRepoKey(cmd.repoKey) !== normalizedRepoKey) {
+                const cmdRepoKey = normalizeRepoKey(cmd.repoKey);
+                if (!cmdRepoKey || !candidateRepoKeys.has(cmdRepoKey)) {
                     return false;
                 }
             }
             if (q) {
+                if (matchNameOnly) {
+                    return cmd.name.toLowerCase().includes(q);
+                }
                 return cmd.name.toLowerCase().includes(q)
                     || cmd.content.toLowerCase().includes(q)
                     || (cmd.repoKey?.toLowerCase().includes(q) ?? false);

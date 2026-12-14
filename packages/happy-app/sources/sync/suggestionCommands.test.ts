@@ -170,7 +170,8 @@ describe('suggestionCommands P0 built-in client commands', () => {
     });
 
     it('keeps a same-name REPO/USER/PLUGIN skill alongside the built-in SYSTEM command', () => {
-        setSession('s-skill-clash', { flavor: 'claude' }, {
+        setSession('s-skill-clash', { flavor: 'claude', claudeSessionId: 'c-clash' }, {
+            slashCommands: ['plan'],
             slashCommandMetadata: [
                 { name: 'plan', description: 'Custom repo plan skill', scope: 'REPO', kind: 'skill' },
             ],
@@ -180,6 +181,51 @@ describe('suggestionCommands P0 built-in client commands', () => {
         expect(planItems).toHaveLength(2);
         expect(planItems.some((c) => c.scope === 'SYSTEM' && c.kind === 'command')).toBe(true);
         expect(planItems.some((c) => c.scope === 'REPO' && c.kind === 'skill')).toBe(true);
+    });
+
+    it('does not duplicate REPO/USER/PLUGIN/SYSTEM skills when CLI reports both slashCommandMetadata and slashCommands', async () => {
+        const realisticCapabilities = {
+            slashCommands: [
+                'happy-cli-install',
+                '/create-plugin',
+                'release-plugin',
+                'my-user-cmd',
+                'orchestrator',
+                'legacy-only-cmd',
+            ],
+            slashCommandMetadata: [
+                { name: 'happy-cli-install', description: 'Builds packages/happy-cli', scope: 'REPO', kind: 'skill' },
+                { name: 'create-plugin', description: 'Create a plugin', scope: 'PLUGIN', kind: 'skill', source: 'dootask' },
+                { name: 'release-plugin', description: 'Release a plugin', scope: 'PLUGIN', kind: 'skill', source: 'dootask' },
+                { name: 'my-user-cmd', description: 'Personal command', scope: 'USER', kind: 'command' },
+                { name: 'orchestrator', description: 'Delegate work to subsessions', scope: 'SYSTEM', kind: 'skill' },
+            ],
+        };
+
+        for (const [id, metadata] of [
+            ['s-dual-agy', { flavor: 'antigravity', antigravitySessionId: 'a1' }],
+            ['s-dual-claude', { flavor: 'claude', claudeSessionId: 'c1' }],
+            ['s-dual-qoder', { flavor: 'qoder', qoderSessionId: 'q1' }],
+        ] as const) {
+            setSession(id, metadata, realisticCapabilities);
+            const all = getAllCommands(id);
+
+            for (const name of ['happy-cli-install', 'create-plugin', 'release-plugin', 'my-user-cmd', 'orchestrator', 'legacy-only-cmd']) {
+                const matches = all.filter((c) => c.command === name);
+                expect(matches, `${id}: ${name}`).toHaveLength(1);
+            }
+
+            // Invariant: structured skills must never produce an accompanying bare fallback entry.
+            const install = all.find((c) => c.command === 'happy-cli-install');
+            expect(install).toMatchObject({ scope: 'REPO', kind: 'skill', description: 'Builds packages/happy-cli' });
+
+            const pluginSkill = all.find((c) => c.command === 'create-plugin');
+            expect(pluginSkill).toMatchObject({ scope: 'PLUGIN', kind: 'skill', source: 'dootask' });
+
+            const searchResults = await searchCommands(id, 'in');
+            expect(searchResults.filter((c) => c.command === 'happy-cli-install')).toHaveLength(1);
+            expect(searchResults.filter((c) => c.command === 'create-plugin')).toHaveLength(1);
+        }
     });
 });
 

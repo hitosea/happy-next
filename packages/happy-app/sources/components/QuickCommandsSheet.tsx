@@ -38,6 +38,8 @@ export interface QuickCommandsSheetProps {
     mode: 'agent-prompt' | 'terminal-command' | 'manage';
     /** Repository scope key for the current session or terminal, if any. */
     repoKey?: string;
+    /** Optional candidate repository scope keys (e.g. `[githubRepo, worktreeBasePath, path]`) for cross-surface matching. */
+    repoKeys?: readonly (string | null | undefined)[];
     /** Called when user triggers a quick command from picker mode. */
     onTrigger?: (command: QuickCommand) => void;
     onClose: () => void;
@@ -69,6 +71,7 @@ export const QuickCommandsSheet = React.memo(({
     visible,
     mode,
     repoKey,
+    repoKeys,
     onTrigger,
     onClose,
 }: QuickCommandsSheetProps) => {
@@ -176,10 +179,11 @@ export const QuickCommandsSheet = React.memo(({
         return filterQuickCommands(quickCommands, {
             action: isManaging ? 'all' : mode === 'manage' ? 'all' : mode,
             repoKey,
+            repoKeys,
             includeAllRepos: isManaging || mode === 'manage',
             query: searchQuery,
         });
-    }, [quickCommands, isManaging, mode, repoKey, searchQuery]);
+    }, [quickCommands, isManaging, mode, repoKey, repoKeys, searchQuery]);
 
     const repoCommands = React.useMemo(
         () => filteredCommands.filter((item) => item.scope === 'repo'),
@@ -244,14 +248,20 @@ export const QuickCommandsSheet = React.memo(({
                 {isManaging ? (
                     <View style={styles.rowActions}>
                         <Pressable
-                            onPress={() => openEditEditor(item)}
+                            onPress={(event) => {
+                                event?.stopPropagation?.();
+                                openEditEditor(item);
+                            }}
                             hitSlop={8}
                             style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
                         >
                             <Ionicons name="create-outline" size={16} color={theme.colors.textSecondary} />
                         </Pressable>
                         <Pressable
-                            onPress={() => void handleDelete(item)}
+                            onPress={(event) => {
+                                event?.stopPropagation?.();
+                                void handleDelete(item);
+                            }}
                             hitSlop={8}
                             style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
                         >

@@ -22,8 +22,8 @@ import { useTerminalTheme } from '@/hooks/useTerminalTheme';
 import type { TerminalGridCellMetrics } from './terminalGridMetrics';
 import { resolveMeasuredNativeTerminalSize } from './terminalSizeMeasurement';
 import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
-import { useSetting } from '@/sync/storage';
-import { filterQuickCommands, normalizeRepoKey, type QuickCommand } from '@/utils/quickCommands';
+import { storage, useSetting } from '@/sync/storage';
+import { filterQuickCommands, resolveTerminalRepoKeys, type QuickCommand } from '@/utils/quickCommands';
 import { t } from '@/text';
 
 export interface TerminalScreenProps {
@@ -43,6 +43,8 @@ export interface TerminalScreenProps {
     status?: string;
     /** Working directory of the shell, used to match repo-scoped terminal quick commands. */
     cwd?: string;
+    /** Optional active session ID (e.g. when opened in TerminalPanel over a session) for cross-surface repoKey matching. */
+    contextSessionId?: string | null;
     /** Incrementing counter to open the Quick Commands sheet programmatically (e.g. from desktop TerminalPanel header). */
     openQuickCommandsSeq?: number;
     onTitle?: (title: string | undefined) => void;
@@ -73,15 +75,22 @@ const UNMEASURED_VIEWPORT: TerminalViewportState = {
  * makes programs that redraw on SIGWINCH (anything full-screen) flash a
  * mis-wrapped frame on entry.
  */
-export const TerminalScreen = memo(({ machineId, terminalId, active = true, autoFocus = true, keyBar = true, status, cwd, openQuickCommandsSeq = 0, onTitle, onExit }: TerminalScreenProps) => {
+export const TerminalScreen = memo(({ machineId, terminalId, active = true, autoFocus = true, keyBar = true, status, cwd, contextSessionId, openQuickCommandsSeq = 0, onTitle, onExit }: TerminalScreenProps) => {
     const { theme } = useUnistyles();
     const xtermTheme = useTerminalTheme();
     const allQuickCommands = useSetting('quickCommands');
     const [quickCommandsVisible, setQuickCommandsVisible] = useState(false);
-    const terminalRepoKey = useMemo(() => normalizeRepoKey(cwd), [cwd]);
+    const contextSessionMetadata = storage((state) => (
+        contextSessionId ? state.sessions[contextSessionId]?.metadata : undefined
+    ));
+    const terminalRepoKeys = useMemo(
+        () => resolveTerminalRepoKeys(cwd, contextSessionMetadata),
+        [cwd, contextSessionMetadata],
+    );
+    const terminalRepoKey = terminalRepoKeys[0];
     const terminalQuickCommands = useMemo(
-        () => filterQuickCommands(allQuickCommands, { action: 'terminal-command', repoKey: terminalRepoKey }),
-        [allQuickCommands, terminalRepoKey],
+        () => filterQuickCommands(allQuickCommands, { action: 'terminal-command', repoKeys: terminalRepoKeys }),
+        [allQuickCommands, terminalRepoKeys],
     );
     const lastQuickOpenSeqRef = useRef(openQuickCommandsSeq);
     useEffect(() => {
@@ -373,6 +382,7 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
                 visible={quickCommandsVisible}
                 mode="terminal-command"
                 repoKey={terminalRepoKey}
+                repoKeys={terminalRepoKeys}
                 onTrigger={handleTriggerQuickCommand}
                 onClose={() => setQuickCommandsVisible(false)}
             />

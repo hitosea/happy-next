@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { io, Socket } from 'socket.io-client'
 import { AgentState, ClientToServerEvents, MessageContent, Metadata, ServerToClientEvents, Session, SessionCapabilities, SessionCapabilitiesSchema, Update, UserMessage, UserMessageSchema, Usage } from './types'
 import { decodeBase64, decrypt, encodeBase64, encrypt } from './encryption';
-import { backoff } from '@/utils/time';
+import { backoff, delay } from '@/utils/time';
 import { configuration } from '@/configuration';
 import { RawJSONLines } from '@/claude/types';
 import { randomUUID } from 'node:crypto';
@@ -287,6 +287,14 @@ export class ApiSessionClient extends EventEmitter {
     /** Whether the "first user message → title" seeding has already fired (idempotent guard). */
     private initialTitleSet = false;
     private allowSummaryOverwriteForNextSeed = false;
+    /** Tracks an in-flight local `update-metadata` write so its `update-session` echo is not treated as a remote rename. */
+    private pendingLocalMetadataUpdate: {
+        expectedVersion: number;
+        encodedMetadata: string;
+        title: string | null;
+        pinned: boolean;
+    } | null = null;
+    private static readonly MAX_METADATA_UPDATE_ATTEMPTS = 5;
     /** Whether the app was last told the agent is thinking. */
     private reportedThinking = false;
     /** Whether the agent is in a turn, as its launcher last said */
@@ -642,12 +650,21 @@ export class ApiSessionClient extends EventEmitter {
         this.metadataVersion = version;
         this.syncedModel = this.metadata?.model?.trim() || null;
         const nextTitle = this.metadata?.summary?.text?.trim() || null;
-        if (nextTitle && nextTitle !== prevTitle) {
+        const nextPinned = this.metadata?.summaryPinned === true;
+        const pending = this.pendingLocalMetadataUpdate;
+        const isLocalEcho = pending !== null
+            && version === pending.expectedVersion + 1
+            && (
+                value === pending.encodedMetadata
+                || (nextTitle === pending.title && nextPinned === pending.pinned)
+            );
+        if (nextTitle && nextTitle !== prevTitle && !isLocalEcho) {
             this.emit('title-changed', {
                 title: nextTitle,
-                pinned: this.metadata?.summaryPinned === true,
+                pinned: nextPinned,
                 source: 'remote' as const,
             });
+            void this.syncOwnPeerDirectoryEntry();
         }
         if (wasArchived || this.metadata?.lifecycleState !== 'archived' || this.metadata.archivedBy === 'cli') return;
         logger.debug('[API] Session archived elsewhere, stopping');
@@ -2462,29 +2479,60 @@ export class ApiSessionClient extends EventEmitter {
      */
     async updateMetadataAndWait(handler: (metadata: Metadata) => Metadata): Promise<void> {
         await this.metadataLock.inLock(async () => {
-            await backoff(async () => {
+            for (let attempt = 1; attempt <= ApiSessionClient.MAX_METADATA_UPDATE_ATTEMPTS; attempt += 1) {
                 const next = handler(this.metadata!);
                 if (next === this.metadata) {
                     return;
                 }
                 const updated = stripCapabilitiesFromMetadata(next);
                 recordSessionBinding(this.sessionId, updated);
-                const answer = await this.socket.emitWithAck('update-metadata', {
-                    sid: this.sessionId,
-                    expectedVersion: this.metadataVersion,
-                    metadata: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated)),
-                });
-                if (answer.result === 'success') {
-                    this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
-                    this.metadataVersion = answer.version;
-                    this.syncedModel = this.metadata?.model?.trim() || null;
-                } else if (answer.result === 'version-mismatch') {
-                    this.adoptServerMetadata(answer.metadata, answer.version);
-                    throw new Error('Metadata version mismatch');
-                } else if (answer.result === 'error') {
-                    throw new Error('Failed to update session metadata');
+                const expectedVersion = this.metadataVersion;
+                const encodedMetadata = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated));
+                const pending = {
+                    expectedVersion,
+                    encodedMetadata,
+                    title: updated.summary?.text?.trim() || null,
+                    pinned: updated.summaryPinned === true,
+                };
+                this.pendingLocalMetadataUpdate = pending;
+                let shouldRetryMismatch = false;
+                try {
+                    const answer = await this.socket.emitWithAck('update-metadata', {
+                        sid: this.sessionId,
+                        expectedVersion,
+                        metadata: encodedMetadata,
+                    });
+                    if (answer.result === 'success') {
+                        if (answer.version >= this.metadataVersion) {
+                            this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
+                            this.metadataVersion = answer.version;
+                            this.syncedModel = this.metadata?.model?.trim() || null;
+                        }
+                        void this.syncOwnPeerDirectoryEntry();
+                        return;
+                    }
+                    if (answer.result === 'version-mismatch') {
+                        if (this.pendingLocalMetadataUpdate === pending) {
+                            this.pendingLocalMetadataUpdate = null;
+                        }
+                        this.adoptServerMetadata(answer.metadata, answer.version);
+                        if (attempt < ApiSessionClient.MAX_METADATA_UPDATE_ATTEMPTS) {
+                            shouldRetryMismatch = true;
+                        } else {
+                            throw new Error('Metadata version mismatch');
+                        }
+                    } else {
+                        throw new Error('Failed to update session metadata');
+                    }
+                } finally {
+                    if (this.pendingLocalMetadataUpdate === pending) {
+                        this.pendingLocalMetadataUpdate = null;
+                    }
                 }
-            });
+                if (shouldRetryMismatch) {
+                    await delay(Math.min(50 * attempt, 250));
+                }
+            }
         });
     }
 
@@ -2507,17 +2555,37 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 let updated = stripCapabilitiesFromMetadata(next);
                 recordSessionBinding(this.sessionId, updated);
-                const answer = await this.socket.emitWithAck('update-metadata', { sid: this.sessionId, expectedVersion: this.metadataVersion, metadata: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated)) });
-                if (answer.result === 'success') {
-                    this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
-                    this.metadataVersion = answer.version;
-                    this.syncedModel = this.metadata?.model?.trim() || null;
-                    void this.syncOwnPeerDirectoryEntry();
-                } else if (answer.result === 'version-mismatch') {
-                    this.adoptServerMetadata(answer.metadata, answer.version);
-                    throw new Error('Metadata version mismatch');
-                } else if (answer.result === 'error') {
-                    // Hard error - ignore
+                const expectedVersion = this.metadataVersion;
+                const encodedMetadata = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated));
+                const pending = {
+                    expectedVersion,
+                    encodedMetadata,
+                    title: updated.summary?.text?.trim() || null,
+                    pinned: updated.summaryPinned === true,
+                };
+                this.pendingLocalMetadataUpdate = pending;
+                try {
+                    const answer = await this.socket.emitWithAck('update-metadata', { sid: this.sessionId, expectedVersion, metadata: encodedMetadata });
+                    if (answer.result === 'success') {
+                        if (answer.version >= this.metadataVersion) {
+                            this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
+                            this.metadataVersion = answer.version;
+                            this.syncedModel = this.metadata?.model?.trim() || null;
+                        }
+                        void this.syncOwnPeerDirectoryEntry();
+                    } else if (answer.result === 'version-mismatch') {
+                        if (this.pendingLocalMetadataUpdate === pending) {
+                            this.pendingLocalMetadataUpdate = null;
+                        }
+                        this.adoptServerMetadata(answer.metadata, answer.version);
+                        throw new Error('Metadata version mismatch');
+                    } else if (answer.result === 'error') {
+                        // Hard error - ignore
+                    }
+                } finally {
+                    if (this.pendingLocalMetadataUpdate === pending) {
+                        this.pendingLocalMetadataUpdate = null;
+                    }
                 }
             });
         });

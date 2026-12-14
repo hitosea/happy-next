@@ -4,7 +4,7 @@ import * as React from 'react';
 import { searchFiles, FileItem } from '@/sync/suggestionFile';
 import { searchCommands, getAllCommands, getCapabilityCommands, CommandItem } from '@/sync/suggestionCommands';
 import { isNonBuiltInSlashSkill } from '@/utils/clientSlashCommands';
-import { filterQuickCommands, resolveSessionRepoKey, type QuickCommand } from '@/utils/quickCommands';
+import { filterQuickCommands, resolveSessionRepoKeys, type QuickCommand } from '@/utils/quickCommands';
 import {
     searchSkills,
     searchCapabilitySkills,
@@ -259,14 +259,15 @@ export async function getSuggestions(
             const matchingQuick = allQuickCommands.length > 0
                 ? filterQuickCommands(allQuickCommands, {
                     action: 'agent-prompt',
-                    repoKey: resolveSessionRepoKey(session?.metadata),
+                    repoKeys: resolveSessionRepoKeys(session?.metadata),
                     query: query.slice(1),
+                    matchNameOnly: true,
                 })
                 : [];
             if (matchingQuick.length === 0) {
                 return slashSuggestions;
             }
-            return [...toQuickCommandSuggestions(matchingQuick), ...slashSuggestions];
+            return [...slashSuggestions, ...toQuickCommandSuggestions(matchingQuick)];
         } catch (error) {
             console.error('Error fetching slash suggestions:', error);
             return [];

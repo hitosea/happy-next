@@ -51,10 +51,10 @@ import { buildClientSlashCommandStrings } from '@/utils/clientSlashCommandString
 import { computeContextDiagnostics } from '@/utils/contextDiagnostics';
 import { ContextDiagnosticsSheet } from '@/components/ContextDiagnosticsSheet';
 import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
-import { resolveSessionRepoKey, type QuickCommand } from '@/utils/quickCommands';
+import { resolveSessionRepoKeys, type QuickCommand } from '@/utils/quickCommands';
 import { promptRenameSession } from '@/utils/sessionRename';
 import type { ActiveSuggestionItem } from '@/components/autocomplete/useActiveSuggestions';
-import { isUsageSlashCommandInput } from '@/utils/usageCommandGate';
+import { isUsageSlashCommandInput, resolveSessionUsageProvider } from '@/utils/usageCommandGate';
 import { AccountQuotaSheet, openSessionUsageCommand } from '@/components/usage/AccountQuotaModal';
 import { evaluateSideQuestionInput, parseSideQuestionCommand } from '@/utils/sideQuestionCommand';
 import { useInputHistory } from '@/hooks/useInputHistory';
@@ -669,7 +669,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const [contextDiagnosticsVisible, setContextDiagnosticsVisible] = React.useState(false);
     const [accountQuotaSheet, setAccountQuotaSheet] = React.useState<{ visible: boolean; provider: UsageProvider | null }>({ visible: false, provider: null });
     const [quickCommandsVisible, setQuickCommandsVisible] = React.useState(false);
-    const sessionRepoKey = React.useMemo(() => resolveSessionRepoKey(session.metadata), [session.metadata]);
+    const sessionRepoKeys = React.useMemo(() => resolveSessionRepoKeys(session.metadata), [session.metadata]);
+    const sessionRepoKey = sessionRepoKeys[0];
     const handleMessageChange = React.useCallback((nextText: string) => {
         selectedSkillBypassRef.current = reconcileSkillBypassOnTextChange(selectedSkillBypassRef.current, nextText);
         setMessage(nextText);
@@ -1437,6 +1438,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     // Tracks which session the cached minimap list currently belongs to, so we only blank it on a
     // real session switch (not on every refocus of the same session, which would flicker the rail).
     const cachedMinimapSessionRef = React.useRef<string | null>(null);
+    const minimapLoadMoreTokenRef = React.useRef(0);
     // Load all minimap landmarks from the persistent offline cache first, so the rail has the
     // prompts and questions this device already has; then let the server fill in the ones older
     // than the cache in the background. Refreshed on focus / session change.
@@ -1445,6 +1447,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             let cancelled = false;
             if (cachedMinimapSessionRef.current !== sessionId) {
                 cachedMinimapSessionRef.current = sessionId;
+                minimapLoadMoreTokenRef.current += 1;
                 minimapLoadingMoreRef.current = false;
                 setMinimapCachedMessages([]);
                 setMinimapHasMore(false);
@@ -1466,6 +1469,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             })();
             return () => {
                 cancelled = true;
+                minimapLoadMoreTokenRef.current += 1;
                 minimapLoadingMoreRef.current = false;
                 setMinimapLoadingMore(false);
                 sync.cancelRemoteMinimap(sessionId);
@@ -1476,18 +1480,19 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const handleMinimapLoadMore = React.useCallback(() => {
         if (minimapLoadingMoreRef.current) return;
         const targetSessionId = sessionId;
+        const token = ++minimapLoadMoreTokenRef.current;
         minimapLoadingMoreRef.current = true;
         setMinimapLoadingMore(true);
         void (async () => {
             try {
                 const result = await sync.loadMoreMinimapMessages(targetSessionId);
-                if (cachedMinimapSessionRef.current !== targetSessionId) return;
+                if (cachedMinimapSessionRef.current !== targetSessionId || minimapLoadMoreTokenRef.current !== token) return;
                 setMinimapCachedMessages(result.messages);
                 setMinimapHasMore(result.hasMore);
             } catch {
                 // Keep existing landmarks; user can retry.
             } finally {
-                if (cachedMinimapSessionRef.current === targetSessionId) {
+                if (cachedMinimapSessionRef.current === targetSessionId && minimapLoadMoreTokenRef.current === token) {
                     minimapLoadingMoreRef.current = false;
                     setMinimapLoadingMore(false);
                 }
@@ -1776,8 +1781,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
 
     // The composer is memoized, and every streamed message re-renders this screen: handing it fresh
     // callbacks and objects each time would re-render it — and re-measure its textarea — per message.
-    const handleSendRef = React.useRef<(textSnapshot?: string) => Promise<void>>(async () => {});
-    handleSendRef.current = async (textSnapshot?: string) => {
+    const handleSendRef = React.useRef<(textSnapshot?: string, options?: { standalone?: boolean }) => Promise<void>>(async () => {});
+    handleSendRef.current = async (textSnapshot?: string, options?: { standalone?: boolean }) => {
+        const standalone = options?.standalone === true;
         // Block sending during CLI upgrade
         if (session.upgrading) {
             Modal.alert(
@@ -1787,13 +1793,14 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             return;
         }
 
-        let messageToSend = (textSnapshot ?? message).trim();
-        if (messageToSend || images.length > 0 || fileAttachments.files.length > 0) {
+        let messageToSend = (standalone ? (textSnapshot ?? '') : (textSnapshot ?? message)).trim();
+        const hasComposerAttachments = !standalone && (images.length > 0 || fileAttachments.files.length > 0);
+        if (messageToSend || hasComposerAttachments) {
             const socketStatus = storage.getState().socketStatus;
-            log.log(`[SEND_DEBUG][UI] tap_send sid=${sessionId} hasText=${messageToSend.length > 0} images=${images.length} isSending=${isSending} socket=${socketStatus}`);
+            log.log(`[SEND_DEBUG][UI] tap_send sid=${sessionId} hasText=${messageToSend.length > 0} images=${standalone ? 0 : images.length} isSending=${isSending} socket=${socketStatus}`);
 
             // Handle client built-in slash commands locally (/duplicate, /fork, /rename, /plan, /default, /model, /effort)
-            const activeSkillBypass = selectedSkillBypassRef.current;
+            const activeSkillBypass = standalone ? null : selectedSkillBypassRef.current;
             const slashOutcome = await executeClientSlashCommand({
                 text: messageToSend,
                 session,
@@ -1833,25 +1840,35 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 onToast: showToast,
             });
             if (slashOutcome.handled) {
-                selectedSkillBypassRef.current = null;
+                if (!standalone) {
+                    selectedSkillBypassRef.current = null;
+                }
                 if ('forwardMessage' in slashOutcome) {
                     messageToSend = slashOutcome.forwardMessage;
                 } else {
-                    if (slashOutcome.clearDraft) {
+                    if (!standalone && slashOutcome.clearDraft) {
                         setMessage('');
                         clearDraft();
                     }
                     return;
                 }
-            } else {
+            } else if (!standalone) {
                 selectedSkillBypassRef.current = null;
             }
 
             // Handle /usage command locally (never forwarded to the model unless a same-name Skill was explicitly picked)
             if (activeSkillBypass?.command !== 'usage' && isUsageSlashCommandInput(messageToSend)) {
                 dismissComposerKeyboard();
-                setMessage('');
-                clearDraft();
+                if (!standalone) {
+                    setMessage('');
+                    clearDraft();
+                }
+                if (
+                    resolveSessionUsageProvider(session.metadata) === 'deepseek'
+                    && !storage.getState().sessionCapabilities[sessionId]
+                ) {
+                    await sync.fetchSessionCapabilities(sessionId).catch(() => {});
+                }
                 openSessionUsageCommand({
                     sessionId,
                     metadata: session.metadata,
@@ -1868,13 +1885,18 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             // Handle native /btw and /side commands strictly via capability gating and isolated RPC
             const parsedSide = parseSideQuestionCommand(messageToSend);
             if (parsedSide.isSideCommand && activeSkillBypass?.command !== parsedSide.command) {
+                if (!sessionStatus.isConnected) {
+                    dismissComposerKeyboard();
+                    Modal.alert(t('sideQuestion.title'), t('files.sessionOffline'));
+                    return;
+                }
                 if (!storage.getState().sessionCapabilities[sessionId]) {
                     await sync.fetchSessionCapabilities(sessionId).catch(() => {});
                 }
                 const capabilities = storage.getState().sessionCapabilities[sessionId]?.capabilities;
                 const sideDecision = evaluateSideQuestionInput({
                     text: messageToSend,
-                    hasAttachments: images.length > 0 || fileAttachments.files.length > 0,
+                    hasAttachments: !standalone && (images.length > 0 || fileAttachments.files.length > 0),
                     capabilities,
                 });
                 if (sideDecision.kind === 'unsupported') {
@@ -1889,8 +1911,10 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 }
                 if (sideDecision.kind === 'open') {
                     dismissComposerKeyboard();
-                    setMessage('');
-                    clearDraft();
+                    if (!standalone) {
+                        setMessage('');
+                        clearDraft();
+                    }
                     setSideQuestionSheet((prev) => ({
                         visible: true,
                         initialQuestion: sideDecision.question || null,
@@ -1902,13 +1926,14 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
 
             if (blockUnsupportedCompact(messageToSend)) return;
 
-            if (filesBlockSend()) return;
+            if (!standalone && filesBlockSend()) return;
 
             // Remembered before the send resolves so a failed message can still be recalled.
             rememberSentInput(messageToSend);
             rememberSentSuggestions(session.metadata?.flavor ?? 'claude', messageToSend);
 
-            const hasImages = images.length > 0;
+            const hasImages = !standalone && images.length > 0;
+            const attachmentsToSend = standalone ? [] : attachments;
 
             // Set sending state
             setIsSending(true);
@@ -1919,10 +1944,10 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             try {
                 const readyImages = hasImages ? await waitForImages() : [];
                 const imagesToSend = readyImages.length > 0 ? readyImages : undefined;
-                if (!messageToSend && !imagesToSend && attachments.length === 0) {
+                if (!messageToSend && !imagesToSend && attachmentsToSend.length === 0) {
                     return;
                 }
-                const contentForRetry = messageToSend + JSON.stringify(imagesToSend || []) + JSON.stringify(attachments);
+                const contentForRetry = messageToSend + JSON.stringify(imagesToSend || []) + JSON.stringify(attachmentsToSend);
 
                 // Check if this is a retry of the same content
                 const existingLocalId = failedMessageRef.current?.content === contentForRetry
@@ -1931,15 +1956,17 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
 
                 const result = await sync.sendOrQueueMessage(
                     sessionId, messageToSend, undefined, imagesToSend, existingLocalId,
-                    // Clear input before message appears in the list
-                    () => {
-                        setMessage('');
-                        clearDraft();
-                        clearImages();
-                        clearFiles();
-                    },
+                    // Clear input before message appears in the list (skipped for standalone quick-command submits)
+                    standalone
+                        ? undefined
+                        : () => {
+                            setMessage('');
+                            clearDraft();
+                            clearImages();
+                            clearFiles();
+                        },
                     undefined,
-                    attachments,
+                    attachmentsToSend,
                 );
                 const mode = result.success ? result.mode : 'failed';
                 const errorText = result.success ? 'none' : (result.error || 'none');
@@ -1962,7 +1989,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const handleSend = React.useCallback((textSnapshot?: string) => handleSendRef.current(textSnapshot), []);
     const handleTriggerQuickCommand = React.useCallback((cmd: QuickCommand) => {
         if (cmd.autoSubmit) {
-            void handleSendRef.current(cmd.content);
+            void handleSendRef.current(cmd.content, { standalone: true });
             return;
         }
         setMessage((prev) => (prev.trim() ? `${prev}\n${cmd.content}` : cmd.content));
@@ -2247,6 +2274,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 visible={quickCommandsVisible}
                 mode="agent-prompt"
                 repoKey={sessionRepoKey}
+                repoKeys={sessionRepoKeys}
                 onTrigger={handleTriggerQuickCommand}
                 onClose={() => setQuickCommandsVisible(false)}
             />

@@ -11,7 +11,7 @@ import {
     windowStartFor,
 } from './minimapScrubber';
 import { LIST_CARD_VERTICAL_PADDING, LIST_CARD_WIDTH, LIST_LOAD_MORE_HEIGHT, LIST_ROW_HEIGHT, MinimapListCard } from './minimapPreview';
-import { remapIndexById, remapRangeById } from './minimapPrepend';
+import { remapIndexById } from './minimapPrepend';
 import { ConversationMinimapTouch } from './ConversationMinimapTouch';
 import { proxyStripWidthPx } from './proxyScrollbarWidth';
 
@@ -255,17 +255,9 @@ function WebMinimap(props: ConversationMinimapProps) {
         const prevIds = prevIdsRef.current;
         prevIdsRef.current = nextIds;
         if (prevIds.length === 0 || nextIds.length === 0) return;
-        const shiftedStart = remapIndexById(prevIds, nextIds, frozenStartRef.current);
-        if (shiftedStart !== null) {
-            frozenStartRef.current = shiftedStart;
-        }
         setHoveredIndex((prev) => {
             if (prev === null) return null;
             return remapIndexById(prevIds, nextIds, prev);
-        });
-        setCardRange((prev) => {
-            if (prev === null) return null;
-            return remapRangeById(prevIds, nextIds, prev) ?? prev;
         });
     }, [listMessages]);
 

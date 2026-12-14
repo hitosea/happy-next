@@ -374,8 +374,10 @@ export function buildClaudeAccountQuotaSnapshot(input: BuildClaudeSnapshotInput)
     const planType = formatPlanType(input.usage?.subscription_type, account);
     const accountLabel = account?.email?.trim() || account?.organization?.trim() || null;
 
-    // Older Claude Code build without `get_usage_detached_v1`: rely on passive `rate_limit_event` stream.
-    if (!input.supported) {
+    // Older Claude Code build that completed `initialize` without advertising `get_usage_detached_v1`:
+    // rely on passive `rate_limit_event` stream.
+    const isUnsupportedLegacyCli = input.initialize !== null && !input.supported && !input.error;
+    if (isUnsupportedLegacyCli) {
         if (cachedWindows.length > 0) {
             return {
                 provider: 'claude',
@@ -401,7 +403,8 @@ export function buildClaudeAccountQuotaSnapshot(input: BuildClaudeSnapshotInput)
         };
     }
 
-    if (input.error && !input.usage) {
+    if ((input.error || !input.supported) && !input.usage) {
+        const errorMessage = input.error || 'Claude CLI initialize timed out or failed.';
         if (cachedWindows.length > 0) {
             return {
                 provider: 'claude',
@@ -422,8 +425,8 @@ export function buildClaudeAccountQuotaSnapshot(input: BuildClaudeSnapshotInput)
             source: 'rpc',
             capability: 'live-pull',
             updatedAt: now,
-            errorKind: classifyClaudeUsageError(input.error),
-            errorMessage: input.error,
+            errorKind: classifyClaudeUsageError(errorMessage),
+            errorMessage,
         };
     }
 
@@ -481,27 +484,53 @@ export async function probeClaudeAccountUsageStandalone(options: {
     usage: SDKUsageResponse | null;
     error?: string;
 }> {
+    if (options.signal?.aborted) {
+        return {
+            supported: false,
+            initialize: null,
+            usage: null,
+            error: 'Claude usage query aborted.',
+        };
+    }
+
     const timeoutMs = options.timeoutMs ?? 10_000;
     const claudePath = options.claudeExecutable ?? getDefaultClaudeCodePath();
+    const isJsFile = claudePath.endsWith('.js') || claudePath.endsWith('.cjs');
     const env = options.env ?? getCleanEnv();
+    const cliArgs = ['--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json'];
+    const spawnCommand = isJsFile ? process.execPath : claudePath;
+    const spawnArgs = isJsFile ? [claudePath, ...cliArgs] : cliArgs;
 
     return new Promise((resolve) => {
         let settled = false;
         let initResponse: SDKInitializeResponse | null = null;
+        let rl: ReturnType<typeof createInterface> | null = null;
 
         const child = spawn(
-            claudePath,
-            ['--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json'],
+            spawnCommand,
+            spawnArgs,
             {
                 cwd: options.cwd ?? process.cwd(),
                 env,
                 stdio: ['pipe', 'pipe', 'pipe'],
+                shell: !isJsFile && process.platform === 'win32',
             },
         );
+
+        // Immediately attach an error handler so an early exit or spawn failure emitting
+        // an async EPIPE on stdin never crashes the parent Node process.
+        child.stdin.on('error', () => {
+            // Handled via child 'error' / 'close' events.
+        });
 
         const cleanup = () => {
             clearTimeout(timer);
             options.signal?.removeEventListener('abort', onAbort);
+            try {
+                rl?.close();
+            } catch {
+                // ignore
+            }
             try {
                 child.stdin.end();
             } catch {
@@ -579,7 +608,7 @@ export async function probeClaudeAccountUsageStandalone(options: {
             }
         });
 
-        const rl = createInterface({ input: child.stdout });
+        rl = createInterface({ input: child.stdout });
         rl.on('line', (line) => {
             if (!line.trim() || settled) return;
             let parsed: any;
@@ -611,17 +640,21 @@ export async function probeClaudeAccountUsageStandalone(options: {
                     finish({ supported: false, initialize: initResponse, usage: null });
                     return;
                 }
-                child.stdin.write(
-                    JSON.stringify({
-                        type: 'control_request',
-                        request_id: 'happy_usage_get',
-                        request: {
-                            subtype: 'get_usage',
-                            skip_behaviors: true,
-                            detached: true,
-                        },
-                    }) + '\n',
-                );
+                try {
+                    child.stdin.write(
+                        JSON.stringify({
+                            type: 'control_request',
+                            request_id: 'happy_usage_get',
+                            request: {
+                                subtype: 'get_usage',
+                                skip_behaviors: true,
+                                detached: true,
+                            },
+                        }) + '\n',
+                    );
+                } catch {
+                    // Handled via child 'error' / 'close' events.
+                }
             } else if (resp.request_id === 'happy_usage_get') {
                 if (resp.subtype !== 'success') {
                     finish({
@@ -642,13 +675,17 @@ export async function probeClaudeAccountUsageStandalone(options: {
             }
         });
 
-        child.stdin.write(
-            JSON.stringify({
-                type: 'control_request',
-                request_id: 'happy_usage_init',
-                request: { subtype: 'initialize' },
-            }) + '\n',
-        );
+        try {
+            child.stdin.write(
+                JSON.stringify({
+                    type: 'control_request',
+                    request_id: 'happy_usage_init',
+                    request: { subtype: 'initialize' },
+                }) + '\n',
+            );
+        } catch {
+            // Handled via child 'error' / 'close' events.
+        }
     });
 }
 

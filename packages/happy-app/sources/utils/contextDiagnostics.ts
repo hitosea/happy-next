@@ -44,6 +44,23 @@ export interface ContextDiagnosticsSnapshot {
     isNearCompactThreshold: boolean;
 }
 
+const COMPACTION_EXCLUDED_PATTERN =
+    /\b(?:start(?:ed|ing)?|begin(?:ning)?|begun|in\s+progress|fail(?:ed|ure)?|cancel(?:led|ed)?|abort(?:ed)?|error|could\s+not|cannot|unable|no\s+(?:conversation|messages|history)|nothing\s+to|too\s+short|already\s+compacted)\b|开始|正在|进行中|失败|出错|错误|取消|中止|没有|无需|无法|不能/i;
+
+const COMPACTION_COMPLETED_PATTERN =
+    /\b(?:compaction\s+(?:completed|complete|done|finished|succeeded)|(?:context|conversation|history)\s+compacted)\b|(?:压缩(?:完成|成功|结束)|已(?:完成)?压缩)/i;
+
+/**
+ * Returns true only for agent-event messages that represent an actual completed compaction,
+ * explicitly excluding start, failure, cancellation, and no-op notices.
+ */
+export function isCompletedCompactionEventMessage(message: string): boolean {
+    const trimmed = message.trim();
+    if (!trimmed) return false;
+    if (COMPACTION_EXCLUDED_PATTERN.test(trimmed)) return false;
+    return COMPACTION_COMPLETED_PATTERN.test(trimmed);
+}
+
 /**
  * Pure local context diagnostics calculation for `/context` (zero network requests).
  */
@@ -102,8 +119,7 @@ export function computeContextDiagnostics(params: {
     if (messages) {
         for (const msg of messages) {
             if (msg.kind === 'agent-event' && msg.event.type === 'message') {
-                const lower = msg.event.message.toLowerCase();
-                if (lower.includes('compact') || lower.includes('压缩')) {
+                if (isCompletedCompactionEventMessage(msg.event.message)) {
                     compactionCount += 1;
                 }
             }

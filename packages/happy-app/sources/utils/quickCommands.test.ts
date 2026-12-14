@@ -9,6 +9,8 @@ import {
     QuickCommandSchema,
     removeQuickCommand,
     resolveSessionRepoKey,
+    resolveSessionRepoKeys,
+    resolveTerminalRepoKeys,
     upsertQuickCommand,
     type QuickCommand,
 } from './quickCommands';
@@ -103,6 +105,71 @@ describe('quickCommands schema, guardrails & CRUD', () => {
 
         const searched = filterQuickCommands(list, { action: 'agent-prompt', repoKey: 'org/app', query: 'typecheck' });
         expect(searched.map((item) => item.id)).toEqual(['2']);
+
+        // matchNameOnly matches name only (ignores content and repoKey)
+        const nameOnlyContentHit = filterQuickCommands(list, {
+            action: 'agent-prompt',
+            repoKey: 'org/app',
+            query: 'typecheck',
+            matchNameOnly: true,
+        });
+        expect(nameOnlyContentHit).toEqual([]);
+
+        const nameOnlyRepoKeyHit = filterQuickCommands(list, {
+            action: 'agent-prompt',
+            repoKey: 'org/app',
+            query: 'org/app',
+            matchNameOnly: true,
+        });
+        expect(nameOnlyRepoKeyHit).toEqual([]);
+
+        const nameOnlyNameHit = filterQuickCommands(list, {
+            action: 'agent-prompt',
+            repoKey: 'org/app',
+            query: 'repo prompt',
+            matchNameOnly: true,
+        });
+        expect(nameOnlyNameHit.map((item) => item.id)).toEqual(['2']);
+    });
+
+    it('matches repo-scoped commands against multiple candidate repoKeys across Session and Terminal', () => {
+        const list: QuickCommand[] = [
+            { id: 'gh', name: 'GitHub Repo Cmd', scope: 'repo', repoKey: 'hitosea/happy-next', action: 'terminal-command', content: 'yarn test' },
+            { id: 'base', name: 'Worktree Base Cmd', scope: 'repo', repoKey: '/home/dev/happy-next', action: 'terminal-command', content: 'git status' },
+            { id: 'wt', name: 'Worktree Path Cmd', scope: 'repo', repoKey: '/home/dev/happy-next/.wt/feat', action: 'terminal-command', content: 'yarn typecheck' },
+            { id: 'other', name: 'Other Repo Cmd', scope: 'repo', repoKey: 'hitosea/other', action: 'terminal-command', content: 'echo nope' },
+        ];
+
+        const sessionKeys = resolveSessionRepoKeys({
+            githubRepo: 'hitosea/happy-next',
+            worktreeBasePath: '/home/dev/happy-next/',
+            path: '/home/dev/happy-next/.wt/feat/',
+        });
+        expect(sessionKeys).toEqual(['hitosea/happy-next', '/home/dev/happy-next', '/home/dev/happy-next/.wt/feat']);
+
+        const terminalKeys = resolveTerminalRepoKeys(
+            '/home/dev/happy-next/.wt/feat/packages/happy-app',
+            {
+                githubRepo: 'hitosea/happy-next',
+                worktreeBasePath: '/home/dev/happy-next',
+                path: '/home/dev/happy-next/.wt/feat',
+            },
+        );
+        expect(terminalKeys).toEqual([
+            'hitosea/happy-next',
+            '/home/dev/happy-next',
+            '/home/dev/happy-next/.wt/feat',
+            '/home/dev/happy-next/.wt/feat/packages/happy-app',
+        ]);
+
+        const matchedInTerminal = filterQuickCommands(list, { action: 'terminal-command', repoKeys: terminalKeys });
+        expect(matchedInTerminal.map((item) => item.id)).toEqual(['gh', 'base', 'wt']);
+
+        const fallbackKeys = resolveTerminalRepoKeys(undefined, {
+            githubRepo: 'hitosea/happy-next',
+            path: '/home/dev/happy-next',
+        });
+        expect(fallbackKeys).toEqual(['hitosea/happy-next', '/home/dev/happy-next']);
     });
 
     it('resolves repoKey and formats labels cleanly', () => {

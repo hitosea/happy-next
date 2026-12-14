@@ -434,7 +434,9 @@ export class AcpBackend implements AgentBackend {
   private disposed = false;
   /** True while `session/load` replays history; replayed updates are not new output. */
   private replayingHistory = false;
-  /** True when the current ACP session was restored via session/load or session/resume. */
+  /** True while `session/load` or `session/resume` (and its post-response drain) is executing. */
+  private capturingRestoreBaseline = false;
+  /** True when a restored session has not yet observed a baseline title or sent a live prompt. */
   private sessionRestored = false;
   /** Last provider-reported session title baseline (prevents stale resume snapshots or duplicates). */
   private knownSessionTitle: string | null = null;
@@ -1034,6 +1036,7 @@ export class AcpBackend implements AgentBackend {
 
       const resumeSessionId = this.options.resumeSessionId;
       this.sessionRestored = false;
+      this.capturingRestoreBaseline = false;
       this.knownSessionTitle = null;
       this.requestedRenameTitle = null;
       const requestedResumeMethod = this.options.resumeMethod ?? 'load';
@@ -1050,6 +1053,7 @@ export class AcpBackend implements AgentBackend {
         }
         logger.debug(`[AcpBackend] Restoring session ${resumeSessionId} via ${resumeMethod}...`);
         this.replayingHistory = resumeMethod === 'load';
+        this.capturingRestoreBaseline = true;
         let timeoutHandle: NodeJS.Timeout | null = null;
         try {
           const restoreCall = resumeMethod === 'resume'
@@ -1073,7 +1077,11 @@ export class AcpBackend implements AgentBackend {
         } finally {
           if (timeoutHandle) clearTimeout(timeoutHandle);
           this.replayingHistory = false;
+          this.capturingRestoreBaseline = false;
         }
+      }
+      if (!loadedSession) {
+        this.knownSessionTitle = null;
       }
 
       logger.debug(loadedSession ? `[AcpBackend] Session loaded` : `[AcpBackend] Creating new session...`);
@@ -1113,7 +1121,9 @@ export class AcpBackend implements AgentBackend {
         }
       );
       this.acpSessionId = sessionResponse.sessionId;
-      this.sessionRestored = loadedSession !== null;
+      // Keep suppressing a late pre-prompt baseline snapshot if none arrived during restore,
+      // until the user actually sends a new prompt.
+      this.sessionRestored = loadedSession !== null && this.knownSessionTitle === null;
       this.sessionReadyAt = Date.now();
       this.mcpDiscoveryAwaited = false;
       logger.debug(`[AcpBackend] Session created: ${this.acpSessionId}`);
@@ -1357,14 +1367,21 @@ export class AcpBackend implements AgentBackend {
       if (!title) {
         return;
       }
+      // Baseline session_info_update notifications arriving during session/resume (before the
+      // JSON-RPC response returns or while draining immediately after) only seed knownSessionTitle.
+      if (this.capturingRestoreBaseline) {
+        this.knownSessionTitle = title;
+        return;
+      }
       const explicitRename = this.requestedRenameTitle !== null && title === this.requestedRenameTitle;
       if (explicitRename) {
         this.requestedRenameTitle = null;
       }
-      // On a restored session, the first non-explicit session_info_update is treated as the
+      // On a restored session, a late pre-prompt session_info_update is treated as the
       // provider's existing baseline so stale snapshots never overwrite Happy's session title.
       if (this.sessionRestored && this.knownSessionTitle === null && !explicitRename) {
         this.knownSessionTitle = title;
+        this.sessionRestored = false;
         return;
       }
       if (title === this.knownSessionTitle && !explicitRename) {
@@ -1455,6 +1472,8 @@ export class AcpBackend implements AgentBackend {
       prompt: this.buildPromptContentBlocks(prompt, options),
     };
 
+    this.sessionRestored = false;
+    this.capturingRestoreBaseline = false;
     logger.debug(`[AcpBackend] Sending steered prompt (length: ${prompt.length}): ${prompt.substring(0, 100)}...`);
     await this.connection.prompt(promptRequest);
     logger.debug('[AcpBackend] Steered prompt settled');
@@ -1560,6 +1579,8 @@ export class AcpBackend implements AgentBackend {
         prompt: this.buildPromptContentBlocks(prompt, options),
       };
 
+      this.sessionRestored = false;
+      this.capturingRestoreBaseline = false;
       logger.debug(`[AcpBackend] Prompt request:`, JSON.stringify(promptRequest, null, 2).substring(0, 1000));
       await this.connection.prompt(promptRequest);
       logger.debug('[AcpBackend] Prompt request sent to ACP connection');

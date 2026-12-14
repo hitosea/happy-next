@@ -104,7 +104,9 @@ export async function sessionGetUsage(
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const lower = message.toLowerCase();
-        const errorKind = lower.includes('method not found') || lower.includes('not registered')
+        const errorKind = lower.includes('method not found')
+            || lower.includes('not registered')
+            || lower.includes('not available')
             ? 'cliTooOld'
             : 'failed';
         return {

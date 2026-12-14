@@ -2371,4 +2371,180 @@ describe('ApiSessionClient subsessionControl', () => {
             else process.env.HAPPY_SESSION_TITLE_PINNED = prevPinnedEnv;
         }
     });
+
+    it('rejects immediately on updateMetadataAndWait error, bounds version-mismatch retries, and always releases metadataLock', async () => {
+        const key = new Uint8Array(32).fill(9);
+        let serverVersion = 0;
+        const handlers = new Map<string, (...args: any[]) => void>();
+        const emitWithAckMock = vi.fn();
+        const mockSocket: any = {
+            connect: vi.fn(),
+            on: vi.fn((event: string, fn: (...args: any[]) => void) => handlers.set(event, fn)),
+            off: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            emitWithAck: emitWithAckMock,
+        };
+        mockIo.mockReturnValue(mockSocket);
+
+        const client = new ApiSessionClient('tok', {
+            id: 'sess-lock-test',
+            seq: 0,
+            metadata: {
+                path: '/tmp',
+                host: 'localhost',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'legacy' as const,
+        }, async () => key);
+
+        const syncSpy = vi.spyOn(client as any, 'syncOwnPeerDirectoryEntry').mockResolvedValue(undefined);
+
+        // 1. Hard server error rejects immediately without retrying and releases metadataLock
+        emitWithAckMock.mockResolvedValueOnce({ result: 'error' });
+        await expect(
+            client.updateMetadataAndWait((m) => ({ ...m, name: 'attempt-1' })),
+        ).rejects.toThrow('Failed to update session metadata');
+        expect(emitWithAckMock).toHaveBeenCalledTimes(1);
+
+        // Subsequent updateMetadataAndWait acquires metadataLock cleanly and succeeds (and syncs peer directory)
+        emitWithAckMock.mockImplementationOnce(async (_event: string, payload: any) => {
+            serverVersion += 1;
+            return { result: 'success', version: serverVersion, metadata: payload.metadata };
+        });
+        await client.updateMetadataAndWait((m) => ({ ...m, name: 'recovered' }));
+        expect(client.getMetadataSnapshot()?.name).toBe('recovered');
+        expect(syncSpy).toHaveBeenCalledTimes(1);
+
+        // 2. Persistent version-mismatch is bounded to 5 attempts and releases metadataLock cleanly
+        emitWithAckMock.mockClear();
+        emitWithAckMock.mockImplementation(async () => {
+            serverVersion += 1;
+            const serverMeta = { ...client.getMetadataSnapshot(), name: `server-v${serverVersion}` };
+            return {
+                result: 'version-mismatch',
+                version: serverVersion,
+                metadata: encryptionModule.encodeBase64(encryptionModule.encrypt(key, 'legacy', serverMeta)),
+            };
+        });
+        await expect(
+            client.updateMetadataAndWait((m) => ({ ...m, name: 'always-conflicts' })),
+        ).rejects.toThrow('Metadata version mismatch');
+        expect(emitWithAckMock).toHaveBeenCalledTimes(5);
+
+        // Lock must still be released after exceeding max mismatch retries
+        emitWithAckMock.mockReset();
+        emitWithAckMock.mockImplementationOnce(async (_event: string, payload: any) => {
+            serverVersion += 1;
+            return { result: 'success', version: serverVersion, metadata: payload.metadata };
+        });
+        await client.updateMetadataAndWait((m) => ({ ...m, name: 'after-mismatch-exhaustion' }));
+        expect(client.getMetadataSnapshot()?.name).toBe('after-mismatch-exhaustion');
+        expect(syncSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('suppresses false remote title-changed on update-session echo before emitWithAck while preserving genuine remote renames', async () => {
+        const prevTitleEnv = process.env.HAPPY_SESSION_TITLE;
+        const prevPinnedEnv = process.env.HAPPY_SESSION_TITLE_PINNED;
+        delete process.env.HAPPY_SESSION_TITLE;
+        delete process.env.HAPPY_SESSION_TITLE_PINNED;
+        try {
+            const key = new Uint8Array(32).fill(11);
+            let serverVersion = 0;
+            const socketHandlers = new Map<string, (...args: any[]) => void>();
+
+            const mockSocket: any = {
+                connect: vi.fn(),
+                on: vi.fn((event: string, fn: (...args: any[]) => void) => socketHandlers.set(event, fn)),
+                off: vi.fn(),
+                disconnect: vi.fn(),
+                emit: vi.fn(),
+                emitWithAck: vi.fn(async (event: string, payload: any) => {
+                    if (event !== 'update-metadata') return { result: 'success' };
+                    const updateHandler = socketHandlers.get('update');
+                    serverVersion += 1;
+                    // Real server behavior: broadcast update-session with version = expectedVersion + 1 BEFORE ack resolves
+                    updateHandler?.({
+                        body: {
+                            t: 'update-session',
+                            id: 'sess-echo-test',
+                            metadata: { value: payload.metadata, version: serverVersion },
+                        },
+                    });
+                    return { result: 'success', version: serverVersion, metadata: payload.metadata };
+                }),
+            };
+            mockIo.mockReturnValue(mockSocket);
+
+            const client = new ApiSessionClient('tok', {
+                id: 'sess-echo-test',
+                seq: 0,
+                metadata: {
+                    path: '/tmp',
+                    host: 'localhost',
+                    homeDir: '/home/user',
+                    happyHomeDir: '/home/user/.happy-next',
+                    happyLibDir: '/home/user/.happy/lib',
+                    happyToolsDir: '/home/user/.happy/tools',
+                },
+                metadataVersion: 0,
+                agentState: null,
+                agentStateVersion: 0,
+                encryptionKey: key,
+                encryptionVariant: 'legacy' as const,
+            }, async () => key);
+
+            const syncSpy = vi.spyOn(client as any, 'syncOwnPeerDirectoryEntry').mockResolvedValue(undefined);
+            const titleEvents: Array<{ title: string; pinned: boolean; source: string }> = [];
+            client.on('title-changed', (evt) => titleEvents.push(evt));
+
+            // 1. maybeSetInitialTitleFromUserText with pre-ack update-session echo must NOT emit title-changed (remote)
+            (client as any).maybeSetInitialTitleFromUserText('Initial seeded topic');
+            await vi.waitFor(() => {
+                expect(client.getMetadataSnapshot()?.summary?.text).toBe('Initial seeded topic');
+            });
+            expect(titleEvents).toEqual([]);
+
+            // 2. renameSessionTitle with pre-ack update-session echo must emit title-changed ONLY ONCE (source: 'cli')
+            await client.renameSessionTitle('CLI Echo Safe Title');
+            expect(titleEvents).toEqual([
+                { title: 'CLI Echo Safe Title', pinned: true, source: 'cli' },
+            ]);
+            expect(syncSpy).toHaveBeenCalled();
+
+            // 3. Genuine remote rename from App (not matching an in-flight local update) STILL emits source: 'remote'
+            titleEvents.length = 0;
+            const syncCallsBeforeRemote = syncSpy.mock.calls.length;
+            serverVersion += 1;
+            const remoteMeta = {
+                ...client.getMetadataSnapshot(),
+                summary: { text: 'App Genuine Rename', updatedAt: Date.now() },
+                summaryPinned: true,
+            };
+            const remoteEncoded = encryptionModule.encodeBase64(encryptionModule.encrypt(key, 'legacy', remoteMeta));
+            socketHandlers.get('update')?.({
+                body: {
+                    t: 'update-session',
+                    id: 'sess-echo-test',
+                    metadata: { value: remoteEncoded, version: serverVersion },
+                },
+            });
+            expect(titleEvents).toEqual([
+                { title: 'App Genuine Rename', pinned: true, source: 'remote' },
+            ]);
+            expect(syncSpy.mock.calls.length).toBeGreaterThan(syncCallsBeforeRemote);
+        } finally {
+            if (prevTitleEnv === undefined) delete process.env.HAPPY_SESSION_TITLE;
+            else process.env.HAPPY_SESSION_TITLE = prevTitleEnv;
+            if (prevPinnedEnv === undefined) delete process.env.HAPPY_SESSION_TITLE_PINNED;
+            else process.env.HAPPY_SESSION_TITLE_PINNED = prevPinnedEnv;
+        }
+    });
 });
