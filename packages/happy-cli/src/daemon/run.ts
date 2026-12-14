@@ -333,9 +333,14 @@ export async function startDaemon(): Promise<void> {
           extraEnv.HAPPY_CODEX_RESUME_FILE = resumeSessionId;
           extraEnv.HAPPY_CODEX_BACKFILL = '1';
         }
-        // Session title - passed to all agents (Claude, Codex, Gemini)
+        // Session title - passed to all agents (Claude, Codex, Gemini, ACP)
         if (sessionTitle) {
           extraEnv.HAPPY_SESSION_TITLE = sessionTitle;
+          // Explicit titles supplied for fresh sessions (subsessions, scheduled tasks, Issue/PR/Review,
+          // peer create --title) are pinned so first-turn auto-naming does not drift them away.
+          if (!resumeSessionId) {
+            extraEnv.HAPPY_SESSION_TITLE_PINNED = '1';
+          }
         }
         // The session this one was copied or resumed from, which its backfill names at its top
         if (options.forkedFrom?.sessionId) {

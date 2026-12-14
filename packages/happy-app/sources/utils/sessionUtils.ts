@@ -3,7 +3,7 @@ import { storage } from '@/sync/storage';
 import { Session } from '@/sync/storageTypes';
 import { sessionLastViewedAt, sync } from '@/sync/sync';
 import { sessionUpdateMetadataFields } from '@/sync/ops';
-import { agentChoiceOf } from '@/utils/agentChoice';
+import { agentChoiceOf, agentDisplayName } from '@/utils/agentChoice';
 import { t } from '@/text';
 import { hasUnreadCompletionSince } from '@/utils/sessionAttention';
 
@@ -156,15 +156,22 @@ export function agentModelName(metadata: Session['metadata'], model: string | nu
 }
 
 export function getSessionName(session: Session): string {
-    if (session.metadata?.summary) {
-        return session.metadata.summary.text;
-    } else if (session.metadata) {
-        const segments = session.metadata.path.split('/').filter(Boolean);
-        const lastSegment = segments.pop();
-        if (!lastSegment) {
-            return t('status.unknown');
+    const summaryText = session.metadata?.summary?.text?.trim();
+    if (summaryText) {
+        return summaryText;
+    }
+    if (session.metadata) {
+        const worktreeBranch = session.metadata.isWorktree
+            ? session.metadata.worktreeBranchName?.trim()
+            : undefined;
+        if (worktreeBranch) {
+            return worktreeBranch;
         }
-        return lastSegment;
+        const agent = agentDisplayName(session.metadata.flavor, session.metadata.qoderBuild).trim();
+        if (agent) {
+            return t('sessionInfo.untitledAgentSession', { agent });
+        }
+        return t('sessionInfo.untitledSession');
     }
     return t('status.unknown');
 }

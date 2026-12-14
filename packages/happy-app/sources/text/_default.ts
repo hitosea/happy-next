@@ -1337,6 +1337,8 @@ export const en = {
         renameSessionSuccess: 'Session renamed successfully',
         failedToRenameSession: 'Failed to rename session',
         pinSessionTitle: 'Pin title (prevent AI from auto-updating)',
+        untitledAgentSession: ({ agent }: { agent: string }) => `${agent} Chat`,
+        untitledSession: 'New Chat',
 
         // Worktree lifecycle
         worktree: {

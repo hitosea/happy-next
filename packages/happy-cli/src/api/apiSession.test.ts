@@ -2288,4 +2288,87 @@ describe('ApiSessionClient subsessionControl', () => {
         await agyParent.peerCreateSession({ resumeSubsessionId: 'sub-old-unknown' });
         expect(capturedSpawns[4].agent).toBeUndefined();
     });
+
+    it('emits title-changed on remote metadata rename, supports renameSessionTitle, and resets seed on /clear when unpinned', async () => {
+        const prevTitleEnv = process.env.HAPPY_SESSION_TITLE;
+        const prevPinnedEnv = process.env.HAPPY_SESSION_TITLE_PINNED;
+        delete process.env.HAPPY_SESSION_TITLE;
+        delete process.env.HAPPY_SESSION_TITLE_PINNED;
+        try {
+            const key = new Uint8Array(32).fill(7);
+            let serverVersion = 0;
+            const mockSocket: any = {
+                connect: vi.fn(),
+                on: vi.fn(),
+                off: vi.fn(),
+                disconnect: vi.fn(),
+                emit: vi.fn(),
+                emitWithAck: vi.fn(async (_event: string, payload: any) => {
+                    serverVersion += 1;
+                    return { result: 'success', version: serverVersion, metadata: payload.metadata };
+                }),
+            };
+            mockIo.mockReturnValue(mockSocket);
+
+            const client = new ApiSessionClient('tok', {
+                id: 'sess-title-test',
+                seq: 0,
+                metadata: {
+                    path: '/tmp',
+                    host: 'localhost',
+                    homeDir: '/home/user',
+                    happyHomeDir: '/home/user/.happy-next',
+                    happyLibDir: '/home/user/.happy/lib',
+                    happyToolsDir: '/home/user/.happy/tools',
+                },
+                metadataVersion: 0,
+                agentState: null,
+                agentStateVersion: 0,
+                encryptionKey: key,
+                encryptionVariant: 'legacy' as const,
+            }, async () => key);
+
+            const titleEvents: Array<{ title: string; pinned: boolean; source: string }> = [];
+            client.on('title-changed', (evt) => titleEvents.push(evt));
+
+            // First prompt seeds initial title
+            (client as any).maybeSetInitialTitleFromUserText('First topic message');
+            await new Promise((r) => setTimeout(r, 20));
+            expect(client.getMetadataSnapshot()?.summary?.text).toBe('First topic message');
+
+            // /clear resets seed on unpinned session so next non-slash message refreshes seed
+            client.resetInitialTitleSeed();
+            (client as any).maybeSetInitialTitleFromUserText('/clear');
+            (client as any).maybeSetInitialTitleFromUserText('Second topic after clear');
+            await new Promise((r) => setTimeout(r, 20));
+            expect(client.getMetadataSnapshot()?.summary?.text).toBe('Second topic after clear');
+
+            // CLI renameSessionTitle updates metadata, pins by default, and emits title-changed
+            const renamed = await client.renameSessionTitle('CLI Explicit Title');
+            expect(renamed).toEqual({ title: 'CLI Explicit Title', pinned: true });
+            expect(client.isTitlePinned).toBe(true);
+            expect(titleEvents).toContainEqual({ title: 'CLI Explicit Title', pinned: true, source: 'cli' });
+
+            // Once pinned, /clear reset must NOT allow overwriting the title
+            client.resetInitialTitleSeed();
+            (client as any).maybeSetInitialTitleFromUserText('Should not overwrite pinned');
+            await new Promise((r) => setTimeout(r, 20));
+            expect(client.getMetadataSnapshot()?.summary?.text).toBe('CLI Explicit Title');
+
+            // Remote server metadata update emits title-changed with source 'remote'
+            const updatedMeta = {
+                ...client.getMetadataSnapshot(),
+                summary: { text: 'App Renamed Title', updatedAt: Date.now() },
+                summaryPinned: true,
+            };
+            const encoded = encryptionModule.encodeBase64(encryptionModule.encrypt(key, 'legacy', updatedMeta));
+            (client as any).adoptServerMetadata(encoded, serverVersion + 1);
+            expect(titleEvents).toContainEqual({ title: 'App Renamed Title', pinned: true, source: 'remote' });
+        } finally {
+            if (prevTitleEnv === undefined) delete process.env.HAPPY_SESSION_TITLE;
+            else process.env.HAPPY_SESSION_TITLE = prevTitleEnv;
+            if (prevPinnedEnv === undefined) delete process.env.HAPPY_SESSION_TITLE_PINNED;
+            else process.env.HAPPY_SESSION_TITLE_PINNED = prevPinnedEnv;
+        }
+    });
 });

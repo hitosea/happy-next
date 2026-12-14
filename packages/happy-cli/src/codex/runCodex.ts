@@ -414,15 +414,17 @@ export async function runCodex(opts: {
     }, 30_000);
     skillRefreshInterval.unref();
 
-    // Set initial session title if provided (e.g. review sessions)
+    // Set initial session title if provided (e.g. review sessions, subsessions, scheduled tasks)
     const sessionTitle = process.env.HAPPY_SESSION_TITLE?.trim();
+    const pinInitialTitle = Boolean(sessionTitle && process.env.HAPPY_SESSION_TITLE_PINNED === '1');
     if (sessionTitle) {
         session.updateMetadata((currentMetadata) => ({
             ...currentMetadata,
             summary: {
                 text: sessionTitle,
                 updatedAt: Date.now()
-            }
+            },
+            ...(pinInitialTitle ? { summaryPinned: true } : {}),
         }));
     }
 
@@ -452,7 +454,9 @@ export async function runCodex(opts: {
     let currentPermissionMode: PermissionMode | undefined = undefined;
     let currentModel: string | undefined = undefined;
     let currentAppendSystemPrompt: string | undefined = undefined;
-    const firstTurnInstruction = getFirstTurnInstruction();
+    const firstTurnInstruction = getFirstTurnInstruction(process.env, {
+        includeChatTitle: !(pinInitialTitle || session.isTitlePinned),
+    });
     let currentSessionModel: string | undefined = undefined;
     let currentSessionReasoningEffort: string | undefined = undefined;
 
@@ -639,6 +643,18 @@ export async function runCodex(opts: {
     // Current backend instance (re-created on mode change)
     // Typed as any to prevent TS narrowing issues (assigned inside createBackend())
     let backend: any = null;
+    let lastProviderTitle: string | null = null;
+
+    const handleExternalTitleChanged = (event: { title?: string }) => {
+        const title = event?.title?.trim();
+        if (!title || title === lastProviderTitle) return;
+        const activeBackend = backend;
+        if (!activeBackend || typeof activeBackend.renameThread !== 'function') return;
+        void activeBackend.renameThread(title).catch((error: unknown) => {
+            logger.debug('[Codex] Failed to sync renamed title back to Codex:', error);
+        });
+    };
+    session.on('title-changed', handleExternalTitleChanged);
 
     // graceful: interrupt the current turn but keep the app-server process warm so
     // the next message reuses it (stop button) instead of respawning Codex from a
@@ -751,6 +767,7 @@ export async function runCodex(opts: {
             // when the forced-exit watchdog fires.
             await handleAbort();
             await runCleanupStep('sideQuestion.dispose', async () => sideQuestionController?.dispose(), 3_000);
+            session.off('title-changed', handleExternalTitleChanged);
             await runCleanupStep('backend.dispose', async () => backend?.dispose(), 6_000);
             backend = null;
 
@@ -1195,6 +1212,7 @@ export async function runCodex(opts: {
                     // through the app wins, exactly as it does against Claude's summaries.
                     const name = (msg.payload as { name?: string }).name;
                     if (name) {
+                        lastProviderTitle = name;
                         session.updateMetadata((currentMetadata) => (
                             currentMetadata.summaryPinned
                                 ? currentMetadata
@@ -1427,6 +1445,7 @@ export async function runCodex(opts: {
             // Handle /clear command - reset session
             if (parseClear(message.message).isClear) {
                 logger.debug('[Codex] /clear command detected - resetting session');
+                session.resetInitialTitleSeed();
                 messageBuffer.addMessage('Context was reset', 'status');
                 session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
 

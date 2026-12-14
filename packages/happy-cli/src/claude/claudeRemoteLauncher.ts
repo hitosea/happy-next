@@ -77,6 +77,17 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     let abortController: AbortController | null = null;
     let abortFuture: Future<void> | null = null;
     let currentQuery: Query | null = null;
+    let lastProviderTitle: string | null = null;
+
+    const handleExternalTitleChanged = (event: { title?: string }) => {
+        const title = event?.title?.trim();
+        if (!title || title === lastProviderTitle) return;
+        if (!currentQuery || !session.sessionId) return;
+        const query = currentQuery;
+        const claudeSessionId = session.sessionId;
+        void applyLiveControl(query.renameSession(title, claudeSessionId), 'renameSession');
+    };
+    session.client.on('title-changed', handleExternalTitleChanged);
 
     /**
      * Run a control request (interrupt / set_model / set_permission_mode) against the live subprocess.
@@ -385,6 +396,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             const title = (message as { title?: unknown }).title;
             if (typeof title === 'string' && title.trim()) {
                 const nextTitle = title.trim();
+                lastProviderTitle = nextTitle;
                 session.client.updateMetadata((currentMetadata) => (
                     currentMetadata.summaryPinned || currentMetadata.summary?.text === nextTitle
                         ? currentMetadata
@@ -718,6 +730,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     allowedTools: session.allowedTools ?? [],
                     mcpServers: session.mcpServers,
                     hookSettingsPath: session.hookSettingsPath,
+                    includeChatTitle: !session.client.isTitlePinned,
                     jsRuntime: session.jsRuntime,
                     canCallTool: permissionHandler.handleToolCall,
                     isAborted: (toolCallId: string) => {
@@ -885,6 +898,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             }
         }
         } finally {
+            session.client.off('title-changed', handleExternalTitleChanged);
             idleCompaction.dispose();
             idleSubprocess.dispose();
             await sideQuestionController.dispose();

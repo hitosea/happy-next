@@ -434,6 +434,12 @@ export class AcpBackend implements AgentBackend {
   private disposed = false;
   /** True while `session/load` replays history; replayed updates are not new output. */
   private replayingHistory = false;
+  /** True when the current ACP session was restored via session/load or session/resume. */
+  private sessionRestored = false;
+  /** Last provider-reported session title baseline (prevents stale resume snapshots or duplicates). */
+  private knownSessionTitle: string | null = null;
+  /** Explicit `/rename` or `/name` target sent by the user in this turn, if any. */
+  private requestedRenameTitle: string | null = null;
   /** True when the ACP agent advertised `agentCapabilities.loadSession === true` during initialize(). */
   private loadSessionSupported = false;
   /** True when the ACP agent advertised `agentCapabilities.sessionCapabilities.resume` during initialize(). */
@@ -697,6 +703,7 @@ export class AcpBackend implements AgentBackend {
       const client: Client = {
         sessionUpdate: async (params: SessionNotification) => {
           if (this.replayingHistory) {
+            this.observeReplayedSessionInfo(params);
             this.options.onReplayedUpdate?.(params.update);
             return;
           }
@@ -1026,6 +1033,9 @@ export class AcpBackend implements AgentBackend {
       };
 
       const resumeSessionId = this.options.resumeSessionId;
+      this.sessionRestored = false;
+      this.knownSessionTitle = null;
+      this.requestedRenameTitle = null;
       const requestedResumeMethod = this.options.resumeMethod ?? 'load';
       const resumeMethod: 'load' | 'resume' =
         requestedResumeMethod === 'resume' && !this.resumeSessionSupported && this.loadSessionSupported
@@ -1103,6 +1113,7 @@ export class AcpBackend implements AgentBackend {
         }
       );
       this.acpSessionId = sessionResponse.sessionId;
+      this.sessionRestored = loadedSession !== null;
       this.sessionReadyAt = Date.now();
       this.mcpDiscoveryAwaited = false;
       logger.debug(`[AcpBackend] Session created: ${this.acpSessionId}`);
@@ -1197,6 +1208,29 @@ export class AcpBackend implements AgentBackend {
         name: 'models_update',
         payload: sessionResponse.models,
       });
+    }
+  }
+
+  private normalizeSessionInfoTitle(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const normalized = raw.trim().replace(/\s+/g, ' ');
+    return normalized.length > 0 ? normalized : null;
+  }
+
+  private extractRequestedRenameTitle(prompt: string): string | null {
+    const match = /^\s*\/(rename|name)\s+([\s\S]+)$/i.exec(prompt);
+    if (!match) return null;
+    return this.normalizeSessionInfoTitle(match[2]);
+  }
+
+  private observeReplayedSessionInfo(params: SessionNotification): void {
+    const update = (params as ExtendedSessionNotification).update;
+    if (!update || (update.sessionUpdate as string | undefined) !== 'session_info_update') {
+      return;
+    }
+    const title = this.normalizeSessionInfoTitle((update as { title?: unknown }).title);
+    if (title) {
+      this.knownSessionTitle = title;
     }
   }
 
@@ -1318,6 +1352,33 @@ export class AcpBackend implements AgentBackend {
       return;
     }
 
+    if (updateType === 'session_info_update') {
+      const title = this.normalizeSessionInfoTitle((update as { title?: unknown }).title);
+      if (!title) {
+        return;
+      }
+      const explicitRename = this.requestedRenameTitle !== null && title === this.requestedRenameTitle;
+      if (explicitRename) {
+        this.requestedRenameTitle = null;
+      }
+      // On a restored session, the first non-explicit session_info_update is treated as the
+      // provider's existing baseline so stale snapshots never overwrite Happy's session title.
+      if (this.sessionRestored && this.knownSessionTitle === null && !explicitRename) {
+        this.knownSessionTitle = title;
+        return;
+      }
+      if (title === this.knownSessionTitle && !explicitRename) {
+        return;
+      }
+      this.knownSessionTitle = title;
+      this.emit({
+        type: 'event',
+        name: 'session_info_update',
+        payload: { title, explicitRename },
+      });
+      return;
+    }
+
     // Handle legacy and auxiliary update types
     handleLegacyMessageChunk(update as SessionUpdate, ctx);
     handlePlanUpdate(update as SessionUpdate, ctx);
@@ -1335,6 +1396,7 @@ export class AcpBackend implements AgentBackend {
       'config_options_update',
       'current_mode_update',
       'usage_update',
+      'session_info_update',
     ];
     if (updateType &&
         !handledTypes.includes(updateType) &&
@@ -1454,6 +1516,7 @@ export class AcpBackend implements AgentBackend {
   async sendPrompt(sessionId: SessionId, prompt: string, options?: SendPromptOptions): Promise<void> {
     // Check if prompt contains change_title instruction (via optional callback)
     const promptHasChangeTitle = this.options.hasChangeTitleInstruction?.(prompt) ?? false;
+    this.requestedRenameTitle = this.extractRequestedRenameTitle(prompt);
 
     // Reset tool call counter and set flag; tool calls of earlier turns never ask for permission again
     this.toolCallCountSincePrompt = 0;

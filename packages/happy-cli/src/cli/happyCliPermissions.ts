@@ -54,6 +54,7 @@ const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['session', 'create'],
     ['session', 'send'],
     ['session', 'privacy'],
+    ['session', 'rename'],
     ['subsession', 'create'],
     ['subsession', 'spawn'],
     ['subsession', 'send'],

@@ -1328,6 +1328,8 @@ export const ja: TranslationStructure = {
         renameSessionSuccess: 'セッション名が正常に変更されました',
         failedToRenameSession: 'セッション名の変更に失敗しました',
         pinSessionTitle: 'タイトルを固定（AIの自動更新を防止）',
+        untitledAgentSession: ({ agent }: { agent: string }) => `${agent} チャット`,
+        untitledSession: '新しいチャット',
         worktree: {
             title: 'Worktree',
             branch: 'ブランチ',

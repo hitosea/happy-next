@@ -1057,6 +1057,8 @@ export const ru: TranslationStructure = {
         renameSessionSuccess: 'Сессия успешно переименована',
         failedToRenameSession: 'Не удалось переименовать сессию',
         pinSessionTitle: 'Закрепить название (запретить автообновление ИИ)',
+        untitledAgentSession: ({ agent }: { agent: string }) => `Чат ${agent}`,
+        untitledSession: 'Новый чат',
         worktree: {
             title: 'Worktree',
             branch: 'Ветка',

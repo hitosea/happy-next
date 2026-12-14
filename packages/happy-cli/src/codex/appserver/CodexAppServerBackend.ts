@@ -522,6 +522,30 @@ export class CodexAppServerBackend implements AgentBackend {
     } satisfies ThreadGoalClearParams);
   }
 
+  /**
+   * Sync a session rename back to Codex (`thread/name/set`).
+   * Retries briefly if a brand-new thread's rollout file has not yet flushed to disk.
+   */
+  async renameThread(name: string): Promise<void> {
+    if (!this.threadId || !this.peer.isAlive) {
+      return;
+    }
+    const threadId = this.threadId;
+    const retryDelays = [50, 200] as const;
+    for (const delay of retryDelays) {
+      try {
+        await this.peer.request(Methods.THREAD_NAME_SET, { threadId, name });
+        return;
+      } catch (error) {
+        if (!(error instanceof Error) || !/\brollout at .+ is empty\b/i.test(error.message)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    await this.peer.request(Methods.THREAD_NAME_SET, { threadId, name });
+  }
+
   // ─── Ephemeral Side Conversation (`/side`, alias `/btw`) ─────
 
   getSideThreadId(): string | null {

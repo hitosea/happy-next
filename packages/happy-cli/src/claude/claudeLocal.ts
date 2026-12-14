@@ -7,7 +7,7 @@ import { logger } from "@/ui/logger";
 import { claudeFindLastSession } from "./utils/claudeFindLastSession";
 import { getProjectPath } from "./utils/path";
 import { projectPath } from "@/projectPath";
-import { systemPrompt } from "./utils/systemPrompt";
+import { getSystemPrompt } from "./utils/systemPrompt";
 
 /**
  * Error thrown when the Claude process exits with a non-zero exit code.
@@ -37,7 +37,9 @@ export async function claudeLocal(opts: {
     claudeArgs?: string[],
     allowedTools?: string[],
     /** Path to temporary settings file with SessionStart hook (optional - for session tracking) */
-    hookSettingsPath?: string
+    hookSettingsPath?: string,
+    /** Include the chat-title instruction (omitted when the user or caller already pinned the title). */
+    includeChatTitle?: boolean
 }) {
 
     // Ensure project directory exists
@@ -220,7 +222,7 @@ export async function claudeLocal(opts: {
             }
             // If hasResumeFlag && !startFrom: --resume is in claudeArgs, let Claude handle it
 
-            args.push('--append-system-prompt', systemPrompt);
+            args.push('--append-system-prompt', getSystemPrompt({ includeChatTitle: opts.includeChatTitle }));
 
             if (opts.mcpServers && Object.keys(opts.mcpServers).length > 0) {
                 args.push('--mcp-config', JSON.stringify({ mcpServers: opts.mcpServers }));

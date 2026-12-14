@@ -22,6 +22,7 @@ import {
     type PermissionResult,
     type SetPermissionModeRequest,
     type SetModelRequest,
+    type RenameSessionRequest,
     type InitializeRequest,
     type SDKInitializeResponse,
     type SDKInitializeResult,
@@ -198,6 +199,19 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
             throw new Error('setModel requires --input-format stream-json')
         }
         const req: SetModelRequest = { subtype: 'set_model', model }
+        await this.request(req, this.childStdin)
+    }
+
+    async renameSession(title: string, sessionId: string): Promise<void> {
+        if (!this.childStdin) {
+            throw new Error('renameSession requires --input-format stream-json')
+        }
+        const req: RenameSessionRequest = {
+            subtype: 'rename_session',
+            title,
+            source: 'host',
+            session_id: sessionId,
+        }
         await this.request(req, this.childStdin)
     }
 

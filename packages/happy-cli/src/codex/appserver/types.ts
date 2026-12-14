@@ -661,6 +661,7 @@ export const Methods = {
   TURN_STEER: 'turn/steer',
   REVIEW_START: 'review/start',
   THREAD_COMPACT_START: 'thread/compact/start',
+  THREAD_NAME_SET: 'thread/name/set',
   THREAD_GOAL_SET: 'thread/goal/set',
   THREAD_GOAL_GET: 'thread/goal/get',
   THREAD_GOAL_CLEAR: 'thread/goal/clear',

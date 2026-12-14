@@ -26,7 +26,8 @@ vi.mock('./utils/path', () => ({
 }));
 
 vi.mock('./utils/systemPrompt', () => ({
-    systemPrompt: 'test-system-prompt'
+    systemPrompt: 'test-system-prompt',
+    getSystemPrompt: () => 'test-system-prompt'
 }));
 
 vi.mock('node:fs', () => ({

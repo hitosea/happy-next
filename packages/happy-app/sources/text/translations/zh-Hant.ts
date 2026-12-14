@@ -1327,6 +1327,8 @@ export const zhHant: TranslationStructure = {
         renameSessionSuccess: '工作階段重新命名成功',
         failedToRenameSession: '重新命名工作階段失敗',
         pinSessionTitle: '釘選標題（防止 AI 自動更新）',
+        untitledAgentSession: ({ agent }: { agent: string }) => `${agent} 新工作階段`,
+        untitledSession: '新工作階段',
         worktree: {
             title: 'Worktree',
             branch: '分支',

@@ -1337,6 +1337,8 @@ export const pl: TranslationStructure = {
         renameSessionSuccess: 'Nazwa sesji została pomyślnie zmieniona',
         failedToRenameSession: 'Nie udało się zmienić nazwy sesji',
         pinSessionTitle: 'Przypnij tytuł (zapobiegnij automatycznej aktualizacji przez AI)',
+        untitledAgentSession: ({ agent }: { agent: string }) => `Czat ${agent}`,
+        untitledSession: 'Nowy czat',
         worktree: {
             title: 'Worktree',
             branch: 'Gałąź',

@@ -193,15 +193,17 @@ export async function runGemini(opts: {
   syncBuiltinCommands();
   registerBuiltinSlashCommands(session);
 
-  // Set initial session title if provided (e.g. review sessions)
+  // Set initial session title if provided (e.g. review sessions, subsessions, scheduled tasks)
   const sessionTitle = process.env.HAPPY_SESSION_TITLE?.trim();
+  const pinInitialTitle = Boolean(sessionTitle && process.env.HAPPY_SESSION_TITLE_PINNED === '1');
   if (sessionTitle) {
     session.updateMetadata((currentMetadata) => ({
       ...currentMetadata,
       summary: {
         text: sessionTitle,
         updatedAt: Date.now()
-      }
+      },
+      ...(pinInitialTitle ? { summaryPinned: true } : {}),
     }));
   }
 
@@ -261,7 +263,9 @@ export async function runGemini(opts: {
   // Track current appendSystemPrompt across messages; guidance injection happens in the main loop
   // so `/clear`, model/mode restarts, and App takeover after scheduled runs all receive it.
   let currentAppendSystemPrompt: string | undefined = undefined;
-  const firstTurnInstruction = getFirstTurnInstruction(process.env);
+  const firstTurnInstruction = getFirstTurnInstruction(process.env, {
+    includeChatTitle: !(pinInitialTitle || session.isTitlePinned),
+  });
   // A model/mode restart opens a new ACP session mid-chat: it needs the guidance again, but not the
   // "on your first response, set a title" instruction, which would retitle the chat on every switch.
   const continuedSessionInstruction = getFirstTurnInstruction(process.env, { includeChatTitle: false });
@@ -1156,6 +1160,7 @@ export async function runGemini(opts: {
       // Handle /clear command - reset session
       if (parseClear(message.message).isClear) {
         logger.debug('[Gemini] /clear command detected - resetting session');
+        session.resetInitialTitleSeed();
         messageBuffer.addMessage('Context was reset', 'status');
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
 
@@ -1170,7 +1175,7 @@ export async function runGemini(opts: {
         currentModeHash = null;
         first = true;
         needsSessionGuidance = true;
-        sessionGuidance = firstTurnInstruction;
+        sessionGuidance = session.isTitlePinned ? continuedSessionInstruction : firstTurnInstruction;
         appliedAppendSystemPrompt = undefined;
 
         // Clear conversation history

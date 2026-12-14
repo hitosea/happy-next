@@ -72,6 +72,7 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'happy session privacy --private',
             'happy session privacy --public',
             'happy session privacy --input \'{"private":true}\'',
+            'happy session rename "New title"',
             'happy subsession create --prompt "fix tests"',
             'happy subsession spawn --input-file batch.json',
             'happy subsession send sub-1 --message "continue"',

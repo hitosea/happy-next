@@ -125,4 +125,24 @@ describe('handleConfigMetadataEvent available_commands', () => {
       { name: 'plan', description: 'Plan', kind: 'command', scope: 'SYSTEM' },
     ]);
   });
+
+  it('syncs ACP session_info_update titles while respecting summaryPinned unless explicit rename', () => {
+    let meta: Record<string, any> = { summary: { text: 'Initial', updatedAt: 1 } };
+    const updateMetadata = (fn: (m: any) => any) => { meta = fn(meta); };
+
+    // Auto provider title updates unpinned metadata
+    expect(handleConfigMetadataEvent('session_info_update', { title: 'Provider Title', explicitRename: false }, updateMetadata)).toBe(true);
+    expect(meta.summary.text).toBe('Provider Title');
+    expect(meta.summaryPinned).toBeUndefined();
+
+    // Pinned title ignores auto provider title updates
+    meta = { ...meta, summaryPinned: true };
+    handleConfigMetadataEvent('session_info_update', { title: 'Stale Auto Title', explicitRename: false }, updateMetadata);
+    expect(meta.summary.text).toBe('Provider Title');
+
+    // Explicit /rename overrides and pins
+    handleConfigMetadataEvent('session_info_update', { title: 'User Renamed', explicitRename: true }, updateMetadata);
+    expect(meta.summary.text).toBe('User Renamed');
+    expect(meta.summaryPinned).toBe(true);
+  });
 });

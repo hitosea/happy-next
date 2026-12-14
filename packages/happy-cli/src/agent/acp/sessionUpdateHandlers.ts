@@ -642,6 +642,27 @@ export function handleConfigMetadataEvent(
         }
         return true;
     }
+    if (eventName === 'session_info_update') {
+        const info = payload as { title?: unknown; explicitRename?: unknown } | undefined;
+        const title = typeof info?.title === 'string' ? info.title.trim().replace(/\s+/g, ' ') : '';
+        if (title) {
+            const explicitRename = info?.explicitRename === true;
+            updateMetadata((m) => {
+                if (!explicitRename && m?.summaryPinned) {
+                    return m;
+                }
+                if (m?.summary?.text === title && (!explicitRename || m?.summaryPinned)) {
+                    return m;
+                }
+                return {
+                    ...m,
+                    summary: { text: title, updatedAt: Date.now() },
+                    ...(explicitRename ? { summaryPinned: true } : {}),
+                };
+            });
+        }
+        return true;
+    }
     if (eventName === 'available_commands') {
         const commands = payload as { name: string; description?: string }[] | undefined;
         if (Array.isArray(commands)) {

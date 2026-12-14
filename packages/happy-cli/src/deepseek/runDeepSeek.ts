@@ -368,8 +368,13 @@ export async function runDeepSeek(opts: {
   session = initialSession;
 
   const sessionTitle = process.env.HAPPY_SESSION_TITLE?.trim();
+  const pinInitialTitle = Boolean(sessionTitle && process.env.HAPPY_SESSION_TITLE_PINNED === '1');
   if (sessionTitle) {
-    session.updateMetadata((current) => ({ ...current, summary: { text: sessionTitle, updatedAt: Date.now() } }));
+    session.updateMetadata((current) => ({
+      ...current,
+      summary: { text: sessionTitle, updatedAt: Date.now() },
+      ...(pinInitialTitle ? { summaryPinned: true } : {}),
+    }));
   }
 
   if (response) {
@@ -394,7 +399,9 @@ export async function runDeepSeek(opts: {
   let desiredModel: string | null = null;
   let desiredEffort: string | null = null;
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
-  const firstTurnInstruction = getFirstTurnInstruction(process.env);
+  const firstTurnInstruction = getFirstTurnInstruction(process.env, {
+    includeChatTitle: !(pinInitialTitle || session.isTitlePinned),
+  });
 
   const setDesiredPermissionMode = (next: DeepSeekPermissionMode) => {
     if (next !== 'plan') previousNonPlanMode = next;
@@ -1128,6 +1135,7 @@ export async function runDeepSeek(opts: {
       idleSubprocess.disarm();
 
       if (parseClear(batch.message).isClear) {
+        session.resetInitialTitleSeed();
         messageBuffer.addMessage('Context was reset', 'status');
         session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
         await withBackendLock(async () => {

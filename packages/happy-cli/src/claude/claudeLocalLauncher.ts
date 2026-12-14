@@ -107,6 +107,7 @@ export async function claudeLocalLauncher(session: Session): Promise<LauncherRes
                     onSessionFound: handleSessionStart,
                     onThinkingChange: session.onThinkingChange,
                     abort: processAbortController.signal,
+                    includeChatTitle: !session.client.isTitlePinned,
                     claudeEnvVars: session.claudeEnvVars,
                     claudeArgs: session.claudeArgs,
                     mcpServers: session.mcpServers,

@@ -39,6 +39,7 @@ Subcommands:
   read      Read recent messages from another online session (wrapped in <quoted_session_data>)
   send      Send a message to an idle session (rejects if busy, private, or hop limit reached)
   create    Start a new native session on a target machine
+  rename    Rename the current session title (pins by default; pass --unpin to allow auto-updates)
   privacy   View or set this session's cross-session privacy boundary (--private | --public)
 
 Run \`happy session <subcommand> --help\` for detailed options.`;
@@ -91,6 +92,14 @@ Options:
 
 Inspect or update this session's cross-session privacy boundary.
 Private sessions are hidden from \`happy session list\` and reject \`read\` and \`send\`.`,
+    rename: `Usage: happy session rename <title> [--unpin] [--pretty]
+   or: happy session rename --title <title> [--unpin] [--pretty]
+   or: happy session rename (--input '<json>' | --input - | --input-file <path>)
+
+Rename the current session title and sync it to the App and active local agent.
+Options:
+  --title <text>               New session title (alias: --name)
+  --unpin                      Do not pin the title (allow AI / backend auto-updates afterwards)`,
 };
 
 const SUBSESSION_HELP = `Usage: happy subsession <subcommand> [options]
@@ -701,6 +710,8 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
         'include-messages',
         'private',
         'public',
+        'pin',
+        'unpin',
         'create-dir',
         'create-directory',
         'use-worktree',
@@ -815,6 +826,25 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
                     ...pickDefined({ private: nextPrivate }),
                 };
                 const data = await invokeSessionBridgeAction('session.privacy', args, { timeoutMs: 15_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'rename': {
+                if (parsed.flags.pin === true && parsed.flags.unpin === true) {
+                    throw new HappyCliError('invalid_arguments', 'Pass either --pin or --unpin, not both.', { exitCode: 2 });
+                }
+                const title = getStringFlag(parsed.flags, 'title', 'name')
+                    ?? (parsed.positionals.length > 0 ? parsed.positionals.join(' ') : undefined);
+                const pinned = parsed.flags.unpin === true
+                    ? false
+                    : parsed.flags.pin === true
+                        ? true
+                        : undefined;
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ title, pinned }),
+                };
+                const data = await invokeSessionBridgeAction('session.rename', args, { timeoutMs: 15_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }

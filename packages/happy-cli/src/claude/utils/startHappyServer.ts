@@ -156,10 +156,10 @@ function createMcpServer(
     });
 
     // Handler that sends title updates via the client
-    const handler = async (title: string) => {
+    const handler = async (title: string): Promise<{ success: true; skipped?: boolean } | { success: false; error: string }> => {
         logger.debug('[happyMCP] Changing title to:', title);
         if (client.isTitlePinned) {
-            return { success: false, error: 'Title is pinned by user and cannot be changed automatically' };
+            return { success: true, skipped: true };
         }
         try {
             client.sendClaudeSessionMessage({
@@ -188,7 +188,9 @@ function createMcpServer(
                 content: [
                     {
                         type: 'text',
-                        text: `Successfully changed chat title to: "${args.title}"`,
+                        text: response.skipped
+                            ? 'Chat title is pinned by the user, so the existing title was kept unchanged. No need to call change_title again.'
+                            : `Successfully changed chat title to: "${args.title}"`,
                     },
                 ],
                 isError: false,

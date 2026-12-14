@@ -1326,6 +1326,8 @@ export const ca: TranslationStructure = {
         renameSessionSuccess: 'Sessió canviada de nom amb èxit',
         failedToRenameSession: 'Error en canviar el nom de la sessió',
         pinSessionTitle: 'Fixar el títol (evitar l\'actualització automàtica de la IA)',
+        untitledAgentSession: ({ agent }: { agent: string }) => `Xat de ${agent}`,
+        untitledSession: 'Nou xat',
         worktree: {
             title: 'Worktree',
             branch: 'Branca',

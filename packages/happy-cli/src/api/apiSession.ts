@@ -252,7 +252,10 @@ export class ApiSessionClient extends EventEmitter {
     private capabilitiesSeeded = false;
 
     get isTitlePinned(): boolean {
-        return this.metadata?.summaryPinned === true;
+        if (this.metadata?.summaryPinned !== undefined) {
+            return this.metadata.summaryPinned === true;
+        }
+        return Boolean(process.env.HAPPY_SESSION_TITLE?.trim() && process.env.HAPPY_SESSION_TITLE_PINNED === '1');
     }
     private agentState: AgentState | null;
     private agentStateVersion: number;
@@ -283,6 +286,7 @@ export class ApiSessionClient extends EventEmitter {
     private sendSync: InvalidateSync;
     /** Whether the "first user message → title" seeding has already fired (idempotent guard). */
     private initialTitleSet = false;
+    private allowSummaryOverwriteForNextSeed = false;
     /** Whether the app was last told the agent is thinking. */
     private reportedThinking = false;
     /** Whether the agent is in a turn, as its launcher last said */
@@ -633,9 +637,18 @@ export class ApiSessionClient extends EventEmitter {
     private adoptServerMetadata(value: string, version: number) {
         if (version <= this.metadataVersion) return;
         const wasArchived = this.metadata?.lifecycleState === 'archived';
+        const prevTitle = this.metadata?.summary?.text?.trim() || null;
         this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(value));
         this.metadataVersion = version;
         this.syncedModel = this.metadata?.model?.trim() || null;
+        const nextTitle = this.metadata?.summary?.text?.trim() || null;
+        if (nextTitle && nextTitle !== prevTitle) {
+            this.emit('title-changed', {
+                title: nextTitle,
+                pinned: this.metadata?.summaryPinned === true,
+                source: 'remote' as const,
+            });
+        }
         if (wasArchived || this.metadata?.lifecycleState !== 'archived' || this.metadata.archivedBy === 'cli') return;
         logger.debug('[API] Session archived elsewhere, stopping');
         this.emit('archived');
@@ -2375,17 +2388,24 @@ export class ApiSessionClient extends EventEmitter {
      */
     private maybeSetInitialTitleFromUserText(text: string): void {
         if (this.initialTitleSet) return;
+        if (this.metadata?.summaryPinned) {
+            this.initialTitleSet = true;
+            this.allowSummaryOverwriteForNextSeed = false;
+            return;
+        }
 
-        const hasCustomTitle = !!this.metadata?.summary
-            || !!this.metadata?.summaryPinned
-            || !!process.env.HAPPY_SESSION_TITLE?.trim();
+        const allowOverwrite = this.allowSummaryOverwriteForNextSeed;
+        const hasCustomTitle = !allowOverwrite && (
+            !!this.metadata?.summary
+            || !!process.env.HAPPY_SESSION_TITLE?.trim()
+        );
         if (hasCustomTitle) {
             this.initialTitleSet = true;
             return;
         }
 
         const normalized = text.trim().replace(/\s+/g, ' ');
-        if (!normalized) return;
+        if (!normalized || normalized.startsWith('/')) return;
 
         const chars = [...normalized];
         const MAX_CODEPOINTS = 50;
@@ -2394,9 +2414,77 @@ export class ApiSessionClient extends EventEmitter {
             : chars.slice(0, MAX_CODEPOINTS).join('') + '…';
 
         this.initialTitleSet = true;
+        this.allowSummaryOverwriteForNextSeed = false;
         this.updateMetadata((metadata) => {
-            if (metadata.summary || metadata.summaryPinned) return metadata;
+            if (metadata.summaryPinned) return metadata;
+            if (!allowOverwrite && metadata.summary) return metadata;
             return { ...metadata, summary: { text: title, updatedAt: Date.now() } };
+        });
+    }
+
+    /**
+     * Reset the initial first-prompt title seed flag after a context clear (`/clear` or `/new`),
+     * so the next user message in an unpinned session immediately refreshes the seed title.
+     */
+    resetInitialTitleSeed(): void {
+        if (this.metadata?.summaryPinned) {
+            return;
+        }
+        this.initialTitleSet = false;
+        this.allowSummaryOverwriteForNextSeed = true;
+    }
+
+    /**
+     * Rename this session's title directly (used by `happy session rename`) and notify live
+     * provider adapters (Claude / Codex) via `'title-changed'` so local CLI history stays in sync.
+     */
+    async renameSessionTitle(
+        rawTitle: string,
+        options: { pinned?: boolean } = {},
+    ): Promise<{ title: string; pinned: boolean }> {
+        const title = rawTitle.trim().replace(/\s+/g, ' ');
+        if (!title) {
+            throw new Error('Title must not be empty');
+        }
+        const pinned = options.pinned ?? true;
+        await this.updateMetadataAndWait((metadata) => ({
+            ...metadata,
+            summary: { text: title, updatedAt: Date.now() },
+            summaryPinned: pinned,
+        }));
+        this.initialTitleSet = true;
+        this.emit('title-changed', { title, pinned, source: 'cli' as const });
+        return { title, pinned };
+    }
+
+    /**
+     * Update session metadata and wait until the update is acknowledged by the server.
+     */
+    async updateMetadataAndWait(handler: (metadata: Metadata) => Metadata): Promise<void> {
+        await this.metadataLock.inLock(async () => {
+            await backoff(async () => {
+                const next = handler(this.metadata!);
+                if (next === this.metadata) {
+                    return;
+                }
+                const updated = stripCapabilitiesFromMetadata(next);
+                recordSessionBinding(this.sessionId, updated);
+                const answer = await this.socket.emitWithAck('update-metadata', {
+                    sid: this.sessionId,
+                    expectedVersion: this.metadataVersion,
+                    metadata: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated)),
+                });
+                if (answer.result === 'success') {
+                    this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
+                    this.metadataVersion = answer.version;
+                    this.syncedModel = this.metadata?.model?.trim() || null;
+                } else if (answer.result === 'version-mismatch') {
+                    this.adoptServerMetadata(answer.metadata, answer.version);
+                    throw new Error('Metadata version mismatch');
+                } else if (answer.result === 'error') {
+                    throw new Error('Failed to update session metadata');
+                }
+            });
         });
     }
 

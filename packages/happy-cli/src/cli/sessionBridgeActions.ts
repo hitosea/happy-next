@@ -487,6 +487,23 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
+    actions.set('session.rename', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            title: z.string().trim().min(1).max(160),
+            pinned: z.boolean().optional(),
+        }, rawArgs);
+        try {
+            const result = await client.renameSessionTitle(args.title, { pinned: args.pinned ?? true });
+            return {
+                sessionId: client.sessionId,
+                title: result.title,
+                pinned: result.pinned,
+            };
+        } catch (error) {
+            wrapActionError('session_rename_failed', 'Failed to rename session', error);
+        }
+    });
+
     // ─── First-Class Subsessions (`happy subsession`) ─────────────────────
     const subsessionPermissionModeSchema = z.preprocess(
         (val) => {

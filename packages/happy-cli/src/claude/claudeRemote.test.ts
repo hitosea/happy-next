@@ -19,7 +19,8 @@ vi.mock('@/ui/logger', () => ({
 }));
 
 vi.mock('@/claude/utils/systemPrompt', () => ({
-    systemPrompt: ''
+    systemPrompt: '',
+    getSystemPrompt: () => ''
 }));
 
 vi.mock('@/claude/utils/claudeCheckSession', () => ({

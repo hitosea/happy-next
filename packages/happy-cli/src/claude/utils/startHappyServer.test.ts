@@ -33,9 +33,21 @@ describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
             orchestratorPend: vi.fn(),
             orchestratorExec: vi.fn(),
             scheduledTaskList: vi.fn(async () => [{ id: 'sched-1', title: 'Daily check' }]),
+            sendClaudeSessionMessage: vi.fn(),
+            renameSessionTitle: vi.fn(async (title: string, opts?: { pinned?: boolean }) => ({
+                title,
+                pinned: opts?.pinned ?? true,
+            })),
         };
+        let pinned = false;
         server = await startHappyServer(
-            { sessionId: 'session-1', getMetadataSnapshot: () => null, ...api } as unknown as ApiSessionClient,
+            {
+                sessionId: 'session-1',
+                getMetadataSnapshot: () => null,
+                get isTitlePinned() { return pinned; },
+                setTitlePinnedForTest: (v: boolean) => { pinned = v; },
+                ...api,
+            } as unknown as ApiSessionClient,
             { publishCliBridge: false },
         );
         mcp = new Client({ name: 'test', version: '1.0.0' });
@@ -127,5 +139,34 @@ describe('startHappyServer minimal UI MCP + CLI bridge actions', () => {
         api.orchestratorExec.mockResolvedValue({ ok: true, data: ended([task('a')], 1) });
         await invoke('exec', { command: 'true', machineIds: ['machine-1'] });
         expect(api.orchestratorCallbacksAck).toHaveBeenCalledWith([{ runId: 'run-1', knownAt: endedAt }]);
+    });
+
+    it('session.rename updates the session title via bridge action and pins by default', async () => {
+        const res = await invoke<{ sessionId: string; title: string; pinned: boolean }>('session.rename', {
+            title: 'Migrate auth flow',
+        });
+        expect(api.renameSessionTitle).toHaveBeenCalledWith('Migrate auth flow', { pinned: true });
+        expect(res).toEqual({ sessionId: 'session-1', title: 'Migrate auth flow', pinned: true });
+    });
+
+    it('change_title returns non-error no-op when title is pinned', async () => {
+        const pinnedApi = {
+            ...api,
+            isTitlePinned: true,
+        };
+        const pinnedServer = await startHappyServer(
+            { sessionId: 'session-pinned', getMetadataSnapshot: () => null, ...pinnedApi } as unknown as ApiSessionClient,
+            { publishCliBridge: false },
+        );
+        const pinnedMcp = new Client({ name: 'test-pinned', version: '1.0.0' });
+        await pinnedMcp.connect(new StreamableHTTPClientTransport(new URL(pinnedServer.url)));
+        try {
+            const result = await pinnedMcp.callTool({ name: 'change_title', arguments: { title: 'Ignored' } });
+            expect(result.isError).toBe(false);
+            expect(api.sendClaudeSessionMessage).not.toHaveBeenCalled();
+        } finally {
+            await pinnedMcp.close();
+            await pinnedServer.stop();
+        }
     });
 });

@@ -313,6 +313,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         }
     });
     const sessionTitle = process.env.HAPPY_SESSION_TITLE?.trim();
+    const pinInitialTitle = Boolean(sessionTitle && process.env.HAPPY_SESSION_TITLE_PINNED === '1');
     const initialClaudeSessionId = process.env.HAPPY_CLAUDE_RESUME_SESSION_ID?.trim();
     const skipForkSession = process.env.HAPPY_CLAUDE_SKIP_FORK_SESSION === '1';
 
@@ -326,7 +327,8 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
                 summary: {
                     text: sessionTitle,
                     updatedAt: Date.now()
-                }
+                },
+                ...(pinInitialTitle ? { summaryPinned: true } : {}),
             }),
             ...(initialClaudeSessionId && skipForkSession && {
                 claudeSessionId: initialClaudeSessionId
@@ -579,6 +581,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
         if (specialCommand.type === 'clear') {
             logger.debug('[start] Detected /clear command');
+            session.resetInitialTitleSeed();
             messageQueue.pushIsolateAndClear(specialCommand.originalMessage || message.content.text, enhancedMode, hooks);
             logger.debugLargeJson('[start] /clear command pushed to queue:', message);
             return;

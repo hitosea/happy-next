@@ -275,6 +275,13 @@ export interface SetModelRequest extends ControlRequest {
     model?: string
 }
 
+export interface RenameSessionRequest extends ControlRequest {
+    subtype: 'rename_session'
+    title: string
+    source: 'host'
+    session_id: string
+}
+
 export interface CanUseToolRequest extends ControlRequest {
     subtype: 'can_use_tool'
     tool_name: string

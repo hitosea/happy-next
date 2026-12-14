@@ -23,7 +23,7 @@ export async function promptRenameSession(session: Session): Promise<boolean> {
             width: 340,
             checkbox: {
                 label: t('sessionInfo.pinSessionTitle'),
-                defaultValue: session.metadata.summaryPinned ?? false
+                defaultValue: true
             }
         }
     );

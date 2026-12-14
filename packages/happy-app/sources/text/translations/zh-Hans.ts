@@ -1328,6 +1328,8 @@ export const zhHans: TranslationStructure = {
         renameSessionSuccess: '会话重命名成功',
         failedToRenameSession: '重命名会话失败',
         pinSessionTitle: '固定标题（阻止 AI 自动更新）',
+        untitledAgentSession: ({ agent }: { agent: string }) => `${agent} 新会话`,
+        untitledSession: '新会话',
         worktree: {
             title: 'Worktree',
             branch: '分支',

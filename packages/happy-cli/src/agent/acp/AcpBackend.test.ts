@@ -309,4 +309,67 @@ rl.on('line', (line) => {
 
     expect(resumeMethodsCalled).toEqual(['session/resume', 'session/load']);
   });
+
+  it('syncs live session_info_update titles, suppresses resumed baseline snapshot, and marks explicit /rename', async () => {
+    const titleScript = `
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') {
+    send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  } else if (method === 'session/resume') {
+    send({ jsonrpc: '2.0', id, result: {} });
+    // Stale baseline snapshot emitted right after resume (should NOT overwrite Happy's title)
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Old Resumed Title' } } });
+  } else if (method === 'session/prompt') {
+    const text = params?.prompt?.[0]?.text ?? '';
+    if (text.startsWith('/rename ')) {
+      const renamed = text.slice('/rename '.length).trim();
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: renamed } } });
+    } else {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Fresh Auto Title' } } });
+    }
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+    const titleEvents: Array<{ title: string; explicitRename: boolean }> = [];
+    const backend = new AcpBackend({
+      agentName: 'fake-acp',
+      cwd: process.cwd(),
+      command: process.execPath,
+      args: ['-e', titleScript],
+      resumeSessionId: 'resumed-title-1',
+      resumeMethod: 'resume',
+      transportHandler: {
+        agentName: 'fake-acp',
+        getInitTimeout: () => 5000,
+        getToolPatterns: () => [],
+      },
+    });
+    backend.onMessage((msg) => {
+      if (msg.type === 'event' && msg.name === 'session_info_update') {
+        titleEvents.push(msg.payload as { title: string; explicitRename: boolean });
+      }
+    });
+    try {
+      const { sessionId } = await backend.startSession();
+      // Baseline snapshot emitted during resume must be suppressed
+      expect(titleEvents).toEqual([]);
+
+      await backend.sendPrompt(sessionId, 'Build login page');
+      expect(titleEvents).toEqual([{ title: 'Fresh Auto Title', explicitRename: false }]);
+
+      await backend.sendPrompt(sessionId, '/rename Auth Refactor');
+      expect(titleEvents).toEqual([
+        { title: 'Fresh Auto Title', explicitRename: false },
+        { title: 'Auth Refactor', explicitRename: true },
+      ]);
+    } finally {
+      await backend.dispose();
+    }
+  });
 });
