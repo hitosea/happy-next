@@ -28,39 +28,48 @@ export interface StartVoiceChatParams {
     agentUid: string;
     welcomeMessage: string;
     systemPrompt: string;
-    /** User-selected voice (VoiceType). Falls back to env default when omitted. */
+    /** User-selected TTS 3.0 voice id. Falls back to env.VOLC_TTS_VOICE when omitted. */
     voiceType?: string;
-    /** Resource id matching voiceType (e.g. seed-tts-2.0). Falls back to env default. */
-    resourceId?: string;
     /** Speech rate, -50..100 (0 = normal). Only applied when non-zero. */
     speechRate?: number;
 }
 
 /**
- * Start the built-in (ArkV3) conversational agent in an RTC room.
- * Volcano runs ASR → Doubao (streaming) → bidirectional TTS server-side.
- * Function calls are declared via LLMConfig.Tools and — with no ServerMessageUrl —
- * delivered to the CLIENT over RTC binary messages for client-side execution.
+ * Build the StartVoiceChat payload for Doubao Seeduplex 3.0 in mixed orchestration
+ * mode (OutputMode=1):
+ * - S2SConfig (`volcano_duplex`) handles full-duplex listening + speaking with TTS 3.0 voices
+ *   using the unified Doubao Speech API Key (`ProviderParams.ApiKey`).
+ * - LLMConfig (ArkV3 + ThinkingType=disabled) runs in parallel for client-side Function Calling
+ *   so existing RTC binary `tool`/`func` toolchains stay intact with ~1.3s turn latency.
+ * - ASRConfig and TTSConfig are omitted (ignored by RTC when S2SConfig is active).
  */
-export async function startVoiceChat(params: StartVoiceChatParams): Promise<void> {
-    const body = {
+export function buildStartVoiceChatBody(params: StartVoiceChatParams) {
+    const voice = params.voiceType || env.VOLC_TTS_VOICE;
+    return {
         AppId: env.VOLC_RTC_APP_ID,
         RoomId: params.roomId,
         TaskId: params.taskId,
         Config: {
-            ASRConfig: {
-                Provider: 'volcano',
+            S2SConfig: {
+                Provider: 'volcano_duplex',
+                OutputMode: 1,
                 ProviderParams: {
-                    Mode: 'bigmodel',
-                    ApiResourceId: env.VOLC_ASR_RESOURCE_ID,
-                    StreamMode: env.VOLC_ASR_STREAM_MODE,
-                    VolcanoASRParameters: '{"request":{"enable_nonstream":true}}',
+                    ApiKey: env.VOLC_SPEECH_API_KEY,
+                    session: {
+                        instructions: params.systemPrompt,
+                        audio: {
+                            output: {
+                                voice,
+                                ...(params.speechRate ? { speed: params.speechRate } : {}),
+                            },
+                        },
+                    },
                 },
-                VADConfig: { SilenceTime: env.VOLC_ASR_SILENCE_MS },
             },
             LLMConfig: {
                 Mode: 'ArkV3',
                 ModelName: env.DOUBAO_MODEL,
+                ...(env.ARK_API_KEY ? { APIKey: env.ARK_API_KEY } : {}),
                 SystemMessages: [params.systemPrompt],
                 ThinkingType: env.LLM_THINKING_TYPE,
                 HistoryLength: env.LLM_HISTORY_LENGTH,
@@ -69,22 +78,9 @@ export async function startVoiceChat(params: StartVoiceChatParams): Promise<void
                 MaxTokens: env.LLM_MAX_TOKENS,
                 Tools: TOOL_DEFINITIONS,
             },
-            TTSConfig: {
-                Provider: 'volcano_bidirection',
-                ProviderParams: {
-                    Credential: { ResourceId: params.resourceId || env.VOLC_AGENT_TTS_RESOURCE_ID },
-                    VolcanoTTSParameters: JSON.stringify({
-                        req_params: {
-                            speaker: params.voiceType || env.VOLC_TTS_VOICE,
-                            // speech_rate is -50..100 (0 = normal); only send when customized.
-                            ...(params.speechRate ? { speech_rate: params.speechRate } : {}),
-                        },
-                    }),
-                },
-            },
             InterruptMode: 0,
             SubtitleConfig: { DisableRTSSubtitle: false, SubtitleMode: 1 },
-            // No ServerMessageUrl → function calls are delivered to the client.
+            // No ServerMessageUrl → function calls are delivered to the client over RTC binary messages.
             FunctionCallingConfig: {},
         },
         AgentConfig: {
@@ -94,7 +90,10 @@ export async function startVoiceChat(params: StartVoiceChatParams): Promise<void
             EnableConversationStateCallback: true,
         },
     };
+}
 
+export async function startVoiceChat(params: StartVoiceChatParams): Promise<void> {
+    const body = buildStartVoiceChatBody(params);
     const res = await call('StartVoiceChat', body);
     if (res?.ResponseMetadata?.Error) {
         logError('StartVoiceChat returned error', res.ResponseMetadata.Error);

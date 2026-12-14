@@ -1845,6 +1845,7 @@ export const ja: TranslationStructure = {
         voiceSelectTitle: '音声',
         voiceSearchPlaceholder: '音声を検索...',
         voiceDefault: 'デフォルト',
+        voiceAllLanguages: 'すべて',
         voiceFooter: ({ count }: { count: number }) => `${count}件の音声が利用可能`,
         voicePreview: '試聴',
         voiceUse: 'この音声を使う',

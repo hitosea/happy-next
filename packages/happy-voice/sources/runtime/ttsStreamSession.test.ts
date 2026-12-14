@@ -3,31 +3,14 @@ import { EventEmitter } from 'node:events';
 
 vi.mock('./env', () => ({
     env: {
-        TTS_BIDI_ENABLED: true,
-        VOLC_TTS_APP_ID: 'app',
-        VOLC_TTS_TOKEN: 'token',
-        VOLC_TTS_CLUSTER: 'cluster',
-        VOLC_TTS_VOICE: 'voice',
-        VOLC_TTS_BIDI_RESOURCE_ID: 'seed-tts-2.0',
+        VOLC_SPEECH_API_KEY: 'speech-api-key',
+        VOLC_TTS_MODEL: 'doubao-seed-tts-3.0',
+        VOLC_TTS_VOICE: 'multi_female_tuanzi_v3_uranus_bigtts',
     },
 }));
 vi.mock('./log', () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }));
 vi.mock('./cleanForSpeech', () => ({ cleanForSpeech: vi.fn() }));
-vi.mock('./tts', () => ({ synthesize: vi.fn() }));
-vi.mock('./ttsBidi', () => {
-    class TtsBidiStartupError extends Error {
-        logId?: string;
-
-        constructor(message: string, options: { logId?: string } = {}) {
-            super(message);
-            this.logId = options.logId;
-        }
-    }
-    return {
-        TtsBidiStartupError,
-        synthesizeBidirectional: vi.fn(),
-    };
-});
+vi.mock('./ttsV3', () => ({ synthesizeTtsV3: vi.fn() }));
 
 import {
     startTtsStreamPipeline,
@@ -37,13 +20,10 @@ import {
     type TtsStreamPipelineHandlers,
 } from './ttsStreamSession';
 import { cleanForSpeech } from './cleanForSpeech';
-import { env } from './env';
-import { synthesize } from './tts';
-import { synthesizeBidirectional, TtsBidiStartupError } from './ttsBidi';
+import { synthesizeTtsV3 } from './ttsV3';
 
 const mockClean = vi.mocked(cleanForSpeech);
-const mockSynthesize = vi.mocked(synthesize);
-const mockBidi = vi.mocked(synthesizeBidirectional);
+const mockTtsV3 = vi.mocked(synthesizeTtsV3);
 
 function makeSubscriber() {
     const chunks: Buffer[] = [];
@@ -124,18 +104,12 @@ function deferredPipeline() {
 beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-16T00:00:00.000Z'));
-    env.TTS_BIDI_ENABLED = true;
     mockClean.mockReset();
     mockClean.mockImplementation(async (text, onText) => {
         await onText(text);
         return true;
     });
-    mockSynthesize.mockReset();
-    mockSynthesize.mockResolvedValue({
-        audioBase64: Buffer.from('rest-mp3').toString('base64'),
-        mimeType: 'audio/mpeg',
-    });
-    mockBidi.mockReset();
+    mockTtsV3.mockReset();
 });
 
 afterEach(() => {
@@ -663,35 +637,40 @@ describe('TtsStreamSessionRegistry', () => {
     });
 });
 
-describe('startTtsStreamPipeline fallback boundary', () => {
-    it('falls back to sentence REST synthesis when bidi session startup fails', async () => {
-        mockBidi.mockRejectedValue(new TtsBidiStartupError('startup failed', { logId: 'log-id' }));
+describe('startTtsStreamPipeline (TTS 3.0 WS)', () => {
+    it('streams cleaned text directly into synthesizeTtsV3 without legacy fallback', async () => {
+        const sentTexts: string[] = [];
         const chunks: Buffer[] = [];
-        await startTtsStreamPipeline({ text: '第一句。第二句。' }, {
-            onChunk: async (chunk) => { chunks.push(chunk); },
-        }, new AbortController().signal);
+        const traces: Array<[string, string | undefined]> = [];
 
-        expect(mockBidi).toHaveBeenCalledOnce();
-        expect(mockSynthesize).toHaveBeenCalledTimes(2);
-        expect(Buffer.concat(chunks).toString()).toBe('rest-mp3rest-mp3');
+        mockTtsV3.mockImplementation(async (opts) => {
+            opts.onSessionStarted?.();
+            await opts.produceText(async (delta) => { sentTexts.push(delta); }, new AbortController().signal);
+            await opts.onAudio(Buffer.from('tts3-mp3'));
+        });
+
+        await startTtsStreamPipeline(
+            { text: '第一句。第二句。', voiceType: 'multi_female_vv_v3_uranus_bigtts', speechRate: 10 },
+            {
+                onChunk: async (chunk) => { chunks.push(chunk); },
+                trace: (key, value) => { traces.push([key, value]); },
+            },
+            new AbortController().signal,
+        );
+
+        expect(mockTtsV3).toHaveBeenCalledOnce();
+        expect(mockTtsV3.mock.calls[0][0].voiceType).toBe('multi_female_vv_v3_uranus_bigtts');
+        expect(mockTtsV3.mock.calls[0][0].speechRate).toBe(10);
+        expect(sentTexts).toEqual(['第一句。第二句。']);
+        expect(Buffer.concat(chunks).toString()).toBe('tts3-mp3');
+        expect(traces.some(([k, v]) => k === 'path' && v === 'tts3-ws')).toBe(true);
+        expect(traces.some(([k]) => k === 'bidiReady')).toBe(true);
     });
 
-    it('does not restart with REST after a post-start bidi failure', async () => {
-        mockBidi.mockRejectedValue(new Error('socket closed mid-stream'));
+    it('surfaces TTS 3.0 startup errors directly instead of silently falling back', async () => {
+        mockTtsV3.mockRejectedValue(new Error('TTS 3.0 handshake failed: HTTP 403'));
         await expect(startTtsStreamPipeline({ text: 'hello' }, {
             onChunk: async () => undefined,
-        }, new AbortController().signal)).rejects.toThrow('socket closed mid-stream');
-        expect(mockSynthesize).not.toHaveBeenCalled();
-    });
-
-    it('uses REST directly when the operations switch is disabled', async () => {
-        env.TTS_BIDI_ENABLED = false;
-        const chunks: Buffer[] = [];
-        await startTtsStreamPipeline({ text: 'hello' }, {
-            onChunk: async (chunk) => { chunks.push(chunk); },
-        }, new AbortController().signal);
-        expect(mockBidi).not.toHaveBeenCalled();
-        expect(mockSynthesize).toHaveBeenCalledOnce();
-        expect(Buffer.concat(chunks).toString()).toBe('rest-mp3');
+        }, new AbortController().signal)).rejects.toThrow('TTS 3.0 handshake failed: HTTP 403');
     });
 });

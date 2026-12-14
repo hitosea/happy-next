@@ -87,21 +87,15 @@ services:
       - VOLC_SECRET_ACCESS_KEY=${VOLC_SECRET_ACCESS_KEY}
       - VOLC_RTC_REGION=${VOLC_RTC_REGION:-cn-north-1}
       - VOLC_RTC_API_VERSION=${VOLC_RTC_API_VERSION:-2025-06-01}
-      # ASR (seed big-model streaming; auth bound to the agent RTC app)
-      - VOLC_ASR_RESOURCE_ID=${VOLC_ASR_RESOURCE_ID:-volc.seedasr.sauc.duration}
-      # LLM (Doubao via built-in ArkV3)
+      # Unified Doubao Speech API Key (X-Api-Key) — shared by TTS 3.0 WS & Seeduplex S2S
+      - VOLC_SPEECH_API_KEY=${VOLC_SPEECH_API_KEY}
+      - VOLC_TTS_MODEL=${VOLC_TTS_MODEL:-doubao-seed-tts-3.0}
+      # Unified TTS 3.0 voice/speaker — shared by live Seeduplex calls + message-playback TTS
+      - VOLC_TTS_VOICE=${VOLC_TTS_VOICE:-multi_female_tuanzi_v3_uranus_bigtts}
+      # External LLM for Seeduplex mixed orchestration (OutputMode=1, client Function Calling)
       - DOUBAO_MODEL=${DOUBAO_MODEL:-doubao-seed-2-0-lite-260428}
       - LLM_THINKING_TYPE=${LLM_THINKING_TYPE:-disabled}
-      # Unified voice/speaker — live agent TTS + message-playback TTS
-      - VOLC_TTS_VOICE=${VOLC_TTS_VOICE:-zh_female_vv_uranus_bigtts}
-      # Agent TTS (bidirectional streaming for the live conversation). seed-tts-2.0
-      # is required for the multilingual voices (uranus).
-      - VOLC_AGENT_TTS_RESOURCE_ID=${VOLC_AGENT_TTS_RESOURCE_ID:-seed-tts-2.0}
-      # Message-playback TTS (one-shot/streamed REST synthesis)
-      - VOLC_TTS_APP_ID=${VOLC_TTS_APP_ID}
-      - VOLC_TTS_TOKEN=${VOLC_TTS_TOKEN}
-      - VOLC_TTS_CLUSTER=${VOLC_TTS_CLUSTER:-volcano_tts}
-      # Pre-TTS text cleaning (LLM via Ark, regex fallback)
+      # Pre-TTS text cleaning + optional Ark API Key for mixed-orchestration LLM
       - ARK_API_KEY=${ARK_API_KEY}
       - TTS_CLEAN_LLM=${TTS_CLEAN_LLM:-true}
       - TTS_CLEAN_MODEL=${TTS_CLEAN_MODEL:-doubao-seed-2-0-lite-260428}

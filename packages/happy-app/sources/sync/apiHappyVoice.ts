@@ -8,17 +8,16 @@ import type { HappyVoiceContextPayload } from '@/realtime/HappyVoiceContextSeria
 
 /**
  * Read the user's voice/speech-rate preferences from synced settings and resolve
- * the gateway request fields. When no voice is selected, voiceType/resourceId are
- * left undefined so the gateway falls back to its env defaults. speechRate is
- * omitted when 0 (normal) to preserve default behavior.
+ * the gateway request fields. When no voice is selected (or a legacy 2.0 voice
+ * id is no longer in the 3.0 catalog), voiceType is left undefined so the
+ * gateway falls back to its default 3.0 voice. speechRate is omitted when 0.
  */
-function getVoicePrefs(): { voiceType?: string; resourceId?: string; speechRate?: number } {
+function getVoicePrefs(): { voiceType?: string; speechRate?: number } {
     const settings = storage.getState().settings;
     const voice = findVoiceByType(settings.voiceAssistantVoice);
     const speechRate = settings.voiceAssistantSpeechRate;
     return {
         voiceType: voice?.voiceType,
-        resourceId: voice?.resourceId,
         speechRate: speechRate && speechRate !== 0 ? speechRate : undefined,
     };
 }
@@ -194,38 +193,6 @@ export async function stopHappyVoiceSession(gatewaySessionId: string): Promise<v
 // NOTE: mid-session text/context injection now happens client-side over RTC
 // control messages (see HappyVoiceSession.web.tsx), so the gateway no longer
 // exposes /session/text or /session/context.
-
-export interface HappyVoiceTtsResponse {
-    audioBase64: string;
-    mimeType: string;
-}
-
-export async function synthesizeSpeech(text: string): Promise<HappyVoiceTtsResponse> {
-    const { voiceType, speechRate } = getVoicePrefs();
-    let voiceAuth = await getVoiceAuthToken();
-    let response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts`, {
-        method: 'POST',
-        headers: getVoiceGatewayHeaders(voiceAuth),
-        body: JSON.stringify({ text, voiceType, speechRate }),
-    });
-
-    if (response.status === 401) {
-        clearVoiceAuthTokenCache();
-        voiceAuth = await getVoiceAuthToken(undefined, { forceRefresh: true });
-        response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/tts`, {
-            method: 'POST',
-            headers: getVoiceGatewayHeaders(voiceAuth),
-            body: JSON.stringify({ text, voiceType, speechRate }),
-        });
-    }
-
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to synthesize speech: ${response.status} ${errorText}`);
-    }
-
-    return await response.json();
-}
 
 /**
  * Prepare "read message aloud": the gateway LLM-cleans the text and returns

@@ -1,11 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { cleanForSpeech } from './cleanForSpeech';
-import { env } from './env';
 import { buildId3TimestampTag, HlsSegmenter, renderHlsPlaylist, sliceChunks } from './hlsAudio';
 import { logError, logInfo, logWarn } from './log';
 import { Mp3FrameIndex } from './mp3FrameIndex';
-import { synthesize } from './tts';
-import { synthesizeBidirectional, TtsBidiStartupError } from './ttsBidi';
+import { synthesizeTtsV3 } from './ttsV3';
 
 // Finished audio lives as long as its stream: players download far faster than
 // they play and iOS re-requests the URL mid-playback, so the audio must outlast
@@ -20,8 +18,6 @@ const DEFAULT_PENDING_CLAIM_TIMEOUT_MS = 60_000;
 const DEFAULT_REPLAY_BUFFER_LIMIT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_SUBSCRIBER_BACKPRESSURE_LIMIT_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_SUBSCRIBERS_PER_STREAM = 4;
-const SENTENCE_BOUNDARY = /[。！？!?；;\n]/;
-const MAX_SENTENCE = 60;
 
 export interface TtsStreamInput {
     text: string;
@@ -739,98 +735,32 @@ export class TtsStreamSessionRegistry {
     }
 }
 
-async function cleanIntoBidi(
+async function cleanIntoTtsV3(
     input: TtsStreamInput,
     signal: AbortSignal,
     sendText: (delta: string) => Promise<void>,
     trace?: TtsStreamPipelineHandlers['trace'],
 ) {
     const complete = await cleanForSpeech(input.text, (delta) => {
-        trace?.('textFirst');
+        if (delta) trace?.('textFirst');
         return sendText(delta);
     }, signal, (mode) => trace?.('llm', mode));
     if (!complete && !signal.aborted) {
-        logWarn('TTS bidi text cleaning ended after partial output', { chars: input.text.length });
-        throw new Error('TTS bidi text cleaning ended after partial output');
-    }
-}
-
-async function streamRestFallback(
-    input: TtsStreamInput,
-    handlers: TtsStreamPipelineHandlers,
-    signal: AbortSignal,
-) {
-    let buffer = '';
-
-    const sendSentence = async (raw: string) => {
-        const sentence = raw.trim();
-        if (!sentence || signal.aborted) return;
-        handlers.trace?.('textFirst');
-        const result = await synthesize(sentence, {
-            voiceType: input.voiceType,
-            speechRate: input.speechRate,
-            signal,
-        });
-        if (!signal.aborted) await handlers.onChunk(Buffer.from(result.audioBase64, 'base64'));
-    };
-
-    const drain = async (final: boolean) => {
-        for (;;) {
-            const match = buffer.match(SENTENCE_BOUNDARY);
-            if (match?.index !== undefined) {
-                const cut = match.index + 1;
-                await sendSentence(buffer.slice(0, cut));
-                buffer = buffer.slice(cut);
-                continue;
-            }
-            if (buffer.length > MAX_SENTENCE) {
-                await sendSentence(buffer.slice(0, MAX_SENTENCE));
-                buffer = buffer.slice(MAX_SENTENCE);
-                continue;
-            }
-            break;
-        }
-        if (final && buffer.trim()) {
-            await sendSentence(buffer);
-            buffer = '';
-        }
-    };
-
-    const complete = await cleanForSpeech(input.text, async (piece) => {
-        buffer += piece;
-        await drain(false);
-    }, signal, (mode) => handlers.trace?.('llm', mode));
-    await drain(true);
-    if (!complete && !signal.aborted) {
-        logWarn('TTS REST fallback text cleaning ended after partial output', { chars: input.text.length });
-        throw new Error('TTS REST fallback text cleaning ended after partial output');
+        logWarn('TTS 3.0 text cleaning ended after partial output', { chars: input.text.length });
+        throw new Error('TTS 3.0 text cleaning ended after partial output');
     }
 }
 
 export const startTtsStreamPipeline: TtsStreamPipeline = async (input, handlers, signal) => {
-    if (env.TTS_BIDI_ENABLED) {
-        handlers.trace?.('path', 'bidi');
-        try {
-            await synthesizeBidirectional({
-                voiceType: input.voiceType,
-                speechRate: input.speechRate,
-                signal,
-                onAudio: handlers.onChunk,
-                onSessionStarted: () => handlers.trace?.('bidiReady'),
-                produceText: (sendText, producerSignal) => cleanIntoBidi(input, producerSignal, sendText, handlers.trace),
-            });
-            return;
-        } catch (error) {
-            if (!(error instanceof TtsBidiStartupError) || signal.aborted) throw error;
-            logWarn('TTS bidi startup failed; using REST fallback', {
-                error: error.message,
-                logId: error.logId,
-            });
-        }
-    }
-
-    handlers.trace?.('path', 'rest');
-    await streamRestFallback(input, handlers, signal);
+    handlers.trace?.('path', 'tts3-ws');
+    await synthesizeTtsV3({
+        voiceType: input.voiceType,
+        speechRate: input.speechRate,
+        signal,
+        onAudio: handlers.onChunk,
+        onSessionStarted: () => handlers.trace?.('bidiReady'),
+        produceText: (sendText, producerSignal) => cleanIntoTtsV3(input, producerSignal, sendText, handlers.trace),
+    });
 };
 
 export const ttsStreamSessionStore = new TtsStreamSessionRegistry({

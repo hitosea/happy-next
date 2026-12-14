@@ -7,7 +7,6 @@ import { logError, logInfo } from '../runtime/log';
 import { sessionStore } from '../runtime/sessionStore';
 import { buildRtcToken } from '../runtime/rtcToken';
 import { startVoiceChat, stopVoiceChat } from '../runtime/rtcOpenApi';
-import { synthesize } from '../runtime/tts';
 import { cleanForSpeech } from '../runtime/cleanForSpeech';
 import { shortStreamId, ttsStreamSessionStore, type TtsByteRangeRequest } from '../runtime/ttsStreamSession';
 import { regexCleanForSpeech } from '../runtime/textClean';
@@ -54,15 +53,12 @@ const startSchema = z.object({
     toolBridgeBaseUrl: z.string().optional(),
     welcomeMessage: z.string().max(500).optional(),
     voiceType: z.string().optional(),
-    resourceId: z.string().optional(),
     speechRate: z.number().min(-50).max(100).optional(),
 });
 
 const stopSchema = z.object({ gatewaySessionId: z.string().uuid() });
-const ttsSchema = z.object({
+const cleanSchema = z.object({
     text: z.string().min(1).max(5000),
-    voiceType: z.string().optional(),
-    speechRate: z.number().min(-50).max(100).optional(),
 });
 const ttsStreamPrepareSchema = z.object({
     text: z.string().min(1).max(20000),
@@ -167,7 +163,6 @@ export function registerRoutes(app: FastifyInstance) {
                 welcomeMessage,
                 systemPrompt,
                 voiceType: body.voiceType,
-                resourceId: body.resourceId,
                 speechRate: body.speechRate,
             });
 
@@ -226,30 +221,6 @@ export function registerRoutes(app: FastifyInstance) {
         const { gatewaySessionId } = z.object({ gatewaySessionId: z.string().uuid() }).parse(request.params);
         const record = sessionStore.get(gatewaySessionId);
         return reply.send({ found: !!record, session: record });
-    });
-
-    typed.post('/v1/voice/tts', {
-        schema: {
-            body: ttsSchema,
-            response: {
-                200: z.object({ audioBase64: z.string(), mimeType: z.string() }),
-                401: z.object({ error: z.string(), message: z.string() }),
-                500: z.object({ error: z.string(), message: z.string() }),
-            },
-        },
-    }, async (request, reply) => {
-        if (!getAuthClaims(request)) return rejectUnauthorized(reply);
-        const { text, voiceType, speechRate } = ttsSchema.parse(request.body);
-        try {
-            const result = await synthesize(text, { voiceType, speechRate });
-            return reply.send(result);
-        } catch (error) {
-            logError('TTS synthesis failed', { error, chars: text.length });
-            return reply.code(500).send({
-                error: 'tts_failed',
-                message: error instanceof Error ? error.message : 'Unknown error',
-            });
-        }
     });
 
     typed.post('/v1/voice/tts/stream/prepare', {
@@ -484,85 +455,10 @@ export function registerRoutes(app: FastifyInstance) {
         reply.raw.once('close', onClose);
     });
 
-    // Legacy SSE endpoint: keep sentence-splitting behavior for old clients.
-    typed.post('/v1/voice/tts/stream', {
-        schema: { body: ttsSchema },
-    }, async (request, reply) => {
-        if (!getAuthClaims(request)) return rejectUnauthorized(reply);
-        const { text, voiceType, speechRate } = ttsSchema.parse(request.body);
-
-        reply.hijack();
-        reply.raw.writeHead(200, {
-            'Content-Type': 'text/event-stream; charset=utf-8',
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-            'Access-Control-Allow-Origin': '*',
-        });
-
-        const controller = new AbortController();
-        reply.raw.on('close', () => controller.abort());
-
-        let seq = 0;
-        const sendSentence = async (raw: string) => {
-            const s = raw.trim();
-            if (!s || controller.signal.aborted) return;
-            try {
-                const { audioBase64, mimeType } = await synthesize(s, { voiceType, speechRate });
-                if (!reply.raw.writableEnded) {
-                    reply.raw.write(`data: ${JSON.stringify({ seq: seq++, text: s, audioBase64, mimeType })}\n\n`);
-                }
-            } catch (error) {
-                logError('TTS sentence failed', { error, preview: s.slice(0, 40) });
-            }
-        };
-
-        const SENTENCE_BOUNDARY = /[。！？!?；;\n]/;
-        const MAX_SENTENCE = 60;
-        let buf = '';
-        const drain = async (final: boolean) => {
-            for (;;) {
-                const m = buf.match(SENTENCE_BOUNDARY);
-                if (m && m.index !== undefined) {
-                    const cut = m.index + 1;
-                    await sendSentence(buf.slice(0, cut));
-                    buf = buf.slice(cut);
-                    continue;
-                }
-                if (buf.length > MAX_SENTENCE) {
-                    await sendSentence(buf.slice(0, MAX_SENTENCE));
-                    buf = buf.slice(MAX_SENTENCE);
-                    continue;
-                }
-                break;
-            }
-            if (final && buf.trim()) {
-                await sendSentence(buf);
-                buf = '';
-            }
-        };
-
-        try {
-            const complete = await cleanForSpeech(text, async (piece) => {
-                buf += piece;
-                await drain(false);
-            }, controller.signal);
-            await drain(true);
-            // Partial cleaning means truncated audio; signal it instead of a clean EOF.
-            if (!complete && !controller.signal.aborted && !reply.raw.writableEnded) {
-                reply.raw.write(`data: ${JSON.stringify({ error: 'clean_interrupted' })}\n\n`);
-            }
-        } finally {
-            if (!reply.raw.writableEnded) {
-                reply.raw.write('data: [DONE]\n\n');
-                reply.raw.end();
-            }
-        }
-    });
-
     // Clean-only path used before ExternalTextToSpeech.
     typed.post('/v1/voice/clean', {
         schema: {
-            body: ttsSchema,
+            body: cleanSchema,
             response: {
                 200: z.object({ text: z.string() }),
                 401: z.object({ error: z.string(), message: z.string() }),
@@ -570,7 +466,7 @@ export function registerRoutes(app: FastifyInstance) {
         },
     }, async (request, reply) => {
         if (!getAuthClaims(request)) return rejectUnauthorized(reply);
-        const { text } = ttsSchema.parse(request.body);
+        const { text } = cleanSchema.parse(request.body);
         let out = '';
         const ok = await cleanForSpeech(text, (piece) => { out += piece; });
         const speech = ok ? out.trim() : '';

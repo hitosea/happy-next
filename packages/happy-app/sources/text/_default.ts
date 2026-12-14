@@ -1860,6 +1860,7 @@ export const en = {
         voiceSelectTitle: 'Voice',
         voiceSearchPlaceholder: 'Search voices...',
         voiceDefault: 'Default',
+        voiceAllLanguages: 'All',
         voiceFooter: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'voice', plural: 'voices' })} available`,
         voicePreview: 'Preview',
         voiceUse: 'Use this voice',

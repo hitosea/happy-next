@@ -1843,6 +1843,7 @@ export const pt: TranslationStructure = {
         voiceSelectTitle: 'Voz',
         voiceSearchPlaceholder: 'Buscar vozes...',
         voiceDefault: 'Padrão',
+        voiceAllLanguages: 'Todos',
         voiceFooter: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'voz', plural: 'vozes' })} disponíveis`,
         voicePreview: 'Ouvir',
         voiceUse: 'Usar esta voz',

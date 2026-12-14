@@ -36,7 +36,6 @@ export interface VoiceStartRequest {
     toolBridgeBaseUrl?: string;
     welcomeMessage?: string;
     voiceType?: string;
-    resourceId?: string;
     speechRate?: number;
 }
 

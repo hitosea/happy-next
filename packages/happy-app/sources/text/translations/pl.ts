@@ -1853,6 +1853,7 @@ export const pl: TranslationStructure = {
         voiceSelectTitle: 'Głos',
         voiceSearchPlaceholder: 'Szukaj głosów...',
         voiceDefault: 'Domyślny',
+        voiceAllLanguages: 'Wszystkie',
         voiceFooter: ({ count }: { count: number }) => `Dostępnych ${count} ${plural({ count, one: 'głos', few: 'głosy', many: 'głosów' })}`,
         voicePreview: 'Odtwórz',
         voiceUse: 'Użyj tego głosu',

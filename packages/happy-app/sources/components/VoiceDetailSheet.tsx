@@ -133,12 +133,31 @@ export function VoiceDetailSheet({ visible, voice, selected, onClose, onUse, onC
 
                         {/* Avatar + name + meta */}
                         <View style={styles.headerRow as ViewStyle}>
-                            <Image
-                                source={{ uri: voice.avatar }}
-                                style={{ width: 72, height: 72, borderRadius: 36 }}
-                                contentFit="cover"
-                                transition={150}
-                            />
+                            {voice.avatar ? (
+                                <Image
+                                    source={{ uri: voice.avatar }}
+                                    style={{ width: 72, height: 72, borderRadius: 36 }}
+                                    contentFit="cover"
+                                    transition={150}
+                                />
+                            ) : (
+                                <View
+                                    style={{
+                                        width: 72,
+                                        height: 72,
+                                        borderRadius: 36,
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        backgroundColor: voice.gender === '女' ? 'rgba(255, 105, 180, 0.14)' : 'rgba(0, 122, 255, 0.14)',
+                                    }}
+                                >
+                                    <Ionicons
+                                        name="person"
+                                        size={36}
+                                        color={voice.gender === '女' ? '#E05A9A' : '#007AFF'}
+                                    />
+                                </View>
+                            )}
                             <View style={styles.headerInfo as ViewStyle}>
                                 <View style={styles.nameRow as ViewStyle}>
                                     <Text style={styles.name as TextStyle} numberOfLines={2}>

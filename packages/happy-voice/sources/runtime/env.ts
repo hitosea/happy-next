@@ -20,35 +20,20 @@ const envSchema = z.object({
     VOLC_RTC_API_VERSION: z.string().default('2025-06-01'),
     RTC_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
 
-    VOLC_ASR_RESOURCE_ID: z.string().default('volc.seedasr.sauc.duration'),
-    VOLC_ASR_STREAM_MODE: z.coerce.number().int().default(2),
-    VOLC_ASR_SILENCE_MS: z.coerce.number().int().positive().default(600),
+    // Unified Doubao Speech API Key (X-Api-Key) shared by TTS 3.0 WS and Seeduplex S2SConfig.
+    VOLC_SPEECH_API_KEY: z.string().min(1, 'VOLC_SPEECH_API_KEY is required'),
+    VOLC_TTS_MODEL: z.string().default('doubao-seed-tts-3.0'),
+    // Unified TTS 3.0 voice id shared by Seeduplex live calls and message playback.
+    VOLC_TTS_VOICE: z.string().default('multi_female_tuanzi_v3_uranus_bigtts'),
 
+    // External LLM for Seeduplex mixed-orchestration (OutputMode=1) function calling.
     DOUBAO_MODEL: z.string().default('doubao-seed-2-0-lite-260428'),
+    // Keep thinking disabled to prevent ~3s extra turn latency in mixed orchestration.
     LLM_THINKING_TYPE: z.string().default('disabled'),
     LLM_HISTORY_LENGTH: z.coerce.number().int().positive().default(10),
     LLM_TEMPERATURE: z.coerce.number().default(0.1),
     LLM_TOP_P: z.coerce.number().default(0.3),
     LLM_MAX_TOKENS: z.coerce.number().int().positive().default(512),
-
-    VOLC_TTS_VOICE: z.string().default('zh_female_vv_uranus_bigtts'),
-
-    // seed-tts-2.0 is required for multilingual bigmodel voices such as uranus.
-    VOLC_AGENT_TTS_RESOURCE_ID: z.string().default('seed-tts-2.0'),
-
-    VOLC_TTS_APP_ID: z.string().min(1, 'VOLC_TTS_APP_ID is required'),
-    VOLC_TTS_TOKEN: z.string().min(1, 'VOLC_TTS_TOKEN is required'),
-    VOLC_TTS_CLUSTER: z.string().default('volcano_tts'),
-    TTS_BIDI_ENABLED: z
-        .string()
-        .optional()
-        .transform((v) => {
-            if (v === undefined) return true;
-            const s = v.trim().toLowerCase();
-            if (!s) return true;
-            return s !== 'false' && s !== '0' && s !== 'off';
-        }),
-    VOLC_TTS_BIDI_RESOURCE_ID: z.string().default('seed-tts-2.0'),
 
     ARK_API_KEY: z.string().optional(),
     ARK_BASE_URL: z.string().default('https://ark.cn-beijing.volces.com/api/v3'),

@@ -6,15 +6,31 @@ export interface Language {
     region?: string;
 }
 
-// Languages supported by the Happy Voice TTS.
+// Languages supported by Happy Voice (Doubao Seeduplex 3.0 & Seed-TTS 3.0).
 // First option is autodetect (null value).
 export const LANGUAGES: Language[] = [
     { code: null, name: 'Auto-detect', nativeName: 'Auto-detect' },
-    { code: 'en-US', name: 'English', nativeName: 'English' },
     { code: 'zh-CN', name: 'Chinese', nativeName: '中文' },
+    { code: 'en-US', name: 'English', nativeName: 'English' },
     { code: 'ja-JP', name: 'Japanese', nativeName: '日本語' },
-    { code: 'id-ID', name: 'Indonesian', nativeName: 'Bahasa Indonesia' },
     { code: 'es-ES', name: 'Spanish', nativeName: 'Español' },
+    { code: 'id-ID', name: 'Indonesian', nativeName: 'Bahasa Indonesia' },
+    { code: 'vi-VN', name: 'Vietnamese', nativeName: 'Tiếng Việt' },
+    { code: 'ar-SA', name: 'Arabic', nativeName: 'العربية' },
+    { code: 'pt-BR', name: 'Portuguese', nativeName: 'Português' },
+    { code: 'th-TH', name: 'Thai', nativeName: 'ไทย' },
+    { code: 'ms-MY', name: 'Malay', nativeName: 'Bahasa Melayu' },
+    { code: 'ru-RU', name: 'Russian', nativeName: 'Русский' },
+    { code: 'hi-IN', name: 'Hindi', nativeName: 'हिन्दी' },
+    { code: 'sw-KE', name: 'Swahili', nativeName: 'Kiswahili' },
+    { code: 'de-DE', name: 'German', nativeName: 'Deutsch' },
+    { code: 'fr-FR', name: 'French', nativeName: 'Français' },
+    { code: 'it-IT', name: 'Italian', nativeName: 'Italiano' },
+    { code: 'ko-KR', name: 'Korean', nativeName: '한국어' },
+    { code: 'fil-PH', name: 'Filipino', nativeName: 'Filipino' },
+    { code: 'nl-NL', name: 'Dutch', nativeName: 'Nederlands' },
+    { code: 'he-IL', name: 'Hebrew', nativeName: 'עברית' },
+    { code: 'ur-PK', name: 'Urdu', nativeName: 'اردو' },
 ];
 
 /**

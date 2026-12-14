@@ -52,7 +52,7 @@ export function getActionConfirmationSeconds(): number {
 
 // ── Welcome Message ─────────────────────────────────────────────────
 
-// The voice gateway (Volcano seed-tts-2.0) only speaks Chinese and English, so
+// The voice gateway (Volcano Doubao TTS 3.0 / Seeduplex) defaults to Chinese and English, so
 // default greetings come in just those two — Chinese for zh-Hans/zh-Hant,
 // English everywhere else (same locale split as constants/Voices.ts). Multiple
 // options per language; one is picked at random per session for variety.

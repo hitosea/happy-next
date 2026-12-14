@@ -1843,6 +1843,7 @@ export const ca: TranslationStructure = {
         voiceSelectTitle: 'Veu',
         voiceSearchPlaceholder: 'Cerca veus...',
         voiceDefault: 'Predeterminada',
+        voiceAllLanguages: 'Tots',
         voiceFooter: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'veu', plural: 'veus' })} disponibles`,
         voicePreview: 'Escolta',
         voiceUse: 'Utilitza aquesta veu',

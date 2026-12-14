@@ -1842,6 +1842,7 @@ export const it: TranslationStructure = {
         voiceSelectTitle: 'Voce',
         voiceSearchPlaceholder: 'Cerca voci...',
         voiceDefault: 'Predefinita',
+        voiceAllLanguages: 'Tutti',
         voiceFooter: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'voce', plural: 'voci' })} disponibili`,
         voicePreview: 'Ascolta',
         voiceUse: 'Usa questa voce',

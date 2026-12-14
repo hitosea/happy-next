@@ -1844,6 +1844,7 @@ export const zhHant: TranslationStructure = {
         voiceSelectTitle: '音色',
         voiceSearchPlaceholder: '搜尋音色…',
         voiceDefault: '預設',
+        voiceAllLanguages: '全部',
         voiceFooter: ({ count }: { count: number }) => `${count} 種可用音色`,
         voicePreview: '試聽',
         voiceUse: '使用此音色',

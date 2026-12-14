@@ -123,7 +123,11 @@ export default function VoiceSettingsScreen() {
                 <Item
                     title={t('settingsVoice.voiceSelectTitle')}
                     icon={<Ionicons name="mic-outline" size={29} color="#AF52DE" />}
-                    detail={selectedVoice ? getVoiceName(selectedVoice) : t('settingsVoice.voiceDefault')}
+                    detail={
+                        selectedVoice
+                            ? [getVoiceName(selectedVoice), selectedVoice.flags].filter(Boolean).join(' ')
+                            : t('settingsVoice.voiceDefault')
+                    }
                     onPress={() => router.push('/settings/voice/voice')}
                 />
             </ItemGroup>
