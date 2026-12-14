@@ -36,6 +36,11 @@ describe('hasLiveCompletion', () => {
         expect(hasLiveCompletion(session({ active: false }), NOW)).toBe(false);
     });
 
+    it('is false when the session is archived even if active is stale', () => {
+        expect(hasLiveCompletion(session({ metadata: { lifecycleState: 'archived' } }), NOW)).toBe(false);
+        expect(hasLiveCompletion(session({ subsessionStatus: 'archived' }), NOW)).toBe(false);
+    });
+
     it('is false once the completion is older than the attention window', () => {
         expect(hasLiveCompletion(session({ agentState: { taskCompleted: NOW - 7 * DAY - MINUTE } }), NOW)).toBe(false);
     });

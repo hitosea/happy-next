@@ -1,4 +1,5 @@
 import type { Session } from '@/sync/storageTypes';
+import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 const COMPLETION_ATTENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -8,7 +9,7 @@ const COMPLETION_ATTENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export function hasLiveCompletion(session: Session, now: number = Date.now()): boolean {
     const taskCompleted = session.agentState?.taskCompleted;
-    if (!taskCompleted || !session.active) {
+    if (!taskCompleted || !session.active || isSessionArchived(session)) {
         return false;
     }
     return now - taskCompleted <= COMPLETION_ATTENTION_MAX_AGE_MS;

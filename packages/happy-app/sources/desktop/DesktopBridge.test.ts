@@ -5,6 +5,7 @@ import type { Session } from '@/sync/storageTypes';
 import {
     agentMessagePreview,
     countDesktopAttentionSessions,
+    hasPendingDesktopPermissionRequest,
     isReadyEvent,
     notificationId,
     otherUserMessagePreview,
@@ -135,6 +136,75 @@ describe('DesktopBridge helpers', () => {
             new Map(),
             300,
         )).toBe(0);
+    });
+
+    it('ignores stale permission requests on archived or offline sessions', () => {
+        const staleRequests = {
+            request1: { tool: 'Bash', arguments: {}, createdAt: 250 },
+        };
+        const archived = session({
+            id: 'archived-with-request',
+            active: false,
+            presence: 280,
+            metadata: { lifecycleState: 'archived' } as Session['metadata'],
+            agentState: { requests: staleRequests } as Session['agentState'],
+        });
+        const disconnected = session({
+            id: 'disconnected-with-request',
+            active: false,
+            presence: 280,
+            agentState: { requests: staleRequests } as Session['agentState'],
+        });
+        const offlinePresence = session({
+            id: 'offline-presence-with-request',
+            active: true,
+            presence: 280,
+            agentState: { requests: staleRequests } as Session['agentState'],
+        });
+        const archivedButActiveFlag = session({
+            id: 'archived-active-flag',
+            active: true,
+            presence: 'online',
+            subsessionStatus: 'archived',
+            agentState: {
+                taskCompleted: 260,
+                requests: staleRequests,
+            } as Session['agentState'],
+        });
+        const liveOnline = session({
+            id: 'live-online',
+            active: true,
+            presence: 'online',
+            agentState: { requests: staleRequests } as Session['agentState'],
+        });
+
+        expect(hasPendingDesktopPermissionRequest(archived)).toBe(false);
+        expect(hasPendingDesktopPermissionRequest(disconnected)).toBe(false);
+        expect(hasPendingDesktopPermissionRequest(offlinePresence)).toBe(false);
+        expect(hasPendingDesktopPermissionRequest(archivedButActiveFlag)).toBe(false);
+        expect(hasPendingDesktopPermissionRequest(liveOnline)).toBe(true);
+
+        expect(countDesktopAttentionSessions(
+            {
+                archived,
+                disconnected,
+                offlinePresence,
+                archivedButActiveFlag,
+            },
+            {},
+            new Map(),
+            300,
+        )).toBe(0);
+
+        expect(countDesktopAttentionSessions(
+            {
+                archived,
+                liveOnline,
+            },
+            {},
+            new Map(),
+            300,
+        )).toBe(1);
     });
 
 });

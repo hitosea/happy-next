@@ -2,6 +2,7 @@ import type { NormalizedMessage } from '@/sync/typesRaw';
 import type { Session } from '@/sync/storageTypes';
 import { formatMessagePreviewText } from '@/utils/messagePreviewText';
 import { hasUnreadCompletionSince } from '@/utils/sessionAttention';
+import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 export function sessionIdFromPath(pathname: string | null): string | null {
     const match = pathname?.match(/\/session\/([^/]+)/);
@@ -36,13 +37,23 @@ export function isReadyEvent(message: NormalizedMessage): boolean {
     return message.role === 'event' && message.content.type === 'ready';
 }
 
+export function hasPendingDesktopPermissionRequest(session: Session): boolean {
+    if (!session.active || isSessionArchived(session)) {
+        return false;
+    }
+    if (session.presence !== undefined && session.presence !== 'online') {
+        return false;
+    }
+    return Object.keys(session.agentState?.requests ?? {}).length > 0;
+}
+
 export function sessionNeedsDesktopAttention(
     session: Session,
     localLastViewedAt: number,
     now: number = Date.now(),
 ): boolean {
     return hasUnreadCompletionSince(session, localLastViewedAt, now)
-        || Object.keys(session.agentState?.requests ?? {}).length > 0;
+        || hasPendingDesktopPermissionRequest(session);
 }
 
 export function countDesktopAttentionSessions(

@@ -233,7 +233,8 @@ const SESSIONS_CACHE_SAVE_DEBOUNCE_MS = 1_000;
 const SESSIONS_CACHE_SAVE_MIN_INTERVAL_MS = 30_000;
 
 function markSessionViewed(sessionId: string) {
-    const session = storage.getState().sessions[sessionId];
+    const state = storage.getState();
+    const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
     // Use max(now, taskCompleted) to handle clock skew between CLI and app
     const taskCompleted = session?.agentState?.taskCompleted ?? 0;
     const now = Math.max(Date.now(), taskCompleted);
@@ -246,7 +247,9 @@ function markSessionViewed(sessionId: string) {
     // Skip for inactive sessions: the server-side metadata update triggers
     // Prisma @updatedAt which would re-sort the session to the top of the
     // inactive list. Local-only update is sufficient for blue dot dismissal.
-    if (session?.metadata && session.active) {
+    // Also skip for sessions shared with me: `completionDismissedAt` lives on
+    // the owner's metadata and recipients cannot write it.
+    if (session?.metadata && session.active && !session.accessLevel) {
         const existing = session.metadata.completionDismissedAt ?? 0;
         if (now - existing > 5000) {
             sessionUpdateMetadataFields(
@@ -487,6 +490,7 @@ class Sync {
                 // Refresh lastViewedAt so blue dot won't flash for the session user is viewing
                 if (this.readingSessionId && userAttention.isPresent()) {
                     markSessionViewed(this.readingSessionId);
+                    this.rerenderSessionRow(this.readingSessionId);
                 }
                 this.profileSync.invalidate();
                 this.machinesSync.invalidate();
@@ -937,7 +941,8 @@ class Sync {
      * here is invisible to the person who clicked.
      */
     markSessionUnread = (sessionId: string) => {
-        const session = storage.getState().sessions[sessionId];
+        const state = storage.getState();
+        const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
 
         // 0 says "never seen", which is below any `taskCompleted` and readable in the stored map.
         sessionLastViewedAt.set(sessionId, 0);
@@ -975,9 +980,15 @@ class Sync {
      * the same nudge `onSessionVisible` makes on the way in.
      */
     private rerenderSessionRow = (sessionId: string) => {
-        const session = storage.getState().sessions[sessionId];
+        const state = storage.getState();
+        const session = state.sessions[sessionId];
         if (session) {
             this.applySessions([{ ...session }]);
+            return;
+        }
+        const sharedSession = state.sharedSessions[sessionId];
+        if (sharedSession) {
+            storage.getState().addSharedSession({ ...sharedSession });
         }
     };
 
