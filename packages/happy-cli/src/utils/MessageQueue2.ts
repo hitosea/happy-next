@@ -115,11 +115,48 @@ export class MessageQueue2<T, M = string> {
     }
 
     /**
+     * Push a message that must be processed in isolation WITHOUT clearing previously queued messages.
+     * Ensures special commands like `/compact` wait in order after any already-queued turn and are
+     * never merged into ordinary user text batches before or after them.
+     */
+    pushIsolate(message: M, mode: T, hooks?: MessageQueueItemHooks): void {
+        if (this.closed) {
+            throw new Error('Cannot push to closed queue');
+        }
+
+        const modeHash = this.modeHasher(mode);
+        logger.debug(`[MessageQueue2] pushIsolate() called with mode hash: ${modeHash}`);
+
+        this.queue.push({
+            message,
+            mode,
+            modeHash,
+            isolate: true,
+            hooks,
+        });
+
+        // Trigger message handler if set
+        if (this.onMessageHandler) {
+            this.onMessageHandler(message, mode);
+        }
+
+        // Notify waiter if any
+        if (this.waiter) {
+            logger.debug(`[MessageQueue2] Notifying waiter for isolated queued message`);
+            const waiter = this.waiter;
+            this.waiter = null;
+            waiter(true);
+        }
+
+        logger.debug(`[MessageQueue2] pushIsolate() completed. Queue size: ${this.queue.length}`);
+    }
+
+    /**
      * Push a message that must be processed in complete isolation.
      * Clears any pending messages and ensures this message is never batched with others.
      * Used for special commands that require dedicated processing.
      */
-    pushIsolateAndClear(message: M, mode: T): void {
+    pushIsolateAndClear(message: M, mode: T, hooks?: MessageQueueItemHooks): void {
         if (this.closed) {
             throw new Error('Cannot push to closed queue');
         }
@@ -134,7 +171,8 @@ export class MessageQueue2<T, M = string> {
             message,
             mode,
             modeHash,
-            isolate: true
+            isolate: true,
+            hooks,
         });
 
         // Trigger message handler if set

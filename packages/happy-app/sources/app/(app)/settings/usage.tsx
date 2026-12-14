@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { View, ScrollView, RefreshControl } from 'react-native';
 import { Stack } from 'expo-router';
 import { UsagePanel } from '@/components/usage/UsagePanel';
+import { SettingsAccountQuotaSection } from '@/components/usage/SettingsAccountQuotaSection';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
@@ -62,6 +63,7 @@ export default function UsageSettingsScreen() {
                 }
             >
                 <View style={styles.contentWrapper}>
+                    <SettingsAccountQuotaSection refreshNonce={refreshNonce} />
                     <UsagePanel
                         refreshNonce={refreshNonce}
                         onRefreshComplete={handleRefreshComplete}

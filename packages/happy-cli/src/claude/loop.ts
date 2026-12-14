@@ -6,6 +6,7 @@ import { claudeLocalLauncher, LauncherResult } from "./claudeLocalLauncher"
 import { claudeRemoteLauncher } from "./claudeRemoteLauncher"
 import { ApiClient } from "@/lib"
 import type { JsRuntime, QueueMessageContent } from "./runClaude"
+import type { ClaudeRateLimitCache } from "@/accountUsage"
 
 // Re-export permission mode type from api/types
 // Agent-specific permission mode values are shared via happy-wire
@@ -43,6 +44,7 @@ interface LoopOptions {
     hookSettingsPath: string
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
     jsRuntime?: JsRuntime
+    rateLimitCache?: ClaudeRateLimitCache
 }
 
 export async function loop(opts: LoopOptions): Promise<number> {
@@ -71,7 +73,8 @@ export async function loop(opts: LoopOptions): Promise<number> {
         allowedTools: opts.allowedTools,
         onModeChange: opts.onModeChange,
         hookSettingsPath: opts.hookSettingsPath,
-        jsRuntime: opts.jsRuntime
+        jsRuntime: opts.jsRuntime,
+        rateLimitCache: opts.rateLimitCache
     });
 
     opts.onSessionReady?.(session)

@@ -503,4 +503,31 @@ describe('MessageQueue2', () => {
         expect(reset.taken).not.toHaveBeenCalled();
         expect(isolated.taken).not.toHaveBeenCalled();
     });
+
+    it('isolates /compact pushed with pushIsolate without dropping surrounding user messages or merging into them', async () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        const beforeHooks = { taken: vi.fn(), dropped: vi.fn() };
+        const compactHooks = { taken: vi.fn(), dropped: vi.fn() };
+        const afterHooks = { taken: vi.fn(), dropped: vi.fn() };
+
+        queue.push('follow-up 1', 'same-mode', beforeHooks);
+        queue.pushIsolate('/compact focus on tests', 'same-mode', compactHooks);
+        queue.push('follow-up 2', 'same-mode', afterHooks);
+
+        const batch1 = await queue.waitForMessagesAndGetAsString();
+        expect(batch1?.message).toBe('follow-up 1');
+        expect(batch1?.isolate).toBe(false);
+        expect(beforeHooks.taken).toHaveBeenCalledTimes(1);
+        expect(beforeHooks.dropped).not.toHaveBeenCalled();
+
+        const batch2 = await queue.waitForMessagesAndGetAsString();
+        expect(batch2?.message).toBe('/compact focus on tests');
+        expect(batch2?.isolate).toBe(true);
+        expect(compactHooks.taken).toHaveBeenCalledTimes(1);
+
+        const batch3 = await queue.waitForMessagesAndGetAsString();
+        expect(batch3?.message).toBe('follow-up 2');
+        expect(batch3?.isolate).toBe(false);
+        expect(afterHooks.taken).toHaveBeenCalledTimes(1);
+    });
 });

@@ -20,6 +20,10 @@ import {
   type ThreadStartResponse,
   type ThreadResumeParams,
   type ThreadResumeResponse,
+  type ThreadForkParams,
+  type ThreadForkResponse,
+  type ThreadInjectItemsParams,
+  type ThreadUnsubscribeParams,
   type TurnStartParams,
   type TurnStartResponse,
   type TurnInterruptParams,
@@ -46,6 +50,10 @@ import {
   type HookRunSummary,
   type GuardianApprovalReviewAction,
   type RateLimitSnapshot,
+  type GetAccountParams,
+  type GetAccountResponse,
+  type GetAccountRateLimitsParams,
+  type GetAccountRateLimitsResponse,
   type ThreadCompactStartParams,
   type ThreadGoalSetParams,
   type ThreadGoalGetParams,
@@ -65,6 +73,7 @@ import type {
 import { logger } from '@/ui/logger';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/agent/mcp/happyToolsApproved';
 import { splitFastModeSuffix } from 'happy-wire';
+import { buildCodexSideConversationInjectItems } from '@/codex/codexSideQuestion';
 
 // ─── Options ────────────────────────────────────────────────────
 
@@ -268,6 +277,19 @@ export class CodexAppServerBackend implements AgentBackend {
   /** Deduplicates item/completed(contextCompaction) and deprecated thread/compacted in one compaction */
   private compactionCompletedInTurn = false;
   private lastCompactedTurnId: string | null = null;
+  /** Active in-memory ephemeral side thread forked from `this.threadId` for native `/side` (`/btw`). */
+  private sideThreadId: string | null = null;
+  private sideThreadSourceId: string | null = null;
+  private activeSideTurn: {
+    turnId: string | null;
+    text: string;
+    cancelled: boolean;
+    onStarted?: () => void;
+    onApiRetry?: (info?: { attempt?: number; maxRetries?: number; retryDelayMs?: number; error?: string }) => void;
+    onDelta?: (delta: string) => void;
+    resolve: (result: { response: string; cancelled: boolean }) => void;
+    reject: (error: Error) => void;
+  } | null = null;
 
   constructor(private readonly options: CodexAppServerBackendOptions) {
     this.peer = new CodexJsonRpcPeer();
@@ -294,6 +316,9 @@ export class CodexAppServerBackend implements AgentBackend {
       this.compactTurnStarted = false;
       this.compactionCompletedInTurn = false;
       this.lastCompactedTurnId = null;
+      this.failActiveSideTurn(new Error('Codex app-server closed before side question completed'));
+      this.sideThreadId = null;
+      this.sideThreadSourceId = null;
       if (!this.turnCompleteResolve) {
         return;
       }
@@ -497,6 +522,273 @@ export class CodexAppServerBackend implements AgentBackend {
     } satisfies ThreadGoalClearParams);
   }
 
+  // ─── Ephemeral Side Conversation (`/side`, alias `/btw`) ─────
+
+  getSideThreadId(): string | null {
+    return this.sideThreadId;
+  }
+
+  private async ensureSideThread(): Promise<string> {
+    if (!this.threadId || !this.peer.isAlive) {
+      throw new Error('CodexAppServerBackend: no active thread');
+    }
+    if (this.sideThreadId && this.sideThreadSourceId === this.threadId) {
+      return this.sideThreadId;
+    }
+    if (this.sideThreadId) {
+      await this.closeSideQuestion();
+    }
+
+    const sourceThreadId = this.threadId;
+    const forked = await this.peer.request<ThreadForkResponse>(Methods.THREAD_FORK, {
+      threadId: sourceThreadId,
+      ephemeral: true,
+      excludeTurns: true,
+      sandbox: 'read-only',
+      approvalPolicy: 'never',
+    } satisfies ThreadForkParams);
+    const sideThreadId = forked.thread.id;
+
+    try {
+      await this.peer.request(Methods.THREAD_INJECT_ITEMS, {
+        threadId: sideThreadId,
+        items: buildCodexSideConversationInjectItems(),
+      } satisfies ThreadInjectItemsParams);
+    } catch (error) {
+      await this.peer.request(Methods.THREAD_UNSUBSCRIBE, {
+        threadId: sideThreadId,
+      } satisfies ThreadUnsubscribeParams, 3000).catch(() => {});
+      throw error;
+    }
+
+    this.sideThreadId = sideThreadId;
+    this.sideThreadSourceId = sourceThreadId;
+    return sideThreadId;
+  }
+
+  async askSideQuestion(params: {
+    question: string;
+    signal?: AbortSignal;
+    onStarted?: () => void;
+    onApiRetry?: (info?: { attempt?: number; maxRetries?: number; retryDelayMs?: number; error?: string }) => void;
+    onDelta?: (delta: string) => void;
+  }): Promise<{ response: string; cancelled: boolean }> {
+    if (this.activeSideTurn) {
+      throw new Error('side_question_busy: a side question is already in progress');
+    }
+    if (params.signal?.aborted) {
+      return { response: '', cancelled: true };
+    }
+
+    const sideThreadId = await this.ensureSideThread();
+    if (params.signal?.aborted) {
+      return { response: '', cancelled: true };
+    }
+
+    return new Promise<{ response: string; cancelled: boolean }>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        params.signal?.removeEventListener('abort', onAbort);
+      };
+      const turnState = {
+        turnId: null as string | null,
+        text: '',
+        cancelled: false,
+        onStarted: params.onStarted,
+        onApiRetry: params.onApiRetry,
+        onDelta: params.onDelta,
+        resolve: (result: { response: string; cancelled: boolean }) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (this.activeSideTurn === turnState) {
+            this.activeSideTurn = null;
+          }
+          resolve(result);
+        },
+        reject: (error: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (this.activeSideTurn === turnState) {
+            this.activeSideTurn = null;
+          }
+          reject(error);
+        },
+      };
+
+      const onAbort = () => {
+        void this.cancelSideQuestion();
+      };
+      params.signal?.addEventListener('abort', onAbort, { once: true });
+
+      this.activeSideTurn = turnState;
+
+      void this.peer.request<TurnStartResponse>(Methods.TURN_START, {
+        threadId: sideThreadId,
+        input: [{ type: 'text', text: params.question }],
+      } satisfies TurnStartParams).then(
+        (result) => {
+          if (this.activeSideTurn === turnState) {
+            turnState.turnId = result.turn.id;
+            if (turnState.cancelled) {
+              void this.interruptSideTurn(sideThreadId, result.turn.id);
+            }
+          }
+        },
+        (error) => {
+          turnState.reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  }
+
+  private async interruptSideTurn(sideThreadId: string, turnId: string | null): Promise<void> {
+    if (!this.peer.isAlive) return;
+    try {
+      await this.peer.request(Methods.TURN_INTERRUPT, {
+        threadId: sideThreadId,
+        turnId: turnId ?? '',
+      } satisfies TurnInterruptParams, 3000);
+    } catch {
+      logger.debug('[CodexBackend] Side turn interrupt failed (already finished or exited)');
+    }
+  }
+
+  async cancelSideQuestion(): Promise<void> {
+    const turn = this.activeSideTurn;
+    const sideThreadId = this.sideThreadId;
+    if (!turn) return;
+    turn.cancelled = true;
+    if (sideThreadId) {
+      await this.interruptSideTurn(sideThreadId, turn.turnId);
+    }
+    turn.resolve({ response: '', cancelled: true });
+  }
+
+  async closeSideQuestion(): Promise<void> {
+    if (this.activeSideTurn) {
+      await this.cancelSideQuestion();
+    }
+    const sideThreadId = this.sideThreadId;
+    this.sideThreadId = null;
+    this.sideThreadSourceId = null;
+    if (sideThreadId && this.peer.isAlive) {
+      try {
+        await this.peer.request(Methods.THREAD_UNSUBSCRIBE, {
+          threadId: sideThreadId,
+        } satisfies ThreadUnsubscribeParams, 3000);
+      } catch {
+        logger.debug('[CodexBackend] Side thread unsubscribe failed (already closed or exited)');
+      }
+    }
+  }
+
+  private failActiveSideTurn(error: Error): void {
+    const turn = this.activeSideTurn;
+    if (!turn) return;
+    if (turn.cancelled) {
+      turn.resolve({ response: '', cancelled: true });
+    } else {
+      turn.reject(error);
+    }
+  }
+
+  private handleSideThreadNotification(method: string, p: Record<string, any>): void {
+    const turn = this.activeSideTurn;
+    switch (method) {
+      case Methods.NOTIFY_TURN_STARTED:
+        if (turn) {
+          if (typeof p.turn?.id === 'string') {
+            turn.turnId = p.turn.id;
+          }
+          turn.onStarted?.();
+        }
+        break;
+
+      case Methods.NOTIFY_AGENT_MESSAGE_DELTA:
+        if (turn && typeof p.delta === 'string' && p.delta.length > 0) {
+          turn.text += p.delta;
+          turn.onDelta?.(p.delta);
+        }
+        break;
+
+      case Methods.NOTIFY_ITEM_COMPLETED:
+        if (turn && p.item?.type === 'agentMessage' && typeof p.item?.text === 'string' && !turn.text) {
+          turn.text = p.item.text;
+        }
+        break;
+
+      case Methods.NOTIFY_TURN_COMPLETED: {
+        if (!turn) break;
+        const status = p.turn?.status;
+        if (turn.cancelled || status === 'interrupted') {
+          turn.resolve({ response: '', cancelled: true });
+        } else if (status === 'failed') {
+          const message = typeof p.turn?.error?.message === 'string'
+            ? p.turn.error.message
+            : 'Side question failed';
+          turn.reject(new Error(message));
+        } else {
+          turn.resolve({ response: turn.text, cancelled: false });
+        }
+        break;
+      }
+
+      case Methods.NOTIFY_ERROR: {
+        if (!turn) break;
+        const message = typeof p.error?.message === 'string' ? p.error.message : 'Codex side question error';
+        if (p.willRetry === true) {
+          turn.onApiRetry?.({ error: message });
+        } else {
+          turn.reject(new Error(message));
+        }
+        break;
+      }
+
+      case Methods.NOTIFY_THREAD_CLOSED:
+        this.sideThreadId = null;
+        this.sideThreadSourceId = null;
+        this.failActiveSideTurn(new Error('Side thread closed unexpectedly'));
+        break;
+
+      default:
+        // Intentionally drop all other ephemeral side-thread notifications so main thread state is untouched.
+        break;
+    }
+  }
+
+  private handleSideThreadServerRequest(method: string, id: number | string): void {
+    // Defense in depth: ephemeral side threads are strictly read-only and never prompt the main session.
+    switch (method) {
+      case Methods.COMMAND_EXECUTION_APPROVAL:
+      case Methods.FILE_CHANGE_APPROVAL:
+        this.peer.respond(id, { decision: 'decline' satisfies V2ApprovalDecision });
+        break;
+      case Methods.APPLY_PATCH_APPROVAL:
+      case Methods.EXEC_COMMAND_APPROVAL:
+        this.peer.respond(id, {
+          decision: this.formatLegacyDecision('denied', 'Side conversations are read-only.'),
+        });
+        break;
+      case Methods.TOOL_REQUEST_USER_INPUT:
+        this.peer.respond(id, { answers: {} });
+        break;
+      case Methods.PERMISSIONS_APPROVAL:
+        this.peer.respond(id, { permissions: {}, scope: 'turn' });
+        break;
+      case Methods.MCP_ELICITATION:
+        this.peer.respond(id, { action: 'decline' });
+        break;
+      case Methods.TOOL_CALL:
+        this.peer.respond(id, { success: false, contentItems: [] });
+        break;
+      default:
+        this.peer.respond(id, null);
+        break;
+    }
+  }
+
   async respondToPermission(requestId: string, approved: boolean): Promise<void> {
     const pending = this.pendingApprovals.get(requestId);
     if (!pending) {
@@ -559,9 +851,64 @@ export class CodexAppServerBackend implements AgentBackend {
     }
   }
 
+  /** Read the active Codex account state via official `account/read` JSON-RPC. */
+  async readAccount(
+    params: GetAccountParams = { refreshToken: false },
+    timeoutMs: number = 10_000,
+  ): Promise<GetAccountResponse> {
+    if (!this.peer.isAlive) {
+      throw new Error('Codex app-server is not running');
+    }
+    return this.peer.request<GetAccountResponse>(Methods.ACCOUNT_READ, params, timeoutMs);
+  }
+
+  /**
+   * Read account rate limits via official `account/rateLimits/read` JSON-RPC and merge the primary
+   * snapshot into our live cache so push updates and active reads stay consistent.
+   */
+  async readAccountRateLimits(
+    params?: GetAccountRateLimitsParams,
+    timeoutMs: number = 10_000,
+  ): Promise<GetAccountRateLimitsResponse> {
+    if (!this.peer.isAlive) {
+      throw new Error('Codex app-server is not running');
+    }
+    const requestParams: GetAccountRateLimitsParams = {
+      ...(this.threadId ? { threadId: this.threadId } : {}),
+      ...params,
+    };
+    const response = await this.peer.request<GetAccountRateLimitsResponse>(
+      Methods.ACCOUNT_RATE_LIMITS_READ,
+      requestParams,
+      timeoutMs,
+    );
+    if (response?.rateLimits) {
+      this.mergeRateLimitSnapshot(response.rateLimits);
+    }
+    return response;
+  }
+
+  /** Returns the latest merged `account/rateLimits/updated` snapshot, or null if none observed yet. */
+  getCachedRateLimitSnapshot(): RateLimitSnapshot | null {
+    const snap = this.rateLimitSnapshot;
+    const hasData = Boolean(
+      snap.primary ||
+      snap.secondary ||
+      snap.credits ||
+      snap.individualLimit ||
+      snap.planType ||
+      snap.rateLimitReachedType ||
+      snap.spendControlReached !== undefined
+    );
+    return hasData ? { ...snap } : null;
+  }
+
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+
+    // Tear down any ephemeral side thread before closing the app-server peer.
+    await this.closeSideQuestion();
 
     // Reject all pending approvals
     for (const [, pending] of this.pendingApprovals) {
@@ -714,11 +1061,20 @@ export class CodexAppServerBackend implements AgentBackend {
   // ─── Notification Handler (v2 — individual methods) ─────────
 
   private handleNotification(method: string, params: unknown): void {
+    const p = (params ?? {}) as Record<string, any>;
+    const notificationThreadId = typeof p.threadId === 'string'
+      ? p.threadId
+      : (typeof p.thread?.id === 'string' ? p.thread.id : null);
+
+    // Strictly isolate ephemeral side-thread notifications from main thread state & listeners.
+    if (this.sideThreadId && notificationThreadId === this.sideThreadId) {
+      this.handleSideThreadNotification(method, p);
+      return;
+    }
+
     if (TURN_PROGRESS_NOTIFICATIONS.has(method)) {
       this.markTurnProgress(method);
     }
-
-    const p = (params ?? {}) as Record<string, any>;
 
     switch (method) {
       // ── Agent message streaming ──
@@ -963,16 +1319,10 @@ export class CodexAppServerBackend implements AgentBackend {
     }
   }
 
-  /**
-   * Merge a sparse quota update, then report only the crossings the reader has not seen. Quota
-   * updates carry no thread, so the warning goes to the session the Codex process serves.
-   */
-  private handleRateLimits(update: unknown): void {
-    if (!update || typeof update !== 'object') return;
-    const next = update as RateLimitSnapshot;
+  private mergeRateLimitSnapshot(next: RateLimitSnapshot): RateLimitSnapshot {
     const merged: RateLimitSnapshot = { ...this.rateLimitSnapshot };
 
-    for (const key of ['limitId', 'limitName', 'planType'] as const) {
+    for (const key of ['limitId', 'limitName', 'normalModelSlug', 'planType'] as const) {
       const value = next[key];
       if (value !== undefined && value !== null) merged[key] = value;
     }
@@ -986,6 +1336,16 @@ export class CodexAppServerBackend implements AgentBackend {
     if (next.spendControlReached !== undefined) merged.spendControlReached = next.spendControlReached;
 
     this.rateLimitSnapshot = merged;
+    return merged;
+  }
+
+  /**
+   * Merge a sparse quota update, then report only the crossings the reader has not seen. Quota
+   * updates carry no thread, so the warning goes to the session the Codex process serves.
+   */
+  private handleRateLimits(update: unknown): void {
+    if (!update || typeof update !== 'object') return;
+    const merged = this.mergeRateLimitSnapshot(update as RateLimitSnapshot);
     this.reportRateLimits(merged);
   }
 
@@ -1415,6 +1775,15 @@ export class CodexAppServerBackend implements AgentBackend {
   // ─── Server Request Handler (Approvals) ─────────────────────
 
   private handleServerRequest(method: string, params: unknown, id: number | string): void {
+    const p = (params ?? {}) as Record<string, any>;
+    const requestThreadId = typeof p.threadId === 'string'
+      ? p.threadId
+      : (typeof p.conversationId === 'string' ? p.conversationId : null);
+    if (this.sideThreadId && requestThreadId === this.sideThreadId) {
+      this.handleSideThreadServerRequest(method, id);
+      return;
+    }
+
     switch (method) {
       // Legacy approval requests (deprecated but may still be sent)
       case Methods.APPLY_PATCH_APPROVAL:

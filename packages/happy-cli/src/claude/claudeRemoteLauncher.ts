@@ -9,7 +9,9 @@ import { PermissionHandler } from "./utils/permissionHandler";
 import { Future } from "@/utils/future";
 import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
 import { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage, SDKUserMessage } from "./sdk";
-import type { SDKCommandInfo } from "./sdk/types";
+import type { SDKCommandInfo, SDKInitializeResult } from "./sdk/types";
+import { createClaudeSideQuestionProvider, hasClaudeSideQuestionCapability } from "./claudeSideQuestion";
+import { SideQuestionRpcController } from "@/modules/common/sideQuestion";
 import { formatClaudeMessageForInk } from "@/ui/messageFormatterInk";
 import { isDebug } from "@/utils/env";
 import { logger } from "@/ui/logger";
@@ -157,6 +159,28 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     // When to abort
     session.client.rpcHandlerManager.registerHandler('abort', doAbort); // When abort clicked
     session.client.rpcHandlerManager.registerHandler('switch', doSwitch); // When switch clicked
+    // Native Claude /btw side_question RPC controller (isolated from main SessionMessage stream)
+    let sideQuestionSupported: boolean | null = null;
+    const syncSideQuestionCapability = (supported: boolean) => {
+        if (sideQuestionSupported === supported) return;
+        sideQuestionSupported = supported;
+        session.client.updateCapabilities((currentCapabilities) => ({
+            ...currentCapabilities,
+            supportsSideQuestion: supported,
+            sideQuestionMode: supported ? 'cache-safe' : undefined,
+        }));
+    };
+    const sideQuestionController = new SideQuestionRpcController(
+        createClaudeSideQuestionProvider({
+            getQuery: () => currentQuery,
+            isSupported: () => sideQuestionSupported !== false,
+            onUnsupportedDetected: () => {
+                logger.debug('[remote]: Claude CLI rejected side_question; downgrading capability');
+                syncSideQuestionCapability(false);
+            },
+        }),
+    );
+    sideQuestionController.attach(session.client.rpcHandlerManager);
     // Removed catch-all stdin handler - now handled by RemoteModeDisplay keyboard handlers
 
     // Create permission handler
@@ -271,7 +295,10 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             .catch((error) => logger.debug('[remote]: failed to sync context window size', error));
     }
 
-    function syncInitCapabilities(init: SDKSystemMessage, sdkCommands: SDKCommandInfo[]) {
+    function syncInitCapabilities(init: SDKSystemMessage, initResult: SDKInitializeResult | null) {
+        const sdkCommands: SDKCommandInfo[] = Array.isArray(initResult?.commands) ? initResult.commands : [];
+        const supportsSideQuestion = hasClaudeSideQuestionCapability(initResult);
+        const sideQuestionChanged = sideQuestionSupported !== supportsSideQuestion;
         const nextModel = init.model && init.model !== currentSyncedModel ? init.model : undefined;
         const toolsSig = init.tools ? JSON.stringify(init.tools) : undefined;
         const slashCommandsSig = init.slash_commands ? JSON.stringify(init.slash_commands) : undefined;
@@ -286,29 +313,37 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         const toolsChanged = toolsSig !== undefined && toolsSig !== currentSyncedToolsSig;
         const slashCommandsChanged = slashCommandsSig !== undefined && slashCommandsSig !== currentSyncedSlashCommandsSig;
         const slashCommandMetadataChanged = slashCommandMetadataSig !== undefined && slashCommandMetadataSig !== currentSyncedSlashCommandMetadataSig;
-        if (nextModel || toolsChanged || slashCommandsChanged || slashCommandMetadataChanged) {
+        if (nextModel || toolsChanged || slashCommandsChanged || slashCommandMetadataChanged || sideQuestionChanged) {
             if (nextModel) currentSyncedModel = nextModel;
             if (toolsChanged) currentSyncedToolsSig = toolsSig;
             if (slashCommandsChanged) currentSyncedSlashCommandsSig = slashCommandsSig;
             if (slashCommandMetadataChanged) currentSyncedSlashCommandMetadataSig = slashCommandMetadataSig;
+            if (sideQuestionChanged) sideQuestionSupported = supportsSideQuestion;
             if (nextModel) {
                 session.client.updateMetadata((m) => ({
                     ...m,
                     model: nextModel,
                 }));
             }
-            if (toolsChanged || slashCommandsChanged || slashCommandMetadataChanged) {
+            if (toolsChanged || slashCommandsChanged || slashCommandMetadataChanged || sideQuestionChanged) {
                 session.client.updateCapabilities((currentCapabilities) => ({
                     ...currentCapabilities,
                     ...(toolsChanged ? { tools: init.tools } : {}),
                     ...(slashCommandsChanged ? { slashCommands: init.slash_commands } : {}),
                     ...(slashCommandMetadataChanged ? { slashCommandMetadata } : {}),
+                    ...(sideQuestionChanged ? {
+                        supportsSideQuestion,
+                        sideQuestionMode: supportsSideQuestion ? 'cache-safe' : undefined,
+                    } : {}),
                 }));
             }
         }
     }
 
     function onMessage(message: SDKMessage) {
+        // Cache all real-time rate_limit_event windows (allowed, allowed_warning, rejected)
+        // so native /usage can merge passive stream snapshots with detached get_usage reads.
+        session.rateLimitCache.observeMessage(message);
 
         // Write to message log
         formatClaudeMessageForInk(message, messageBuffer);
@@ -319,11 +354,23 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         // this keeps them correct/refreshed from the real session (and covers cases the probe misses).
         if (message.type === 'system' && (message as SDKSystemMessage).subtype === 'init') {
             const init = message as SDKSystemMessage;
-            // system/init only carries command names. Ask Claude for descriptions too (built-in skills
-            // have no file on disk to scan) before syncing; falls back to [] on error/timeout.
-            const sdkCommands = currentQuery?.supportedCommands() ?? Promise.resolve([]);
-            sdkCommands
-                .then((commands) => syncInitCapabilities(init, commands))
+            const queryRef = currentQuery;
+            // system/init only carries command names. Ask Claude for descriptions and capabilities
+            // (including `get_usage_detached_v1` and `side_question_message_v1`) before syncing;
+            // falls back gracefully on error/timeout.
+            const sdkInit = queryRef?.initialize() ?? Promise.resolve(null);
+            sdkInit
+                .then((initResult) => {
+                    syncInitCapabilities(init, initResult);
+                    if (initResult) {
+                        const accountUsageMode = queryRef?.supportsDetachedUsage() ? 'live-pull' : 'passive-stream';
+                        session.client.updateCapabilities((currentCapabilities) => ({
+                            ...currentCapabilities,
+                            supportsAccountUsage: true,
+                            accountUsageMode,
+                        }));
+                    }
+                })
                 .catch((error) => logger.debug('[remote]: failed to sync init capabilities', error));
         }
 
@@ -616,7 +663,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 lastActiveMode !== null,
             triggerCompact: async () => {
                 if (!lastActiveMode) return;
-                session.queue.pushImmediate('/compact', lastActiveMode);
+                session.queue.pushIsolate('/compact', lastActiveMode);
             },
             onLog: (m) => logger.debug(m),
         });
@@ -760,6 +807,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     onSteerResult: (pendingId, outcome) => session.client.reportPendingSteer(pendingId, outcome),
                     onQueryCreated: (q) => {
                         currentQuery = q;
+                        session.activeQuery = q;
                     },
                     onReady: () => {
                         if (!pending && session.queue.size() === 0) {
@@ -805,6 +853,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
                 logger.debug('[remote]: launch finally');
                 currentQuery = null;
+                session.activeQuery = null;
+                await sideQuestionController.dispose();
 
                 // Terminate all ongoing tool calls
                 for (let [toolCallId, { parentToolCallId }] of ongoingToolCalls) {
@@ -837,6 +887,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         } finally {
             idleCompaction.dispose();
             idleSubprocess.dispose();
+            await sideQuestionController.dispose();
         }
     } finally {
 

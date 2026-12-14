@@ -66,6 +66,7 @@ import { readGeminiSessionLog, buildResumeContextFromSessionLog } from '@/gemini
 import { backfillGeminiSessionHistory } from '@/gemini/utils/geminiBackfill';
 import { summarizeBashToolOutput } from '@/modules/common/loadableToolOutput';
 import { readGeminiContextUsage } from '@/gemini/contextUsage';
+import { createUnsupportedUsageController, registerSessionUsageHandler } from '@/accountUsage';
 
 
 /**
@@ -135,9 +136,12 @@ export async function runGemini(opts: {
 
   // Register built-in and orchestrator slash commands on a session; re-applied after swaps.
   const registerBuiltinSlashCommands = (target: ApiSessionClient) => {
-    target.updateCapabilities((currentCapabilities) =>
-      addOrchestratorSlashCommands(addBuiltinSlashCommands(currentCapabilities)),
-    );
+    target.updateCapabilities((currentCapabilities) => ({
+      ...addOrchestratorSlashCommands(addBuiltinSlashCommands(currentCapabilities)),
+      supportsAccountUsage: false,
+      accountUsageMode: 'unsupported',
+      supportsSideQuestion: false,
+    }));
   };
 
   // Session swap synchronization to prevent race conditions during message processing
@@ -344,7 +348,11 @@ export async function runGemini(opts: {
       originalUserMessage, // Store original message separately
       images: images.length > 0 ? images : undefined, // Include images if present
     };
-    messageQueue.push(effectiveUserMessage, mode, hooks);
+    if (parseClear(originalUserMessage).isClear) {
+      messageQueue.pushIsolate(effectiveUserMessage, mode, hooks);
+    } else {
+      messageQueue.push(effectiveUserMessage, mode, hooks);
+    }
     
     // Record user message in conversation history for context preservation
     conversationHistory.addUserMessage(originalUserMessage);
@@ -486,6 +494,13 @@ export async function runGemini(opts: {
 
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
+  registerSessionUsageHandler(
+    session.rpcHandlerManager,
+    createUnsupportedUsageController(
+      'gemini',
+      'Gemini CLI does not expose a native account quota API.',
+    ),
+  );
 
   //
   // Initialize Ink UI

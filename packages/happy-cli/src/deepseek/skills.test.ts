@@ -196,6 +196,7 @@ describe('discoverDeepSeekSlashCommandMetadata', () => {
     expect(byName.get('compact')).toEqual({
       name: 'compact',
       description: 'Compact older conversation history',
+      supportsArguments: false,
       kind: 'command',
       scope: 'SYSTEM',
     });

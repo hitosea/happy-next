@@ -10,7 +10,7 @@ import { hapticsLight, hapticsError } from './haptics';
 import { Shaker, ShakeInstance } from './Shaker';
 import { StatusDot } from './StatusDot';
 import { useActiveWord } from './autocomplete/useActiveWord';
-import { useActiveSuggestions } from './autocomplete/useActiveSuggestions';
+import { useActiveSuggestions, type ActiveSuggestionItem } from './autocomplete/useActiveSuggestions';
 import { AgentInputAutocomplete } from './AgentInputAutocomplete';
 import { FloatingOverlay } from './FloatingOverlay';
 import { AnimatedHeight } from './AnimatedHeight';
@@ -101,7 +101,12 @@ interface AgentInputProps {
         };
     };
     autocompletePrefixes: string[];
-    autocompleteSuggestions: (query: string) => Promise<{ key: string, text: string, component: React.ElementType }[]>;
+    autocompleteSuggestions: (query: string) => Promise<ActiveSuggestionItem[]>;
+    onSuggestionSelect?: (suggestion: ActiveSuggestionItem) => void;
+    /** Programmatically open the settings overlay on the requested tab (e.g. via `/model` or `/effort`). */
+    openSettingsRequest?: { tab: 'model' | 'permission'; seq: number } | null;
+    /** Quick Commands trigger button in the composer action bar. */
+    onQuickCommandsPress?: () => void;
     usageData?: {
         inputTokens: number;
         outputTokens: number;
@@ -1430,6 +1435,29 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
 
         const suggestion = suggestions[index];
 
+        if (suggestion.kind === 'quick-command' && suggestion.quickCommand) {
+            if (suggestion.quickCommand.autoSubmit) {
+                inputRef.current.setTextAndSelection('', { start: 0, end: 0 });
+                props.onSuggestionSelect?.(suggestion);
+                hapticsLight();
+                return;
+            }
+            const result = applySuggestion(
+                inputState.text,
+                inputState.selection,
+                suggestion.quickCommand.content,
+                props.autocompletePrefixes,
+                false,
+            );
+            props.onSuggestionSelect?.(suggestion);
+            inputRef.current.setTextAndSelection(result.text, {
+                start: result.cursorPosition,
+                end: result.cursorPosition,
+            });
+            hapticsLight();
+            return;
+        }
+
         // Apply the suggestion
         const result = applySuggestion(
             inputState.text,
@@ -1438,6 +1466,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             props.autocompletePrefixes,
             true // add space after
         );
+
+        props.onSuggestionSelect?.(suggestion);
 
         // Use imperative API to set text and selection
         inputRef.current.setTextAndSelection(result.text, {
@@ -1449,11 +1479,16 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
 
         // Small haptic feedback
         hapticsLight();
-    }, [suggestions, inputState, props.autocompletePrefixes]);
+    }, [suggestions, inputState, props.autocompletePrefixes, props.onSuggestionSelect]);
 
     // Settings modal state: 'agent' shows agent picker (new sessions), 'model' shows model picker,
     // 'permission' shows permission picker, false = closed
     const [showSettings, setShowSettings] = React.useState<'agent' | 'model' | 'permission' | false>(false);
+
+    React.useEffect(() => {
+        if (!props.openSettingsRequest) return;
+        setShowSettings(props.openSettingsRequest.tab);
+    }, [props.openSettingsRequest]);
 
     // Dismiss keyboard when settings overlay opens, and silently refresh the active agent's models
     // whenever the user opens (or switches agent while viewing) the model picker.
@@ -2636,6 +2671,35 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                     >
                                         <Octicons
                                             name={'gear'}
+                                            size={16}
+                                            color={theme.colors.button.secondary.tint}
+                                        />
+                                    </Pressable>
+                                )}
+
+                                {/* Quick Commands button */}
+                                {props.onQuickCommandsPress && (
+                                    <Pressable
+                                        onPress={() => {
+                                            hapticsLight();
+                                            props.onQuickCommandsPress?.();
+                                        }}
+                                        hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={t('quickCommands.title')}
+                                        style={(p) => ({
+                                            flexDirection: 'row',
+                                            alignItems: 'center',
+                                            borderRadius: Platform.select({ default: 16, android: 20 }),
+                                            paddingHorizontal: 8,
+                                            paddingVertical: 6,
+                                            justifyContent: 'center',
+                                            height: 32,
+                                            opacity: p.pressed ? 0.7 : 1,
+                                        })}
+                                    >
+                                        <Ionicons
+                                            name="flash-outline"
                                             size={16}
                                             color={theme.colors.button.secondary.tint}
                                         />

@@ -37,6 +37,12 @@ import { createSessionScanner } from '@/claude/utils/sessionScanner';
 import { Session } from './session';
 import { findClaudeProjectId } from '@/claude/utils/claudeSessionIndex';
 import { getProjectPath } from '@/claude/utils/path';
+import {
+    ClaudeRateLimitCache,
+    SessionUsageController,
+    fetchClaudeAccountUsage,
+    registerSessionUsageHandler,
+} from '@/accountUsage';
 
 /** JavaScript runtime to use for spawning Claude Code */
 export type JsRuntime = 'node' | 'bun'
@@ -261,17 +267,45 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     // client socket instead of opening a duplicate socket that hijacks session RPC handlers
     // (such as `scheduled-task-followup`).
     const session = api.sessionSyncClient(response);
+    const claudeRateLimitCache = new ClaudeRateLimitCache();
+    let currentSession: Session | null = null;
+
+    session.updateCapabilities((currentCapabilities) => ({
+        ...currentCapabilities,
+        supportsAccountUsage: true,
+        accountUsageMode: 'live-pull',
+    }));
+
+    const claudeUsageController = new SessionUsageController({
+        provider: 'claude',
+        defaultSource: 'rpc',
+        defaultCapability: 'live-pull',
+        fetcher: ({ signal, timeoutMs }) => fetchClaudeAccountUsage({
+            getQuery: () => currentSession?.activeQuery ?? null,
+            rateLimitCache: claudeRateLimitCache,
+            cwd: workingDirectory,
+            env: options.claudeEnvVars ? { ...process.env, ...options.claudeEnvVars } : process.env,
+            signal,
+            timeoutMs,
+        }),
+    });
+    registerSessionUsageHandler(session.rpcHandlerManager, claudeUsageController);
 
     // Extract SDK metadata in background and update session when ready
     extractSDKMetadataAsync(async (sdkMetadata) => {
         logger.debug('[start] SDK metadata extracted, updating session:', sdkMetadata);
         try {
             // Update large autocomplete/capability data separately from session metadata.
+            const supportsSideQuestion = sdkMetadata.supportsSideQuestion === true;
             session.updateCapabilities((currentCapabilities) => ({
                 ...currentCapabilities,
-                tools: sdkMetadata.tools,
-                slashCommands: sdkMetadata.slashCommands,
-                slashCommandMetadata: sdkMetadata.slashCommandMetadata
+                ...(sdkMetadata.tools ? { tools: sdkMetadata.tools } : {}),
+                ...(sdkMetadata.slashCommands ? { slashCommands: sdkMetadata.slashCommands } : {}),
+                ...(sdkMetadata.slashCommandMetadata ? { slashCommandMetadata: sdkMetadata.slashCommandMetadata } : {}),
+                supportsAccountUsage: true,
+                accountUsageMode: currentCapabilities.accountUsageMode ?? 'live-pull',
+                supportsSideQuestion,
+                sideQuestionMode: supportsSideQuestion ? 'cache-safe' : undefined,
             }));
             logger.debug('[start] Session capabilities updated with SDK capabilities');
         } catch (error) {
@@ -303,10 +337,6 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     // Start MCP servers (Happy MCP etc.) with per-agent adapter
     const mcp = await createMcpContext(session);
     logger.debug(`[START] MCP context created`);
-
-    // Variable to track current session instance (updated via onSessionReady callback)
-    // Used by hook server to notify Session when Claude changes session ID
-    let currentSession: Session | null = null;
 
     const backfillMaxTurns = Number(process.env.HAPPY_CLAUDE_BACKFILL_MAX_USER_MESSAGES) || 20;
 
@@ -542,14 +572,14 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
         if (specialCommand.type === 'compact') {
             logger.debug('[start] Detected /compact command');
-            messageQueue.pushIsolateAndClear(specialCommand.originalMessage || message.content.text, enhancedMode);
+            messageQueue.pushIsolate(specialCommand.originalMessage || message.content.text, enhancedMode, hooks);
             logger.debugLargeJson('[start] /compact command pushed to queue:', message);
             return;
         }
 
         if (specialCommand.type === 'clear') {
             logger.debug('[start] Detected /clear command');
-            messageQueue.pushIsolateAndClear(specialCommand.originalMessage || message.content.text, enhancedMode);
+            messageQueue.pushIsolateAndClear(specialCommand.originalMessage || message.content.text, enhancedMode, hooks);
             logger.debugLargeJson('[start] /clear command pushed to queue:', message);
             return;
         }
@@ -653,7 +683,8 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         claudeEnvVars: options.claudeEnvVars,
         claudeArgs: options.claudeArgs,
         hookSettingsPath,
-        jsRuntime: options.jsRuntime
+        jsRuntime: options.jsRuntime,
+        rateLimitCache: claudeRateLimitCache
     });
 
     // Cleanup session resources (intervals, callbacks) - prevents memory leak

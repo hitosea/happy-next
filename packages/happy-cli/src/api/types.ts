@@ -5,6 +5,7 @@ import {
   ApiUpdateMachineStateSchema as WireApiUpdateMachineStateSchema,
   ApiUpdateNewMessageSchema as WireApiUpdateNewMessageSchema,
   ApiUpdateSessionStateSchema as WireApiUpdateSessionStateSchema,
+  SessionCapabilitiesSchema as WireSessionCapabilitiesSchema,
   SessionMessageContentSchema as WireSessionMessageContentSchema,
   SessionMessageSchema as WireSessionMessageSchema,
   UpdateSchema as WireUpdateSchema,
@@ -14,6 +15,7 @@ import {
   subsessionCallbackMetaSchema,
   type PendingSteerAck,
   type PendingSteerResult,
+  type SessionCapabilities as WireSessionCapabilities,
   type SessionSubsessionMetadata,
 } from 'happy-wire'
 import type {
@@ -365,31 +367,8 @@ export const MessageContentSchema = z.union([UserMessageSchema, AgentMessageSche
 
 export type MessageContent = z.infer<typeof MessageContentSchema>
 
-export const SessionCapabilitiesSchema = z.object({
-  tools: z.array(z.string()).optional(),
-  slashCommands: z.array(z.string()).optional(),
-  slashCommandMetadata: z.array(z.object({
-    name: z.string(),
-    description: z.string().optional(),
-    kind: z.enum(['command', 'skill']),
-    scope: z.enum(['REPO', 'USER', 'PLUGIN', 'SYSTEM']).optional(),
-    source: z.string().optional(),
-  })).optional(),
-  skills: z.array(z.object({
-    name: z.string(),
-    description: z.string(),
-    scope: z.enum(['REPO', 'USER', 'PLUGIN', 'ADMIN', 'SYSTEM']),
-    path: z.string(),
-    displayName: z.string().optional(),
-    shortDescription: z.string().optional(),
-    plugin: z.string().optional(),
-    source: z.string().optional(),
-  })).optional(),
-  /** The agent can take a queued message into the running turn without interrupting it ("插话") */
-  canSteer: z.boolean().optional(),
-})
-
-export type SessionCapabilities = z.infer<typeof SessionCapabilitiesSchema>
+export const SessionCapabilitiesSchema = WireSessionCapabilitiesSchema
+export type SessionCapabilities = WireSessionCapabilities
 
 export type Metadata = {
   path: string,
@@ -442,6 +421,8 @@ export type Metadata = {
   slashCommandMetadata?: Array<{
     name: string,
     description?: string,
+    argumentHint?: string,
+    supportsArguments?: boolean,
     kind: 'command' | 'skill',
     scope?: 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM',
     source?: string,

@@ -12,6 +12,7 @@ export interface SDKMetadata {
     tools?: string[]
     slashCommands?: string[]
     slashCommandMetadata?: ClaudeSlashCommandMetadata[]
+    supportsSideQuestion?: boolean
 }
 
 /**
@@ -40,13 +41,18 @@ export async function extractSDKMetadata(): Promise<SDKMetadata> {
         })
 
         // The init message only has command names; the `initialize` response also has descriptions
-        // (including for built-in skills that have no file on disk).
-        const sdkCommands = sdkQuery.supportedCommands()
+        // (including for built-in skills that have no file on disk) and runtime capabilities such as
+        // `side_question_message_v1`.
+        const sdkInit = sdkQuery.initialize()
 
         // Wait for the first system message which contains tools and slash commands
         for await (const message of sdkQuery) {
             if (message.type === 'system' && message.subtype === 'init') {
                 const systemMessage = message as SDKSystemMessage
+                const initResult = await sdkInit
+                const sdkCommands = Array.isArray(initResult?.commands) ? initResult.commands : []
+                const supportsSideQuestion = Array.isArray(initResult?.capabilities)
+                    && initResult.capabilities.includes('side_question_message_v1')
                 
                 const metadata: SDKMetadata = {
                     tools: systemMessage.tools,
@@ -55,9 +61,10 @@ export async function extractSDKMetadata(): Promise<SDKMetadata> {
                         slashCommands: systemMessage.slash_commands,
                         skills: systemMessage.skills,
                         plugins: systemMessage.plugins,
-                        sdkCommands: await sdkCommands,
+                        sdkCommands,
                         cwd: systemMessage.cwd,
-                    })
+                    }),
+                    supportsSideQuestion,
                 }
                 
                 logger.debug('[metadataExtractor] Captured SDK metadata:', metadata)
@@ -90,7 +97,12 @@ export async function extractSDKMetadata(): Promise<SDKMetadata> {
 export function extractSDKMetadataAsync(onComplete: (metadata: SDKMetadata) => void): void {
     extractSDKMetadata()
         .then(metadata => {
-            if (metadata.tools || metadata.slashCommands || metadata.slashCommandMetadata) {
+            if (
+                metadata.tools
+                || metadata.slashCommands
+                || metadata.slashCommandMetadata
+                || metadata.supportsSideQuestion !== undefined
+            ) {
                 onComplete(metadata)
             }
         })

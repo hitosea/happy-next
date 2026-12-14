@@ -37,7 +37,7 @@ import { stopCaffeinate } from '@/utils/caffeinate';
 import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { parseClear } from '@/parsers/specialCommands';
+import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { BUILTIN_SLASH_COMMANDS, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
 import { expandOrchestratorSlashCommand, ORCHESTRATOR_SLASH_COMMANDS } from '@/orchestrator/slashCommands';
 import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
@@ -71,6 +71,12 @@ import {
   resolveDeepSeekCommand,
   sanitizeDeepSeekErrorText,
 } from '@/deepseek/constants';
+import {
+  SessionUsageController,
+  fetchDeepSeekAccountUsage,
+  hasDeepSeekApiKey,
+  registerSessionUsageHandler,
+} from '@/accountUsage';
 
 type DeepSeekMode = {
   permissionMode: DeepSeekPermissionMode;
@@ -322,10 +328,17 @@ export async function runDeepSeek(opts: {
   let compacting = false;
   let activeManualCompactionAbort: AbortController | null = null;
 
+  const supportsAccountUsage = hasDeepSeekApiKey();
   const syncSessionCapabilities = (target: ApiSessionClient = session) => {
     target.updateCapabilities((capabilities) => {
       const base = addDeepSeekSlashCommands(capabilities, process.cwd(), { includeCompact: canCompact });
-      return canSteer ? { ...base, canSteer: true } : base;
+      return {
+        ...base,
+        ...(canSteer ? { canSteer: true } : {}),
+        supportsAccountUsage,
+        accountUsageMode: supportsAccountUsage ? 'live-pull' : 'unsupported',
+        supportsSideQuestion: false,
+      };
     });
   };
 
@@ -424,14 +437,19 @@ export async function runDeepSeek(opts: {
       ?? expandBuiltinSlashCommand(effectiveRawText)?.prompt
       ?? effectiveRawText;
 
-    messageQueue.push(prompt, {
+    const queueMode = {
       permissionMode: desiredPermissionMode,
       model: desiredModel,
       effort: desiredEffort,
       appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
-    }, hooks);
+    };
+    if (parseCompact(originalUserMessage).isCompact || parseClear(originalUserMessage).isClear) {
+      messageQueue.pushIsolate(prompt, queueMode, hooks);
+    } else {
+      messageQueue.push(prompt, queueMode, hooks);
+    }
   });
 
   //
@@ -1003,6 +1021,13 @@ export async function runDeepSeek(opts: {
 
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
+  const deepSeekUsageController = new SessionUsageController({
+    provider: 'deepseek',
+    defaultSource: 'api',
+    defaultCapability: supportsAccountUsage ? 'live-pull' : 'unsupported',
+    fetcher: ({ signal, timeoutMs }) => fetchDeepSeekAccountUsage({ signal, timeoutMs }),
+  });
+  registerSessionUsageHandler(session.rpcHandlerManager, deepSeekUsageController);
   session.rpcHandlerManager.registerHandler<{ mode?: PermissionMode }, boolean>('permission-mode-changed', async (payload) => {
     const mode = payload?.mode;
     if (!mode || !isPermissionModeForAgent('deepseek', mode)) {

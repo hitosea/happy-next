@@ -4,7 +4,7 @@
  */
 
 export { Query, query } from './query'
-export { AbortError } from './types'
+export { AbortError, ControlRequestError } from './types'
 export type {
     QueryOptions,
     QueryPrompt,
@@ -14,6 +14,10 @@ export type {
     SDKSystemMessage,
     SDKResultMessage,
     SDKControlResponse,
+    SDKControlRequestProgressMessage,
+    SDKInitializeResult,
+    SDKSideQuestionResult,
+    SideQuestionRequest,
     ControlRequest,
     InterruptRequest,
     SDKControlRequest,

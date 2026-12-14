@@ -59,7 +59,7 @@ import { handleFilePasteEvent } from '@/utils/filePaste';
 import { splitComposerFiles } from '@/utils/fileDrop';
 import { getDooTaskProjectId, getRecentDooTaskProjectConfig } from '@/utils/dootaskSessionDefaults';
 import { AGENT_CHOICES, agentChoiceOf, agentDisplayName, isAgentChoice, resolveAgentChoice, type AgentChoice, type AgentType, type QoderBuild } from '@/utils/agentChoice';
-import { shouldBlockCompactInput } from '@/utils/compactCommandGate';
+import { getCompactBlockReason } from '@/utils/compactCommandGate';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { useAuth } from '@/auth/AuthContext';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
@@ -1078,12 +1078,16 @@ function NewSessionWizard() {
     // Session or scheduled task creation
     const handleCreateSession = React.useCallback(async (promptSnapshot?: string, deliverAt?: number) => {
         const userPrompt = (promptSnapshot ?? sessionPrompt).trim();
-        if (shouldBlockCompactInput(userPrompt, agentType)) {
+        const compactBlockReason = getCompactBlockReason(userPrompt, agentType);
+        if (compactBlockReason) {
+            const agent = agentDisplayName(agentType, qoderBuild);
             Modal.alert(
-                t('session.compactUnsupportedTitle'),
-                t('session.compactUnsupportedMessage', {
-                    agent: agentDisplayName(agentType, qoderBuild),
-                }),
+                compactBlockReason === 'arguments-not-supported'
+                    ? t('session.compactArgsUnsupportedTitle')
+                    : t('session.compactUnsupportedTitle'),
+                compactBlockReason === 'arguments-not-supported'
+                    ? t('session.compactArgsUnsupportedMessage', { agent })
+                    : t('session.compactUnsupportedMessage', { agent }),
             );
             return;
         }

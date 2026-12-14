@@ -14,7 +14,7 @@ const IONICON_MARGIN = 12;
 const IONICON_VIEW_BOX = `${-IONICON_MARGIN} ${-IONICON_MARGIN} ${512 + IONICON_MARGIN * 2} ${512 + IONICON_MARGIN * 2}`;
 const IONICON_STROKE = (512 + IONICON_MARGIN * 2) / 16;
 
-export type TerminalPanelIconName = 'add' | 'close' | 'trash' | 'window' | 'maximize';
+export type TerminalPanelIconName = 'add' | 'close' | 'trash' | 'window' | 'maximize' | 'quick';
 
 export const TerminalPanelIcon = memo(({ name, color, size = 16 }: {
     name: TerminalPanelIconName;
@@ -61,6 +61,12 @@ export const TerminalPanelIcon = memo(({ name, color, size = 16 }: {
                         d="M336 448h56a56 56 0 0056-56v-56M448 176v-56a56 56 0 00-56-56h-56M176 448h-56a56 56 0 01-56-56v-56M64 176v-56a56 56 0 0156-56h56"
                         strokeWidth={IONICON_STROKE}
                     />
+                </Svg>
+            );
+        case 'quick':
+            return (
+                <Svg height={size} viewBox="0 0 24 24" width={size}>
+                    <Path {...line} d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" strokeWidth={1.6} />
                 </Svg>
             );
     }

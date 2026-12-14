@@ -2742,6 +2742,17 @@ export function useSessionCanSteer(sessionId: string): boolean {
     return storage((state) => state.sessionCapabilities[sessionId]?.capabilities.canSteer === true);
 }
 
+// Whether the session's agent natively supports isolated `/btw` (`/side`) side questions
+export function useSessionSideQuestionCapability(sessionId: string) {
+    return storage(useShallow((state) => {
+        const capabilities = state.sessionCapabilities[sessionId]?.capabilities;
+        return {
+            supportsSideQuestion: capabilities?.supportsSideQuestion === true,
+            sideQuestionMode: capabilities?.supportsSideQuestion === true ? capabilities.sideQuestionMode : undefined,
+        };
+    }));
+}
+
 export function useSessionPendingMessages(sessionId: string): PendingMessage[] {
     return storage(useShallow((state) => state.sessionPendingMessages[sessionId] ?? emptyPendingQueue));
 }

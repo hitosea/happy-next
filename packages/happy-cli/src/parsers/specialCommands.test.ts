@@ -68,6 +68,18 @@ describe('parseSpecialCommand', () => {
         expect(result.originalMessage).toBeUndefined();
     });
 
+    it('should parse /new as a /clear alias', () => {
+        expect(parseClear('/new')).toEqual({ isClear: true });
+        expect(parseClear('  /new  ')).toEqual({ isClear: true });
+        expect(parseClear('/new something')).toEqual({ isClear: false });
+        expect(parseSpecialCommand('/new')).toEqual({ type: 'clear' });
+    });
+
+    it('should handle tab/newline compact arguments', () => {
+        expect(parseCompact('/compact\tkeep summary').isCompact).toBe(true);
+        expect(parseCompact('/compact\nkeep summary').isCompact).toBe(true);
+    });
+
     it('should handle edge cases correctly', () => {
         // Test with extra whitespace
         expect(parseSpecialCommand('  /compact test  ').type).toBe('compact');

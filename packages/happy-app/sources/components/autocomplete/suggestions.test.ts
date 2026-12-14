@@ -1,17 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { searchCommands, searchSkills, getAllCommands, getSkillsFromSession, getCapabilityCommands, searchCapabilitySkills } = vi.hoisted(() => ({
+const { searchCommands, searchSkills, getAllCommands, getSkillsFromSession, getCapabilityCommands, searchCapabilitySkills, quickCommandsList } = vi.hoisted(() => ({
     searchCommands: vi.fn(),
     searchSkills: vi.fn(),
     getAllCommands: vi.fn(),
     getSkillsFromSession: vi.fn(),
     getCapabilityCommands: vi.fn(),
     searchCapabilitySkills: vi.fn(),
+    quickCommandsList: [] as any[],
 }));
 
 vi.mock('@/components/AgentInputSuggestionView', () => ({
     CommandSuggestion: () => null,
     FileMentionSuggestion: () => null,
+    QuickCommandSuggestion: () => null,
     SkillSuggestion: () => null,
 }));
 
@@ -29,11 +31,14 @@ vi.mock('@/sync/sync', () => ({
     sync: { fetchSessionCapabilities: vi.fn() },
 }));
 vi.mock('@/sync/storage', () => ({
-    getSession: () => ({ metadata: { flavor: 'codex' } }),
+    getSession: () => ({ metadata: { flavor: 'codex', githubRepo: 'org/repo', path: '/repo' } }),
     storage: {
         getState: () => ({
             sessionCapabilities: {
                 session: { capabilities: {} },
+            },
+            settings: {
+                quickCommands: quickCommandsList,
             },
         }),
     },
@@ -49,6 +54,7 @@ describe('getSuggestions', () => {
         searchSkills.mockReturnValue([]);
         getAllCommands.mockReset().mockReturnValue([]);
         getSkillsFromSession.mockReset().mockReturnValue([]);
+        quickCommandsList.length = 0;
     });
 
     it('includes commands and skills with their real scope labels when completing a slash query', async () => {
@@ -150,6 +156,36 @@ describe('getSuggestions', () => {
 
         const skillElement = (suggestions[0].component as unknown as () => { props: Record<string, unknown> })();
         expect(skillElement.props.scope).toBe('SYSTEM');
+    });
+
+    it('marks same-name non-built-in slash skills with bypassClientSlashCommand and distinct keys', async () => {
+        getAllCommands.mockReturnValue([
+            { command: 'plan', description: 'Enter plan mode', scope: 'SYSTEM', kind: 'command' },
+            { command: 'plan', description: 'Repo planning skill', scope: 'REPO', kind: 'skill' },
+        ]);
+
+        const suggestions = await getSuggestions('session', '/plan');
+        expect(suggestions).toHaveLength(2);
+        expect(new Set(suggestions.map((s) => s.key)).size).toBe(2);
+        const repoSkill = suggestions.find((s) => s.scope === 'REPO');
+        const builtIn = suggestions.find((s) => !s.bypassClientSlashCommand);
+        expect(repoSkill?.bypassClientSlashCommand).toBe(true);
+        expect(builtIn?.key).toBe('cmd-plan');
+    });
+
+    it('surfaces matching agent-prompt Quick Commands in / autocomplete as a separate group', async () => {
+        getAllCommands.mockReturnValue([
+            { command: 'compact', description: 'Compact history', argumentHint: '[instructions]', scope: 'SYSTEM', kind: 'command' },
+        ]);
+        quickCommandsList.push(
+            { id: 'qc-1', name: 'Review PR', scope: 'repo', repoKey: 'org/repo', action: 'agent-prompt', content: 'Review my diff carefully', autoSubmit: false },
+            { id: 'qc-2', name: 'Run Shell', scope: 'global', action: 'terminal-command', content: 'yarn test', autoSubmit: true },
+        );
+
+        const suggestions = await getSuggestions('session', '/');
+        expect(suggestions.map((s) => s.key)).toEqual(['quick-qc-1', 'cmd-compact']);
+        expect(suggestions[0].kind).toBe('quick-command');
+        expect(suggestions[0].quickCommand?.id).toBe('qc-1');
     });
 });
 

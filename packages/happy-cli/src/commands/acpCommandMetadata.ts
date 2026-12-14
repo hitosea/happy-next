@@ -18,6 +18,8 @@ export interface AcpAvailableCommand {
 export interface SlashCommandMetadataEntry {
   name: string;
   description?: string;
+  argumentHint?: string;
+  supportsArguments?: boolean;
   kind: CommandKind;
   scope: CommandScope;
   source?: string;

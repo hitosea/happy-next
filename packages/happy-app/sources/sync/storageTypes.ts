@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { PermissionModeSchema, SessionSubsessionMetadataSchema } from "happy-wire";
+import {
+    PermissionModeSchema,
+    SessionCapabilitiesSchema,
+    SessionSubsessionMetadataSchema,
+    type SessionCapabilities,
+} from "happy-wire";
 
 //
 // Agent states
@@ -54,6 +59,8 @@ export const MetadataSchema = z.object({
     slashCommandMetadata: z.array(z.object({
         name: z.string(),
         description: z.string().optional(),
+        argumentHint: z.string().optional(),
+        supportsArguments: z.boolean().optional(),
         kind: z.enum(['command', 'skill']),
         scope: z.enum(['REPO', 'USER', 'PLUGIN', 'SYSTEM']).optional(),
         source: z.string().optional(),
@@ -145,31 +152,8 @@ export const MetadataSchema = z.object({
 
 export type Metadata = z.infer<typeof MetadataSchema>;
 
-export const SessionCapabilitiesSchema = z.object({
-    tools: z.array(z.string()).optional(),
-    slashCommands: z.array(z.string()).optional(),
-    slashCommandMetadata: z.array(z.object({
-        name: z.string(),
-        description: z.string().optional(),
-        kind: z.enum(['command', 'skill']),
-        scope: z.enum(['REPO', 'USER', 'PLUGIN', 'SYSTEM']).optional(),
-        source: z.string().optional(),
-    })).optional(),
-    skills: z.array(z.object({
-        name: z.string(),
-        description: z.string(),
-        scope: z.enum(['REPO', 'USER', 'PLUGIN', 'ADMIN', 'SYSTEM']),
-        path: z.string(),
-        displayName: z.string().optional(),
-        shortDescription: z.string().optional(),
-        plugin: z.string().optional(),
-        source: z.string().optional(),
-    })).optional(),
-    /** The agent can take a queued message into the running turn without interrupting it ("插话") */
-    canSteer: z.boolean().optional(),
-});
-
-export type SessionCapabilities = z.infer<typeof SessionCapabilitiesSchema>;
+export { SessionCapabilitiesSchema };
+export type { SessionCapabilities };
 
 
 export const AgentStateSchema = z.object({

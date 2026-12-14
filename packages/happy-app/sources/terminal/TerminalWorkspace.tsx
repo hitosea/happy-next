@@ -220,6 +220,7 @@ export const TerminalWorkspace = memo(({ focus = null }: TerminalWorkspaceProps)
                             <View key={key} style={isActive ? styles.screen : styles.hiddenScreen}>
                                 <TerminalScreen
                                     active={isActive}
+                                    cwd={tab.terminal.cwd}
                                     machineId={tab.machineId}
                                     status={isActive ? status : undefined}
                                     terminalId={tab.terminal.id}

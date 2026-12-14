@@ -29,6 +29,7 @@ import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
+import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
 
 const machineKey = (machine: Machine) => machine.id;
 // A machine's CLI update icon stands where Item's chevron would be, centered on it
@@ -42,6 +43,8 @@ export const SettingsView = React.memo(function SettingsView() {
     const isTablet = useIsTablet();
     const appVersion = Constants.expoConfig?.version || '1.0.0';
     const [devModeEnabled, setDevModeEnabled] = useLocalSettingMutable('devModeEnabled');
+    const [quickCommandsVisible, setQuickCommandsVisible] = React.useState(false);
+    const quickCommands = useSetting('quickCommands');
     const experiments = useSetting('experiments');
     // Already in the shared machine order; reordered with the action beside the title.
     const machines = useAllMachines();
@@ -162,7 +165,7 @@ export const SettingsView = React.memo(function SettingsView() {
     } = useDooTaskConnection();
 
     return (
-
+        <>
         <ItemList style={{ paddingTop: 0 }} containerStyle={{ paddingBottom: tabBottomPadding }}>
             {/* App Info Header */}
             <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
@@ -343,6 +346,13 @@ export const SettingsView = React.memo(function SettingsView() {
                     />
                 )}
                 <Item
+                    title={t('quickCommands.title')}
+                    subtitle={t('quickCommands.subtitle')}
+                    detail={quickCommands.length > 0 ? String(quickCommands.length) : undefined}
+                    icon={<Ionicons name="flash-outline" size={29} color="#FF9500" />}
+                    onPress={() => setQuickCommandsVisible(true)}
+                />
+                <Item
                     title={t('settings.featuresTitle')}
                     subtitle={t('settings.featuresSubtitle')}
                     icon={<Ionicons name="flask-outline" size={29} color="#FF9500" />}
@@ -418,5 +428,11 @@ export const SettingsView = React.memo(function SettingsView() {
             </ItemGroup>
 
         </ItemList>
+        <QuickCommandsSheet
+            visible={quickCommandsVisible}
+            mode="manage"
+            onClose={() => setQuickCommandsVisible(false)}
+        />
+        </>
     );
 });

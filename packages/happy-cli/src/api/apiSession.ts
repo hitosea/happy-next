@@ -25,6 +25,7 @@ import {
 import { RpcHandlerManager } from './rpc/RpcHandlerManager';
 
 import { registerCommonHandlers } from '../modules/common/registerCommonHandlers';
+import { registerUnsupportedSideQuestionHandlers } from '../modules/common/sideQuestion';
 import { appendAttachmentsToPrompt } from '../modules/common/fileUpload';
 import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
@@ -377,6 +378,7 @@ export class ApiSessionClient extends EventEmitter {
             },
         });
         registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, this.sessionId);
+        registerUnsupportedSideQuestionHandlers(this.rpcHandlerManager);
         this.rpcHandlerManager.registerHandler('scheduled-task-followup', async (params: unknown) => {
             return this.handleScheduledTaskFollowup(params);
         });

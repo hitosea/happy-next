@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, ActivityIndicator, NativeScrollEvent, NativeSyntheticEvent, Pressable } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
@@ -260,27 +260,53 @@ const HistorySessionList = React.memo(function HistorySessionList({ groups, home
 export default function AgentHistoryPage() {
     const { theme } = useUnistyles();
     const router = useRouter();
+    const params = useLocalSearchParams<{ search?: string | string[]; machineId?: string | string[]; agent?: string | string[] }>();
+    const initialSearchParam = Array.isArray(params.search) ? params.search[0] : params.search;
+    const initialMachineParam = Array.isArray(params.machineId) ? params.machineId[0] : params.machineId;
+    const initialAgentParam = Array.isArray(params.agent) ? params.agent[0] : params.agent;
     const machines = useAllMachines();
     const pageSize = 50;
     const loadMoreInFlightRef = React.useRef(false);
     const lastRequestedOffsetRef = React.useRef<number | null>(null);
 
+    const resolveSupportedHistoryTab = React.useCallback((candidate: string | undefined): AgentChoice | null => {
+        if (!candidate || !isAgentChoice(candidate)) return null;
+        return AGENT_TABS.some((tab) => tab.key === candidate) ? candidate : null;
+    }, []);
+
     const [activeTab, setActiveTab] = React.useState<AgentChoice>(() => {
+        const fromParam = resolveSupportedHistoryTab(initialAgentParam);
+        if (fromParam) return fromParam;
         const saved = mmkv.getString(SELECTED_TAB_KEY);
-        return isAgentChoice(saved) ? saved : 'claude';
+        return isAgentChoice(saved) && AGENT_TABS.some((tab) => tab.key === saved) ? saved : 'claude';
     });
     const { agent: activeAgent, qoderBuild: activeQoderBuild } = resolveAgentChoice(activeTab);
-    const [selectedMachineId, setSelectedMachineId] = React.useState<string | null>(null);
+    const [selectedMachineId, setSelectedMachineId] = React.useState<string | null>(() => initialMachineParam ?? null);
     const [sessions, setSessions] = React.useState<AgentSessionIndexEntry[] | null>(null);
     const [loading, setLoading] = React.useState(false);
     const [loadingMore, setLoadingMore] = React.useState(false);
     const [totalCount, setTotalCount] = React.useState<number | null>(null);
     const [resumingSessionId, setResumingSessionId] = React.useState<string | null>(null);
-    const [searchQuery, setSearchQuery] = React.useState('');
+    const [searchQuery, setSearchQuery] = React.useState(() => initialSearchParam ?? '');
     const [searchTrigger, setSearchTrigger] = React.useState(0);
     const searchDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const [machineMenuVisible, setMachineMenuVisible] = React.useState(false);
     const [agentMenuVisible, setAgentMenuVisible] = React.useState(false);
+
+    // Apply incoming route filters (e.g. from `/resume [search]` or `/sessions [search]`)
+    React.useEffect(() => {
+        const nextTab = resolveSupportedHistoryTab(initialAgentParam);
+        if (nextTab) {
+            setActiveTab(nextTab);
+        }
+        if (initialMachineParam) {
+            setSelectedMachineId(initialMachineParam);
+        }
+        if (initialSearchParam !== undefined) {
+            setSearchQuery(initialSearchParam);
+            setSearchTrigger((prev) => prev + 1);
+        }
+    }, [initialAgentParam, initialMachineParam, initialSearchParam, resolveSupportedHistoryTab]);
 
     // Preview sheet state
     const [previewEntry, setPreviewEntry] = React.useState<AgentSessionIndexEntry | null>(null);

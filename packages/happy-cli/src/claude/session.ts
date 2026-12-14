@@ -3,6 +3,8 @@ import { MessageQueue2 } from "@/utils/MessageQueue2";
 import { EnhancedMode } from "./loop";
 import { logger } from "@/ui/logger";
 import type { JsRuntime, QueueMessageContent } from "./runClaude";
+import type { Query } from "./sdk";
+import { ClaudeRateLimitCache } from "@/accountUsage";
 
 export class Session {
     readonly path: string;
@@ -23,6 +25,8 @@ export class Session {
     sessionId: string | null;
     mode: 'local' | 'remote' = 'local';
     thinking: boolean = false;
+    activeQuery: Query | null = null;
+    readonly rateLimitCache: ClaudeRateLimitCache;
     
     /** Callbacks to be notified when session ID is found/changed */
     private sessionFoundCallbacks: ((sessionId: string) => void)[] = [];
@@ -46,6 +50,7 @@ export class Session {
         hookSettingsPath: string,
         /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
         jsRuntime?: JsRuntime,
+        rateLimitCache?: ClaudeRateLimitCache,
     }) {
         this.path = opts.path;
         this.api = opts.api;
@@ -60,6 +65,7 @@ export class Session {
         this._onModeChange = opts.onModeChange;
         this.hookSettingsPath = opts.hookSettingsPath;
         this.jsRuntime = opts.jsRuntime ?? 'node';
+        this.rateLimitCache = opts.rateLimitCache ?? new ClaudeRateLimitCache();
 
         // Start keep alive
         this.client.keepAlive(this.thinking, this.mode);

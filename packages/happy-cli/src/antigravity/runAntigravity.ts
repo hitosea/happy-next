@@ -72,6 +72,7 @@ import {
   resolveAntigravityCommand,
 } from '@/antigravity/constants';
 import type { AntigravityPermissionMode } from 'happy-wire';
+import { SessionUsageController, fetchAntigravityAccountUsage, registerSessionUsageHandler } from '@/accountUsage';
 
 type AntigravityMode = {
   permissionMode: PermissionMode;
@@ -377,7 +378,13 @@ export async function runAntigravity(opts: {
   const adoptSession = (next: ApiSessionClient) => {
     session = next;
     permissionHandler?.updateSession(next);
-    next.updateCapabilities((capabilities) => ({ ...addBuiltinSlashCommands(capabilities), canSteer: true }));
+    next.updateCapabilities((capabilities) => ({
+      ...addBuiltinSlashCommands(capabilities),
+      canSteer: true,
+      supportsAccountUsage: true,
+      accountUsageMode: 'live-pull',
+      supportsSideQuestion: false,
+    }));
   };
 
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
@@ -441,14 +448,19 @@ export async function runAntigravity(opts: {
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
     const prompt = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
 
-    messageQueue.push(prompt, {
+    const queueMode = {
       permissionMode: desiredPermissionMode,
       model: desiredModel,
       effort: desiredEffort,
       appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
-    }, hooks);
+    };
+    if (parseCompact(originalUserMessage).isCompact || parseClear(originalUserMessage).isClear) {
+      messageQueue.pushIsolate(prompt, queueMode, hooks);
+    } else {
+      messageQueue.push(prompt, queueMode, hooks);
+    }
   });
 
   //
@@ -907,6 +919,17 @@ export async function runAntigravity(opts: {
 
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
+  const antigravityUsageController = new SessionUsageController({
+    provider: 'antigravity',
+    defaultSource: 'cli',
+    defaultCapability: 'live-pull',
+    fetcher: ({ signal, timeoutMs }) => fetchAntigravityAccountUsage({
+      command: antigravityCommand,
+      signal,
+      timeoutMs,
+    }),
+  });
+  registerSessionUsageHandler(session.rpcHandlerManager, antigravityUsageController);
   session.rpcHandlerManager.registerHandler<{ mode?: PermissionMode }, boolean>('permission-mode-changed', async (payload) => {
     const mode = payload?.mode;
     if (!mode || !isPermissionModeForAgent('antigravity', mode)) {

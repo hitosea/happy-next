@@ -15,6 +15,7 @@ import type { MessageJumpTarget, MinimapMessage } from '@/sync/typesMessage';
 import { subscribeSessionMessageJump, takeSessionMessageJump } from '@/sync/sessionMessageJump';
 import { Deferred } from '@/components/Deferred';
 import { DuplicateSheet } from '@/components/DuplicateSheet';
+import { SideQuestionSheet } from '@/components/SideQuestionSheet';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import { NativeMenu } from '@/components/NativeMenu';
 import { hapticsLight } from '@/components/haptics';
@@ -35,11 +36,27 @@ import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { Modal } from '@/modal';
 import { voiceHooks } from '@/realtime/hooks/voiceHooks';
 import { startRealtimeSession, stopRealtimeSession } from '@/realtime/RealtimeSession';
-import { sessionAbort, sessionSetSubsessionAutoCallback, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
-import { storage, useIsDataReady, useRealtimeStatus, useSessionMessages, useSessionMessagesFetching, useSessionPendingMessages, useSessionCanSteer, useSessionUsage, useSetting } from '@/sync/storage';
+import { sessionAbort, sessionSetSubsessionAutoCallback, sessionUpdateSummary, machineGetClaudeSessionUserMessages, machineDuplicateClaudeSession, machineForkClaudeSession, machineSpawnNewSession, machineGetGeminiSessionUserMessages, machineDuplicateGeminiSession, machineForkGeminiSession, machineGetCodexSessionUserMessages, machineDuplicateCodexSession, machineForkCodexSession, machineResolveClaudeForkTarget, machineResolveGeminiForkTarget, machineResolveCodexForkTarget, machineGetClaudeSessionUserMessage, machineGetGeminiSessionUserMessage, machineGetCodexSessionUserMessage, machineGetQoderSessionUserMessages, machineGetQoderSessionUserMessage, machineResolveQoderForkTarget, machineDuplicateQoderSession, machineForkQoderSession, machineGetAntigravitySessionUserMessages, machineGetAntigravitySessionUserMessage, machineResolveAntigravityForkTarget, machineDuplicateAntigravitySession, machineForkAntigravitySession, machineGetDeepSeekSessionUserMessages, machineGetDeepSeekSessionUserMessage, machineResolveDeepSeekForkTarget, machineForkDeepSeekSession, type UserMessageWithUuid, type UserMessagePage, type ResolvedForkTarget } from '@/sync/ops';
+import { storage, useIsDataReady, useRealtimeStatus, useSessionMessages, useSessionMessagesFetching, useSessionPendingMessages, useSessionCanSteer, useSessionSideQuestionCapability, useSessionUsage, useSetting } from '@/sync/storage';
 import { useMachine, useRememberedModelMode, useSession } from '@/sync/storage';
 import { agentChoiceOf, agentDisplayName, type AgentType } from '@/utils/agentChoice';
-import { shouldBlockCompactInput } from '@/utils/compactCommandGate';
+import { getCompactBlockReason } from '@/utils/compactCommandGate';
+import {
+    executeClientSlashCommand,
+    reconcileSkillBypassOnTextChange,
+    updateSkillBypassOnSuggestionSelect,
+    type SelectedSlashSkillBypass,
+} from '@/utils/clientSlashCommands';
+import { buildClientSlashCommandStrings } from '@/utils/clientSlashCommandStrings';
+import { computeContextDiagnostics } from '@/utils/contextDiagnostics';
+import { ContextDiagnosticsSheet } from '@/components/ContextDiagnosticsSheet';
+import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
+import { resolveSessionRepoKey, type QuickCommand } from '@/utils/quickCommands';
+import { promptRenameSession } from '@/utils/sessionRename';
+import type { ActiveSuggestionItem } from '@/components/autocomplete/useActiveSuggestions';
+import { isUsageSlashCommandInput } from '@/utils/usageCommandGate';
+import { AccountQuotaSheet, openSessionUsageCommand } from '@/components/usage/AccountQuotaModal';
+import { evaluateSideQuestionInput, parseSideQuestionCommand } from '@/utils/sideQuestionCommand';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useAgentModels } from '@/hooks/useAgentModels';
@@ -72,8 +89,8 @@ import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/n
 import { Stack, useRouter } from 'expo-router';
 import * as React from 'react';
 import { useMemo } from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
-import { buildModelMode, parseModelMode, type ModelMode } from 'happy-wire';
+import { ActivityIndicator, Keyboard, Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { buildModelMode, parseModelMode, type ModelMode, type UsageProvider } from 'happy-wire';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUnistyles } from 'react-native-unistyles';
 
@@ -476,6 +493,15 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const messagesFetching = useSessionMessagesFetching(sessionId);
     const pendingMessages = useSessionPendingMessages(sessionId);
     const canSteer = useSessionCanSteer(sessionId);
+    const sideQuestionCapability = useSessionSideQuestionCapability(sessionId);
+    const [sideQuestionSheet, setSideQuestionSheet] = React.useState<{
+        visible: boolean;
+        initialQuestion: string | null;
+        nonce: number;
+    }>({ visible: false, initialQuestion: null, nonce: 0 });
+    const handleCloseSideQuestionSheet = React.useCallback(() => {
+        setSideQuestionSheet((prev) => (prev.visible ? { ...prev, visible: false, initialQuestion: null } : prev));
+    }, []);
 
     const machineId = session.metadata?.machineId;
     const sessionAgentChoice = agentChoiceOf((session.metadata?.flavor ?? 'claude') as AgentType, session.metadata?.qoderBuild);
@@ -484,6 +510,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const permissionMode = session.permissionMode || 'default';
     // Get model mode from session object. "default" means use CLI/profile configured model.
     const modelMode = session.modelMode || 'default';
+    const rememberedModelMode = useRememberedModelMode(sessionId, sessionAgentChoice);
     const fastMode = session.fastMode ?? false;
     const sessionStatus = useSessionStatus(session);
     const sessionUsage = useSessionUsage(sessionId);
@@ -637,6 +664,43 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
 
     // Ref for the input component (used for web auto-focus)
     const inputRef = React.useRef<MultiTextInputHandle>(null);
+    const selectedSkillBypassRef = React.useRef<SelectedSlashSkillBypass>(null);
+    const [openSettingsRequest, setOpenSettingsRequest] = React.useState<{ tab: 'model' | 'permission'; seq: number } | null>(null);
+    const [contextDiagnosticsVisible, setContextDiagnosticsVisible] = React.useState(false);
+    const [accountQuotaSheet, setAccountQuotaSheet] = React.useState<{ visible: boolean; provider: UsageProvider | null }>({ visible: false, provider: null });
+    const [quickCommandsVisible, setQuickCommandsVisible] = React.useState(false);
+    const sessionRepoKey = React.useMemo(() => resolveSessionRepoKey(session.metadata), [session.metadata]);
+    const handleMessageChange = React.useCallback((nextText: string) => {
+        selectedSkillBypassRef.current = reconcileSkillBypassOnTextChange(selectedSkillBypassRef.current, nextText);
+        setMessage(nextText);
+    }, []);
+    const dismissComposerKeyboard = React.useCallback(() => {
+        inputRef.current?.blur();
+        Keyboard.dismiss();
+    }, []);
+    const handleOpenModelPickerFromCommand = React.useCallback(() => {
+        dismissComposerKeyboard();
+        setOpenSettingsRequest((prev) => ({ tab: 'model', seq: (prev?.seq ?? 0) + 1 }));
+    }, [dismissComposerKeyboard]);
+    const handleOpenHistoryFromCommand = React.useCallback(({ search }: { search?: string }) => {
+        dismissComposerKeyboard();
+        router.push({
+            pathname: '/session/history',
+            params: {
+                ...(search ? { search } : {}),
+                ...(machineId ? { machineId } : {}),
+                agent: sessionAgentChoice,
+            },
+        });
+    }, [dismissComposerKeyboard, router, machineId, sessionAgentChoice]);
+    const handleOpenContextDiagnostics = React.useCallback(() => {
+        dismissComposerKeyboard();
+        setContextDiagnosticsVisible(true);
+    }, [dismissComposerKeyboard]);
+    const handleOpenQuickCommands = React.useCallback(() => {
+        dismissComposerKeyboard();
+        setQuickCommandsVisible(true);
+    }, [dismissComposerKeyboard]);
 
     // Handler for filling the input from option selection
     const handleFillInput = React.useCallback(async (text: string, allOptions?: string[]) => {
@@ -829,7 +893,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         }
 
         // Blur input to prevent keyboard from re-appearing when the modal closes
-        inputRef.current?.blur();
+        dismissComposerKeyboard();
 
         setDuplicateSheetVisible(true);
         setDuplicateLoading(true);
@@ -846,7 +910,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         } finally {
             setDuplicateLoading(false);
         }
-    }, [machineId, session.id, session.metadata?.flavor, session.metadata?.claudeSessionId, session.metadata?.codexSessionId, session.metadata?.qoderSessionId, session.metadata?.antigravitySessionId, session.metadata?.deepseekSessionId, session.metadata?.qoderBuild, loadDuplicateMessagesPage, applyDuplicatePage]);
+    }, [machineId, session.id, session.metadata?.flavor, session.metadata?.claudeSessionId, session.metadata?.codexSessionId, session.metadata?.qoderSessionId, session.metadata?.antigravitySessionId, session.metadata?.deepseekSessionId, session.metadata?.qoderBuild, dismissComposerKeyboard, loadDuplicateMessagesPage, applyDuplicatePage]);
 
     const handleLoadMoreDuplicateMessages = React.useCallback(async () => {
         if (duplicateLoadingMore || !duplicateHasMore || duplicateBeforeIndex == null) return;
@@ -1143,7 +1207,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         }
 
         // Blur input to prevent keyboard from re-appearing when the modal closes
-        inputRef.current?.blur();
+        dismissComposerKeyboard();
 
         Modal.alert(
             t('duplicate.confirmTitle'),
@@ -1487,14 +1551,21 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const canEdit = canEditSession(session);
 
     const blockUnsupportedCompact = React.useCallback((text: string): boolean => {
-        if (!shouldBlockCompactInput(text, session.metadata?.flavor)) {
+        const reason = getCompactBlockReason(text, session.metadata?.flavor);
+        if (!reason) {
             return false;
+        }
+        const agent = agentDisplayName(session.metadata?.flavor, session.metadata?.qoderBuild);
+        if (reason === 'arguments-not-supported') {
+            Modal.alert(
+                t('session.compactArgsUnsupportedTitle'),
+                t('session.compactArgsUnsupportedMessage', { agent }),
+            );
+            return true;
         }
         Modal.alert(
             t('session.compactUnsupportedTitle'),
-            t('session.compactUnsupportedMessage', {
-                agent: agentDisplayName(session.metadata?.flavor, session.metadata?.qoderBuild),
-            }),
+            t('session.compactUnsupportedMessage', { agent }),
         );
         return true;
     }, [session.metadata?.flavor, session.metadata?.qoderBuild]);
@@ -1685,17 +1756,117 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             return;
         }
 
-        const messageToSend = (textSnapshot ?? message).trim();
+        let messageToSend = (textSnapshot ?? message).trim();
         if (messageToSend || images.length > 0 || fileAttachments.files.length > 0) {
             const socketStatus = storage.getState().socketStatus;
             log.log(`[SEND_DEBUG][UI] tap_send sid=${sessionId} hasText=${messageToSend.length > 0} images=${images.length} isSending=${isSending} socket=${socketStatus}`);
 
-            // Handle /duplicate command locally
-            if (messageToSend.toLowerCase() === '/duplicate') {
+            // Handle client built-in slash commands locally (/duplicate, /fork, /rename, /plan, /default, /model, /effort)
+            const activeSkillBypass = selectedSkillBypassRef.current;
+            const slashOutcome = await executeClientSlashCommand({
+                text: messageToSend,
+                session,
+                messagesLoaded: isLoaded,
+                messageCount: messages.length,
+                isTurnRunning,
+                isForking: duplicateConfirming || forkingMessageId !== null,
+                canFork: canForkSession(storage.getState().sessions[session.id]),
+                agentModels,
+                rememberedModelMode,
+                reportedContextWindow,
+                skillBypass: activeSkillBypass,
+                strings: buildClientSlashCommandStrings(),
+                onOpenDuplicateSheet: handleOpenDuplicateSheet,
+                onForkLatest: () => {
+                    dismissComposerKeyboard();
+                    void forkSessionFromUuid({ uuid: null, skipDraft: true });
+                },
+                onOpenRenameModal: () => {
+                    dismissComposerKeyboard();
+                    void promptRenameSession(session);
+                },
+                onRenameSession: async (title: string) => {
+                    if (!session.metadata) return;
+                    await sessionUpdateSummary(session.id, session.metadata, title, session.metadataVersion, true);
+                },
+                onUpdatePermissionMode: updatePermissionMode,
+                onUpdateModelMode: updateModelMode,
+                onOpenModelPicker: handleOpenModelPickerFromCommand,
+                onOpenHistory: handleOpenHistoryFromCommand,
+                onOpenContextDiagnostics: handleOpenContextDiagnostics,
+                onRefreshModels: refreshAgentModels,
+                onAlert: (title, body) => {
+                    dismissComposerKeyboard();
+                    Modal.alert(title, body);
+                },
+                onToast: showToast,
+            });
+            if (slashOutcome.handled) {
+                selectedSkillBypassRef.current = null;
+                if ('forwardMessage' in slashOutcome) {
+                    messageToSend = slashOutcome.forwardMessage;
+                } else {
+                    if (slashOutcome.clearDraft) {
+                        setMessage('');
+                        clearDraft();
+                    }
+                    return;
+                }
+            } else {
+                selectedSkillBypassRef.current = null;
+            }
+
+            // Handle /usage command locally (never forwarded to the model unless a same-name Skill was explicitly picked)
+            if (activeSkillBypass?.command !== 'usage' && isUsageSlashCommandInput(messageToSend)) {
+                dismissComposerKeyboard();
                 setMessage('');
                 clearDraft();
-                handleOpenDuplicateSheet();
+                openSessionUsageCommand({
+                    sessionId,
+                    metadata: session.metadata,
+                    capabilities: storage.getState().sessionCapabilities[sessionId]?.capabilities,
+                    isOnline: sessionStatus.isConnected,
+                    sessionTitle: getSessionName(session),
+                    onOpenSheet: (provider) => {
+                        setAccountQuotaSheet({ visible: true, provider });
+                    },
+                });
                 return;
+            }
+
+            // Handle native /btw and /side commands strictly via capability gating and isolated RPC
+            const parsedSide = parseSideQuestionCommand(messageToSend);
+            if (parsedSide.isSideCommand && activeSkillBypass?.command !== parsedSide.command) {
+                if (!storage.getState().sessionCapabilities[sessionId]) {
+                    await sync.fetchSessionCapabilities(sessionId).catch(() => {});
+                }
+                const capabilities = storage.getState().sessionCapabilities[sessionId]?.capabilities;
+                const sideDecision = evaluateSideQuestionInput({
+                    text: messageToSend,
+                    hasAttachments: images.length > 0 || fileAttachments.files.length > 0,
+                    capabilities,
+                });
+                if (sideDecision.kind === 'unsupported') {
+                    dismissComposerKeyboard();
+                    Modal.alert(t('sideQuestion.unsupportedTitle'), t('sideQuestion.unsupportedMessage'));
+                    return;
+                }
+                if (sideDecision.kind === 'attachments_not_supported') {
+                    dismissComposerKeyboard();
+                    Modal.alert(t('sideQuestion.plainTextOnlyTitle'), t('sideQuestion.plainTextOnlyMessage'));
+                    return;
+                }
+                if (sideDecision.kind === 'open') {
+                    dismissComposerKeyboard();
+                    setMessage('');
+                    clearDraft();
+                    setSideQuestionSheet((prev) => ({
+                        visible: true,
+                        initialQuestion: sideDecision.question || null,
+                        nonce: prev.nonce + 1,
+                    }));
+                    return;
+                }
             }
 
             if (blockUnsupportedCompact(messageToSend)) return;
@@ -1758,11 +1929,33 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         }
     };
     const handleSend = React.useCallback((textSnapshot?: string) => handleSendRef.current(textSnapshot), []);
+    const handleTriggerQuickCommand = React.useCallback((cmd: QuickCommand) => {
+        if (cmd.autoSubmit) {
+            void handleSendRef.current(cmd.content);
+            return;
+        }
+        setMessage((prev) => (prev.trim() ? `${prev}\n${cmd.content}` : cmd.content));
+        if (Platform.OS === 'web') {
+            inputRef.current?.focus();
+        }
+    }, []);
+    const handleAutocompleteSuggestionSelect = React.useCallback((suggestion: ActiveSuggestionItem) => {
+        if (suggestion.kind === 'quick-command' && suggestion.quickCommand) {
+            selectedSkillBypassRef.current = null;
+            if (suggestion.quickCommand.autoSubmit) {
+                setMessage('');
+                clearDraft();
+                void handleSendRef.current(suggestion.quickCommand.content);
+            }
+            return;
+        }
+        selectedSkillBypassRef.current = updateSkillBypassOnSuggestionSelect(suggestion);
+    }, [clearDraft]);
     const handleAbort = React.useCallback(() => sessionAbort(sessionId), [sessionId]);
     const handleFileViewerPress = React.useCallback(() => router.push(`/session/${sessionId}/files`), [router, sessionId]);
     const usesDollarPrefix = session.metadata?.flavor === 'codex' || !!session.metadata?.codexSessionId;
     const autocompletePrefixes = React.useMemo(() => usesDollarPrefix ? ['@', '/', '$'] : ['@', '/'], [usesDollarPrefix]);
-    const autocompleteSuggestions = React.useCallback((query: string) => getSuggestions(sessionId, query), [sessionId]);
+    const autocompleteSuggestions = React.useCallback((query: string) => getSuggestions(sessionId, query, { agentModels }), [sessionId, agentModels]);
     const contextWindowSize = session.agentState?.contextWindowSize;
     const latestUsage = session.latestUsage;
     const usageData = React.useMemo(() => sessionUsage ? {
@@ -1780,6 +1973,12 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         contextSize: latestUsage.contextSize,
         contextWindowSize: latestUsage.contextWindowSize ?? contextWindowSize ?? undefined,
     } : undefined, [sessionUsage, latestUsage, contextWindowSize]);
+    const contextDiagnosticsSnapshot = React.useMemo(
+        () => contextDiagnosticsVisible
+            ? computeContextDiagnostics({ session, usageData, agentModels, messages })
+            : null,
+        [contextDiagnosticsVisible, session, usageData, agentModels, messages],
+    );
     const handleImagesChange = React.useCallback((newImages: { id?: string; uri: string }[]) => {
         // Handle image removal by finding removed index (iterate backwards so indices stay valid).
         const remainingKeys = new Set(newImages.map((img) => img.id ?? img.uri));
@@ -1791,7 +1990,6 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         }
     }, [images, removeImage]);
 
-    const rememberedModelMode = useRememberedModelMode(sessionId, sessionAgentChoice);
     // A pending AskUserQuestion is answered in a panel docked over the composer, not in the list.
     const pendingQuestion = usePendingAskUserQuestion(messages);
     const input = canEdit ? (
@@ -1803,7 +2001,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             glassPanel={useFloatingComposer}
             placeholder={t('session.inputPlaceholder')}
             value={message}
-            onChangeText={setMessage}
+            onChangeText={handleMessageChange}
             sessionId={sessionId}
             inputHistory={inputHistory}
             permissionMode={permissionMode}
@@ -1830,6 +2028,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
             // Autocomplete configuration
             autocompletePrefixes={autocompletePrefixes}
             autocompleteSuggestions={autocompleteSuggestions}
+            onSuggestionSelect={handleAutocompleteSuggestionSelect}
+            openSettingsRequest={openSettingsRequest}
+            onQuickCommandsPress={handleOpenQuickCommands}
             usageData={usageData}
             alwaysShowContextSize={alwaysShowContextSize}
             images={images}
@@ -1948,6 +2149,16 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 )
             }
 
+            {/* Side Question Floating Sheet / Drawer */}
+            <SideQuestionSheet
+                visible={sideQuestionSheet.visible}
+                sessionId={sessionId}
+                mode={sideQuestionCapability.sideQuestionMode}
+                initialQuestion={sideQuestionSheet.initialQuestion}
+                openNonce={sideQuestionSheet.nonce}
+                onClose={handleCloseSideQuestionSheet}
+            />
+
             {/* Duplicate Sheet */}
             <DuplicateSheet
                 visible={duplicateSheetVisible}
@@ -1981,6 +2192,29 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 autoFocus={scheduleSheet.autoFocus}
                 onClose={handleCloseScheduleSheet}
                 onSubmit={handleScheduleSubmit}
+            />
+
+            <ContextDiagnosticsSheet
+                visible={contextDiagnosticsVisible}
+                snapshot={contextDiagnosticsSnapshot}
+                agentName={agentDisplayName(session.metadata?.flavor, session.metadata?.qoderBuild)}
+                onClose={() => setContextDiagnosticsVisible(false)}
+            />
+
+            <AccountQuotaSheet
+                visible={accountQuotaSheet.visible}
+                sessionId={sessionId}
+                provider={accountQuotaSheet.provider}
+                sessionTitle={getSessionName(session)}
+                onClose={() => setAccountQuotaSheet((prev) => (prev.visible ? { ...prev, visible: false } : prev))}
+            />
+
+            <QuickCommandsSheet
+                visible={quickCommandsVisible}
+                mode="agent-prompt"
+                repoKey={sessionRepoKey}
+                onTrigger={handleTriggerQuickCommand}
+                onClose={() => setQuickCommandsVisible(false)}
             />
 
         </>

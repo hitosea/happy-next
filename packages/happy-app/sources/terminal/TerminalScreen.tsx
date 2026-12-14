@@ -21,6 +21,9 @@ import type { NativeTerminalKey } from './terminalKeyEvents';
 import { useTerminalTheme } from '@/hooks/useTerminalTheme';
 import type { TerminalGridCellMetrics } from './terminalGridMetrics';
 import { resolveMeasuredNativeTerminalSize } from './terminalSizeMeasurement';
+import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
+import { useSetting } from '@/sync/storage';
+import { filterQuickCommands, normalizeRepoKey, type QuickCommand } from '@/utils/quickCommands';
 import { t } from '@/text';
 
 export interface TerminalScreenProps {
@@ -38,6 +41,10 @@ export interface TerminalScreenProps {
     keyBar?: boolean;
     /** Which shell this is, for the end of the key bar. */
     status?: string;
+    /** Working directory of the shell, used to match repo-scoped terminal quick commands. */
+    cwd?: string;
+    /** Incrementing counter to open the Quick Commands sheet programmatically (e.g. from desktop TerminalPanel header). */
+    openQuickCommandsSeq?: number;
     onTitle?: (title: string | undefined) => void;
     onExit?: (info: { exitCode: number | null; signal: number | null }) => void;
 }
@@ -66,9 +73,25 @@ const UNMEASURED_VIEWPORT: TerminalViewportState = {
  * makes programs that redraw on SIGWINCH (anything full-screen) flash a
  * mis-wrapped frame on entry.
  */
-export const TerminalScreen = memo(({ machineId, terminalId, active = true, autoFocus = true, keyBar = true, status, onTitle, onExit }: TerminalScreenProps) => {
+export const TerminalScreen = memo(({ machineId, terminalId, active = true, autoFocus = true, keyBar = true, status, cwd, openQuickCommandsSeq = 0, onTitle, onExit }: TerminalScreenProps) => {
     const { theme } = useUnistyles();
     const xtermTheme = useTerminalTheme();
+    const allQuickCommands = useSetting('quickCommands');
+    const [quickCommandsVisible, setQuickCommandsVisible] = useState(false);
+    const terminalRepoKey = useMemo(() => normalizeRepoKey(cwd), [cwd]);
+    const terminalQuickCommands = useMemo(
+        () => filterQuickCommands(allQuickCommands, { action: 'terminal-command', repoKey: terminalRepoKey }),
+        [allQuickCommands, terminalRepoKey],
+    );
+    const lastQuickOpenSeqRef = useRef(openQuickCommandsSeq);
+    useEffect(() => {
+        if (openQuickCommandsSeq > lastQuickOpenSeqRef.current) {
+            lastQuickOpenSeqRef.current = openQuickCommandsSeq;
+            if (active) {
+                setQuickCommandsVisible(true);
+            }
+        }
+    }, [openQuickCommandsSeq, active]);
 
     const [viewport, setViewport] = useState<TerminalViewportState | null>(null);
     const [streamStatus, setStreamStatus] = useState<TerminalStreamStatus>({
@@ -244,6 +267,11 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
         streamRef.current?.write(data);
     }, []);
 
+    const handleTriggerQuickCommand = useCallback((cmd: QuickCommand) => {
+        const payload = cmd.autoSubmit === false ? cmd.content : `${cmd.content}\r`;
+        streamRef.current?.write(payload);
+    }, []);
+
     const toggleCtrl = useCallback(() => setCtrlActive((active) => !active), []);
 
     const focusKeyboard = useCallback(() => {
@@ -335,8 +363,19 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
                     onKey={handleTerminalKey}
                     onSend={handleSendRaw}
                     status={status}
+                    quickCommands={terminalQuickCommands}
+                    onQuickCommand={handleTriggerQuickCommand}
+                    onOpenQuickCommands={() => setQuickCommandsVisible(true)}
                 />
             ) : null}
+
+            <QuickCommandsSheet
+                visible={quickCommandsVisible}
+                mode="terminal-command"
+                repoKey={terminalRepoKey}
+                onTrigger={handleTriggerQuickCommand}
+                onClose={() => setQuickCommandsVisible(false)}
+            />
         </View>
     );
 });

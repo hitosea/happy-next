@@ -18,25 +18,18 @@ export interface SpecialCommandResult {
 
 /**
  * Parse /compact command
- * Matches messages starting with "/compact " or exactly "/compact"
+ * Matches messages starting with "/compact" followed by whitespace or exactly "/compact"
  */
 export function parseCompact(message: string): CompactCommandResult {
     const trimmed = message.trim();
-    
-    if (trimmed === '/compact') {
+
+    if (trimmed === '/compact' || /^\/compact\s/.test(trimmed)) {
         return {
             isCompact: true,
             originalMessage: trimmed
         };
     }
-    
-    if (trimmed.startsWith('/compact ')) {
-        return {
-            isCompact: true,
-            originalMessage: trimmed
-        };
-    }
-    
+
     return {
         isCompact: false,
         originalMessage: message
@@ -44,14 +37,14 @@ export function parseCompact(message: string): CompactCommandResult {
 }
 
 /**
- * Parse /clear command
- * Only matches exactly "/clear"
+ * Parse /clear command (and its habitual alias /new)
+ * Matches exactly "/clear" or "/new"
  */
 export function parseClear(message: string): ClearCommandResult {
     const trimmed = message.trim();
-    
+
     return {
-        isClear: trimmed === '/clear'
+        isClear: trimmed === '/clear' || trimmed === '/new'
     };
 }
 

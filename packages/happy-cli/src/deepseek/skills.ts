@@ -35,6 +35,7 @@ export const DEEPSEEK_PLAN_SLASH_COMMAND: SlashCommandMetadataEntry = {
 export const DEEPSEEK_COMPACT_SLASH_COMMAND: SlashCommandMetadataEntry = {
   name: 'compact',
   description: 'Compact older conversation history',
+  supportsArguments: false,
   kind: 'command',
   scope: 'SYSTEM',
 };

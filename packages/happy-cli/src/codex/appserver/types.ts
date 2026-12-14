@@ -147,7 +147,23 @@ export interface ThreadResumeResponse {
 export interface ThreadForkParams {
   threadId: string;
   excludeTurns: boolean;
+  ephemeral?: boolean;
   lastTurnId?: string;
+  sandbox?: SandboxMode | null;
+  approvalPolicy?: ApprovalPolicy | null;
+}
+
+export interface ThreadInjectItemsParams {
+  threadId: string;
+  items: Array<Record<string, unknown>>;
+}
+
+export interface ThreadUnsubscribeParams {
+  threadId: string;
+}
+
+export interface ThreadUnsubscribeResponse {
+  status: 'notLoaded' | 'notSubscribed' | 'unsubscribed';
 }
 
 export type ThreadForkResponse = ThreadStartResponse;
@@ -356,6 +372,7 @@ export interface CreditsSnapshot {
 }
 
 export interface SpendControlLimitSnapshot {
+  unit?: string | null;
   limit: string;
   remainingPercent: number;
   resetsAt: number;
@@ -366,6 +383,7 @@ export interface SpendControlLimitSnapshot {
 export interface RateLimitSnapshot {
   limitId?: string | null;
   limitName?: string | null;
+  normalModelSlug?: string | null;
   planType?: string | null;
   primary?: RateLimitWindow | null;
   secondary?: RateLimitWindow | null;
@@ -373,6 +391,53 @@ export interface RateLimitSnapshot {
   individualLimit?: SpendControlLimitSnapshot | null;
   rateLimitReachedType?: string | null;
   spendControlReached?: boolean | null;
+}
+
+export interface RateLimitResetCredit {
+  id: string;
+  resetType: string;
+  status: string;
+  grantedAt: number;
+  expiresAt?: number | null;
+  title?: string | null;
+  description?: string | null;
+}
+
+export interface RateLimitResetCreditsSummary {
+  availableCount: number;
+  credits?: RateLimitResetCredit[] | null;
+}
+
+export interface GetAccountRateLimitsParams {
+  threadId?: string | null;
+  supportsLunaReserve?: boolean;
+  excludeResetCreditDetails?: boolean;
+}
+
+export interface GetAccountRateLimitsResponse {
+  ordinaryUsageAllowed?: boolean | null;
+  rateLimits: RateLimitSnapshot;
+  rateLimitsByLimitId?: Record<string, RateLimitSnapshot | undefined> | null;
+  rateLimitResetCredits?: RateLimitResetCreditsSummary | null;
+  accountId?: string | null;
+  rateLimitUpsell?: unknown;
+}
+
+export type CodexAccount =
+  | { type: 'apiKey' }
+  | { type: 'chatgpt'; email?: string | null; planType?: string | null; workspaceName?: string | null }
+  | { type: 'amazonBedrock'; usesCodexManagedCredentials?: boolean }
+  | { type: 'gcp' }
+  | { type: string; [key: string]: unknown };
+
+export interface GetAccountParams {
+  refreshToken?: boolean;
+}
+
+export interface GetAccountResponse {
+  account: CodexAccount | null;
+  userId?: string | null;
+  requiresOpenaiAuth: boolean;
 }
 
 export interface AccountRateLimitsUpdatedParams {
@@ -588,6 +653,8 @@ export const Methods = {
   THREAD_START: 'thread/start',
   THREAD_RESUME: 'thread/resume',
   THREAD_FORK: 'thread/fork',
+  THREAD_INJECT_ITEMS: 'thread/inject_items',
+  THREAD_UNSUBSCRIBE: 'thread/unsubscribe',
   THREAD_TURNS_LIST: 'thread/turns/list',
   TURN_START: 'turn/start',
   TURN_INTERRUPT: 'turn/interrupt',
@@ -597,6 +664,8 @@ export const Methods = {
   THREAD_GOAL_SET: 'thread/goal/set',
   THREAD_GOAL_GET: 'thread/goal/get',
   THREAD_GOAL_CLEAR: 'thread/goal/clear',
+  ACCOUNT_READ: 'account/read',
+  ACCOUNT_RATE_LIMITS_READ: 'account/rateLimits/read',
   GET_AUTH_STATUS: 'getAuthStatus',
 
   // Server → Client (legacy approval requests — deprecated but still sent)

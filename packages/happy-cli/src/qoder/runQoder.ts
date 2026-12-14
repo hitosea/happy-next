@@ -35,7 +35,7 @@ import { stopCaffeinate } from '@/utils/caffeinate';
 import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { parseClear } from '@/parsers/specialCommands';
+import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
 import { enrichAcpCommands } from '@/commands/acpCommandMetadata';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
@@ -81,6 +81,7 @@ import {
   resolveQoderCommand,
   type QoderBuild,
 } from '@/qoder/constants';
+import { createUnsupportedUsageController, registerSessionUsageHandler } from '@/accountUsage';
 
 type QoderMode = {
   permissionMode: PermissionMode;
@@ -144,7 +145,13 @@ export async function runQoder(opts: {
   const adoptSession = (next: ApiSessionClient) => {
     session = next;
     permissionHandler?.updateSession(next);
-    next.updateCapabilities((capabilities) => ({ ...addBuiltinSlashCommands(capabilities), canSteer: true }));
+    next.updateCapabilities((capabilities) => ({
+      ...addBuiltinSlashCommands(capabilities),
+      canSteer: true,
+      supportsAccountUsage: false,
+      accountUsageMode: 'unsupported',
+      supportsSideQuestion: false,
+    }));
   };
 
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
@@ -211,7 +218,7 @@ export async function runQoder(opts: {
     const images = message.content.type === 'mixed' && 'images' in message.content ? message.content.images : [];
     const prompt = expandBuiltinSlashCommand(originalUserMessage)?.prompt ?? originalUserMessage;
 
-    messageQueue.push(prompt, {
+    const queueMode = {
       permissionMode: desiredPermissionMode,
       model: desiredModel,
       effort: desiredEffort,
@@ -219,7 +226,12 @@ export async function runQoder(opts: {
       appendSystemPrompt: desiredAppendSystemPrompt,
       originalUserMessage,
       images: images.length > 0 ? images : undefined,
-    }, hooks);
+    };
+    if (parseCompact(originalUserMessage).isCompact || parseClear(originalUserMessage).isClear) {
+      messageQueue.pushIsolate(prompt, queueMode, hooks);
+    } else {
+      messageQueue.push(prompt, queueMode, hooks);
+    }
   });
 
   //
@@ -678,6 +690,13 @@ export async function runQoder(opts: {
 
   session.rpcHandlerManager.registerHandler('abort', handleAbort);
   registerKillSessionHandler(session, handleKillSession);
+  registerSessionUsageHandler(
+    session.rpcHandlerManager,
+    createUnsupportedUsageController(
+      'qoder',
+      'Qoder does not expose a native account quota API over ACP.',
+    ),
+  );
   session.rpcHandlerManager.registerHandler<{ mode?: PermissionMode }, boolean>('permission-mode-changed', async (payload) => {
     const mode = payload?.mode;
     if (!mode || !isPermissionModeForAgent('qoder', mode)) {

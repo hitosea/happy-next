@@ -175,6 +175,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: true
@@ -219,6 +220,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             });
         });
 
@@ -263,6 +265,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             };
             const delta: Partial<Settings> = {};
             expect(applySettings(currentSettings, delta)).toEqual(currentSettings);
@@ -309,6 +312,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: false
@@ -360,6 +364,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             };
             expect(applySettings(currentSettings, {})).toEqual(currentSettings);
         });
@@ -420,6 +425,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
             };
             const delta: any = {
                 wrapLinesInDiffs: false,
@@ -490,6 +496,7 @@ describe('settings', () => {
                 lastUsedSessionMcpIds: [],
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
+                quickCommands: [],
                 showThinkingMessages: false,
                 foldTurnProcess: true,
             });

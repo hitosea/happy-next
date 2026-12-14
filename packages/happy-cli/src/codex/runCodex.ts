@@ -10,7 +10,7 @@ import type { PermissionMode } from '@/api/types';
 import { CodexPermissionHandler } from './utils/permissionHandler';
 import { ReasoningProcessor } from './utils/reasoningProcessor';
 import { DiffProcessor } from './utils/diffProcessor';
-import { parseClear } from '@/parsers/specialCommands';
+import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { randomUUID } from 'node:crypto';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { logger } from '@/ui/logger';
@@ -48,7 +48,10 @@ import type { AgentMessage } from '@/agent/core';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
 import { findCodexSessionFile, readCodexSessionIdFromFile } from './utils/codexSessionReader';
 import { summarizeBashToolOutput } from '@/modules/common/loadableToolOutput';
+import { SideQuestionRpcController } from '@/modules/common/sideQuestion';
+import { createCodexSideQuestionProvider } from './codexSideQuestion';
 import { cleanupStdinAfterInk } from '@/utils/terminalStdinCleanup';
+import { SessionUsageController, fetchCodexAccountUsage, registerSessionUsageHandler } from '@/accountUsage';
 
 type ReadyEventOptions = {
     pending: unknown;
@@ -347,6 +350,7 @@ export async function runCodex(opts: {
     // Handle server unreachable case - create offline stub with hot reconnection
     let session: ApiSessionClient;
     let permissionHandler: CodexPermissionHandler;
+    let sideQuestionController: SideQuestionRpcController | undefined;
     const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
         api,
         sessionTag,
@@ -359,11 +363,16 @@ export async function runCodex(opts: {
             session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
                 ...currentCapabilities,
                 canSteer: true,
+                supportsAccountUsage: true,
+                accountUsageMode: 'live-pull',
+                supportsSideQuestion: true,
+                sideQuestionMode: 'ephemeral-fork',
                 skills: currentSkills,
             }));
             if (permissionHandler) {
                 permissionHandler.updateSession(newSession);
             }
+            sideQuestionController?.attach(newSession.rpcHandlerManager);
         }
     });
     session = initialSession;
@@ -372,6 +381,10 @@ export async function runCodex(opts: {
     session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
         ...currentCapabilities,
         canSteer: true,
+        supportsAccountUsage: true,
+        accountUsageMode: 'live-pull',
+        supportsSideQuestion: true,
+        sideQuestionMode: 'ephemeral-fork',
         skills: initialSkills,
     }));
 
@@ -389,6 +402,10 @@ export async function runCodex(opts: {
             session.updateCapabilities((currentCapabilities) => addBuiltinSlashCommands({
                 ...currentCapabilities,
                 canSteer: true,
+                supportsAccountUsage: true,
+                accountUsageMode: 'live-pull',
+                supportsSideQuestion: true,
+                sideQuestionMode: 'ephemeral-fork',
                 skills: nextSkills,
             }));
         } catch (error) {
@@ -540,7 +557,11 @@ export async function runCodex(opts: {
             appendSystemPrompt: currentAppendSystemPrompt,
             images: images.length > 0 ? images : undefined,
         };
-        messageQueue.push(messageText, enhancedMode, hooks);
+        if (parseCompact(messageText).isCompact || parseClear(messageText).isClear) {
+            messageQueue.pushIsolate(messageText, enhancedMode, hooks);
+        } else {
+            messageQueue.push(messageText, enhancedMode, hooks);
+        }
     });
     // A queued message taken into the running turn ("插话"), under the turn's own mode. Commands
     // that act on the session rather than talk to the agent wait for their turn in the queue.
@@ -729,6 +750,7 @@ export async function runCodex(opts: {
             // This ensures a stalled flush cannot leave app-server orphaned
             // when the forced-exit watchdog fires.
             await handleAbort();
+            await runCleanupStep('sideQuestion.dispose', async () => sideQuestionController?.dispose(), 3_000);
             await runCleanupStep('backend.dispose', async () => backend?.dispose(), 6_000);
             backend = null;
 
@@ -764,7 +786,25 @@ export async function runCodex(opts: {
 
     // Register abort handler
     session.rpcHandlerManager.registerHandler('abort', () => handleAbort({ graceful: true }));
+    sideQuestionController = new SideQuestionRpcController(
+        createCodexSideQuestionProvider({
+            getBackend: () => backend as CodexAppServerBackend | null,
+        }),
+    );
+    sideQuestionController.attach(session.rpcHandlerManager);
     registerKillSessionHandler(session, handleKillSession);
+    const codexUsageController = new SessionUsageController({
+        provider: 'codex',
+        defaultSource: 'rpc',
+        defaultCapability: 'live-pull',
+        fetcher: ({ signal, timeoutMs }) => fetchCodexAccountUsage({
+            getBackend: () => backend,
+            cwd: process.cwd(),
+            signal,
+            timeoutMs,
+        }),
+    });
+    registerSessionUsageHandler(session.rpcHandlerManager, codexUsageController);
     process.on('SIGTERM', handleKillSession);
 
     //
@@ -1390,7 +1430,8 @@ export async function runCodex(opts: {
                 messageBuffer.addMessage('Context was reset', 'status');
                 session.sendSessionEvent({ type: 'message', message: 'Context was reset' });
 
-                // Dispose current backend
+                // Dispose current backend and any ephemeral side thread
+                await sideQuestionController.dispose();
                 if (backend) { try { await backend.dispose(); } catch { } }
                 backend = null;
                 wasCreated = false;
@@ -1741,6 +1782,8 @@ export async function runCodex(opts: {
             logger.debug('[codex]: Error while closing session', e);
         }
 
+        logger.debug('[codex]: sideQuestion.dispose begin');
+        try { await sideQuestionController?.dispose(); } catch { }
         logger.debug('[codex]: backend.dispose begin');
         try { await backend?.dispose(); } catch { }
         logger.debug('[codex]: backend.dispose done');

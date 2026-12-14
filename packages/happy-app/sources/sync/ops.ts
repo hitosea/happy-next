@@ -10,7 +10,16 @@ import { SessionCapabilitiesSchema, type AgentCliStatus, type MachineMetadata, t
 import type { OpenFilePreviewRequest, OpenFilePreviewResponse, FilePreviewChunkResponse } from 'happy-wire';
 import type { OpenFileDownloadRequest, OpenFileDownloadResponse } from 'happy-wire';
 import type { OpenFileUploadRequest, OpenFileUploadResponse, FileUploadChunkResponse, CloseFileUploadResponse } from 'happy-wire';
-import { AgentModelListSchema, type AgentModel, type ModelListingAgent } from 'happy-wire';
+import {
+    AccountQuotaSnapshotSchema,
+    AgentModelListSchema,
+    GET_SESSION_USAGE_RPC,
+    type AccountQuotaSnapshot,
+    type AgentModel,
+    type GetSessionUsageRequest,
+    type ModelListingAgent,
+    type UsageProvider,
+} from 'happy-wire';
 import type { AgentChoice, QoderBuild } from '@/utils/agentChoice';
 import { buildAppendSystemPrompt } from './prompt/systemPrompt';
 
@@ -60,6 +69,54 @@ export async function sessionReadFilePreviewChunk(sessionId: string, token: stri
 
 export async function sessionCloseFilePreview(sessionId: string, token: string) {
     return apiSocket.sessionRPC(sessionId, 'closeFilePreview', { token, offset: 0 });
+}
+
+/**
+ * Query native account quota & usage from a live session via the `getSessionUsage` Session RPC.
+ * Uses the CLI's 60s cache by default; pass `{ forceRefresh: true }` to bypass cache.
+ */
+export async function sessionGetUsage(
+    sessionId: string,
+    request: GetSessionUsageRequest = {},
+    fallbackProvider: UsageProvider = 'claude',
+    timeoutMs: number = 20_000,
+): Promise<AccountQuotaSnapshot> {
+    try {
+        const raw = await apiSocket.sessionRPC<AccountQuotaSnapshot, GetSessionUsageRequest>(
+            sessionId,
+            GET_SESSION_USAGE_RPC,
+            request,
+            timeoutMs,
+        );
+        const parsed = AccountQuotaSnapshotSchema.safeParse(raw);
+        if (parsed.success) {
+            return parsed.data;
+        }
+        return {
+            provider: fallbackProvider,
+            windows: [],
+            source: 'rpc',
+            capability: 'live-pull',
+            updatedAt: Date.now(),
+            errorKind: 'failed',
+            errorMessage: 'Received an unexpected quota payload from CLI.',
+        };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const lower = message.toLowerCase();
+        const errorKind = lower.includes('method not found') || lower.includes('not registered')
+            ? 'cliTooOld'
+            : 'failed';
+        return {
+            provider: fallbackProvider,
+            windows: [],
+            source: 'rpc',
+            capability: 'live-pull',
+            updatedAt: Date.now(),
+            errorKind,
+            errorMessage: message || 'Failed to query session usage.',
+        };
+    }
 }
 
 export async function machineOpenFilePreview(machineId: string, request: OpenFilePreviewRequest) {

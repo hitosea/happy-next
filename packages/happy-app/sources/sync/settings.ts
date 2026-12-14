@@ -1,4 +1,7 @@
 import * as z from 'zod';
+import { QuickCommandsListSchema, type QuickCommand } from '@/utils/quickCommands';
+
+export type { QuickCommand };
 
 //
 // Settings Schema
@@ -81,6 +84,8 @@ export const SettingsSchema = z.object({
     // CLI runtime feature flags (default ON, synced to happy-cli via KV mirror)
     claudeIdleCompactionEnabled: z.boolean().describe('Auto-compact idle Claude 1h prompt-cache sessions (>=200k tokens) at 54 minutes'),
     idleSubprocessStopEnabled: z.boolean().describe('Release idle inner agent subprocesses after 60 minutes while keeping sessions online'),
+    // User-defined global & repository quick prompt / terminal command templates (E2E encrypted)
+    quickCommands: QuickCommandsListSchema.describe('User-defined global and repository quick prompt and terminal command templates'),
 });
 
 //
@@ -144,6 +149,7 @@ export const settingsDefaults: Settings = {
     lastUsedSessionMcpIds: [],
     claudeIdleCompactionEnabled: true,
     idleSubprocessStopEnabled: true,
+    quickCommands: [],
 };
 Object.freeze(settingsDefaults);
 

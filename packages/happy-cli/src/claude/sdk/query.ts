@@ -23,9 +23,18 @@ import {
     type SetPermissionModeRequest,
     type SetModelRequest,
     type InitializeRequest,
+    type SDKInitializeResponse,
+    type SDKInitializeResult,
     type SDKCommandInfo,
     type GetContextUsageRequest,
     type SDKContextUsage,
+    type GetUsageRequest,
+    type SDKUsageResponse,
+    CLAUDE_GET_USAGE_DETACHED_CAPABILITY,
+    type SideQuestionRequest,
+    type SDKSideQuestionResult,
+    type SDKControlRequestProgressMessage,
+    ControlRequestError,
     AbortError
 } from './types'
 import { getDefaultClaudeCodePath, getCleanEnv, logDebug, streamToStdin } from './utils'
@@ -37,10 +46,13 @@ import { logger } from '@/ui/logger'
  */
 export class Query implements AsyncIterableIterator<SDKMessage> {
     private pendingControlResponses = new Map<string, ControlResponseHandler>()
+    private controlProgressListeners = new Map<string, (msg: SDKControlRequestProgressMessage) => void>()
     private cancelControllers = new Map<string, AbortController>()
     private sdkMessages: AsyncIterableIterator<SDKMessage>
     private inputStream = new Stream<SDKMessage>()
     private canCallTool?: CanCallToolCallback
+    private initializeResult: SDKInitializeResponse | null = null
+    private initializePromise: Promise<SDKInitializeResponse | null> | null = null
 
     constructor(
         private childStdin: Writable | null,
@@ -116,6 +128,22 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
                         } else if (message.type === 'control_cancel_request') {
                             this.handleControlCancelRequest(message as unknown as ControlCancelRequest)
                             continue
+                        } else if (
+                            message.type === 'system'
+                            && (message as { subtype?: unknown }).subtype === 'control_request_progress'
+                        ) {
+                            const progressMsg = message as unknown as SDKControlRequestProgressMessage
+                            const listener = typeof progressMsg.request_id === 'string'
+                                ? this.controlProgressListeners.get(progressMsg.request_id)
+                                : undefined
+                            if (listener) {
+                                try {
+                                    listener(progressMsg)
+                                } catch (listenerError) {
+                                    logger.debug('[Claude SDK] control_request_progress listener failed:', listenerError)
+                                }
+                            }
+                            continue
                         }
 
                         this.inputStream.enqueue(message)
@@ -130,6 +158,7 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
         } finally {
             this.inputStream.done()
             this.cleanupControllers()
+            this.rejectPendingControlResponses('Claude Code process exited before control response')
             rl.close()
         }
     }
@@ -173,6 +202,60 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
     }
 
     /**
+     * Query Claude Code's `initialize` control response (commands, capabilities, account).
+     * Memoized per Query instance so repeated callers do not spam `initialize`.
+     */
+    async initialize(timeoutMs = 3000): Promise<SDKInitializeResult | null> {
+        if (!this.childStdin) {
+            throw new Error('initialize requires --input-format stream-json')
+        }
+        if (this.initializeResult) {
+            return this.initializeResult
+        }
+        if (this.initializePromise) {
+            return this.initializePromise
+        }
+
+        const req: InitializeRequest = { subtype: 'initialize' }
+        const childStdin = this.childStdin
+        const run = (async (): Promise<SDKInitializeResponse | null> => {
+            let timer: NodeJS.Timeout | undefined
+            try {
+                const response = await Promise.race([
+                    this.request(req, childStdin),
+                    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs) }),
+                ])
+                const payload = response?.response
+                if (payload && typeof payload === 'object') {
+                    this.initializeResult = payload as SDKInitializeResponse
+                    return this.initializeResult
+                }
+                return null
+            } catch (error) {
+                logger.debug('[Claude SDK] initialize failed:', error)
+                return null
+            } finally {
+                clearTimeout(timer)
+                this.initializePromise = null
+            }
+        })()
+
+        this.initializePromise = run
+        return run
+    }
+
+    /** Capabilities reported by Claude Code's `initialize` response, or null if not yet initialized. */
+    getInitializeResponse(): SDKInitializeResponse | null {
+        return this.initializeResult
+    }
+
+    /** True when `initialize.capabilities` advertises `get_usage_detached_v1`. */
+    supportsDetachedUsage(): boolean {
+        return Array.isArray(this.initializeResult?.capabilities)
+            && this.initializeResult.capabilities.includes(CLAUDE_GET_USAGE_DETACHED_CAPABILITY)
+    }
+
+    /**
      * Ask Claude Code for the commands/skills it knows about. Unlike the `system/init` message
      * (names only) this includes descriptions, including for built-in skills that have no file on disk.
      * Best effort: resolves to [] on error or timeout (e.g. a Claude Code build without `initialize`).
@@ -181,21 +264,176 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
         if (!this.childStdin) {
             throw new Error('supportedCommands requires --input-format stream-json')
         }
-        const req: InitializeRequest = { subtype: 'initialize' }
+        const init = await this.initialize(timeoutMs)
+        return Array.isArray(init?.commands) ? init.commands : []
+    }
+
+    /**
+     * Fetch official account/session usage via Claude Code's `get_usage` control_request.
+     * Only invoked when `initialize.capabilities` includes `get_usage_detached_v1`.
+     */
+    async getUsage(timeoutMs = 8000): Promise<{
+        supported: boolean
+        initialize: SDKInitializeResponse | null
+        usage: SDKUsageResponse | null
+        error?: string
+    }> {
+        if (!this.childStdin) {
+            throw new Error('getUsage requires --input-format stream-json')
+        }
+        const init = await this.initialize(Math.min(timeoutMs, 3000))
+        const supported = Array.isArray(init?.capabilities)
+            && init.capabilities.includes(CLAUDE_GET_USAGE_DETACHED_CAPABILITY)
+        if (!supported) {
+            return {
+                supported: false,
+                initialize: init,
+                usage: null,
+            }
+        }
+
+        const req: GetUsageRequest = {
+            subtype: 'get_usage',
+            skip_behaviors: true,
+            detached: true,
+        }
         let timer: NodeJS.Timeout | undefined
         try {
             const response = await Promise.race([
                 this.request(req, this.childStdin),
                 new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs) }),
             ])
-            const commands = (response?.response as { commands?: SDKCommandInfo[] } | undefined)?.commands
-            return Array.isArray(commands) ? commands : []
+            if (!response) {
+                return {
+                    supported: true,
+                    initialize: init,
+                    usage: null,
+                    error: `Claude get_usage timed out after ${timeoutMs}ms`,
+                }
+            }
+            const usage = response.response
+            return {
+                supported: true,
+                initialize: init,
+                usage: usage && typeof usage === 'object' ? (usage as SDKUsageResponse) : null,
+            }
         } catch (error) {
-            logger.debug('[Claude SDK] supportedCommands failed:', error)
-            return []
+            const message = error instanceof Error ? error.message : String(error)
+            logger.debug('[Claude SDK] getUsage failed:', error)
+            return {
+                supported: true,
+                initialize: init,
+                usage: null,
+                error: message,
+            }
         } finally {
             clearTimeout(timer)
         }
+    }
+
+    /**
+     * Returns true when this Claude Code subprocess advertises native `side_question_message_v1`.
+     */
+    async supportsSideQuestion(timeoutMs = 3000): Promise<boolean> {
+        if (!this.childStdin) {
+            return false
+        }
+        const init = await this.initialize(timeoutMs)
+        return Array.isArray(init?.capabilities) && init.capabilities.includes('side_question_message_v1')
+    }
+
+    /**
+     * Send an official tool-free, prompt-cache-safe `side_question` control request.
+     * Supports multi-turn history, live `control_request_progress` notifications, and cancellation
+     * via `control_cancel_request`.
+     */
+    async sideQuestion(params: {
+        question: string
+        history?: Array<{ question: string; response: string }>
+        signal?: AbortSignal
+        onProgress?: (progress: SDKControlRequestProgressMessage) => void
+    }): Promise<SDKSideQuestionResult> {
+        if (!this.childStdin) {
+            throw new ControlRequestError('sideQuestion requires --input-format stream-json', 'unsupported')
+        }
+        if (params.signal?.aborted) {
+            throw new ControlRequestError('Side question cancelled', 'side_question_cancelled')
+        }
+
+        const requestId = Math.random().toString(36).substring(2, 15)
+        const request: SideQuestionRequest = {
+            subtype: 'side_question',
+            question: params.question,
+            ...(params.history && params.history.length > 0 ? { history: params.history } : {}),
+        }
+        const sdkRequest: SDKControlRequest = {
+            request_id: requestId,
+            type: 'control_request',
+            request,
+        }
+        const childStdin = this.childStdin
+
+        return new Promise<SDKSideQuestionResult>((resolve, reject) => {
+            let settled = false
+            const cleanup = () => {
+                this.pendingControlResponses.delete(requestId)
+                this.controlProgressListeners.delete(requestId)
+                params.signal?.removeEventListener('abort', onAbort)
+            }
+            const finishResolve = (value: SDKSideQuestionResult) => {
+                if (settled) return
+                settled = true
+                cleanup()
+                resolve(value)
+            }
+            const finishReject = (error: Error) => {
+                if (settled) return
+                settled = true
+                cleanup()
+                reject(error)
+            }
+            const onAbort = () => {
+                try {
+                    const cancelFrame: ControlCancelRequest = {
+                        type: 'control_cancel_request',
+                        request_id: requestId,
+                    }
+                    childStdin.write(JSON.stringify(cancelFrame) + '\n')
+                } catch (writeError) {
+                    logger.debug('[Claude SDK] failed to write control_cancel_request:', writeError)
+                }
+                finishReject(new ControlRequestError('Side question cancelled', 'side_question_cancelled'))
+            }
+
+            if (params.onProgress) {
+                this.controlProgressListeners.set(requestId, params.onProgress)
+            }
+            params.signal?.addEventListener('abort', onAbort, { once: true })
+
+            this.pendingControlResponses.set(requestId, (response) => {
+                if (response.subtype === 'success') {
+                    const payload = response.response as { response?: unknown; synthetic?: unknown } | undefined
+                    const answer = typeof payload?.response === 'string'
+                        ? payload.response
+                        : (typeof response.response === 'string' ? response.response : '')
+                    finishResolve({
+                        response: answer,
+                        ...(typeof payload?.synthetic === 'boolean' ? { synthetic: payload.synthetic } : {}),
+                    })
+                } else {
+                    finishReject(new ControlRequestError(
+                        response.error || 'Side question failed',
+                        response.error_code,
+                    ))
+                }
+            })
+
+            try {
+                childStdin.write(JSON.stringify(sdkRequest) + '\n')
+            } catch (writeError) {
+                finishReject(writeError instanceof Error ? writeError : new Error(String(writeError)))
+            }
+        })
     }
 
     /**
@@ -240,7 +478,7 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
                 if (response.subtype === 'success') {
                     resolve(response)
                 } else {
-                    reject(new Error(response.error))
+                    reject(new ControlRequestError(response.error || 'Control request failed', response.error_code))
                 }
             })
 
@@ -323,6 +561,18 @@ export class Query implements AsyncIterableIterator<SDKMessage> {
         for (const [requestId, controller] of this.cancelControllers.entries()) {
             controller.abort()
             this.cancelControllers.delete(requestId)
+        }
+    }
+
+    private rejectPendingControlResponses(message: string): void {
+        this.controlProgressListeners.clear()
+        for (const [requestId, handler] of this.pendingControlResponses.entries()) {
+            this.pendingControlResponses.delete(requestId)
+            handler({
+                request_id: requestId,
+                subtype: 'error',
+                error: message,
+            })
         }
     }
 }

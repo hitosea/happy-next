@@ -7,13 +7,22 @@ interface SuggestionOptions {
     wrapAround?: boolean;      // If true, wrap around when reaching top/bottom
 }
 
-export function useActiveSuggestions(
+import type { QuickCommand } from '@/utils/quickCommands';
+
+export interface ActiveSuggestionItem {
+    key: string;
+    text: string;
+    component: React.ElementType;
+    bypassClientSlashCommand?: boolean;
+    kind?: 'command' | 'skill' | 'quick-command';
+    scope?: string;
+    source?: string;
+    quickCommand?: QuickCommand;
+}
+
+export function useActiveSuggestions<T extends ActiveSuggestionItem = ActiveSuggestionItem>(
     query: string | null, 
-    handler: (query: string) => Promise<{
-        key: string,
-        text: string,
-        component: React.ElementType
-    }[]>,
+    handler: (query: string) => Promise<T[]>,
     options: SuggestionOptions = {}
 ) {
     const { 
@@ -24,7 +33,7 @@ export function useActiveSuggestions(
 
     // State for suggestions
     const [state, setState] = React.useState<{
-        suggestions: { key: string, text: string, component: React.ElementType }[];
+        suggestions: T[];
         selected: number,
     }>({
         suggestions: [],

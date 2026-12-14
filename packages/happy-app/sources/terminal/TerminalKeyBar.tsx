@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUnistyles } from 'react-native-unistyles';
 import { useKeyboardSpace } from '@/hooks/useKeyboardVisible';
 import { resolveTerminalBarBottomPadding } from './terminalBarPadding';
+import type { QuickCommand } from '@/utils/quickCommands';
 
 /**
  * The keys a soft keyboard cannot produce.
@@ -33,6 +34,10 @@ export interface TerminalKeyBarProps {
     onSend: (data: string) => void;
     /** Which shell this is, shown at the end of the row. Dropped when narrow. */
     status?: string;
+    /** Matching terminal quick commands shown as one-tap toolbar chips. */
+    quickCommands?: readonly QuickCommand[];
+    onQuickCommand?: (command: QuickCommand) => void;
+    onOpenQuickCommands?: () => void;
 }
 
 /**
@@ -55,7 +60,16 @@ const LITERAL_KEYS = ['/', '-', '|', '~'];
 
 const CTRL_C = '\x03';
 
-export const TerminalKeyBar = memo(({ ctrlActive, onToggleCtrl, onKey, onSend, status }: TerminalKeyBarProps) => {
+export const TerminalKeyBar = memo(({
+    ctrlActive,
+    onToggleCtrl,
+    onKey,
+    onSend,
+    status,
+    quickCommands,
+    onQuickCommand,
+    onOpenQuickCommands,
+}: TerminalKeyBarProps) => {
     const { theme } = useUnistyles();
     const { width } = useWindowDimensions();
     const safeArea = useSafeAreaInsets();
@@ -111,6 +125,21 @@ export const TerminalKeyBar = memo(({ ctrlActive, onToggleCtrl, onKey, onSend, s
                 />
                 {LITERAL_KEYS.map((char) => (
                     <BarButton key={char} colors={barColors} label={char} onPress={() => onKey(char)} />
+                ))}
+                {onOpenQuickCommands ? (
+                    <BarButton
+                        colors={barColors}
+                        label="⚡"
+                        onPress={onOpenQuickCommands}
+                    />
+                ) : null}
+                {quickCommands?.slice(0, 6).map((cmd) => (
+                    <BarButton
+                        key={cmd.id}
+                        colors={barColors}
+                        label={cmd.name}
+                        onPress={() => onQuickCommand?.(cmd)}
+                    />
                 ))}
             </ScrollView>
             {status && width >= STATUS_MIN_WINDOW_WIDTH ? (

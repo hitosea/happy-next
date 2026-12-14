@@ -83,6 +83,7 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
     const [hoverListHandle, setHoverListHandle] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [bodyWidth, setBodyWidth] = useState(0);
+    const [quickCommandsSeq, setQuickCommandsSeq] = useState(0);
 
     const wanted = dragHeight ?? (maximized ? Number.MAX_SAFE_INTEGER : storedHeight ?? TERMINAL_PANEL_DEFAULT_HEIGHT);
     // Before the column has been measured there is nothing to bound by yet.
@@ -284,6 +285,7 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
                 >
                     {title}
                 </Text>
+                {headerButton('quick', t('quickCommands.title'), () => setQuickCommandsSeq((n) => n + 1), !activeTab)}
                 {headerButton('add', t('terminalSession.newTerminal'), handleNewHere, isBusy)}
                 {/* With the list hidden, or too narrow for its own, there is nowhere else to close
                     the shell on screen from. */}
@@ -316,9 +318,11 @@ export const TerminalPanel = memo(({ open, columnHeight }: { open: boolean; colu
                                     <TerminalScreen
                                         active={isActive && open}
                                         autoFocus={engaged}
+                                        cwd={tab.terminal.cwd}
                                         keyBar={false}
                                         machineId={tab.machineId}
                                         onExit={() => handleCloseTerminal(tab)}
+                                        openQuickCommandsSeq={quickCommandsSeq}
                                         terminalId={tab.terminal.id}
                                     />
                                 </View>

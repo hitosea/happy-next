@@ -1,7 +1,10 @@
-import { CommandSuggestion, FileMentionSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
+import type { AgentModel } from 'happy-wire';
+import { CommandSuggestion, FileMentionSuggestion, QuickCommandSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
 import * as React from 'react';
 import { searchFiles, FileItem } from '@/sync/suggestionFile';
 import { searchCommands, getAllCommands, getCapabilityCommands, CommandItem } from '@/sync/suggestionCommands';
+import { isNonBuiltInSlashSkill } from '@/utils/clientSlashCommands';
+import { filterQuickCommands, resolveSessionRepoKey, type QuickCommand } from '@/utils/quickCommands';
 import {
     searchSkills,
     searchCapabilitySkills,
@@ -41,23 +44,59 @@ async function ensureSessionCapabilities(sessionId: string): Promise<void> {
     return fetchPromise;
 }
 
-type Suggestion = {
+export type Suggestion = {
     key: string;
     text: string;
     component: React.ComponentType;
+    /** Non-built-in skill / custom command selection should bypass client built-in slash command interception. */
+    bypassClientSlashCommand?: boolean;
+    kind?: 'command' | 'skill' | 'quick-command';
+    scope?: string;
+    source?: string;
+    quickCommand?: QuickCommand;
 };
 
 function toCommandSuggestions(commands: CommandItem[]): Suggestion[] {
-    return commands.map((cmd) => ({
-        key: `cmd-${cmd.command}`,
-        text: `/${cmd.command}`,
-        component: () => React.createElement(CommandSuggestion, {
-            command: cmd.command,
-            description: cmd.description,
-            scope: cmd.scope,
-            kind: cmd.kind,
-            source: cmd.source,
-        })
+    return commands.map((cmd) => {
+        const isSkill = isNonBuiltInSlashSkill(cmd);
+        const key = isSkill
+            ? `cmd-skill-${cmd.scope ?? 'CUSTOM'}-${cmd.source ?? ''}-${cmd.command}`
+            : `cmd-${cmd.command}`;
+        return {
+            key,
+            text: `/${cmd.command}`,
+            ...(isSkill ? {
+                bypassClientSlashCommand: true,
+                kind: cmd.kind ?? 'skill',
+                scope: cmd.scope,
+                source: cmd.source,
+            } : {}),
+            component: () => React.createElement(CommandSuggestion, {
+                command: cmd.command,
+                description: cmd.description,
+                descriptionKey: cmd.descriptionKey,
+                argumentHint: cmd.argumentHint,
+                scope: cmd.scope,
+                kind: cmd.kind,
+                source: cmd.source,
+            })
+        };
+    });
+}
+
+function toQuickCommandSuggestions(quickCommands: QuickCommand[]): Suggestion[] {
+    return quickCommands.map((qc) => ({
+        key: `quick-${qc.id}`,
+        text: qc.content,
+        kind: 'quick-command',
+        scope: qc.scope,
+        quickCommand: qc,
+        component: () => React.createElement(QuickCommandSuggestion, {
+            name: qc.name,
+            content: qc.content,
+            scope: qc.scope,
+            autoSubmit: qc.autoSubmit,
+        }),
     }));
 }
 
@@ -68,6 +107,10 @@ function toSkillSuggestions(skills: SkillItem[]): Suggestion[] {
         return {
             key: `skill-${scope}-${skill.path}`,
             text: `$${skill.name}`,
+            bypassClientSlashCommand: true,
+            kind: 'skill',
+            scope,
+            source,
             component: () => React.createElement(SkillSuggestion, {
                 name: skill.name,
                 description: skill.shortDescription || skill.description,
@@ -124,16 +167,19 @@ function rankSlashSuggestions(commands: CommandItem[], skills: SkillItem[], agen
     }).map((entry) => entry.suggestion);
 }
 
-export async function getCommandSuggestions(sessionId: string, query: string): Promise<{
-    key: string;
-    text: string;
-    component: React.ComponentType;
-}[]> {
+export async function getCommandSuggestions(
+    sessionId: string,
+    query: string,
+    options?: { agentModels?: readonly AgentModel[] },
+): Promise<Suggestion[]> {
     const searchTerm = query.slice(1);
 
     try {
         await ensureSessionCapabilities(sessionId);
-        return toCommandSuggestions(await searchCommands(sessionId, searchTerm));
+        const matched = options?.agentModels
+            ? await searchCommands(sessionId, searchTerm, { agentModels: options.agentModels })
+            : await searchCommands(sessionId, searchTerm);
+        return toCommandSuggestions(matched);
     } catch (error) {
         console.error('Error fetching command suggestions:', error);
         return [];
@@ -184,11 +230,11 @@ export async function getFileMentionSuggestions(sessionId: string, query: string
     }
 }
 
-export async function getSuggestions(sessionId: string, query: string): Promise<{
-    key: string;
-    text: string;
-    component: React.ComponentType;
-}[]> {
+export async function getSuggestions(
+    sessionId: string,
+    query: string,
+    options?: { agentModels?: readonly AgentModel[] },
+): Promise<Suggestion[]> {
     if (!query || query.length === 0) {
         return [];
     }
@@ -198,13 +244,29 @@ export async function getSuggestions(sessionId: string, query: string): Promise<
         // the rest of the query: it may return that command's subcommands, or no
         // suggestions when the command only accepts free-form arguments.
         if (/\s/.test(query)) {
-            return getCommandSuggestions(sessionId, query);
+            return getCommandSuggestions(sessionId, query, options);
         }
 
         try {
             await ensureSessionCapabilities(sessionId);
-            const agent = getSession(sessionId)?.metadata?.flavor ?? 'claude';
-            return rankSlashSuggestions(getAllCommands(sessionId), getSkillsFromSession(sessionId), agent, query.slice(1));
+            const session = getSession(sessionId);
+            const agent = session?.metadata?.flavor ?? 'claude';
+            const commands = options?.agentModels
+                ? getAllCommands(sessionId, { agentModels: options.agentModels })
+                : getAllCommands(sessionId);
+            const slashSuggestions = rankSlashSuggestions(commands, getSkillsFromSession(sessionId), agent, query.slice(1));
+            const allQuickCommands = storage.getState().settings?.quickCommands ?? [];
+            const matchingQuick = allQuickCommands.length > 0
+                ? filterQuickCommands(allQuickCommands, {
+                    action: 'agent-prompt',
+                    repoKey: resolveSessionRepoKey(session?.metadata),
+                    query: query.slice(1),
+                })
+                : [];
+            if (matchingQuick.length === 0) {
+                return slashSuggestions;
+            }
+            return [...toQuickCommandSuggestions(matchingQuick), ...slashSuggestions];
         } catch (error) {
             console.error('Error fetching slash suggestions:', error);
             return [];

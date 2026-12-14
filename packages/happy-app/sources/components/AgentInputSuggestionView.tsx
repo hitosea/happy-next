@@ -3,7 +3,7 @@ import { View, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
-import { t } from '@/text';
+import { t, type TranslationKey } from '@/text';
 
 type SuggestionScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 
@@ -40,12 +40,15 @@ const ScopeBadge = React.memo(({ scope, source }: { scope: SuggestionScope; sour
 interface CommandSuggestionProps {
     command: string;
     description?: string;
+    descriptionKey?: string;
+    argumentHint?: string;
     scope?: SuggestionScope;
     kind?: 'command' | 'skill';
     source?: string;
 }
 
-export const CommandSuggestion = React.memo(({ command, description, scope, kind, source }: CommandSuggestionProps) => {
+export const CommandSuggestion = React.memo(({ command, description, descriptionKey, argumentHint, scope, kind, source }: CommandSuggestionProps) => {
+    const resolvedDescription = descriptionKey ? t(descriptionKey as TranslationKey) : description;
     return (
         <View style={styles.suggestionContainer}>
             <View style={styles.iconContainer}>
@@ -55,23 +58,72 @@ export const CommandSuggestion = React.memo(({ command, description, scope, kind
                     color={styles.iconColor.color}
                 />
             </View>
-            <Text 
-                style={[styles.commandText, { marginRight: (description || scope) ? 12 : 0 }]}
-                numberOfLines={1}
-            >
-                {command}
-            </Text>
-            {description ? (
+            <View style={[styles.commandTitleGroup, { marginRight: (resolvedDescription || scope) ? 12 : 0 }]}>
+                <Text
+                    style={styles.commandText}
+                    numberOfLines={1}
+                >
+                    {command}
+                </Text>
+                {argumentHint ? (
+                    <Text
+                        style={styles.argumentHintText}
+                        numberOfLines={1}
+                    >
+                        {argumentHint}
+                    </Text>
+                ) : null}
+            </View>
+            {resolvedDescription ? (
                 <Text
                     style={styles.descriptionText}
                     numberOfLines={1}
                 >
-                    {description}
+                    {resolvedDescription}
                 </Text>
             ) : scope ? (
                 <View style={styles.descriptionSpacer} />
             ) : null}
             {scope && <ScopeBadge scope={scope} source={source} />}
+        </View>
+    );
+});
+
+interface QuickCommandSuggestionProps {
+    name: string;
+    content: string;
+    scope: 'global' | 'repo';
+    autoSubmit?: boolean;
+}
+
+export const QuickCommandSuggestion = React.memo(({ name, content, scope, autoSubmit }: QuickCommandSuggestionProps) => {
+    const preview = content.replace(/\s+/g, ' ').trim();
+    return (
+        <View style={styles.suggestionContainer}>
+            <View style={[styles.iconContainer, styles.quickIconContainer]}>
+                <Ionicons
+                    name={autoSubmit ? 'flash' : 'flash-outline'}
+                    size={16}
+                    color={styles.quickBadgeText.color}
+                />
+            </View>
+            <Text
+                style={[styles.commandText, { marginRight: 10 }]}
+                numberOfLines={1}
+            >
+                {name}
+            </Text>
+            <Text
+                style={styles.descriptionText}
+                numberOfLines={1}
+            >
+                {preview}
+            </Text>
+            <View style={[styles.scopeBadge, styles.quickBadge]}>
+                <Text style={[styles.scopeBadgeText, styles.quickBadgeText]} numberOfLines={1}>
+                    {scope === 'repo' ? t('quickCommands.badgeRepo') : t('quickCommands.badgeQuick')}
+                </Text>
+            </View>
         </View>
     );
 });
@@ -155,12 +207,24 @@ const styles = StyleSheet.create((theme, runtime) => ({
         paddingVertical: 12,
         height: 48,
     },
+    commandTitleGroup: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        flexShrink: 1,
+        gap: 6,
+    },
     commandText: {
         flexShrink: 1,
         fontSize: 14,
         color: theme.colors.text,
         fontWeight: '600',
         ...Typography.default('semiBold'),
+    },
+    argumentHintText: {
+        flexShrink: 0,
+        fontSize: 12,
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
     },
     descriptionText: {
         flex: 1,
@@ -242,5 +306,18 @@ const styles = StyleSheet.create((theme, runtime) => ({
     },
     badgeSystemText: {
         color: theme.colors.textSecondary,
+    },
+    quickIconContainer: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(255, 159, 10, 0.18)'
+            : 'rgba(255, 149, 0, 0.12)',
+    },
+    quickBadge: {
+        backgroundColor: runtime.themeName === 'dark'
+            ? 'rgba(255, 159, 10, 0.20)'
+            : 'rgba(255, 149, 0, 0.14)',
+    },
+    quickBadgeText: {
+        color: runtime.themeName === 'dark' ? '#FFB340' : '#C76A00',
     },
 }));

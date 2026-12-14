@@ -96,8 +96,20 @@ export interface SDKControlResponse extends SDKMessage {
         request_id: string
         subtype: 'success' | 'error'
         error?: string
+        error_code?: string
         response?: unknown
     }
+}
+
+export interface SDKControlRequestProgressMessage extends SDKMessage {
+    type: 'system'
+    subtype: 'control_request_progress'
+    request_id: string
+    status: string
+    attempt?: number
+    max_retries?: number
+    retry_delay_ms?: number
+    error?: string
 }
 
 export interface SDKLog extends SDKMessage {
@@ -128,6 +140,97 @@ export interface InitializeRequest extends ControlRequest {
     subtype: 'initialize'
 }
 
+export interface SDKInitializeAccount {
+    email?: string | null
+    organization?: string | null
+    subscriptionType?: string | null
+    apiProvider?: string | null
+}
+
+/** Subset of Claude Code's `initialize` control response consumed by Happy. */
+export interface SDKInitializeResponse {
+    commands?: SDKCommandInfo[]
+    capabilities?: string[]
+    account?: SDKInitializeAccount | null
+    claude_code_version?: string | null
+}
+
+export const CLAUDE_GET_USAGE_DETACHED_CAPABILITY = 'get_usage_detached_v1' as const
+
+export interface GetUsageRequest extends ControlRequest {
+    subtype: 'get_usage'
+    skip_behaviors?: boolean
+    detached?: boolean
+}
+
+export interface SDKUsageRateLimitBucket {
+    utilization?: number | null
+    resets_at?: string | number | null
+    resetsAt?: string | number | null
+    status?: string | null
+}
+
+export interface SDKUsageExtraUsage {
+    is_enabled?: boolean
+    monthly_limit?: number | null
+    used_credits?: number | null
+    utilization?: number | null
+    currency?: string | null
+}
+
+export interface SDKUsageRateLimits {
+    five_hour?: SDKUsageRateLimitBucket | null
+    seven_day?: SDKUsageRateLimitBucket | null
+    seven_day_opus?: SDKUsageRateLimitBucket | null
+    seven_day_sonnet?: SDKUsageRateLimitBucket | null
+    seven_day_oauth_apps?: SDKUsageRateLimitBucket | null
+    seven_day_cowork?: SDKUsageRateLimitBucket | null
+    extra_usage?: SDKUsageExtraUsage | null
+    [key: string]: unknown
+}
+
+export interface SDKUsageSessionStats {
+    total_cost_usd?: number | null
+    total_api_duration_ms?: number | null
+    total_duration_ms?: number | null
+    total_lines_added?: number | null
+    total_lines_removed?: number | null
+    model_usage?: Record<string, {
+        inputTokens?: number
+        outputTokens?: number
+        input_tokens?: number
+        output_tokens?: number
+        cacheReadInputTokens?: number
+        cacheCreationInputTokens?: number
+        costUSD?: number
+    }> | null
+}
+
+export interface SDKUsageResponse {
+    session?: SDKUsageSessionStats | null
+    subscription_type?: string | null
+    rate_limits_available?: boolean | null
+    rate_limits?: SDKUsageRateLimits | null
+    behaviors?: unknown
+    error?: string | null
+}
+
+export interface SDKRateLimitInfo {
+    status?: 'allowed' | 'allowed_warning' | 'rejected' | string
+    rateLimitType?: string
+    utilization?: number | null
+    resetsAt?: number | null
+    isUsingOverage?: boolean
+    overageStatus?: string
+    overageResetsAt?: number | null
+    [key: string]: unknown
+}
+
+export interface SDKRateLimitEventMessage extends SDKMessage {
+    type: 'rate_limit_event'
+    rate_limit_info?: SDKRateLimitInfo
+}
+
 /** A slash command / skill as reported by Claude Code's `initialize` control response. */
 export interface SDKCommandInfo {
     name: string
@@ -135,6 +238,20 @@ export interface SDKCommandInfo {
     argumentHint?: string
     aliases?: string[]
     builtin?: boolean
+}
+
+/** Alias kept for callers importing SDKInitializeResult. */
+export type SDKInitializeResult = SDKInitializeResponse
+
+export interface SideQuestionRequest extends ControlRequest {
+    subtype: 'side_question'
+    question: string
+    history?: Array<{ question: string; response: string }>
+}
+
+export interface SDKSideQuestionResult {
+    response: string
+    synthetic?: boolean
 }
 
 export interface GetContextUsageRequest extends ControlRequest {
@@ -258,5 +375,12 @@ export class AbortError extends Error {
     constructor(message: string) {
         super(message)
         this.name = 'AbortError'
+    }
+}
+
+export class ControlRequestError extends Error {
+    constructor(message: string, public readonly code?: string) {
+        super(message)
+        this.name = 'ControlRequestError'
     }
 }

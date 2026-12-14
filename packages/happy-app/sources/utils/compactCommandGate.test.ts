@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+    getCompactBlockReason,
+    hasCompactSlashCommandArguments,
     isCompactSlashCommandInput,
     isCompactUnsupportedForFlavor,
     shouldBlockCompactInput,
@@ -46,5 +48,25 @@ describe('compactCommandGate', () => {
         expect(shouldBlockCompactInput('/compact', 'qodercn')).toBe(false);
         expect(shouldBlockCompactInput('/compact', 'antigravity')).toBe(false);
         expect(shouldBlockCompactInput('/compact', 'deepseek')).toBe(false);
+    });
+
+    it('blocks /compact with arguments for codex and deepseek while allowing claude/antigravity/qoder/qodercn', () => {
+        expect(hasCompactSlashCommandArguments('/compact')).toBe(false);
+        expect(hasCompactSlashCommandArguments('/compact   ')).toBe(false);
+        expect(hasCompactSlashCommandArguments('/compact focus on tests')).toBe(true);
+
+        expect(getCompactBlockReason('/compact focus on tests', 'codex')).toBe('arguments-not-supported');
+        expect(getCompactBlockReason('/compact focus on tests', 'deepseek')).toBe('arguments-not-supported');
+        expect(shouldBlockCompactInput('/compact focus on tests', 'codex')).toBe(true);
+        expect(shouldBlockCompactInput('/compact focus on tests', 'deepseek')).toBe(true);
+
+        expect(getCompactBlockReason('/compact', 'codex')).toBeNull();
+        expect(getCompactBlockReason('/compact', 'deepseek')).toBeNull();
+
+        expect(getCompactBlockReason('/compact focus on tests', 'claude')).toBeNull();
+        expect(getCompactBlockReason('/compact focus on tests', 'antigravity')).toBeNull();
+        expect(getCompactBlockReason('/compact focus on tests', 'qoder')).toBeNull();
+        expect(getCompactBlockReason('/compact focus on tests', 'qodercn')).toBeNull();
+        expect(getCompactBlockReason('/compact', 'gemini')).toBe('unsupported');
     });
 });
