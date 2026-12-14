@@ -1,15 +1,25 @@
-import { getVoiceSession, isVoiceSessionStarted, setCurrentRealtimeSessionId } from '../RealtimeSession';
+import {
+    getVoiceSession,
+    isVoiceSessionStarted,
+    registerOnRealtimeStopped,
+    setCurrentRealtimeSessionId,
+} from '../RealtimeSession';
+import {
+    notifySessionHistoryLoaded,
+    notifySessionMessagesUpdated,
+    seedAnnouncedMessageBaseline,
+} from '../happyVoiceRelay';
 import {
     formatNewMessages,
-    formatPermissionRequest,
-    formatReadyEvent,
     formatSessionFull,
     formatSessionOffline,
     formatSessionOnline
 } from './contextFormatters';
 import { storage, getSession } from '@/sync/storage';
+import { getSessionName } from '@/utils/sessionUtils';
 import { Message } from '@/sync/typesMessage';
 import { VOICE_CONFIG } from '../voiceConfig';
+import { recordVoiceSessionChange } from '../voiceTranscriptStore';
 
 /**
  * Centralized voice assistant hooks for multi-session context updates.
@@ -25,6 +35,10 @@ interface SessionMetadata {
 
 let shownSessions = new Set<string>();
 let lastFocusSession: string | null = null;
+
+registerOnRealtimeStopped(() => {
+    shownSessions.clear();
+});
 
 function reportContextualUpdate(update: string | null | undefined) {
     if (VOICE_CONFIG.ENABLE_DEBUG_LOGGING) {
@@ -99,6 +113,11 @@ export const voiceHooks = {
         if (lastFocusSession === sessionId) return;
         lastFocusSession = sessionId;
         setCurrentRealtimeSessionId(sessionId);
+        seedAnnouncedMessageBaseline(sessionId);
+        if (isVoiceSessionStarted()) {
+            const session = getSession(sessionId);
+            recordVoiceSessionChange(sessionId, session ? getSessionName(session) : null, 'focused');
+        }
         // Happy Voice treats focus as a hard context switch.
         // Force re-sending a full snapshot so downstream can replace old session context.
         shownSessions.delete(sessionId);
@@ -115,15 +134,21 @@ export const voiceHooks = {
     /**
      * Called when the agent requests permission for a tool use
      */
-    onPermissionRequested(sessionId: string, requestId: string, toolName: string, toolArgs: any) {
+    onPermissionRequested(sessionId: string, _requestId: string, toolName: string, _toolArgs: any) {
         if (VOICE_CONFIG.DISABLE_PERMISSION_REQUESTS) return;
 
-        if (sessionId !== lastFocusSession) {
-            reportTextUpdate(`background-session-permission:${sessionId}`, 'permission');
-            return;
+        if (sessionId === lastFocusSession) {
+            reportSession(sessionId);
         }
-        reportSession(sessionId);
-        reportTextUpdate(formatPermissionRequest(sessionId, requestId, toolName, toolArgs), 'permission');
+        reportTextUpdate(JSON.stringify({ sessionId, toolName }), 'permission');
+    },
+
+    /**
+     * Called when historical/backfilled messages finish loading for a session.
+     * Seeds the announced baseline so historical replies are never auto-spoken.
+     */
+    onHistoryLoaded(sessionId: string) {
+        notifySessionHistoryLoaded(sessionId);
     },
 
     /**
@@ -131,6 +156,9 @@ export const voiceHooks = {
      */
     onMessages(sessionId: string, messages: Message[]) {
         if (VOICE_CONFIG.DISABLE_MESSAGES) return;
+        // Always notify the reply relay first so a late HTTP-outbox reply still
+        // triggers speech even after the user navigated back to the session list.
+        notifySessionMessagesUpdated(sessionId);
         if (sessionId !== lastFocusSession) return;
 
         reportSession(sessionId);
@@ -166,12 +194,10 @@ export const voiceHooks = {
     onReady(sessionId: string) {
         if (VOICE_CONFIG.DISABLE_READY_EVENTS) return;
 
-        if (sessionId !== lastFocusSession) {
-            reportTextUpdate(`background-session-ready:${sessionId}`, 'ready');
-            return;
+        if (sessionId === lastFocusSession) {
+            reportSession(sessionId);
         }
-        reportSession(sessionId);
-        reportTextUpdate(formatReadyEvent(sessionId), 'ready');
+        reportTextUpdate(JSON.stringify({ sessionId }), 'ready');
     },
 
     /**

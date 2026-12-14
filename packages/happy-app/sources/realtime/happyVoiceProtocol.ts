@@ -66,9 +66,71 @@ export function buildAgentCommand(command: string, message: string): ArrayBuffer
     return encodeFitting({ Command: command, InterruptMode: INTERRUPT_MEDIUM, Message: message }, 'Message', 'ctrl');
 }
 
+/**
+ * Split speech text into chunks so each `ExternalTextToSpeech` ctrl command fits
+ * inside Volcano RTC's 1KB binary-message ceiling without mid-sentence truncation.
+ * Prefers natural sentence/clause boundaries before falling back to hard splits.
+ */
+export function splitSpeechForCtrlChunks(command: string, text: string): string[] {
+    const trimmed = text.trim();
+    if (!trimmed) return [];
+    const enc = new TextEncoder();
+    const fits = (candidate: string) =>
+        enc.encode(JSON.stringify({ Command: command, InterruptMode: INTERRUPT_MEDIUM, Message: candidate })).length <= RTC_MSG_MAX_BYTES;
+    if (fits(trimmed)) return [trimmed];
+
+    const chunks: string[] = [];
+    let rest = trimmed;
+    const boundaryRe = /[。！？.!?\n；;，,\s]/g;
+
+    while (rest.length > 0) {
+        if (fits(rest)) {
+            chunks.push(rest);
+            break;
+        }
+        // Binary search the longest prefix of `rest` that fits inside the byte budget.
+        let lo = 1;
+        let hi = rest.length;
+        while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (fits(rest.slice(0, mid))) lo = mid;
+            else hi = mid - 1;
+        }
+        let splitAt = lo;
+        // Prefer the last sentence/clause boundary in the second half of the window.
+        const window = rest.slice(0, splitAt);
+        let bestBoundary = -1;
+        let match: RegExpExecArray | null;
+        boundaryRe.lastIndex = 0;
+        while ((match = boundaryRe.exec(window)) !== null) {
+            const pos = match.index + 1;
+            if (pos >= Math.floor(splitAt * 0.45)) {
+                bestBoundary = pos;
+            }
+        }
+        if (bestBoundary > 0) {
+            splitAt = bestBoundary;
+        }
+        const piece = rest.slice(0, splitAt).trim();
+        if (piece) chunks.push(piece);
+        rest = rest.slice(splitAt).trim();
+    }
+    return chunks;
+}
+
+export interface VoiceSubtitleItem {
+    userId: string;
+    text: string;
+    definite: boolean;
+    paragraph: boolean;
+    sequence?: number;
+    roundId?: number;
+}
+
 export type AgentEvent =
     | { kind: 'mode'; mode: 'thinking' | 'speaking' | 'idle' }
-    | { kind: 'tool'; payload: unknown };
+    | { kind: 'tool'; payload: unknown }
+    | { kind: 'subtitle'; items: VoiceSubtitleItem[] };
 
 /** Decode an incoming RTC binary message into a semantic event, or null to ignore. */
 export function parseAgentMessage(buffer: ArrayBuffer): AgentEvent | null {
@@ -98,6 +160,29 @@ export function parseAgentMessage(buffer: ArrayBuffer): AgentEvent | null {
             return null;
         }
     }
-    // 'subv' (subtitles) etc. are ignored for now.
+    if (type === 'subv') {
+        try {
+            const parsed = JSON.parse(value) as { data?: Array<Record<string, unknown>> };
+            const rawItems = Array.isArray(parsed?.data) ? parsed.data : [];
+            const items: VoiceSubtitleItem[] = [];
+            for (const item of rawItems) {
+                const text = typeof item?.text === 'string' ? item.text.trim() : '';
+                if (!text) continue;
+                items.push({
+                    userId: typeof item.userId === 'string' ? item.userId : '',
+                    text,
+                    definite: Boolean(item.definite),
+                    paragraph: Boolean(item.paragraph),
+                    sequence: typeof item.sequence === 'number' ? item.sequence : undefined,
+                    roundId: typeof item.roundId === 'number' ? item.roundId : undefined,
+                });
+            }
+            if (items.length > 0) {
+                return { kind: 'subtitle', items };
+            }
+        } catch {
+            return null;
+        }
+    }
     return null;
 }

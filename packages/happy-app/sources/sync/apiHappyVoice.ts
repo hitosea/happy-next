@@ -139,6 +139,35 @@ function getVoiceGatewayHeaders(auth: VoiceAuthTokenResponse) {
     };
 }
 
+/**
+ * POST JSON to the voice gateway using the cached session-less auth token,
+ * transparently refreshing once on 401 so long calls never fail stop/clean.
+ */
+async function postVoiceGatewayWithAuthRetry(
+    path: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+): Promise<Response> {
+    let voiceAuth = await getVoiceAuthToken(undefined, { signal });
+    let response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}${path}`, {
+        method: 'POST',
+        headers: getVoiceGatewayHeaders(voiceAuth),
+        body: JSON.stringify(body),
+        signal,
+    });
+    if (response.status === 401) {
+        clearVoiceAuthTokenCache();
+        voiceAuth = await getVoiceAuthToken(undefined, { forceRefresh: true, signal });
+        response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}${path}`, {
+            method: 'POST',
+            headers: getVoiceGatewayHeaders(voiceAuth),
+            body: JSON.stringify(body),
+            signal,
+        });
+    }
+    return response;
+}
+
 export async function startHappyVoiceSession(
     sessionId: string,
     initialContextPayload?: HappyVoiceContextPayload,
@@ -177,12 +206,7 @@ export async function startHappyVoiceSession(
 }
 
 export async function stopHappyVoiceSession(gatewaySessionId: string): Promise<void> {
-    const voiceAuth = await getVoiceAuthToken();
-    const response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/session/stop`, {
-        method: 'POST',
-        headers: getVoiceGatewayHeaders(voiceAuth),
-        body: JSON.stringify({ gatewaySessionId }),
-    });
+    const response = await postVoiceGatewayWithAuthRetry('/v1/voice/session/stop', { gatewaySessionId });
 
     if (!response.ok) {
         const errorText = await response.text();
@@ -258,25 +282,27 @@ export async function fetchSpeechStreamStatus(audioUrl: string, signal?: AbortSi
     return (await response.json()) as SpeechStreamStatus;
 }
 
+// Keep safely under happy-voice `/v1/voice/clean` schema cap (5000 chars) so
+// long replies still get LLM-cleaned instead of hitting 400 and degrading to regex.
+const MAX_CLEAN_SPEECH_INPUT_CHARS = 4800;
+
 /**
  * LLM-clean text for speech via the gateway (regex fallback). Used by the in-call
  * "announce Happy's reply" path before handing text to ExternalTextToSpeech.
  * Always resolves to speakable text — falls back to client-side regex on any error.
  */
 export async function cleanSpeechText(text: string): Promise<string> {
+    const trimmedInput = text.length > MAX_CLEAN_SPEECH_INPUT_CHARS
+        ? text.slice(0, MAX_CLEAN_SPEECH_INPUT_CHARS)
+        : text;
     try {
-        const voiceAuth = await getVoiceAuthToken();
-        const response = await fetch(`${getVoiceGatewayUrlFromAuth(voiceAuth)}/v1/voice/clean`, {
-            method: 'POST',
-            headers: getVoiceGatewayHeaders(voiceAuth),
-            body: JSON.stringify({ text }),
-        });
+        const response = await postVoiceGatewayWithAuthRetry('/v1/voice/clean', { text: trimmedInput });
         if (!response.ok) {
             throw new Error(`Failed to clean speech: ${response.status}`);
         }
         const data = (await response.json()) as { text?: string };
-        return (data.text && data.text.trim()) || cleanForSpeech(text);
+        return (data.text && data.text.trim()) || cleanForSpeech(trimmedInput);
     } catch {
-        return cleanForSpeech(text);
+        return cleanForSpeech(trimmedInput);
     }
 }

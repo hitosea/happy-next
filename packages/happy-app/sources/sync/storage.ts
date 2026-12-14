@@ -208,6 +208,7 @@ interface StorageState {
     sharedSessionsLoaded: boolean;
     realtimeStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
     realtimeMode: 'idle' | 'speaking' | 'thinking';
+    realtimeSessionId: string | null;
     microphoneMuted: boolean;
     socketStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
     orchestratorActivity: Record<string, Record<string, string[]>>;
@@ -271,6 +272,7 @@ interface StorageState {
     isMutableToolCall: (sessionId: string, callId: string) => boolean;
     setRealtimeStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => void;
     setRealtimeMode: (mode: 'idle' | 'speaking' | 'thinking', immediate?: boolean) => void;
+    setRealtimeSessionId: (sessionId: string | null) => void;
     clearRealtimeModeDebounce: () => void;
     setMicrophoneMuted: (muted: boolean) => void;
     setSocketStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => void;
@@ -577,6 +579,7 @@ export const storage = create<StorageState>()((set, get) => {
         sessionGitStatus: {},
         realtimeStatus: 'disconnected',
         realtimeMode: 'idle',
+        realtimeSessionId: null,
         microphoneMuted: false,
         socketStatus: 'disconnected',
         orchestratorActivity: {},
@@ -1536,6 +1539,10 @@ export const storage = create<StorageState>()((set, get) => {
         setRealtimeStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => set((state) => ({
             ...state,
             realtimeStatus: status
+        })),
+        setRealtimeSessionId: (sessionId: string | null) => set((state) => ({
+            ...state,
+            realtimeSessionId: sessionId
         })),
         setRealtimeMode: (mode: 'idle' | 'speaking' | 'thinking', immediate?: boolean) => {
             if (immediate) {
@@ -2919,6 +2926,10 @@ export function useRealtimeStatus(): 'disconnected' | 'connecting' | 'connected'
 
 export function useRealtimeMode(): 'idle' | 'speaking' | 'thinking' {
     return storage(useShallow((state) => state.realtimeMode));
+}
+
+export function useRealtimeSessionId(): string | null {
+    return storage(useShallow((state) => state.realtimeSessionId));
 }
 
 export function useMicrophoneMuted(): boolean {

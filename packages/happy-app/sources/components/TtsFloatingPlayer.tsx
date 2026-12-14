@@ -13,101 +13,113 @@ import { useSession } from '@/sync/storage';
 import { getSessionName } from '@/utils/sessionUtils';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 
-const PILL_SIZE = 40;
-// How far the docked half-pill hides beyond the screen edge (drags show the
-// whole circle; docking tucks the flat side away to keep the footprint slim).
-const PILL_TUCK = 6;
 const PANEL_MAX_WIDTH = 300;
 const EDGE_MARGIN = 8;
 const AUTO_COLLAPSE_MS = 5000;
 // Plain ease-out — snapping must not bounce.
 const TIMING = { duration: 220, easing: Easing.out(Easing.cubic) };
 
-type Side = 'left' | 'right';
-
-// Dragged position/side survive hide/remount for the rest of the app run.
-let savedY: number | null = null;
-let savedSide: Side = 'right';
-function saveY(v: number) {
-    savedY = v;
-}
+export type FloatingSide = 'left' | 'right';
 
 function clamp(v: number, min: number, max: number) {
     'worklet';
     return Math.min(max, Math.max(min, v));
 }
 
+export interface TtsFloatingPanelProps {
+    expanded: boolean;
+    side: FloatingSide;
+    anchorY: number;
+    /** Extra horizontal offset from screen edge (e.g. when a collapsed sibling pill sits on the same edge). */
+    edgeOffset?: number;
+    onCollapse: () => void;
+    /** Fired after the collapse slide-out animation completes and the panel unmounts. */
+    onCollapseComplete?: () => void;
+    onAnchorChange: (side: FloatingSide, y: number) => void;
+}
+
 /**
- * WeChat-style floating "read aloud" widget, mounted once at the app root and
- * visible on every screen while the global TTS queue is active. Collapsed: a
- * small pill; expanded: the queue panel (draggable by its title) — tap a row to
- * jump to its session, ✕ on the current row stops it (queue continues), ✕ on a
- * queued row removes it. Both states drag freely and snap to the nearer edge
- * on release; mirrored styling when docked left.
+ * Independent floating "read aloud" queue popover card.
+ * Triggered from the unified edge floating pill (`FloatingAudioDock`): tap a row
+ * to jump to its session, ✕ on the current row stops it (queue continues), ✕ on
+ * a queued row removes it. Draggable by its title bar and snaps to left/right
+ * edges while keeping the shared dock anchor in sync.
  */
-export function TtsFloatingPlayer() {
+export function TtsFloatingPanel({
+    expanded,
+    side,
+    anchorY,
+    edgeOffset = 0,
+    onCollapse,
+    onCollapseComplete,
+    onAnchorChange,
+}: TtsFloatingPanelProps) {
     const snap = React.useSyncExternalStore(subscribeTtsQueue, getTtsQueueSnapshot, getTtsQueueSnapshot);
     const { theme } = useUnistyles();
     const insets = useSafeAreaInsets();
     const { height: winH, width: winW } = useWindowDimensions();
-    const navigateToSession = useNavigateToSession();
 
     const minY = insets.top + EDGE_MARGIN;
-    const maxY = winH - insets.bottom - PILL_SIZE - EDGE_MARGIN;
+    const maxY = winH - insets.bottom - 40 - EDGE_MARGIN;
     const panelW = Math.min(PANEL_MAX_WIDTH, winW - EDGE_MARGIN * 2);
 
-    const [side, setSide] = React.useState<Side>(savedSide);
-    const applySide = React.useCallback((s: Side) => {
-        savedSide = s;
-        setSide(s);
-    }, []);
+    const dockLeftX = EDGE_MARGIN + edgeOffset;
+    const dockRightX = Math.max(EDGE_MARGIN, winW - panelW - EDGE_MARGIN - edgeOffset);
+    const collapsedEdgeX = side === 'left' ? -panelW + 34 : winW - 34;
+    const offscreenEdgeX = side === 'left' ? -panelW - 12 : winW + 12;
 
-    const y = useSharedValue(clamp(savedY ?? insets.top + 120, minY, maxY));
-    const x = useSharedValue(savedSide === 'left' ? -PILL_TUCK : winW - PILL_SIZE + PILL_TUCK);
+    const active = snap.current !== null;
+    const [mounted, setMounted] = React.useState(expanded && active);
+    const lastActiveSnapRef = React.useRef(snap);
+    if (active) {
+        lastActiveSnapRef.current = snap;
+    }
+
+    const y = useSharedValue(clamp(anchorY, minY, maxY));
+    const x = useSharedValue(collapsedEdgeX);
     const dragStartX = useSharedValue(0);
     const dragStartY = useSharedValue(0);
     const panelH = useSharedValue(0);
+    const wasExpandedRef = React.useRef(false);
+    const closeFallbackRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const [expanded, setExpanded] = React.useState(false);
-    // The docked pill is a half-circle flush with the edge; while dragging (and
-    // until the snap animation lands) it shows as a full circle.
-    const [pillRound, setPillRound] = React.useState(false);
-    const settlePill = React.useCallback(() => setPillRound(false), []);
+    const finishClose = React.useCallback(() => {
+        if (closeFallbackRef.current) {
+            clearTimeout(closeFallbackRef.current);
+            closeFallbackRef.current = null;
+        }
+        setMounted(false);
+        onCollapseComplete?.();
+    }, [onCollapseComplete]);
+
     const collapseTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    // On web a completed drag still delivers a click to whatever is under the
-    // pointer (RNGH doesn't cancel synthetic clicks there, unlike the native
-    // responder cancellation) — presses check this flag to tell them apart.
     const draggingRef = React.useRef(false);
     const beginDrag = React.useCallback(() => {
         draggingRef.current = true;
-        setPillRound(true);
     }, []);
     const endDrag = React.useCallback(() => {
         setTimeout(() => { draggingRef.current = false; }, 150);
     }, []);
 
-    const collapse = React.useCallback(() => {
+    const clearCollapseTimer = React.useCallback(() => {
         if (collapseTimer.current) {
             clearTimeout(collapseTimer.current);
             collapseTimer.current = null;
         }
-        setExpanded(false);
     }, []);
+
+    const collapse = React.useCallback(() => {
+        clearCollapseTimer();
+        onCollapse();
+    }, [clearCollapseTimer, onCollapse]);
 
     const armCollapseTimer = React.useCallback(() => {
-        if (collapseTimer.current) clearTimeout(collapseTimer.current);
+        clearCollapseTimer();
         collapseTimer.current = setTimeout(() => {
             collapseTimer.current = null;
-            setExpanded(false);
+            onCollapse();
         }, AUTO_COLLAPSE_MS);
-    }, []);
-
-    const expand = React.useCallback(() => {
-        if (draggingRef.current) return;
-        setExpanded(true);
-        armCollapseTimer();
-    }, [armCollapseTimer]);
+    }, [clearCollapseTimer, onCollapse]);
 
     const handleCollapsePress = React.useCallback(() => {
         if (draggingRef.current) return;
@@ -120,11 +132,10 @@ export function TtsFloatingPlayer() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [collapse]);
 
-    // Gestures are recreated per render so the worklets capture fresh bounds.
-    // Two instances of the same drag (RNGH forbids sharing one across
-    // detectors): both move the shared x/y, so pill and panel stay in sync.
-    const makePan = (width: number, dockLeftX: number, dockRightX: number, onLive?: () => void) => Gesture.Pan()
-        .minDistance(6) // plain taps still reach the inner Pressables
+    const navigateToSession = useNavigateToSession();
+
+    const headerPan = Gesture.Pan()
+        .minDistance(6)
         .maxPointers(1)
         .onStart(() => {
             dragStartX.value = x.value;
@@ -132,34 +143,18 @@ export function TtsFloatingPlayer() {
             runOnJS(beginDrag)();
         })
         .onUpdate((e) => {
-            // While dragging the widget stays fully on screen (the pill shows
-            // as a whole circle); the tucked position is only for docking.
-            x.value = clamp(dragStartX.value + e.translationX, 0, winW - width);
+            x.value = clamp(dragStartX.value + e.translationX, 0, winW - panelW);
             y.value = clamp(dragStartY.value + e.translationY, minY, maxY);
-            if (onLive) runOnJS(onLive)();
+            runOnJS(armCollapseTimer)();
         })
         .onFinalize(() => {
-            // Snap to whichever edge the widget's center is closer to.
-            const s: Side = x.value + width / 2 < winW / 2 ? 'left' : 'right';
-            x.value = withTiming(s === 'left' ? dockLeftX : dockRightX, TIMING, (finished) => {
-                if (finished) runOnJS(settlePill)();
-            });
-            runOnJS(saveY)(y.value);
-            runOnJS(applySide)(s);
+            const nextSide: FloatingSide = x.value + panelW / 2 < winW / 2 ? 'left' : 'right';
+            x.value = withTiming(nextSide === 'left' ? dockLeftX : dockRightX, TIMING);
+            runOnJS(onAnchorChange)(nextSide, y.value);
             runOnJS(endDrag)();
-            if (onLive) runOnJS(onLive)();
+            runOnJS(armCollapseTimer)();
         });
 
-    const pillPan = makePan(PILL_SIZE, -PILL_TUCK, winW - PILL_SIZE + PILL_TUCK);
-    // Keep the auto-collapse timer from firing mid-drag.
-    const headerPan = makePan(panelW, EDGE_MARGIN, winW - panelW - EDGE_MARGIN, armCollapseTimer);
-
-    const pillAnimatedStyle = useAnimatedStyle(() => ({
-        transform: [{ translateX: x.value }, { translateY: y.value }],
-    }));
-
-    // The panel shares x/y with the pill but is taller — pull it up so it never
-    // runs past the bottom edge (height known only after layout).
     const panelAnimatedStyle = useAnimatedStyle(() => {
         const maxTop = winH - insets.bottom - EDGE_MARGIN - panelH.value;
         return {
@@ -175,112 +170,112 @@ export function TtsFloatingPlayer() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Re-dock when the widget's width changes (expand/collapse) or the window
-    // resizes/rotates. Animating (not jumping) keeps this from cutting off the
-    // snap animation a moment after applySide() re-renders us.
-    React.useEffect(() => {
-        y.value = clamp(y.value, minY, maxY);
-        const target = expanded
-            ? (side === 'left' ? EDGE_MARGIN : winW - panelW - EDGE_MARGIN)
-            : (side === 'left' ? -PILL_TUCK : winW - PILL_SIZE + PILL_TUCK);
-        x.value = withTiming(target, TIMING, (finished) => {
-            'worklet';
-            if (finished) runOnJS(settlePill)();
-        });
+    const shouldShow = expanded && active;
+
+    React.useLayoutEffect(() => {
+        const clampedY = clamp(anchorY, minY, maxY);
+        y.value = clampedY;
+        const target = side === 'left' ? dockLeftX : dockRightX;
+        let rafId: number | null = null;
+
+        if (shouldShow && !wasExpandedRef.current) {
+            if (closeFallbackRef.current) {
+                clearTimeout(closeFallbackRef.current);
+                closeFallbackRef.current = null;
+            }
+            setMounted(true);
+            // Paint the first frame at the pill's docked edge, then slide out smoothly.
+            x.value = collapsedEdgeX;
+            rafId = requestAnimationFrame(() => {
+                x.value = withTiming(target, TIMING);
+            });
+        } else if (shouldShow) {
+            x.value = withTiming(target, TIMING);
+        } else if (wasExpandedRef.current && mounted) {
+            // Slide smoothly back into the docked edge before unmounting & restoring the pill.
+            if (closeFallbackRef.current) clearTimeout(closeFallbackRef.current);
+            closeFallbackRef.current = setTimeout(finishClose, TIMING.duration + 40);
+            x.value = withTiming(offscreenEdgeX, TIMING, (finished) => {
+                'worklet';
+                if (finished) runOnJS(finishClose)();
+            });
+        } else {
+            x.value = collapsedEdgeX;
+        }
+
+        wasExpandedRef.current = shouldShow;
+        return () => {
+            if (rafId !== null) cancelAnimationFrame(rafId);
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [minY, maxY, winW, expanded, side, panelW]);
+    }, [anchorY, minY, maxY, winW, shouldShow, side, panelW, dockLeftX, dockRightX, collapsedEdgeX, offscreenEdgeX]);
 
-    const active = snap.current !== null;
     React.useEffect(() => {
-        if (!active) collapse();
-    }, [active, collapse]);
-    React.useEffect(() => () => {
-        if (collapseTimer.current) clearTimeout(collapseTimer.current);
-    }, []);
+        if (shouldShow) {
+            armCollapseTimer();
+        } else {
+            clearCollapseTimer();
+        }
+    }, [shouldShow, armCollapseTimer, clearCollapseTimer]);
 
-    if (!active) return null;
+    React.useEffect(() => () => {
+        clearCollapseTimer();
+        if (closeFallbackRef.current) clearTimeout(closeFallbackRef.current);
+    }, [clearCollapseTimer]);
+
+    const displaySnap = active ? snap : lastActiveSnapRef.current;
+    if (!mounted || !displaySnap.current) return null;
 
     return (
         <View style={styles.overlay} pointerEvents="box-none">
-            {expanded ? (
-                <Animated.View
-                    style={[styles.panel, { width: panelW }, panelAnimatedStyle]}
-                    onLayout={onPanelLayout}
-                    // Any interaction inside the panel resets the auto-collapse
-                    // countdown, without claiming the touch.
-                    onStartShouldSetResponderCapture={() => {
-                        armCollapseTimer();
-                        return false;
-                    }}
-                >
-                    <View style={styles.panelHeader}>
-                        <GestureDetector gesture={headerPan}>
-                            <View style={styles.panelTitleArea}>
-                                <Text style={styles.panelTitle}>{t('tts.queueTitle')}</Text>
-                            </View>
-                        </GestureDetector>
-                        <Pressable
-                            onPress={handleCollapsePress}
-                            hitSlop={8}
-                            style={styles.panelCollapse}
-                            accessibilityLabel={t('common.cancel')}
-                        >
-                            <Ionicons
-                                name={side === 'left' ? 'chevron-back' : 'chevron-forward'}
-                                size={18}
-                                color={theme.colors.textSecondary}
-                            />
-                        </Pressable>
-                    </View>
-                    <ScrollView style={styles.panelList} bounces={false}>
+            <Animated.View
+                style={[styles.panel, { width: panelW }, panelAnimatedStyle]}
+                onLayout={onPanelLayout}
+                // Any interaction inside the panel resets the auto-collapse
+                // countdown, without claiming the touch.
+                onStartShouldSetResponderCapture={() => {
+                    armCollapseTimer();
+                    return false;
+                }}
+            >
+                <View style={styles.panelHeader}>
+                    <GestureDetector gesture={headerPan}>
+                        <View style={styles.panelTitleArea}>
+                            <Text style={styles.panelTitle}>{t('tts.queueTitle')}</Text>
+                        </View>
+                    </GestureDetector>
+                    <Pressable
+                        onPress={handleCollapsePress}
+                        hitSlop={8}
+                        style={styles.panelCollapse}
+                        accessibilityLabel={t('common.cancel')}
+                    >
+                        <Ionicons
+                            name={side === 'left' ? 'chevron-back' : 'chevron-forward'}
+                            size={18}
+                            color={theme.colors.textSecondary}
+                        />
+                    </Pressable>
+                </View>
+                <ScrollView style={styles.panelList} bounces={false}>
+                    <QueueRow
+                        item={displaySnap.current}
+                        isCurrent
+                        phase={displaySnap.phase}
+                        onNavigate={handleNavigate}
+                        onInteract={armCollapseTimer}
+                    />
+                    {displaySnap.queue.map((q, i) => (
                         <QueueRow
-                            item={snap.current!}
-                            isCurrent
-                            phase={snap.phase}
+                            key={q.messageId}
+                            item={q}
+                            index={i + 1}
                             onNavigate={handleNavigate}
                             onInteract={armCollapseTimer}
                         />
-                        {snap.queue.map((q, i) => (
-                            <QueueRow
-                                key={q.messageId}
-                                item={q}
-                                index={i + 1}
-                                onNavigate={handleNavigate}
-                                onInteract={armCollapseTimer}
-                            />
-                        ))}
-                    </ScrollView>
-                </Animated.View>
-            ) : (
-                <GestureDetector gesture={pillPan}>
-                    <Animated.View
-                        style={[
-                            styles.pill,
-                            pillRound ? styles.pillCircle : (side === 'left' ? styles.pillLeft : styles.pillRight),
-                            pillAnimatedStyle,
-                        ]}
-                    >
-                        <Pressable style={styles.pillPress} onPress={expand} accessibilityLabel={t('tts.showQueue')}>
-                            {snap.phase === 'loading' ? (
-                                // "small" is ~20px — scale down to sit right in the pill.
-                                <ActivityIndicator size="small" color={theme.colors.textSecondary} style={{ transform: [{ scale: 0.8 }] }} />
-                            ) : (
-                                <AnimatedSpeaker
-                                    size={20}
-                                    color={theme.colors.textSecondary}
-                                    animate={snap.phase === 'playing'}
-                                    mirrored={side === 'left'}
-                                />
-                            )}
-                            {snap.queue.length > 0 && (
-                                <View style={[styles.badge, side === 'left' ? styles.badgeLeftDock : styles.badgeRightDock]}>
-                                    <Text style={styles.badgeText}>{snap.queue.length}</Text>
-                                </View>
-                            )}
-                        </Pressable>
-                    </Animated.View>
-                </GestureDetector>
-            )}
+                    ))}
+                </ScrollView>
+            </Animated.View>
         </View>
     );
 }
@@ -298,7 +293,7 @@ const SPEAKER_WAVES = [
     'M19.4 5.7 A9.6 9.6 0 0 1 19.4 18.3',
 ];
 
-function AnimatedSpeaker(props: { size: number; color: string; animate: boolean; mirrored?: boolean }) {
+export function AnimatedSpeaker(props: { size: number; color: string; animate: boolean; mirrored?: boolean }) {
     const [frame, setFrame] = React.useState(SPEAKER_WAVES.length - 1);
     React.useEffect(() => {
         if (!props.animate) {
@@ -386,68 +381,8 @@ const styles = StyleSheet.create((theme) => ({
         right: 0,
         bottom: 0,
         zIndex: 9998,
-        // Clips the tucked part of the docked pill (also prevents a stray
-        // horizontal scrollbar on web).
+        // Prevents a stray horizontal scrollbar on web while sliding in/out.
         overflow: 'hidden',
-    },
-    pill: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        width: PILL_SIZE,
-        height: PILL_SIZE,
-        backgroundColor: theme.colors.surface,
-        borderWidth: 1,
-        borderColor: theme.colors.divider,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
-        shadowRadius: 6,
-        elevation: 6,
-    },
-    // While dragging: a full, free-floating circle.
-    pillCircle: {
-        borderRadius: PILL_SIZE / 2,
-    },
-    // Docked: half-circle, flat side toward the screen edge (the flat part is
-    // tucked beyond it).
-    pillRight: {
-        borderTopLeftRadius: PILL_SIZE / 2,
-        borderBottomLeftRadius: PILL_SIZE / 2,
-        borderRightWidth: 0,
-    },
-    pillLeft: {
-        borderTopRightRadius: PILL_SIZE / 2,
-        borderBottomRightRadius: PILL_SIZE / 2,
-        borderLeftWidth: 0,
-    },
-    pillPress: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    badge: {
-        position: 'absolute',
-        top: 0,
-        minWidth: 14,
-        height: 14,
-        borderRadius: 7,
-        paddingHorizontal: 3,
-        backgroundColor: '#FF3B30',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    // The badge sits on the inner corner (away from the docked edge).
-    badgeRightDock: {
-        left: 0,
-    },
-    badgeLeftDock: {
-        right: 0,
-    },
-    badgeText: {
-        color: '#ffffff',
-        fontSize: 9,
-        fontWeight: '600',
     },
     panel: {
         position: 'absolute',

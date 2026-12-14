@@ -9,8 +9,7 @@ import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
 import { MachineRail, MACHINE_RAIL_BUTTON_SIZE, MACHINE_RAIL_WIDTH } from './MachineRail';
 import { SidebarSearchRow } from './SidebarSearchRow';
-import { VoiceAssistantStatusBar } from './VoiceAssistantStatusBar';
-import { useRealtimeStatus, useSettingMutable, useScheduledTasksDot } from '@/sync/storage';
+import { useSettingMutable, useScheduledTasksDot } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { MainView } from './MainView';
 import { Image } from 'expo-image';
@@ -244,7 +243,6 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
     const router = useRouter();
     const headerHeight = useHeaderHeight();
     const socketStatus = useSocketStatus();
-    const realtimeStatus = useRealtimeStatus();
     const friendRequests = useFriendRequests();
     const inboxHasContent = useInboxHasContent();
     const dootaskProfile = useDootaskProfile();
@@ -427,9 +425,6 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
                     </View>
                 )}
                 <SidebarSearchRow />
-                {realtimeStatus !== 'disconnected' && (
-                    <VoiceAssistantStatusBar variant="sidebar" />
-                )}
                 <MainView variant="sidebar" />
             </View>
         </View>

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     tlvEncode, tlvDecode, encodeFitting, cleanForSpeech,
-    buildAgentCommand, parseAgentMessage, AGENT_BRIEF,
+    buildAgentCommand, splitSpeechForCtrlChunks, parseAgentMessage, AGENT_BRIEF,
 } from './happyVoiceProtocol';
 
 describe('TLV', () => {
@@ -49,6 +49,25 @@ describe('buildAgentCommand', () => {
     });
 });
 
+describe('splitSpeechForCtrlChunks', () => {
+    it('keeps short messages as a single chunk', () => {
+        expect(splitSpeechForCtrlChunks('ExternalTextToSpeech', 'Happy 说：搞定了。')).toEqual(['Happy 说：搞定了。']);
+    });
+
+    it('splits long UTF-8 Chinese text along punctuation within the 980-byte frame limit', () => {
+        const text = '第一句话已经处理完成，接下来继续检查第二部分逻辑。'.repeat(25);
+        const chunks = splitSpeechForCtrlChunks('ExternalTextToSpeech', text);
+        expect(chunks.length).toBeGreaterThanOrEqual(2);
+        for (const chunk of chunks) {
+            const buf = buildAgentCommand('ExternalTextToSpeech', chunk);
+            expect(buf.byteLength).toBeLessThanOrEqual(980 + 8);
+            const obj = JSON.parse(tlvDecode(buf).value);
+            expect(obj.Message).toBe(chunk);
+        }
+        expect(chunks.join('')).toBe(text);
+    });
+});
+
 describe('parseAgentMessage', () => {
     const conv = (code: number) => tlvEncode(JSON.stringify({ Stage: { Code: code } }), 'conv');
 
@@ -65,8 +84,27 @@ describe('parseAgentMessage', () => {
         expect(parseAgentMessage(buf)).toEqual({ kind: 'tool', payload: { tool_calls: [{ id: '1' }] } });
     });
 
+    it('parses subv subtitle frames into subtitle events', () => {
+        const buf = tlvEncode(
+            JSON.stringify({
+                type: 'subtitle',
+                data: [
+                    { userId: 'human_1', text: '帮我查一下', definite: false, paragraph: false, roundId: 2, sequence: 1 },
+                ],
+            }),
+            'subv',
+        );
+        expect(parseAgentMessage(buf)).toEqual({
+            kind: 'subtitle',
+            items: [
+                { userId: 'human_1', text: '帮我查一下', definite: false, paragraph: false, roundId: 2, sequence: 1 },
+            ],
+        });
+    });
+
     it('returns null for unknown / unparseable messages', () => {
         expect(parseAgentMessage(tlvEncode('not json', 'conv'))).toBeNull();
-        expect(parseAgentMessage(tlvEncode('x', 'subv'))).toBeNull();
+        expect(parseAgentMessage(tlvEncode('not json', 'subv'))).toBeNull();
+        expect(parseAgentMessage(tlvEncode('x', 'unkn'))).toBeNull();
     });
 });

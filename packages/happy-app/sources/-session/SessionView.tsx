@@ -24,7 +24,7 @@ import { PendingQueuePanel } from '@/components/PendingQueuePanel';
 import { ScheduleMessageSheet } from '@/components/ScheduleMessageSheet';
 import { showToast } from '@/components/Toast';
 import { subscribeScheduleAtLimit } from '@/sync/usageLimitNotice';
-import { VoiceAssistantStatusBar } from '@/components/VoiceAssistantStatusBar';
+import { toggleVoiceFloatingExpanded } from '@/components/VoiceFloatingPlayer';
 import { useDraft } from '@/hooks/useDraft';
 import { useChatHeaderMenu } from '@/hooks/useChatHeaderMenu';
 import { DEFAULT_ALLOWED_TYPES, useImagePicker } from '@/hooks/useImagePicker';
@@ -109,14 +109,10 @@ export const SessionView = React.memo((props: { id: string }) => {
     const shouldHideHeader = shouldHideSessionHeaderForCompactLayout(shouldUseCompactLandscapeSessionLayout);
     const headerHeight = useNavigationHeaderHeight();
     const shouldUseTransparentNativeHeader = Platform.OS === 'ios' && !isRunningOnMac() && !shouldHideHeader;
-    const realtimeStatus = useRealtimeStatus();
     const isTablet = useIsTablet();
-    // Voice status bar below header - not on tablet (shown in sidebar), hidden in landscape phone
-    const showVoiceStatusBar = !(shouldUseCompactLandscapeSessionLayout && Platform.OS !== 'web') && !isTablet && realtimeStatus !== 'disconnected';
-    // On iOS the conversation runs under the transparent header. The voice bar is a fixed row, so
-    // while it shows it takes the header's place at the top and the list starts below it.
+    // On iOS the conversation runs under the transparent header; voice controls live in the global floating widget.
     const headerInset = shouldUseTransparentNativeHeader ? headerHeight : 0;
-    const listUnderHeader = shouldUseTransparentNativeHeader && !showVoiceStatusBar;
+    const listUnderHeader = shouldUseTransparentNativeHeader;
     const { width: screenWidth } = useWindowDimensions();
 
     // Start a new session, carrying over the current session's machine and path
@@ -424,17 +420,6 @@ export const SessionView = React.memo((props: { id: string }) => {
 
             {/* Content based on state */}
             <View style={{ flex: 1 }}>
-                {showVoiceStatusBar && (
-                    <VoiceAssistantStatusBar
-                        variant="full"
-                        style={{
-                            position: 'relative',
-                            marginTop: headerInset,
-                            zIndex: 20,
-                            elevation: 20,
-                        }}
-                    />
-                )}
                 {!isDataReady ? (
                     // Loading state - initial data not ready
                     <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -1204,11 +1189,12 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 tracking?.capture('voice_session_error', { error: error instanceof Error ? error.message : 'Unknown error' });
             }
         } else if (realtimeStatus === 'connected') {
-            // On web/desktop, stop session from mic button; on mobile, use the status bar
+            // On web/desktop, stop session from mic button; on mobile, toggle the floating voice panel
             if (Platform.OS === 'web') {
                 await stopRealtimeSession();
                 tracking?.capture('voice_session_stopped');
-                voiceHooks.onVoiceStopped();
+            } else {
+                toggleVoiceFloatingExpanded();
             }
         }
     }, [realtimeStatus, sessionId]);

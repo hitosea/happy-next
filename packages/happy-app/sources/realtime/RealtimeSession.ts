@@ -3,6 +3,7 @@ import { storage } from '@/sync/storage';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { requestMicrophonePermission, showMicrophonePermissionDeniedAlert, setPlaybackAudioMode } from '@/utils/microphonePermissions';
+import { ModalRegistry } from './voiceModalRegistry';
 
 let voiceSession: VoiceSession | null = null;
 let voiceSessionStarted: boolean = false;
@@ -10,6 +11,29 @@ let voiceSessionStarting: boolean = false;
 let startAbortController: AbortController | null = null;
 let currentSessionId: string | null = null;
 let sessionVersion: number = 0;
+const stoppedListeners = new Set<() => void>();
+
+export function registerOnRealtimeStopped(listener: () => void): () => void {
+    stoppedListeners.add(listener);
+    return () => {
+        stoppedListeners.delete(listener);
+    };
+}
+
+function notifyRealtimeStopped(): void {
+    for (const listener of stoppedListeners) {
+        try {
+            listener();
+        } catch (error) {
+            console.warn('Error in realtime stopped listener:', error);
+        }
+    }
+}
+
+function syncRealtimeSessionId(sessionId: string | null): void {
+    currentSessionId = sessionId;
+    storage.getState().setRealtimeSessionId?.(sessionId);
+}
 
 export async function startRealtimeSession(sessionId: string, initialContext?: string) {
     if (!voiceSession) {
@@ -47,11 +71,12 @@ export async function startRealtimeSession(sessionId: string, initialContext?: s
         if (startAbortController === abort) {
             startAbortController = null;
         }
+        await setPlaybackAudioMode();
         return;
     }
 
     try {
-        currentSessionId = sessionId;
+        syncRealtimeSessionId(sessionId);
         voiceSessionStarted = true;
         await voiceSession.startSession({
             sessionId,
@@ -65,8 +90,12 @@ export async function startRealtimeSession(sessionId: string, initialContext?: s
         }
     } catch (error) {
         console.error('Failed to start realtime session:', error);
-        currentSessionId = null;
+        syncRealtimeSessionId(null);
         voiceSessionStarted = false;
+        storage.getState().setMicrophoneMuted(false);
+        ModalRegistry.dismissCurrent();
+        notifyRealtimeStopped();
+        await setPlaybackAudioMode();
         Modal.alert(t('common.error'), t('errors.voiceServiceUnavailable'));
     } finally {
         voiceSessionStarting = false;
@@ -80,26 +109,51 @@ export async function stopRealtimeSession() {
     // Increment version so stale callbacks from the previous session are ignored
     sessionVersion++;
 
+    // Dismiss any pending voice confirmation / session picker so countdowns cannot
+    // auto-fire after the user ends the voice call.
+    ModalRegistry.dismissCurrent();
+
     // If a start is in progress, signal it to clean up when done
     if (startAbortController) {
         startAbortController.abort();
     }
 
     if (!voiceSession) {
+        syncRealtimeSessionId(null);
+        voiceSessionStarted = false;
+        notifyRealtimeStopped();
         return;
     }
 
     try {
         await voiceSession.endSession();
-        currentSessionId = null;
+        syncRealtimeSessionId(null);
         voiceSessionStarted = false;
         storage.getState().setMicrophoneMuted(false);
+        notifyRealtimeStopped();
     } catch (error) {
         console.error('Failed to stop realtime session:', error);
     } finally {
         // Restore loudspeaker playback (the call left iOS in earpiece/record mode).
         await setPlaybackAudioMode();
     }
+}
+
+/**
+ * Transition the current voice session into `'error'` after a start failure or
+ * mid-call disconnect/agent departure. Crucially clears `voiceSessionStarted`
+ * so the user can tap the mic button to retry without getting permanently locked out.
+ */
+export function markRealtimeSessionFailed(version: number): void {
+    if (version !== sessionVersion) return;
+    voiceSessionStarted = false;
+    syncRealtimeSessionId(null);
+    ModalRegistry.dismissCurrent();
+    storage.getState().setMicrophoneMuted(false);
+    storage.getState().setRealtimeMode('idle', true);
+    storage.getState().setRealtimeStatus('error');
+    notifyRealtimeStopped();
+    void setPlaybackAudioMode();
 }
 
 export async function toggleMicrophoneMute() {
@@ -138,7 +192,7 @@ export function getCurrentRealtimeSessionId(): string | null {
 }
 
 export function setCurrentRealtimeSessionId(sessionId: string | null) {
-    currentSessionId = sessionId;
+    syncRealtimeSessionId(sessionId);
 }
 
 /**

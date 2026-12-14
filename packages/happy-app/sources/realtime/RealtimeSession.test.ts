@@ -2,12 +2,27 @@ import { describe, it, expect, vi } from 'vitest';
 import type { VoiceSession } from './types';
 
 // Mock dependencies before importing the module under test
+const mockSetMicrophoneMuted = vi.fn();
+const mockSetRealtimeStatus = vi.fn();
+const mockSetRealtimeMode = vi.fn();
+const mockSetRealtimeSessionId = vi.fn();
+
 vi.mock('@/sync/storage', () => ({
     storage: {
         getState: () => ({
-            setMicrophoneMuted: vi.fn(),
+            setMicrophoneMuted: mockSetMicrophoneMuted,
+            setRealtimeStatus: mockSetRealtimeStatus,
+            setRealtimeMode: mockSetRealtimeMode,
+            setRealtimeSessionId: mockSetRealtimeSessionId,
             microphoneMuted: false,
         }),
+    },
+}));
+
+const mockDismissCurrent = vi.fn(() => false);
+vi.mock('./voiceModalRegistry', () => ({
+    ModalRegistry: {
+        dismissCurrent: () => mockDismissCurrent(),
     },
 }));
 
@@ -221,6 +236,48 @@ describe('RealtimeSession', () => {
 
             // Should not throw
             await mod.stopRealtimeSession();
+        });
+
+        it('should dismiss active voice modals and notify stopped listeners on stop', async () => {
+            mockDismissCurrent.mockClear();
+            const mod = await freshImport();
+            const session = createMockVoiceSession();
+            mod.registerVoiceSession(session);
+            const onStopped = vi.fn();
+            mod.registerOnRealtimeStopped(onStopped);
+
+            await mod.startRealtimeSession('session-1');
+            await mod.stopRealtimeSession();
+
+            expect(mockDismissCurrent).toHaveBeenCalledTimes(1);
+            expect(onStopped).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('markRealtimeSessionFailed', () => {
+        it('clears started flag so user can retry immediately after an error', async () => {
+            mockSetRealtimeStatus.mockClear();
+            mockDismissCurrent.mockClear();
+            const mod = await freshImport();
+            const session = createMockVoiceSession();
+            mod.registerVoiceSession(session);
+            const onStopped = vi.fn();
+            mod.registerOnRealtimeStopped(onStopped);
+
+            await mod.startRealtimeSession('session-1');
+            const version = mod.getSessionVersion();
+            mod.markRealtimeSessionFailed(version);
+
+            expect(mod.isVoiceSessionStarted()).toBe(false);
+            expect(mod.getCurrentRealtimeSessionId()).toBeNull();
+            expect(mockSetRealtimeStatus).toHaveBeenCalledWith('error');
+            expect(mockDismissCurrent).toHaveBeenCalled();
+            expect(onStopped).toHaveBeenCalledTimes(1);
+
+            // Immediate retry should succeed instead of being blocked by stale started flag
+            await mod.startRealtimeSession('session-2');
+            expect(session.startSession).toHaveBeenCalledTimes(2);
+            expect(mod.getCurrentRealtimeSessionId()).toBe('session-2');
         });
     });
 });

@@ -27,7 +27,7 @@ vi.mock('@/realtime/happyVoiceProtocol', () => ({
     cleanForSpeech: (t: string) => t,
 }));
 
-import { clearVoiceAuthTokenCache, prepareSpeechStream } from './apiHappyVoice';
+import { clearVoiceAuthTokenCache, prepareSpeechStream, stopHappyVoiceSession, cleanSpeechText } from './apiHappyVoice';
 
 function jsonResponse(body: unknown, status = 200): Response {
     return {
@@ -151,5 +151,48 @@ describe('apiHappyVoice voice token cache', () => {
 
         expect(fetchMock).toHaveBeenCalledTimes(4);
         expect(fetchMock.mock.calls[3][1].headers.Authorization).toBe('Bearer user2-jwt');
+    });
+
+    it('retries stopHappyVoiceSession once on 401 with a refreshed token', async () => {
+        fetchMock
+            .mockResolvedValueOnce(jsonResponse({
+                voiceBaseUrl: 'https://voice.example.com',
+                token: 'stale-jwt',
+                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+            }))
+            .mockResolvedValueOnce(jsonResponse({ error: 'unauthorized' }, 401))
+            .mockResolvedValueOnce(jsonResponse({
+                voiceBaseUrl: 'https://voice.example.com',
+                token: 'fresh-jwt',
+                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+            }))
+            .mockResolvedValueOnce(jsonResponse({ success: true }));
+
+        await stopHappyVoiceSession('gw-1');
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        expect(fetchMock.mock.calls[3][0]).toBe('https://voice.example.com/v1/voice/session/stop');
+        expect(fetchMock.mock.calls[3][1].headers.Authorization).toBe('Bearer fresh-jwt');
+    });
+
+    it('caps cleanSpeechText input at 4800 chars and retries on 401', async () => {
+        fetchMock
+            .mockResolvedValueOnce(jsonResponse({
+                voiceBaseUrl: 'https://voice.example.com',
+                token: 'stale-jwt',
+                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+            }))
+            .mockResolvedValueOnce(jsonResponse({ error: 'unauthorized' }, 401))
+            .mockResolvedValueOnce(jsonResponse({
+                voiceBaseUrl: 'https://voice.example.com',
+                token: 'fresh-jwt',
+                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+            }))
+            .mockResolvedValueOnce(jsonResponse({ text: 'cleaned output' }));
+
+        const huge = '你'.repeat(6000);
+        const result = await cleanSpeechText(huge);
+        expect(result).toBe('cleaned output');
+        const sentBody = JSON.parse(fetchMock.mock.calls[3][1].body as string);
+        expect(sentBody.text.length).toBe(4800);
     });
 });

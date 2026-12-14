@@ -78,10 +78,14 @@ const DEFAULT_WELCOME_EN = [
 ];
 
 function isChineseLocale(): boolean {
+    const preferred = settings().voiceAssistantLanguage;
+    if (preferred) {
+        return preferred.toLowerCase().startsWith('zh');
+    }
     // Lazy require to avoid the @/text → @/sync/persistence → … → voiceConfig
     // import cycle (same reason as the require in constants/Voices.ts).
     const { getCurrentLanguage } = require('@/text') as typeof import('@/text');
-    return getCurrentLanguage().startsWith('zh');
+    return getCurrentLanguage().toLowerCase().startsWith('zh');
 }
 
 export function getWelcomeMessage(): string | undefined {
@@ -121,6 +125,19 @@ export function happyWantsToolPhrase(tool: string): string {
 /** Spoken for a generic (tool-less) permission request. */
 export function happyNeedsPermissionPhrase(): string {
     return isChineseLocale() ? 'Happy 需要权限，要允许吗？' : 'Happy needs permission. Allow it?';
+}
+
+/** Spoken for a permission request from a non-bound background session (no allow/deny prompt). */
+export function backgroundSessionNeedsPermissionPhrase(sessionName?: string): string {
+    const trimmed = sessionName?.trim();
+    if (trimmed) {
+        return isChineseLocale()
+            ? `后台会话 ${trimmed} 需要权限，请切过去处理。`
+            : `Background session ${trimmed} needs permission. Switch to it to respond.`;
+    }
+    return isChineseLocale()
+        ? '有后台会话需要权限，请切过去处理。'
+        : 'Another session needs permission. Switch to it to respond.';
 }
 
 // ── Utilities ───────────────────────────────────────────────────────

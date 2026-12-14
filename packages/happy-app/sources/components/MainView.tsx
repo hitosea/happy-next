@@ -3,7 +3,7 @@ import { View, ActivityIndicator, Text, Pressable, Platform } from 'react-native
 import { Image } from 'expo-image';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import TabView from './NativeBottomTabs';
-import { useFriendRequests, useSocketStatus, useRealtimeStatus, useDootaskProfile, useProfile, useScheduledTasksDot } from '@/sync/storage';
+import { useFriendRequests, useSocketStatus, useDootaskProfile, useProfile, useScheduledTasksDot } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { getInboxTabBadge, getSessionsTabBadge, getWorkspaceTabBadge } from './nativeTabBadge';
 import { useInboxHasContent } from '@/hooks/useInboxHasContent';
@@ -18,7 +18,6 @@ import { WorkspaceView } from './WorkspaceView';
 import { SessionsListWrapper } from './SessionsListWrapper';
 import { HeaderLogo } from './HeaderLogo';
 import { softHeaderOptions } from './navigation/softHeader';
-import { VoiceAssistantStatusBar } from './VoiceAssistantStatusBar';
 import { Ionicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
@@ -424,7 +423,6 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     const router = useRouter();
     const friendRequests = useFriendRequests();
     const scheduledTasksDot = useScheduledTasksDot();
-    const realtimeStatus = useRealtimeStatus();
     const connectionStatus = useConnectionStatusSubtitle();
     const dootaskProfile = useDootaskProfile();
     const inboxHasContent = useInboxHasContent();
@@ -728,9 +726,6 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             <>
                 {stackScreen}
                 <View style={styles.phoneContainer}>
-                    {realtimeStatus !== 'disconnected' && (
-                        <VoiceAssistantStatusBar variant="full" />
-                    )}
                     {renderTabContent()}
                 </View>
                 <TabBar
@@ -751,9 +746,6 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
         <>
             {stackScreen}
             <View style={styles.phoneContainer}>
-                {realtimeStatus !== 'disconnected' && (
-                    <VoiceAssistantStatusBar variant="full" />
-                )}
                 <TabView
                     // Native selection can retain stale indices when an integration inserts a tab.
                     key={nativeTabRoutes.map((route) => route.key).join(':')}

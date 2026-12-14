@@ -61,7 +61,7 @@ function formatMessageObj(message: Message): ContextMessage | null {
 
 export function formatNewMessages(sessionId: string, messages: Message[]): string | null {
     const objs = [...messages]
-        .sort((a, b) => a.createdAt - b.createdAt)
+        .sort((a, b) => a.createdAt - b.createdAt || (a.seq ?? 0) - (b.seq ?? 0))
         .map(formatMessageObj)
         .filter((m): m is ContextMessage => m !== null);
     if (objs.length === 0) return null;

@@ -21,6 +21,7 @@ import { getActionConfirmation } from '@/sync/voiceConfig';
 import { showSendConfirmation, showCreateConfirmation, showDeleteConfirmation } from './ActionConfirmationModal';
 import { showSessionPicker } from './SessionPickerModal';
 import { ModalRegistry } from './voiceModalRegistry';
+import { recordVoiceSessionChange } from './voiceTranscriptStore';
 import { t } from '@/text';
 import { Modal } from '@/modal';
 import type { Session } from '@/sync/storageTypes';
@@ -268,6 +269,7 @@ export const realtimeClientTools = {
 
         try {
             setCurrentRealtimeSessionId(session.id);
+            recordVoiceSessionChange(session.id, getSessionName(session), 'switched');
             router.navigate(`/session/${session.id}`);
             return `Switched to session "${getSessionName(session)}".`;
         } catch (error) {
@@ -318,6 +320,7 @@ export const realtimeClientTools = {
             const spawn = await machineSpawnNewSession({ machineId, directory });
             if (spawn.type === 'success') {
                 setCurrentRealtimeSessionId(spawn.sessionId);
+                recordVoiceSessionChange(spawn.sessionId, displayDir, 'switched');
                 router.navigate(`/session/${spawn.sessionId}`);
                 return `Created new session in "${displayDir}".`;
             } else if (spawn.type === 'requestToApproveDirectoryCreation') {

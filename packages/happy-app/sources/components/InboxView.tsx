@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, ScrollView, RefreshControl, Platform } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useAcceptedFriends, useFriendRequests, useRequestedFriends, useFeedItems, useFeedLoaded, useFriendsLoaded, useRealtimeStatus, useDootaskProfile } from '@/sync/storage';
+import { useAcceptedFriends, useFriendRequests, useRequestedFriends, useFeedItems, useFeedLoaded, useFriendsLoaded, useDootaskProfile } from '@/sync/storage';
 import { UserCard } from '@/components/UserCard';
 import type { UserProfile } from '@/sync/friendTypes';
 import { useFriendActions } from '@/hooks/useFriendActions';
@@ -12,10 +12,8 @@ import { UpdateBanner } from './UpdateBanner';
 import { Typography } from '@/constants/Typography';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { layout } from '@/components/layout';
-import { useIsTablet } from '@/utils/responsive';
 import { Image } from 'expo-image';
 import { FeedItemCard } from './FeedItemCard';
-import { VoiceAssistantStatusBar } from './VoiceAssistantStatusBar';
 import { sync } from '@/sync/sync';
 import { dootaskFetchUsers, dootaskFetchDialogs, dootaskOpenUserDialog } from '@/sync/dootask/api';
 import type { DooTaskProfile, DooTaskUser, DooTaskDialogListItem } from '@/sync/dootask/types';
@@ -182,8 +180,6 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
     const feedLoaded = useFeedLoaded();
     const friendsLoaded = useFriendsLoaded();
     const { theme } = useUnistyles();
-    const isTablet = useIsTablet();
-    const realtimeStatus = useRealtimeStatus();
     const dootaskProfile = useDootaskProfile();
     const tabBottomPadding = useMainTabBottomPadding();
 
@@ -324,14 +320,9 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
         />
     );
 
-    const statusBar = isTablet && realtimeStatus !== 'disconnected' ? (
-        <VoiceAssistantStatusBar variant="full" />
-    ) : null;
-
     if (isEmpty) {
         return (
             <View style={styles.container}>
-                {statusBar}
                 <ScrollView
                     contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
                     contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBottomPadding }}
@@ -355,7 +346,6 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
 
     return (
         <View style={styles.container}>
-            {statusBar}
             <ScrollView
                 contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
                 contentContainerStyle={{

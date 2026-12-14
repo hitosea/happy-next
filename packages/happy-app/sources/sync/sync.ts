@@ -4247,7 +4247,7 @@ class Sync {
                         await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:local-bootstrap', async () => {
                             if (!isCurrent()) return;
                             if (normalizedMessages.length > 0) {
-                                this.applyMessages(sessionId, normalizedMessages);
+                                this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
                             }
                             this.sessionLastSeq.set(sessionId, cachedForwardSeq);
                             storage.getState().applyMessagesLoaded(sessionId);
@@ -4335,7 +4335,7 @@ class Sync {
                     // meantime, so re-check before applying stale results.
                     if (!isCurrent()) return;
                     if (normalizedMessages.length > 0) {
-                        this.applyMessages(sessionId, normalizedMessages);
+                        this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
                     }
                     if (bootstrapMaxSeq !== null) {
                         this.sessionLastSeq.set(sessionId, Math.max(this.sessionLastSeq.get(sessionId) ?? 0, bootstrapMaxSeq));
@@ -4433,7 +4433,7 @@ class Sync {
                 }
 
                 if (pendingNormalizedMessages.length > 0) {
-                    this.applyMessages(sessionId, pendingNormalizedMessages);
+                    this.applyMessages(sessionId, pendingNormalizedMessages, { isHistory: true });
                 }
                 // Commit the cursor atomically with the apply, under the same generation guard.
                 const committedSeq = Math.max(this.sessionLastSeq.get(sessionId) ?? 0, nextLastSeq);
@@ -4491,7 +4491,7 @@ class Sync {
                 await this.enqueueSessionMessageDispatch(sessionId, reason, async () => {
                     if (!isCurrent()) return;
                     if (normalizedMessages.length > 0) {
-                        this.applyMessages(sessionId, normalizedMessages);
+                        this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
                     }
                     storage.getState().setSessionPagination(sessionId, page.minSeq, hasMore);
                     await this.updateCachedMessageState(sessionId, {
@@ -4592,7 +4592,7 @@ class Sync {
             await this.enqueueSessionMessageDispatch(sessionId, 'fetchOlderMessages', async () => {
                 if (!isCurrent()) return;
                 if (normalizedMessages.length > 0) {
-                    this.applyMessages(sessionId, normalizedMessages);
+                    this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
                 }
                 storage.getState().setSessionPagination(sessionId, minSeq, hasMore);
             });
@@ -5854,7 +5854,11 @@ class Sync {
     // Apply store
     //
 
-    private applyMessages = (sessionId: string, messages: NormalizedMessage[]) => {
+    private applyMessages = (
+        sessionId: string,
+        messages: NormalizedMessage[],
+        options?: { isHistory?: boolean },
+    ) => {
         const result = storage.getState().applyMessages(sessionId, messages);
         let m: Message[] = [];
         for (let messageId of result.changed) {
@@ -5862,6 +5866,12 @@ class Sync {
             if (message) {
                 m.push(message);
             }
+        }
+        if (options?.isHistory) {
+            // Historical bootstrap / backfill must never fire voice `ready` announcements;
+            // instead let voice relay seed the baseline (or fulfill an already-pending live ready).
+            voiceHooks.onHistoryLoaded(sessionId);
+            return;
         }
         if (m.length > 0) {
             voiceHooks.onMessages(sessionId, m);
