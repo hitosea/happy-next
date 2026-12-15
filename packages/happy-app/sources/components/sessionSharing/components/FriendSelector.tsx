@@ -22,16 +22,34 @@ export interface FriendSelectorProps {
     onSelect: (userId: string, accessLevel: ShareAccessLevel) => void;
 }
 
-export const FriendSelector = React.memo(React.forwardRef<BottomSheetModal, FriendSelectorProps>(({
+interface FriendSelectorBodyProps extends FriendSelectorProps {
+    resetNonce: number;
+    onDismissSheet: () => void;
+}
+
+// Keep search and selection state inside AppBottomSheet so controlled SearchField updates stay
+// inside @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
+const FriendSelectorBody = React.memo(({
+    resetNonce,
     friends,
     excludedUserIds,
     onSelect,
-}, ref) => {
+    onDismissSheet,
+}: FriendSelectorBodyProps) => {
     const { theme } = useUnistyles();
     const insets = useSafeAreaInsets();
     const [searchQuery, setSearchQuery] = React.useState('');
     const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null);
     const [selectedAccessLevel, setSelectedAccessLevel] = React.useState<ShareAccessLevel>('view');
+
+    const lastResetNonceRef = React.useRef(resetNonce);
+    React.useEffect(() => {
+        if (lastResetNonceRef.current === resetNonce) return;
+        lastResetNonceRef.current = resetNonce;
+        setSearchQuery('');
+        setSelectedUserId(null);
+        setSelectedAccessLevel('view');
+    }, [resetNonce]);
 
     const filteredFriends = React.useMemo(() => {
         const excluded = new Set(excludedUserIds);
@@ -48,19 +66,9 @@ export const FriendSelector = React.memo(React.forwardRef<BottomSheetModal, Frie
     const handleSelect = React.useCallback(() => {
         if (selectedUserId) {
             onSelect(selectedUserId, selectedAccessLevel);
-            if (ref && typeof ref !== 'function' && ref.current) {
-                ref.current.dismiss();
-            }
+            onDismissSheet();
         }
-    }, [selectedUserId, selectedAccessLevel, onSelect, ref]);
-
-    const handleAnimate = React.useCallback((_from: number, to: number) => {
-        if (to === -1) {
-            setSearchQuery('');
-            setSelectedUserId(null);
-            setSelectedAccessLevel('view');
-        }
-    }, []);
+    }, [selectedUserId, selectedAccessLevel, onSelect, onDismissSheet]);
 
 
     const renderItem = React.useCallback(({ item, index }: { item: UserProfile, index: number }) => {
@@ -177,27 +185,51 @@ export const FriendSelector = React.memo(React.forwardRef<BottomSheetModal, Frie
     ), [searchQuery, theme]);
 
     return (
+        <View style={{ flex: 1 }}>
+            <Text style={[styles.title, { color: theme.colors.text }]}>
+                {t('session.sharing.shareWith')}
+            </Text>
+            <BottomSheetFlatList
+                data={filteredFriends}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                ListHeaderComponent={ListHeaderComponent}
+                ListFooterComponent={ListFooterComponent}
+                ListEmptyComponent={ListEmptyComponent}
+                contentContainerStyle={{ paddingBottom: sheetSafeAreaBottom(insets.bottom) + 16 }}
+                keyboardShouldPersistTaps="handled"
+            />
+        </View>
+    );
+});
+
+export const FriendSelector = React.memo(React.forwardRef<BottomSheetModal, FriendSelectorProps>((props, ref) => {
+    const [resetNonce, setResetNonce] = React.useState(0);
+
+    const handleAnimate = React.useCallback((_from: number, to: number) => {
+        if (to === -1) {
+            setResetNonce(n => n + 1);
+        }
+    }, []);
+
+    const dismiss = React.useCallback(() => {
+        if (ref && typeof ref !== 'function' && ref.current) {
+            ref.current.dismiss();
+        }
+    }, [ref]);
+
+    return (
         <AppBottomSheet
             ref={ref}
             snapPoints={['75%']}
             enableDynamicSizing={false}
             onAnimate={handleAnimate}
         >
-            <View style={{ flex: 1 }}>
-                <Text style={[styles.title, { color: theme.colors.text }]}>
-                    {t('session.sharing.shareWith')}
-                </Text>
-                <BottomSheetFlatList
-                    data={filteredFriends}
-                    keyExtractor={keyExtractor}
-                    renderItem={renderItem}
-                    ListHeaderComponent={ListHeaderComponent}
-                    ListFooterComponent={ListFooterComponent}
-                    ListEmptyComponent={ListEmptyComponent}
-                    contentContainerStyle={{ paddingBottom: sheetSafeAreaBottom(insets.bottom) + 16 }}
-                    keyboardShouldPersistTaps="handled"
-                />
-            </View>
+            <FriendSelectorBody
+                {...props}
+                resetNonce={resetNonce}
+                onDismissSheet={dismiss}
+            />
         </AppBottomSheet>
     );
 }));

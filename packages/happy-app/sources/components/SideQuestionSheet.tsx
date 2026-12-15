@@ -90,6 +90,102 @@ const SheetTextInput = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
 const SNAP_POINTS = ['80%'];
 const BODY_SCROLL_CONTENT_STYLE = { flexGrow: 1 } as const;
 
+interface SideQuestionComposerProps {
+    activeRequestId: string | null;
+    cancelling: boolean;
+    resetNonce: number;
+    bottomPadding: number;
+    controlFill: string;
+    onSubmit: (text: string) => void;
+    onCancel: () => void;
+}
+
+// Keep composer input state inside AppBottomSheet so controlled TextInput updates stay inside
+// @gorhom/portal's PortalHost subtree instead of crossing BottomSheetModal's passive useEffect.
+const SideQuestionComposer = React.memo(function SideQuestionComposer({
+    activeRequestId,
+    cancelling,
+    resetNonce,
+    bottomPadding,
+    controlFill,
+    onSubmit,
+    onCancel,
+}: SideQuestionComposerProps) {
+    const { theme } = useUnistyles();
+    const [input, setInput] = React.useState('');
+
+    const lastResetNonceRef = React.useRef(resetNonce);
+    React.useEffect(() => {
+        if (lastResetNonceRef.current === resetNonce) return;
+        lastResetNonceRef.current = resetNonce;
+        setInput('');
+    }, [resetNonce]);
+
+    const handleSubmit = React.useCallback(() => {
+        const text = input.trim();
+        if (!text || activeRequestId) return;
+        setInput('');
+        onSubmit(text);
+    }, [input, activeRequestId, onSubmit]);
+
+    const hasText = input.trim().length > 0;
+
+    return (
+        <View style={[styles.composer, { borderTopColor: theme.colors.divider, paddingBottom: bottomPadding }]}>
+            <SheetTextInput
+                value={input}
+                onChangeText={setInput}
+                placeholder={t('sideQuestion.placeholder')}
+                placeholderTextColor={theme.colors.textSecondary}
+                maxLength={8000}
+                editable={!activeRequestId}
+                returnKeyType="send"
+                blurOnSubmit={false}
+                onSubmitEditing={handleSubmit}
+                style={[
+                    styles.composerInput,
+                    {
+                        color: theme.colors.text,
+                        backgroundColor: controlFill,
+                        borderColor: theme.colors.divider,
+                    },
+                ]}
+            />
+            {activeRequestId ? (
+                <Pressable
+                    onPress={onCancel}
+                    disabled={cancelling}
+                    style={[styles.sendButton, { backgroundColor: controlFill }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('sideQuestion.cancel')}
+                >
+                    <Ionicons name="stop" size={18} color={theme.colors.text} />
+                </Pressable>
+            ) : (
+                <Pressable
+                    onPress={handleSubmit}
+                    disabled={!hasText}
+                    style={[
+                        styles.sendButton,
+                        {
+                            backgroundColor: hasText
+                                ? theme.colors.button.primary.background
+                                : controlFill,
+                        },
+                    ]}
+                    accessibilityRole="button"
+                >
+                    <Ionicons
+                        name="arrow-up"
+                        size={18}
+                        color={hasText ? theme.colors.button.primary.tint : theme.colors.textSecondary}
+                    />
+                </Pressable>
+            )}
+        </View>
+    );
+});
+
 export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     visible,
     sessionId,
@@ -104,7 +200,7 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
     const presentedRef = React.useRef(false);
 
     const [turns, setTurns] = React.useState<SideQuestionTurn[]>([]);
-    const [input, setInput] = React.useState('');
+    const [composerResetNonce, setComposerResetNonce] = React.useState(0);
     const [activeRequestId, setActiveRequestId] = React.useState<string | null>(null);
     const [cancelling, setCancelling] = React.useState(false);
 
@@ -144,7 +240,7 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
         setActiveRequestId(null);
         setCancelling(false);
         setTurns([]);
-        setInput('');
+        setComposerResetNonce((n) => n + 1);
         notifyClose('sheet_closed');
     }, [notifyClose]);
 
@@ -291,12 +387,10 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
         }
     }, [sessionId, scrollToBottom]);
 
-    const handleSubmitInput = React.useCallback(() => {
-        const text = input.trim();
+    const handleSubmitInput = React.useCallback((text: string) => {
         if (!text || activeRequestIdRef.current) return;
-        setInput('');
         void askQuestion(text);
-    }, [input, askQuestion]);
+    }, [askQuestion]);
 
     // Present / dismiss AppBottomSheet in sync with `visible`
     React.useEffect(() => {
@@ -505,58 +599,15 @@ export const SideQuestionSheet = React.memo(function SideQuestionSheet({
                 </BottomSheetScrollView>
 
                 {/* Plain-text follow-up composer */}
-                <View style={[styles.composer, { borderTopColor: theme.colors.divider, paddingBottom: composerBottomPadding }]}>
-                    <SheetTextInput
-                        value={input}
-                        onChangeText={setInput}
-                        placeholder={t('sideQuestion.placeholder')}
-                        placeholderTextColor={theme.colors.textSecondary}
-                        maxLength={8000}
-                        editable={!activeRequestId}
-                        returnKeyType="send"
-                        blurOnSubmit={false}
-                        onSubmitEditing={handleSubmitInput}
-                        style={[
-                            styles.composerInput,
-                            {
-                                color: theme.colors.text,
-                                backgroundColor: controlFill,
-                                borderColor: theme.colors.divider,
-                            },
-                        ]}
-                    />
-                    {activeRequestId ? (
-                        <Pressable
-                            onPress={handleCancel}
-                            disabled={cancelling}
-                            style={[styles.sendButton, { backgroundColor: controlFill }]}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('sideQuestion.cancel')}
-                        >
-                            <Ionicons name="stop" size={18} color={theme.colors.text} />
-                        </Pressable>
-                    ) : (
-                        <Pressable
-                            onPress={handleSubmitInput}
-                            disabled={!input.trim()}
-                            style={[
-                                styles.sendButton,
-                                {
-                                    backgroundColor: input.trim()
-                                        ? theme.colors.button.primary.background
-                                        : controlFill,
-                                },
-                            ]}
-                            accessibilityRole="button"
-                        >
-                            <Ionicons
-                                name="arrow-up"
-                                size={18}
-                                color={input.trim() ? theme.colors.button.primary.tint : theme.colors.textSecondary}
-                            />
-                        </Pressable>
-                    )}
-                </View>
+                <SideQuestionComposer
+                    activeRequestId={activeRequestId}
+                    cancelling={cancelling}
+                    resetNonce={composerResetNonce}
+                    bottomPadding={composerBottomPadding}
+                    controlFill={controlFill}
+                    onSubmit={handleSubmitInput}
+                    onCancel={handleCancel}
+                />
             </View>
         </AppBottomSheet>
     );

@@ -101,19 +101,32 @@ function validationErrorMessage(code: QuickCommandValidationError): string {
     }
 }
 
-export const QuickCommandsSheet = React.memo(({
-    visible,
+interface QuickCommandsSheetBodyProps {
+    openNonce: number;
+    mode: QuickCommandsSheetProps['mode'];
+    repoKey?: string;
+    repoKeys?: readonly (string | null | undefined)[];
+    maxSheetHeight: number;
+    onTrigger?: (command: QuickCommand) => void;
+    onRequestClose: () => void;
+}
+
+// Keep all sheet state inside AppBottomSheet so controlled TextInput updates stay inside
+// @gorhom/portal's PortalHost subtree. BottomSheetModal forwards children through a passive
+// useEffect; updating controlled input state above AppBottomSheet lets React DOM restore the
+// stale value before the portal updates, breaking IME composition and duplicating characters
+// on desktop/web (e.g. typing "y" then "i" -> "yyi").
+const QuickCommandsSheetBody = React.memo(({
+    openNonce,
     mode,
     repoKey,
     repoKeys,
+    maxSheetHeight,
     onTrigger,
-    onClose,
-}: QuickCommandsSheetProps) => {
+    onRequestClose,
+}: QuickCommandsSheetBodyProps) => {
     const { theme } = useUnistyles();
     const safeArea = useSafeAreaInsets();
-    const { height: windowHeight } = useWindowDimensions();
-    const sheetRef = React.useRef<BottomSheetModal>(null);
-    const presentedRef = React.useRef(false);
     const [quickCommands, setQuickCommands] = useSettingMutable('quickCommands');
     const [viewState, setViewState] = React.useState<ViewState>('list');
     const [isManaging, setIsManaging] = React.useState(mode === 'manage');
@@ -132,30 +145,15 @@ export const QuickCommandsSheet = React.memo(({
     const [editingRepoKey, setEditingRepoKey] = React.useState(false);
     const [formError, setFormError] = React.useState<string | null>(null);
 
+    const lastOpenNonceRef = React.useRef(openNonce);
     React.useEffect(() => {
-        if (visible && !presentedRef.current) {
-            presentedRef.current = true;
-            Keyboard.dismiss();
-            setViewState('list');
-            setIsManaging(mode === 'manage');
-            setSearchQuery('');
-            setFormError(null);
-            sheetRef.current?.present();
-        } else if (!visible && presentedRef.current) {
-            presentedRef.current = false;
-            sheetRef.current?.dismiss();
-        }
-    }, [visible, mode]);
-
-    const handleDismiss = React.useCallback(() => {
-        if (!presentedRef.current) return;
-        presentedRef.current = false;
-        onClose();
-    }, [onClose]);
-
-    const handleClosePress = React.useCallback(() => {
-        sheetRef.current?.dismiss();
-    }, []);
+        if (lastOpenNonceRef.current === openNonce) return;
+        lastOpenNonceRef.current = openNonce;
+        setViewState('list');
+        setIsManaging(mode === 'manage');
+        setSearchQuery('');
+        setFormError(null);
+    }, [openNonce, mode]);
 
     const openNewEditor = React.useCallback(() => {
         setEditingId(undefined);
@@ -261,7 +259,6 @@ export const QuickCommandsSheet = React.memo(({
     }, [hasVisibleCommands, isManaging, mode]);
     const controlFill = sheetFill(theme.colors.surface);
     const bottomPadding = sheetSafeAreaBottom(safeArea.bottom) + 20;
-    const maxSheetHeight = Math.max(360, Math.round(windowHeight * 0.82));
 
     const renderCommandRow = (item: QuickCommand) => {
         const canTrigger = !isManaging && mode !== 'manage' && !!onTrigger;
@@ -272,7 +269,7 @@ export const QuickCommandsSheet = React.memo(({
                 onPress={() => {
                     if (canTrigger) {
                         onTrigger?.(item);
-                        handleClosePress();
+                        onRequestClose();
                     } else {
                         openEditEditor(item);
                     }
@@ -422,7 +419,7 @@ export const QuickCommandsSheet = React.memo(({
                             </Pressable>
                         )}
                         <Pressable
-                            onPress={handleClosePress}
+                            onPress={onRequestClose}
                             hitSlop={8}
                             accessibilityRole="button"
                             accessibilityLabel={t('common.cancel')}
@@ -679,15 +676,65 @@ export const QuickCommandsSheet = React.memo(({
     );
 
     return (
+        <SheetContent maxHeight={maxSheetHeight} bottomPadding={bottomPadding}>
+            {sheetInner}
+        </SheetContent>
+    );
+});
+
+export const QuickCommandsSheet = React.memo(({
+    visible,
+    mode,
+    repoKey,
+    repoKeys,
+    onTrigger,
+    onClose,
+}: QuickCommandsSheetProps) => {
+    const { height: windowHeight } = useWindowDimensions();
+    const sheetRef = React.useRef<BottomSheetModal>(null);
+    const presentedRef = React.useRef(false);
+    const [openNonce, setOpenNonce] = React.useState(0);
+
+    React.useEffect(() => {
+        if (visible && !presentedRef.current) {
+            presentedRef.current = true;
+            Keyboard.dismiss();
+            setOpenNonce((n) => n + 1);
+            sheetRef.current?.present();
+        } else if (!visible && presentedRef.current) {
+            presentedRef.current = false;
+            sheetRef.current?.dismiss();
+        }
+    }, [visible]);
+
+    const handleDismiss = React.useCallback(() => {
+        if (!presentedRef.current) return;
+        presentedRef.current = false;
+        onClose();
+    }, [onClose]);
+
+    const handleClosePress = React.useCallback(() => {
+        sheetRef.current?.dismiss();
+    }, []);
+
+    const maxSheetHeight = Math.max(360, Math.round(windowHeight * 0.82));
+
+    return (
         <AppBottomSheet
             ref={sheetRef}
             enableDynamicSizing
             maxDynamicContentSize={maxSheetHeight}
             onDismiss={handleDismiss}
         >
-            <SheetContent maxHeight={maxSheetHeight} bottomPadding={bottomPadding}>
-                {sheetInner}
-            </SheetContent>
+            <QuickCommandsSheetBody
+                openNonce={openNonce}
+                mode={mode}
+                repoKey={repoKey}
+                repoKeys={repoKeys}
+                maxSheetHeight={maxSheetHeight}
+                onTrigger={onTrigger}
+                onRequestClose={handleClosePress}
+            />
         </AppBottomSheet>
     );
 });

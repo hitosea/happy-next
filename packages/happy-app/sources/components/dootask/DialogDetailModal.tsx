@@ -68,11 +68,11 @@ type DialogDetailModalProps = {
 };
 
 export const DialogDetailModal = React.memo(React.forwardRef<BottomSheetModal, DialogDetailModalProps>((props, ref) => {
-    const [search, setSearch] = React.useState('');
+    const [resetNonce, setResetNonce] = React.useState(0);
 
     // Reset search when sheet dismisses
     const handleDismiss = React.useCallback(() => {
-        setSearch('');
+        setResetNonce(n => n + 1);
     }, []);
 
     return (
@@ -84,7 +84,7 @@ export const DialogDetailModal = React.memo(React.forwardRef<BottomSheetModal, D
         >
             {props.isUserDialog
                 ? <UserDialogDetail {...props} />
-                : <GroupDialogDetail {...props} search={search} onSearchChange={setSearch} />}
+                : <GroupDialogDetail {...props} resetNonce={resetNonce} />}
         </AppBottomSheet>
     );
 }));
@@ -152,10 +152,20 @@ const UserDialogDetail = React.memo(function UserDialogDetail({
 });
 
 /** A group's name, id and kind, then its searchable members. */
+// Keep member search state inside AppBottomSheet so controlled SearchField updates stay inside
+// @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
 const GroupDialogDetail = React.memo(function GroupDialogDetail({
-    dialogName, dialogId, groupType, ownerId, members, loading, serverUrl, search, onSearchChange,
-}: DialogDetailModalProps & { search: string; onSearchChange: (text: string) => void }) {
+    dialogName, dialogId, groupType, ownerId, members, loading, serverUrl, resetNonce,
+}: DialogDetailModalProps & { resetNonce: number }) {
     const { theme } = useUnistyles();
+    const [search, setSearch] = React.useState('');
+
+    const lastResetNonceRef = React.useRef(resetNonce);
+    React.useEffect(() => {
+        if (lastResetNonceRef.current === resetNonce) return;
+        lastResetNonceRef.current = resetNonce;
+        setSearch('');
+    }, [resetNonce]);
 
     const filtered = React.useMemo(() => {
         if (!search.trim()) return members;
@@ -214,12 +224,12 @@ const GroupDialogDetail = React.memo(function GroupDialogDetail({
             <SearchField
                 inSheet
                 value={search}
-                onChangeText={onSearchChange}
+                onChangeText={setSearch}
                 placeholder={t('dootask.searchMembers')}
                 style={sheetStyles.searchField}
             />
         </>
-    ), [theme, dialogName, dialogId, groupTypeLabel, search, onSearchChange]);
+    ), [theme, dialogName, dialogId, groupTypeLabel, search]);
 
     if (loading && members.length === 0) {
         return (

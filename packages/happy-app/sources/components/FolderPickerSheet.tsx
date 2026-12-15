@@ -47,7 +47,15 @@ interface DirEntry {
  *  - "Select" button in nav bar confirms the current directory.
  *  - Back button in nav bar navigates to the parent directory.
  */
-export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, FolderPickerSheetProps>(({
+interface FolderPickerSheetBodyProps extends FolderPickerSheetProps {
+    openNonce: number;
+    onDismissSheet: () => void;
+}
+
+// Keep directory and search state inside AppBottomSheet so controlled SearchField updates stay
+// inside @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
+const FolderPickerSheetBody = React.memo(({
+    openNonce,
     machineId,
     homeDir = '/',
     initialPath,
@@ -55,7 +63,8 @@ export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, F
     onSelect,
     onFileSelect,
     initialSelection,
-}, ref) => {
+    onDismissSheet,
+}: FolderPickerSheetBodyProps) => {
     const isFileMode = mode === 'file';
     const { theme } = useUnistyles();
 
@@ -174,20 +183,18 @@ export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, F
 
     // ---- sheet lifecycle ----
 
-    const handleAnimate = React.useCallback((from: number, to: number) => {
-        if (from === -1 && to === 0) {
-            setSelectedFiles(initialSelection?.length ? new Set(initialSelection) : new Set());
-            // Opening starts clean rather than on what was listed last time
-            setCurrentPath(startPath);
-            setEntries([]);
-            setError(null);
-            navigateTo(startPath);
-        }
-    }, [initialSelection, navigateTo, startPath]);
-
-    const handleDismiss = React.useCallback(() => {
+    const lastOpenNonceRef = React.useRef(0);
+    React.useEffect(() => {
+        if (openNonce === 0 || lastOpenNonceRef.current === openNonce) return;
+        lastOpenNonceRef.current = openNonce;
+        setSelectedFiles(initialSelection?.length ? new Set(initialSelection) : new Set());
+        // Opening starts clean rather than on what was listed last time
+        setCurrentPath(startPath);
+        setEntries([]);
+        setError(null);
         setSearch('');
-    }, []);
+        navigateTo(startPath);
+    }, [openNonce, initialSelection, navigateTo, startPath]);
 
     // ---- navigation actions ----
 
@@ -221,29 +228,23 @@ export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, F
             }
             // Single-select fallback
             onSelect(next);
-            if (ref && typeof ref !== 'function' && ref.current) {
-                ref.current.dismiss();
-            }
+            onDismissSheet();
             return;
         }
         navigateTo(next);
-    }, [currentPath, navigateTo, isFileMode, onSelect, onFileSelect, ref]);
+    }, [currentPath, navigateTo, isFileMode, onSelect, onFileSelect, onDismissSheet]);
 
     const handleSelect = React.useCallback(() => {
         onSelect(currentPath);
-        if (ref && typeof ref !== 'function' && ref.current) {
-            ref.current.dismiss();
-        }
-    }, [currentPath, onSelect, ref]);
+        onDismissSheet();
+    }, [currentPath, onSelect, onDismissSheet]);
 
     const handleConfirmFiles = React.useCallback(() => {
         if (onFileSelect && selectedFiles.size > 0) {
             onFileSelect([...selectedFiles]);
-            if (ref && typeof ref !== 'function' && ref.current) {
-                ref.current.dismiss();
-            }
+            onDismissSheet();
         }
-    }, [selectedFiles, onFileSelect, ref]);
+    }, [selectedFiles, onFileSelect, onDismissSheet]);
 
     const handleCopyPath = React.useCallback(async () => {
         try {
@@ -345,14 +346,7 @@ export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, F
     }, [loading, error, theme]);
 
     return (
-        <AppBottomSheet
-            ref={ref}
-            snapPoints={['75%']}
-            enableDynamicSizing={false}
-            onAnimate={handleAnimate}
-            onDismiss={handleDismiss}
-        >
-            <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
                 {/* Title */}
                 <Text style={[headerStyles.title, { color: theme.colors.text }]}>
                     {isFileMode ? t('newSession.repos.folderPicker.selectFile') : t('newSession.repos.folderPicker.title')}
@@ -446,6 +440,36 @@ export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, F
                     keyboardShouldPersistTaps="handled"
                 />
             </View>
+    );
+});
+
+export const FolderPickerSheet = React.memo(React.forwardRef<BottomSheetModal, FolderPickerSheetProps>((props, ref) => {
+    const [openNonce, setOpenNonce] = React.useState(0);
+
+    const handleAnimate = React.useCallback((from: number, to: number) => {
+        if (from === -1 && to === 0) {
+            setOpenNonce(n => n + 1);
+        }
+    }, []);
+
+    const dismiss = React.useCallback(() => {
+        if (ref && typeof ref !== 'function' && ref.current) {
+            ref.current.dismiss();
+        }
+    }, [ref]);
+
+    return (
+        <AppBottomSheet
+            ref={ref}
+            snapPoints={['75%']}
+            enableDynamicSizing={false}
+            onAnimate={handleAnimate}
+        >
+            <FolderPickerSheetBody
+                {...props}
+                openNonce={openNonce}
+                onDismissSheet={dismiss}
+            />
         </AppBottomSheet>
     );
 }));

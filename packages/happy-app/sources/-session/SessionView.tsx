@@ -702,6 +702,9 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
         dismissComposerKeyboard();
         setQuickCommandsVisible(true);
     }, [dismissComposerKeyboard]);
+    const handleCloseQuickCommands = React.useCallback(() => {
+        setQuickCommandsVisible(false);
+    }, []);
 
     // Handler for filling the input from option selection
     const handleFillInput = React.useCallback(async (text: string, allOptions?: string[]) => {
@@ -2276,7 +2279,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                 repoKey={sessionRepoKey}
                 repoKeys={sessionRepoKeys}
                 onTrigger={handleTriggerQuickCommand}
-                onClose={() => setQuickCommandsVisible(false)}
+                onClose={handleCloseQuickCommands}
             />
 
         </>

@@ -196,6 +196,39 @@ interface GitHubListViewProps {
     repoPickerTriggerRef?: React.MutableRefObject<(() => void) | null>;
 }
 
+// Keep live typing state inside AppBottomSheet so SearchField updates stay inside
+// @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
+const RepoPickerSearchField = React.memo(({
+    initialValue,
+    onDebouncedChange,
+    placeholder,
+}: {
+    initialValue: string;
+    onDebouncedChange: (value: string) => void;
+    placeholder: string;
+}) => {
+    const [repoSearch, setRepoSearch] = React.useState(initialValue);
+    const lastEmittedRef = React.useRef(initialValue);
+
+    React.useEffect(() => {
+        if (repoSearch === lastEmittedRef.current) return;
+        const timer = setTimeout(() => {
+            lastEmittedRef.current = repoSearch;
+            onDebouncedChange(repoSearch);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [repoSearch, onDebouncedChange]);
+
+    return (
+        <SearchField
+            inSheet
+            value={repoSearch}
+            onChangeText={setRepoSearch}
+            placeholder={placeholder}
+        />
+    );
+});
+
 export const GitHubListView = React.memo(({ onRepoChange, repoPickerTriggerRef }: GitHubListViewProps) => {
     const { theme } = useUnistyles();
     const router = useRouter();
@@ -203,13 +236,7 @@ export const GitHubListView = React.memo(({ onRepoChange, repoPickerTriggerRef }
     const tabBottomPadding = useMainTabBottomPadding();
     const softHeaderInset = useSoftHeaderInset();
 
-    const [repoSearch, setRepoSearch] = React.useState('');
     const [debouncedRepoSearch, setDebouncedRepoSearch] = React.useState('');
-
-    React.useEffect(() => {
-        const timer = setTimeout(() => setDebouncedRepoSearch(repoSearch), 300);
-        return () => clearTimeout(timer);
-    }, [repoSearch]);
 
     const { data: repos, loading: reposLoading, refreshing: reposRefreshing, loadingMore: reposLoadingMore, hasMore: reposHasMore, totalCount: reposTotalCount, loadMore: loadMoreRepos, refresh: refreshRepos, tokenExpired } = useGithubRepos({
         search: debouncedRepoSearch || undefined,
@@ -660,10 +687,9 @@ export const GitHubListView = React.memo(({ onRepoChange, repoPickerTriggerRef }
                     </Pressable>
                 </View>
                 <View style={styles.sheetSearchContainer}>
-                    <SearchField
-                        inSheet
-                        value={repoSearch}
-                        onChangeText={setRepoSearch}
+                    <RepoPickerSearchField
+                        initialValue={debouncedRepoSearch}
+                        onDebouncedChange={setDebouncedRepoSearch}
                         placeholder={t('github.findRepo')}
                     />
                 </View>

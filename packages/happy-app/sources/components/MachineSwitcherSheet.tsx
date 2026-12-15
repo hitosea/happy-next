@@ -80,11 +80,24 @@ const MachineCliUpdateIcon = React.memo(({ machineId }: { machineId: string }) =
  * machine, or a sharing view. Search shows once there is more than one machine; "Add machine" is
  * always there, so the sheet is also the way to connect the first or the next machine.
  */
-export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal, { onAddMachine: () => void }>(({ onAddMachine }, ref) => {
+type MachineSwitcherSheetBodyProps = {
+    resetNonce: number;
+    scope: ReturnType<typeof useSessionListScope>;
+    onAddMachine: () => void;
+    onDismissSheet: () => void;
+};
+
+// Keep search state inside AppBottomSheet so controlled SearchField updates stay inside
+// @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
+const MachineSwitcherSheetBody = React.memo(({
+    resetNonce,
+    scope,
+    onAddMachine,
+    onDismissSheet,
+}: MachineSwitcherSheetBodyProps) => {
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const safeArea = useSafeAreaInsets();
-    const scope = useSessionListScope();
     const [search, setSearch] = React.useState('');
 
     const machineAvatars = useSetting('machineAvatars');
@@ -95,17 +108,14 @@ export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal
     const hasShares = scope.hasShared || scope.hasSharedByMe;
     const searchable = machines.length > 1;
 
-    const dismiss = React.useCallback(() => {
-        if (ref && typeof ref === 'object') ref.current?.dismiss();
-    }, [ref]);
     const select = React.useCallback((selection: SessionListSelection) => {
         scope.setSelection(selection);
-        dismiss();
-    }, [scope.setSelection, dismiss]);
+        onDismissSheet();
+    }, [scope.setSelection, onDismissSheet]);
     const addMachine = React.useCallback(() => {
-        dismiss();
+        onDismissSheet();
         onAddMachine();
-    }, [dismiss, onAddMachine]);
+    }, [onDismissSheet, onAddMachine]);
 
     // Opening the sheet brings the selected row into view, so a machine far down a long list is not
     // hidden below the fold. The sheet mounts its content on every present; as soon as both the
@@ -133,14 +143,17 @@ export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal
         selectedRowRef.current = { y, height };
         revealSelected();
     }, [revealSelected]);
-    const handleDismiss = React.useCallback(() => {
+
+    const lastResetNonceRef = React.useRef(resetNonce);
+    React.useEffect(() => {
+        if (lastResetNonceRef.current === resetNonce) return;
+        lastResetNonceRef.current = resetNonce;
         setSearch('');
         revealedRef.current = false;
         selectedRowRef.current = null;
         viewportHeightRef.current = 0;
         initialOffsetY.value = 0;
-    }, [initialOffsetY]);
-
+    }, [resetNonce, initialOffsetY]);
 
     const sessionsMeta = (count: number) => t('sessionScope.sessionCount', { count });
     const summary = !machines.length
@@ -150,25 +163,19 @@ export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal
             : t('sessionScope.machineSummary', { total: machines.length, online: onlineCount });
 
     return (
-        <AppBottomSheet
-            ref={ref}
-            snapPoints={[searchable || hasShares ? '70%' : '42%']}
-            enableDynamicSizing={false}
-            onDismiss={handleDismiss}
-        >
-            <View style={styles.container}>
-                <View style={styles.heading}>
-                    <Text style={styles.title}>{t('sessionScope.switchMachine')}</Text>
-                    <Pressable
-                        onPress={dismiss}
-                        hitSlop={8}
-                        style={styles.close}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('sessionScope.close')}
-                    >
-                        <Ionicons name="close" size={16} color={theme.colors.textSecondary} />
-                    </Pressable>
-                </View>
+        <View style={styles.container}>
+            <View style={styles.heading}>
+                <Text style={styles.title}>{t('sessionScope.switchMachine')}</Text>
+                <Pressable
+                    onPress={onDismissSheet}
+                    hitSlop={8}
+                    style={styles.close}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('sessionScope.close')}
+                >
+                    <Ionicons name="close" size={16} color={theme.colors.textSecondary} />
+                </Pressable>
+            </View>
 
                 {searchable && (
                     <SearchField
@@ -273,6 +280,38 @@ export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal
                     </Pressable>
                 </View>
             </View>
+    );
+});
+
+export const MachineSwitcherSheet = React.memo(React.forwardRef<BottomSheetModal, { onAddMachine: () => void }>(({ onAddMachine }, ref) => {
+    const scope = useSessionListScope();
+    const [resetNonce, setResetNonce] = React.useState(0);
+
+    const machines = scope.groups.filter(group => !group.unknown);
+    const hasShares = scope.hasShared || scope.hasSharedByMe;
+    const searchable = machines.length > 1;
+
+    const dismiss = React.useCallback(() => {
+        if (ref && typeof ref === 'object') ref.current?.dismiss();
+    }, [ref]);
+
+    const handleDismiss = React.useCallback(() => {
+        setResetNonce(n => n + 1);
+    }, []);
+
+    return (
+        <AppBottomSheet
+            ref={ref}
+            snapPoints={[searchable || hasShares ? '70%' : '42%']}
+            enableDynamicSizing={false}
+            onDismiss={handleDismiss}
+        >
+            <MachineSwitcherSheetBody
+                resetNonce={resetNonce}
+                scope={scope}
+                onAddMachine={onAddMachine}
+                onDismissSheet={dismiss}
+            />
         </AppBottomSheet>
     );
 }));

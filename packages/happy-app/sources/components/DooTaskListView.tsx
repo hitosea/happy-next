@@ -133,7 +133,13 @@ type FilterPanelModalProps = {
     onRefreshTasks: () => void;
 };
 
-const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPanelModalProps>(({ onRefreshTasks }, ref) => {
+type FilterPanelSheetBodyProps = FilterPanelModalProps & {
+    resetNonce: number;
+};
+
+// Keep project search state inside AppBottomSheet so SearchField updates stay inside
+// @gorhom/portal's PortalHost subtree and never cross BottomSheetModal's passive useEffect.
+const FilterPanelSheetBody = React.memo(({ resetNonce, onRefreshTasks }: FilterPanelSheetBodyProps) => {
     const { theme } = useUnistyles();
     const filters = useDootaskFilters();
     const projects = useDootaskProjects();
@@ -144,6 +150,21 @@ const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPan
     const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const searchQueryRef = React.useRef(searchQuery);
     searchQueryRef.current = searchQuery;
+
+    React.useEffect(() => {
+        return () => {
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        };
+    }, []);
+
+    const lastResetNonceRef = React.useRef(resetNonce);
+    React.useEffect(() => {
+        if (lastResetNonceRef.current === resetNonce) return;
+        lastResetNonceRef.current = resetNonce;
+        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        setSearchQuery('');
+        setSearchedProjects(null);
+    }, [resetNonce]);
 
     const showSearch = projects.length > 20;
 
@@ -216,13 +237,6 @@ const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPan
         );
     }, [filters.projectId, selectProject, theme]);
 
-    const handleDismiss = React.useCallback(() => {
-        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-        setSearchQuery('');
-        setSearchedProjects(null);
-    }, []);
-
-
     const ListHeaderComponent = React.useMemo(() => (
         <>
             {/* Role Section */}
@@ -272,12 +286,7 @@ const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPan
     ), [theme, currentRole, searchQuery, showSearch, handleSearchChange, selectRole]);
 
     return (
-        <AppBottomSheet
-            ref={ref}
-            snapPoints={['60%', '80%']}
-            enableDynamicSizing={false}
-            onDismiss={handleDismiss}
-        >
+        <>
             <View style={[styles.pickerTitle, { borderBottomColor: theme.colors.divider }]}>
                 <Text style={[styles.pickerTitleText, { color: theme.colors.textSecondary }]}>
                     {t('dootask.filter')}
@@ -290,6 +299,25 @@ const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPan
                 ListHeaderComponent={ListHeaderComponent}
                 keyboardShouldPersistTaps="handled"
             />
+        </>
+    );
+});
+
+const FilterPanelModal = React.memo(React.forwardRef<BottomSheetModal, FilterPanelModalProps>(({ onRefreshTasks }, ref) => {
+    const [resetNonce, setResetNonce] = React.useState(0);
+
+    const handleDismiss = React.useCallback(() => {
+        setResetNonce((n) => n + 1);
+    }, []);
+
+    return (
+        <AppBottomSheet
+            ref={ref}
+            snapPoints={['60%', '80%']}
+            enableDynamicSizing={false}
+            onDismiss={handleDismiss}
+        >
+            <FilterPanelSheetBody resetNonce={resetNonce} onRefreshTasks={onRefreshTasks} />
         </AppBottomSheet>
     );
 }));

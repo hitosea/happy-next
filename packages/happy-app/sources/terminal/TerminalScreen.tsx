@@ -276,6 +276,14 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
         streamRef.current?.write(data);
     }, []);
 
+    const handleOpenQuickCommands = useCallback(() => {
+        setQuickCommandsVisible(true);
+    }, []);
+
+    const handleCloseQuickCommands = useCallback(() => {
+        setQuickCommandsVisible(false);
+    }, []);
+
     const handleTriggerQuickCommand = useCallback((cmd: QuickCommand) => {
         const payload = cmd.autoSubmit === false ? cmd.content : `${cmd.content}\r`;
         streamRef.current?.write(payload);
@@ -374,7 +382,7 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
                     status={status}
                     quickCommands={terminalQuickCommands}
                     onQuickCommand={handleTriggerQuickCommand}
-                    onOpenQuickCommands={() => setQuickCommandsVisible(true)}
+                    onOpenQuickCommands={handleOpenQuickCommands}
                 />
             ) : null}
 
@@ -384,7 +392,7 @@ export const TerminalScreen = memo(({ machineId, terminalId, active = true, auto
                 repoKey={terminalRepoKey}
                 repoKeys={terminalRepoKeys}
                 onTrigger={handleTriggerQuickCommand}
-                onClose={() => setQuickCommandsVisible(false)}
+                onClose={handleCloseQuickCommands}
             />
         </View>
     );
