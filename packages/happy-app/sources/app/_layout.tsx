@@ -5,6 +5,7 @@ import * as React from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Fonts from 'expo-font';
 import * as Notifications from 'expo-notifications';
+import { isSessionNotificationsMuted } from 'happy-wire';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { FontAwesome, FontAwesome6, Ionicons, Octicons, MaterialCommunityIcons, AntDesign, SimpleLineIcons } from '@expo/vector-icons';
 import { AuthCredentials, TokenStorage } from '@/auth/tokenStorage';
@@ -119,6 +120,15 @@ async function routeFromNotificationResponse(
 }
 
 function shouldHideForegroundNotification(notification: Notifications.Notification): boolean {
+    const notificationSessionId = getNotificationSessionId(notification.request?.content?.data);
+    if (notificationSessionId) {
+        const state = storage.getState();
+        const session = state.sessions[notificationSessionId] ?? state.sharedSessions[notificationSessionId];
+        if (isSessionNotificationsMuted(session)) {
+            return true;
+        }
+    }
+
     if (currentAppState !== 'active') {
         return false;
     }
@@ -133,7 +143,6 @@ function shouldHideForegroundNotification(notification: Notifications.Notificati
         return false;
     }
 
-    const notificationSessionId = getNotificationSessionId(notification.request?.content?.data);
     // Only the chat itself makes it redundant; the session's files, info and other pages do not.
     return !!notificationSessionId && sync.isReadingSession(notificationSessionId);
 }

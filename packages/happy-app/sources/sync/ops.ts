@@ -1048,6 +1048,65 @@ export async function sessionSetSubsessionAutoCallback(
 }
 
 /**
+ * Toggle push & desktop notification Do Not Disturb for a session.
+ * Merges into the latest metadata on version-mismatch retries and updates local storage immediately on success.
+ */
+export async function sessionSetNotificationsMuted(
+    sessionId: string,
+    notificationsMuted: boolean,
+    maxRetries: number = 3
+): Promise<{ version: number; metadata: Metadata }> {
+    const session = storage.getState().sessions[sessionId];
+    if (!session?.metadata) {
+        throw new Error(`Session metadata unavailable for ${sessionId}`);
+    }
+
+    const sessionEncryption = sync.encryption.getSessionEncryption(sessionId);
+    if (!sessionEncryption) {
+        throw new Error(`Session encryption not found for ${sessionId}`);
+    }
+
+    const applyChange = (base: Metadata): Metadata => ({
+        ...base,
+        notificationsMuted,
+    });
+
+    let currentVersion = session.metadataVersion;
+    let metadataToSend = applyChange(session.metadata);
+
+    for (let retryCount = 0; retryCount < maxRetries; retryCount++) {
+        const encryptedMetadata = await sessionEncryption.encryptRaw(metadataToSend);
+        const result = await apiSocket.emitWithAck<{
+            result: 'success' | 'version-mismatch' | 'error';
+            version?: number;
+            metadata?: string;
+            message?: string;
+        }>('update-metadata', {
+            sid: sessionId,
+            metadata: encryptedMetadata,
+            expectedVersion: currentVersion,
+        });
+
+        if (result.result === 'success') {
+            const version = result.version!;
+            const latest = storage.getState().sessions[sessionId];
+            if (latest) {
+                storage.getState().applySessions([{ ...latest, metadata: metadataToSend, metadataVersion: version }]);
+            }
+            return { version, metadata: metadataToSend };
+        } else if (result.result === 'version-mismatch') {
+            currentVersion = result.version!;
+            const latestMetadata = await sessionEncryption.decryptRaw(result.metadata!) as Metadata;
+            metadataToSend = applyChange(latestMetadata);
+        } else {
+            throw new Error(result.message || 'Failed to update session mute setting');
+        }
+    }
+
+    throw new Error(`Failed to update after ${maxRetries} retries due to version conflicts`);
+}
+
+/**
  * Abort the current session operation
  */
 export async function sessionAbort(sessionId: string): Promise<void> {

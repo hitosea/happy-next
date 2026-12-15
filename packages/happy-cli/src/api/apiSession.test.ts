@@ -1454,6 +1454,7 @@ describe('ApiSessionClient subsessionControl', () => {
             machineId: 'm-remote',
             directory: '/home/remote',
             permissionMode: 'default',
+            notificationsMuted: false,
         });
 
         const { openPeerPayload } = await import('@/cli/sessionPeer');
@@ -2546,5 +2547,101 @@ describe('ApiSessionClient subsessionControl', () => {
             if (prevPinnedEnv === undefined) delete process.env.HAPPY_SESSION_TITLE_PINNED;
             else process.env.HAPPY_SESSION_TITLE_PINNED = prevPinnedEnv;
         }
+    });
+
+    it('defaults subsessions to muted and regular sessions to unmuted, and supports toggling mute locally and via peer control RPC', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const capturedSpawnReqs: any[] = [];
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            emitWithAck,
+            connected: true,
+            volatile: { emit: vi.fn() },
+            timeout: vi.fn(() => ({ emitWithAck })),
+        });
+
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'update-metadata') {
+                return { result: 'success', version: (payload.expectedVersion ?? 0) + 1, metadata: payload.metadata };
+            }
+            if (event === 'rpc-call' && payload.method === 'm-1:session-peer-spawn') {
+                const req = openPeerPayload<any>(payload.params, key, { purpose: 'session-peer-spawn' });
+                capturedSpawnReqs.push(req);
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: `spawned-${capturedSpawnReqs.length}`,
+                        machineId: 'm-1',
+                        directory: '/repo',
+                    }, key),
+                };
+            }
+            if (event === 'rpc-call' && payload.method === 'target-sub:session-peer-control') {
+                const req = openPeerPayload<any>(payload.params, key, {
+                    purpose: 'session-peer-control',
+                    targetSessionId: 'target-sub',
+                });
+                expect(req.action).toBe('mute');
+                expect(req.muted).toBe(false);
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'target-sub',
+                        action: 'mute',
+                        notificationsMuted: false,
+                    }, key),
+                };
+            }
+            return { ok: true };
+        });
+
+        const rootClient = createClient('dataKey');
+        expect(rootClient.isNotificationsMuted()).toBe(false);
+
+        const mutedAfterToggle = await rootClient.setNotificationsMuted(true);
+        expect(mutedAfterToggle).toBe(true);
+        expect(rootClient.isNotificationsMuted()).toBe(true);
+
+        const peerDefault = await rootClient.peerCreateSession({ machineId: 'm-1', directory: '/repo' });
+        expect(peerDefault.notificationsMuted).toBe(false);
+        expect(capturedSpawnReqs[0].notificationsMuted).toBeUndefined();
+
+        const peerMuted = await rootClient.peerCreateSession({ machineId: 'm-1', directory: '/repo', notificationsMuted: true });
+        expect(peerMuted.notificationsMuted).toBe(true);
+        expect(capturedSpawnReqs[1].notificationsMuted).toBe(true);
+
+        const subRes = await rootClient.peerSetNotificationsMuted('target-sub', false, { asParent: true });
+        expect(subRes).toEqual({ sessionId: 'target-sub', notificationsMuted: false });
+
+        const subClient = new ApiSessionClient('fake-token', {
+            id: 'sub-mute-test',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'h',
+                machineId: 'm-1',
+                subsession: { parentSessionId: 'parent-1', depth: 1, autoCallback: true },
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'dataKey',
+        } as any, async () => key);
+        expect(subClient.isNotificationsMuted()).toBe(true);
+        await subClient.setNotificationsMuted(false);
+        expect(subClient.isNotificationsMuted()).toBe(false);
     });
 });

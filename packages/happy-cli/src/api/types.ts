@@ -406,6 +406,8 @@ export type Metadata = {
   summaryPinned?: boolean,
   /** Cross-session privacy boundary: `'private'` hides this session from `happy session list/read/send`. */
   peerAccess?: 'default' | 'private',
+  /** Do Not Disturb flag: when true, suppresses push and desktop notifications for this session. */
+  notificationsMuted?: boolean,
   machineId?: string,
   // A resumed or copied session's history, sent in after the session is created: pending until the
   // backfill has ended, while the app's composer reads "loading…" instead of "online"

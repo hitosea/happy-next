@@ -4,7 +4,7 @@ import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, Mac
 import { ApiSessionClient } from './apiSession';
 import { ApiMachineClient } from './apiMachine';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
-import { readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
+import { readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
 import chalk from 'chalk';
@@ -64,6 +64,14 @@ export class ApiClient {
     const startedFromDaemon = opts.metadata.startedBy === 'daemon' || opts.metadata.startedFromDaemon === true;
     const subsessionEnv = startedFromDaemon ? readSubsessionEnv() : null;
     const initialPermissionMode = startedFromDaemon ? readInitialPermissionModeEnv() : null;
+    const initialNotificationsMuted = startedFromDaemon ? readInitialNotificationsMutedEnv() : null;
+    const resolvedNotificationsMuted = opts.metadata.notificationsMuted !== undefined
+      ? opts.metadata.notificationsMuted
+      : initialNotificationsMuted !== null
+        ? initialNotificationsMuted
+        : subsessionEnv
+          ? true
+          : undefined;
     const effectiveMetadata: Metadata = {
       ...opts.metadata,
       ...(subsessionEnv && !opts.metadata.subsession
@@ -71,6 +79,9 @@ export class ApiClient {
         : {}),
       ...(initialPermissionMode && !opts.metadata.permissionMode
         ? { permissionMode: initialPermissionMode }
+        : {}),
+      ...(resolvedNotificationsMuted !== undefined
+        ? { notificationsMuted: resolvedNotificationsMuted }
         : {}),
     };
 
@@ -297,7 +308,9 @@ export class ApiClient {
   }
 
   sessionSyncClient(session: Session): ApiSessionClient {
-    return new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
+    const client = new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
+    this.pushClient.registerSessionMuteChecker(session.id, () => client.isNotificationsMuted());
+    return client;
   }
 
   machineSyncClient(machine: Machine): ApiMachineClient {

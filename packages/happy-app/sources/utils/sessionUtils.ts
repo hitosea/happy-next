@@ -342,11 +342,13 @@ export async function copySessionMetadata(
 ): Promise<void> {
     const externalContext = originalSession.metadata?.externalContext;
     const sessionIcon = originalSession.metadata?.sessionIcon;
-    if (!externalContext && !sessionIcon) return;
+    const notificationsMuted = originalSession.metadata?.notificationsMuted;
+    if (!externalContext && !sessionIcon && typeof notificationsMuted !== 'boolean') return;
 
     const updates = {
         ...(externalContext ? { externalContext } : {}),
         ...(sessionIcon ? { sessionIcon } : {}),
+        ...(typeof notificationsMuted === 'boolean' ? { notificationsMuted } : {}),
     };
 
     // Try storage first (caller likely already called refreshSessions), then retry with refresh

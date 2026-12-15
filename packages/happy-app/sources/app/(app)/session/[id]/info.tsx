@@ -7,6 +7,7 @@ import { Typography } from '@/constants/Typography';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
+import { Switch } from '@/components/Switch';
 import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
@@ -20,7 +21,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Modal } from '@/modal';
 import { hapticsLight } from '@/components/haptics';
 import { showCopiedToast } from '@/components/Toast';
-import { sessionDelete, machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionUpdateMetadataFields } from '@/sync/ops';
+import { sessionDelete, machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionSetNotificationsMuted, sessionUpdateMetadataFields } from '@/sync/ops';
 import { leaveSharedSession } from '@/sync/apiSharing';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { useDismissToHome } from '@/hooks/useDismissToHome';
@@ -44,7 +45,7 @@ import { Session } from '@/sync/storageTypes';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { HappyError } from '@/utils/errors';
-import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, FAST_MODE_ICON_COLOR } from 'happy-wire';
+import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, isSessionNotificationsMuted, FAST_MODE_ICON_COLOR } from 'happy-wire';
 import { NativeMenu } from '@/components/NativeMenu';
 import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
@@ -58,6 +59,20 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const dismissToHome = useDismissToHome();
     const listRef = React.useRef<ScrollView>(null);
     const avatarSectionYRef = React.useRef(0);
+    const [togglingNotificationsMuted, setTogglingNotificationsMuted] = React.useState(false);
+    const notificationsMuted = isSessionNotificationsMuted(session);
+    const handleToggleNotificationsMuted = React.useCallback(async (nextMuted: boolean) => {
+        if (togglingNotificationsMuted) return;
+        setTogglingNotificationsMuted(true);
+        try {
+            await sessionSetNotificationsMuted(session.id, nextMuted);
+        } catch (error) {
+            console.error('Failed to update session mute setting:', error);
+            Modal.alert(t('common.error'), t('sessionInfo.muteNotificationsUpdateFailed'));
+        } finally {
+            setTogglingNotificationsMuted(false);
+        }
+    }, [session.id, togglingNotificationsMuted]);
     const [avatarExpandSignal, setAvatarExpandSignal] = React.useState(0);
     const handleHeroAvatarPress = useCallback(() => {
         hapticsLight();
@@ -808,6 +823,21 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
                 {/* Quick actions sit right under the content: they're used far more than the details below */}
                 <ItemGroup title={t('sessionInfo.quickActions')}>
+                    {isOwner && (
+                        <Item
+                            title={t('sessionInfo.muteNotifications')}
+                            subtitle={t('sessionInfo.muteNotificationsSubtitle')}
+                            icon={<Ionicons name={notificationsMuted ? 'notifications-off-outline' : 'notifications-outline'} size={29} color={notificationsMuted ? theme.colors.textSecondary : '#007AFF'} />}
+                            rightElement={
+                                <Switch
+                                    value={notificationsMuted}
+                                    onValueChange={handleToggleNotificationsMuted}
+                                    disabled={togglingNotificationsMuted}
+                                />
+                            }
+                            showChevron={false}
+                        />
+                    )}
                     {isOwner && (
                         <Item
                             title={t('sessionInfo.newSession')}

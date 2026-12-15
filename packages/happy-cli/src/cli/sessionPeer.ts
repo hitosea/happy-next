@@ -49,6 +49,7 @@ export interface PeerCallChainState {
 export interface PeerSessionInfo {
     sessionId: string;
     peerPrivate: boolean;
+    notificationsMuted?: boolean;
     title?: string | null;
     flavor?: string | null;
     machineId?: string | null;
@@ -116,6 +117,7 @@ export interface PeerSpawnRequestPayload {
     agent?: string;
     qoderBuild?: 'intl' | 'cn';
     permissionMode?: string;
+    notificationsMuted?: boolean;
     sessionTitle?: string;
     createDirectory?: boolean;
     useWorktree?: boolean;

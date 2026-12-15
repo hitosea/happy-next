@@ -4,6 +4,7 @@ import { Text } from '@/components/StyledText';
 import { usePathname } from 'expo-router';
 import { SessionListViewItem, storage, useSessionAppearanceLoaded, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
 import { buildSubsessionTree, isSubsessionBusy } from './subsessionTree';
+import { isSessionNotificationsMuted } from 'happy-wire';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
 import { Ionicons } from '@expo/vector-icons';
 import { getSessionName, useSessionStatus, getSessionAvatarId, hasUnreadCompletion } from '@/utils/sessionUtils';
@@ -1322,6 +1323,8 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const hasScheduled = useSessionHasScheduled(session.id);
     const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
     const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
+    const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
     const sessionName = getSessionName(session);
     const sessionSubtitle = useSessionProjectLabel(session);
@@ -1365,12 +1368,21 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
             {!compactSessionView && (
                 <View style={styles.avatarContainer}>
                     <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
-                    {(hasDraft || isScheduledTask || hasScheduled || forking) && (
+                    {(hasDraft || showMutedIndicator || isScheduledTask || hasScheduled || forking) && (
                         <View style={styles.avatarBadges}>
                             {hasDraft && (
                                 <View style={styles.draftIconContainer}>
                                     <Ionicons
                                         name="create-outline"
+                                        size={12}
+                                        style={styles.draftIconOverlay}
+                                    />
+                                </View>
+                            )}
+                            {showMutedIndicator && (
+                                <View style={styles.draftIconContainer}>
+                                    <Ionicons
+                                        name="notifications-off-outline"
                                         size={12}
                                         style={styles.draftIconOverlay}
                                     />
@@ -1415,6 +1427,14 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                     }}>
                         {sessionName}
                     </Text>
+                    {compactSessionView && showMutedIndicator && (
+                        <Ionicons
+                            name="notifications-off-outline"
+                            size={13}
+                            color={theme.colors.textSecondary}
+                            style={styles.titleForkSpinner}
+                        />
+                    )}
                     {compactSessionView && isScheduledTask && (
                         <Ionicons
                             name="alarm-outline"

@@ -37,6 +37,8 @@ const SESSION_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
     send: 'mcp__happy__session_send',
     create: 'mcp__happy__session_create',
     privacy: 'mcp__happy__session_privacy',
+    mute: 'mcp__happy__session_mute',
+    unmute: 'mcp__happy__session_mute',
 };
 
 const SUBSESSION_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
@@ -46,6 +48,8 @@ const SUBSESSION_SUBCOMMAND_TO_VIRTUAL_TOOL: Record<string, string> = {
     read: 'mcp__happy__subsession_read',
     show: 'mcp__happy__subsession_read',
     send: 'mcp__happy__subsession_send',
+    mute: 'mcp__happy__subsession_mute',
+    unmute: 'mcp__happy__subsession_mute',
     stop: 'mcp__happy__subsession_stop',
     cancel: 'mcp__happy__subsession_stop',
     archive: 'mcp__happy__subsession_archive',
@@ -347,6 +351,7 @@ export function asVirtualHappyPlatformTool(tool: ToolCall): ToolCall | null {
     } else if (
         virtualName === 'mcp__happy__subsession_read'
         || virtualName === 'mcp__happy__subsession_send'
+        || virtualName === 'mcp__happy__subsession_mute'
         || virtualName === 'mcp__happy__subsession_stop'
         || virtualName === 'mcp__happy__subsession_archive'
     ) {

@@ -207,4 +207,51 @@ describe('DesktopBridge helpers', () => {
         )).toBe(1);
     });
 
+    it('excludes muted sessions and default-muted subsessions from desktop attention count', () => {
+        const requests = {
+            request1: { tool: 'Bash', arguments: {}, createdAt: 250 },
+        };
+        const mutedRoot = session({
+            id: 'muted-root',
+            active: true,
+            presence: 'online',
+            metadata: { notificationsMuted: true } as Session['metadata'],
+            agentState: { taskCompleted: 260, requests } as Session['agentState'],
+        });
+        const defaultSubsession = session({
+            id: 'default-sub',
+            active: true,
+            presence: 'online',
+            parentSessionId: 'root-1',
+            metadata: { subsession: { parentSessionId: 'root-1', depth: 1, autoCallback: true } } as Session['metadata'],
+            agentState: { taskCompleted: 260, requests } as Session['agentState'],
+        });
+        const unmutedSubsession = session({
+            id: 'unmuted-sub',
+            active: true,
+            presence: 'online',
+            parentSessionId: 'root-1',
+            metadata: {
+                notificationsMuted: false,
+                subsession: { parentSessionId: 'root-1', depth: 1, autoCallback: true },
+            } as Session['metadata'],
+            agentState: { taskCompleted: 260, requests } as Session['agentState'],
+        });
+
+        expect(sessionNeedsDesktopAttention(mutedRoot, 0, 300)).toBe(false);
+        expect(sessionNeedsDesktopAttention(defaultSubsession, 0, 300)).toBe(false);
+        expect(sessionNeedsDesktopAttention(unmutedSubsession, 0, 300)).toBe(true);
+
+        expect(countDesktopAttentionSessions(
+            {
+                mutedRoot,
+                defaultSubsession,
+                unmutedSubsession,
+            },
+            {},
+            new Map(),
+            300,
+        )).toBe(1);
+    });
+
 });

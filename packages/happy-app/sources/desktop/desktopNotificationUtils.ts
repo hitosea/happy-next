@@ -1,3 +1,4 @@
+import { isSessionNotificationsMuted } from 'happy-wire';
 import type { NormalizedMessage } from '@/sync/typesRaw';
 import type { Session } from '@/sync/storageTypes';
 import { formatMessagePreviewText } from '@/utils/messagePreviewText';
@@ -52,6 +53,9 @@ export function sessionNeedsDesktopAttention(
     localLastViewedAt: number,
     now: number = Date.now(),
 ): boolean {
+    if (isSessionNotificationsMuted(session)) {
+        return false;
+    }
     return hasUnreadCompletionSince(session, localLastViewedAt, now)
         || hasPendingDesktopPermissionRequest(session);
 }

@@ -103,6 +103,7 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'subsession_not_found'
         || explicitCode === 'subsession_archived'
         || explicitCode === 'not_a_subsession'
+        || explicitCode === 'session_offline'
         || explicitCode === 'invalid_arguments';
     throw new SessionBridgeActionError(
         explicitCode,
@@ -447,6 +448,14 @@ export function registerPlatformSessionBridgeActions(
     });
 
     actions.set('session.create', async (rawArgs, { client }) => {
+        const normalizedRaw: Record<string, unknown> = {
+            ...rawArgs,
+            ...(rawArgs.notificationsMuted === undefined && typeof rawArgs.muted === 'boolean'
+                ? { notificationsMuted: rawArgs.muted }
+                : rawArgs.notificationsMuted === undefined && typeof rawArgs.mute === 'boolean'
+                    ? { notificationsMuted: rawArgs.mute }
+                    : {}),
+        };
         const args = parseActionArgs({
             machineId: z.string().min(1).optional(),
             directory: z.string().min(1).optional(),
@@ -458,11 +467,46 @@ export function registerPlatformSessionBridgeActions(
             prompt: z.string().min(1).max(32_000).optional(),
             modelMode: z.string().min(1).max(128).optional(),
             permissionMode: PermissionModeSchema.optional(),
-        }, rawArgs);
+            notificationsMuted: z.boolean().optional(),
+        }, normalizedRaw);
         try {
             return await client.peerCreateSession(args);
         } catch (error) {
             wrapActionError('session_create_failed', 'Failed to create session', error);
+        }
+    });
+
+    actions.set('session.mute', async (rawArgs, { client }) => {
+        const normalizedRaw: Record<string, unknown> = {
+            ...rawArgs,
+            ...(rawArgs.muted === undefined && typeof rawArgs.notificationsMuted === 'boolean'
+                ? { muted: rawArgs.notificationsMuted }
+                : rawArgs.muted === undefined && typeof rawArgs.mute === 'boolean'
+                    ? { muted: rawArgs.mute }
+                    : {}),
+        };
+        const args = parseActionArgs({
+            sessionId: z.string().min(1).optional(),
+            muted: z.boolean().optional(),
+        }, normalizedRaw);
+        try {
+            const targetSessionId = args.sessionId ?? client.sessionId;
+            if (args.muted === undefined) {
+                if (targetSessionId !== client.sessionId) {
+                    throw new SessionBridgeActionError(
+                        'invalid_arguments',
+                        'Pass --on/--mute or --off/--unmute (or JSON `muted: true|false`) to update another session.',
+                        { statusCode: 400 },
+                    );
+                }
+                return {
+                    sessionId: client.sessionId,
+                    notificationsMuted: client.isNotificationsMuted(),
+                };
+            }
+            return await client.peerSetNotificationsMuted(targetSessionId, args.muted);
+        } catch (error) {
+            wrapActionError('session_mute_failed', 'Failed to update session notification mute state', error);
         }
     });
 
@@ -532,6 +576,7 @@ export function registerPlatformSessionBridgeActions(
         prompt: z.string().min(1).max(65_536),
         modelMode: z.string().min(1).max(128).optional(),
         permissionMode: subsessionPermissionModeSchema,
+        notificationsMuted: z.boolean().optional(),
     });
 
     const normalizeSubsessionTask = (entry: unknown): unknown => {
@@ -552,6 +597,11 @@ export function registerPlatformSessionBridgeActions(
                 ? { prompt: obj.message }
                 : obj.prompt === undefined && typeof obj.msg === 'string'
                     ? { prompt: obj.msg }
+                    : {}),
+            ...(obj.notificationsMuted === undefined && typeof obj.muted === 'boolean'
+                ? { notificationsMuted: obj.muted }
+                : obj.notificationsMuted === undefined && typeof obj.mute === 'boolean'
+                    ? { notificationsMuted: obj.mute }
                     : {}),
         };
     };
@@ -699,4 +749,79 @@ export function registerPlatformSessionBridgeActions(
 
     actions.set('subsession.stop', handleSubsessionControl('stop'));
     actions.set('subsession.archive', handleSubsessionControl('archive'));
+
+    actions.set('subsession.mute', async (rawArgs, { client }) => {
+        const normalizedRaw: Record<string, unknown> = {
+            ...rawArgs,
+            ...(rawArgs.muted === undefined && typeof rawArgs.notificationsMuted === 'boolean'
+                ? { muted: rawArgs.notificationsMuted }
+                : rawArgs.muted === undefined && typeof rawArgs.mute === 'boolean'
+                    ? { muted: rawArgs.mute }
+                    : {}),
+        };
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1).optional(),
+            subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
+            batchId: z.string().min(1).optional(),
+            muted: z.boolean(),
+        }, normalizedRaw);
+        const explicitIds = [...new Set([
+            ...(args.subsessionId ? [args.subsessionId] : []),
+            ...(args.subsessionIds ?? []),
+        ])];
+        if (explicitIds.length === 0 && !args.batchId) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass subsessionId, subsessionIds, or batchId.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            if (!args.batchId && explicitIds.length === 1) {
+                return await client.peerSetNotificationsMuted(explicitIds[0], args.muted, { asParent: true });
+            }
+            let targetIds = explicitIds;
+            if (args.batchId) {
+                const listed = await client.subsessionList({
+                    batchId: args.batchId,
+                    limit: 200,
+                });
+                const batchIds = listed.subsessions.map((s) => s.sessionId);
+                targetIds = [...new Set([...targetIds, ...batchIds])];
+            }
+            if (targetIds.length === 0) {
+                return {
+                    notificationsMuted: args.muted,
+                    ...(args.batchId ? { batchId: args.batchId } : {}),
+                    results: [],
+                };
+            }
+            const settled = await Promise.allSettled(
+                targetIds.map((id) => client.peerSetNotificationsMuted(id, args.muted, { asParent: true })),
+            );
+            const results: Array<{ sessionId: string; notificationsMuted: boolean }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = targetIds[idx];
+                if (entry.status === 'fulfilled') {
+                    results.push(entry.value);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                notificationsMuted: args.muted,
+                ...(args.batchId ? { batchId: args.batchId } : {}),
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError('subsession_mute_failed', 'Failed to update subsession notification mute state', error);
+        }
+    });
 }

@@ -30,6 +30,7 @@ describe('getSessionQuickActionKinds', () => {
             'renameSession',
             'toggleRead',
             'togglePin',
+            'toggleMute',
             'newSession',
             'terminal',
             'forkSession',
@@ -143,13 +144,14 @@ describe('getSessionQuickActionSections', () => {
             'renameSession',
             'toggleRead',
             'togglePin',
+            'toggleMute',
             'newSession',
             'terminal',
             'revealInFileManager',
             'forkSession',
             'archiveSession',
         ])).toEqual([
-            ['details', 'renameSession', 'toggleRead', 'togglePin'],
+            ['details', 'renameSession', 'toggleRead', 'togglePin', 'toggleMute'],
             ['newSession', 'terminal', 'revealInFileManager', 'forkSession'],
             ['archiveSession'],
         ]);

@@ -5,6 +5,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import type { Session } from '@/sync/storageTypes';
+import { isSessionNotificationsMuted } from 'happy-wire';
 import {
     useSessionHasBoundScheduledTask,
     useSessionHasDraft,
@@ -236,6 +237,8 @@ export const CompactSessionRow = React.memo(({
     const hasScheduled = useSessionHasScheduled(session.id);
     const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
     const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
+    const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
@@ -392,6 +395,14 @@ export const CompactSessionRow = React.memo(({
                                         }
                                         return null;
                                     })()}
+                                    {showMutedIndicator && (
+                                        <Ionicons
+                                            name="notifications-off-outline"
+                                            size={13}
+                                            color={theme.colors.textSecondary}
+                                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
+                                        />
+                                    )}
                                     {isScheduledTask && (
                                         <Ionicons
                                             name="alarm-outline"

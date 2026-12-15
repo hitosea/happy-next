@@ -41,6 +41,7 @@ Subcommands:
   create    Start a new native session on a target machine
   rename    Rename the current session title (pins by default; pass --unpin to allow auto-updates)
   privacy   View or set this session's cross-session privacy boundary (--private | --public)
+  mute      View or set push notification Do Not Disturb (--on | --off; alias: unmute)
 
 Run \`happy session <subcommand> --help\` for detailed options.`;
 
@@ -87,11 +88,22 @@ Options:
   --title <title>              Optional initial session title
   --prompt <text>              Optional initial message sent as soon as the session starts (alias: --message)
   --model <mode>               Model/effort mode for the initial prompt (e.g. "gpt-6.3-astra:high"; alias: --model-mode)
-  --permission-mode <mode>     Permission mode (defaults to inheriting the caller session's permission mode, mapped across agents)`,
+  --permission-mode <mode>     Permission mode (defaults to inheriting the caller session's permission mode, mapped across agents)
+  --mute / --no-mute           Enable or disable push notification Do Not Disturb (default: not muted)`,
     privacy: `Usage: happy session privacy [--private | --public] [--pretty]
 
 Inspect or update this session's cross-session privacy boundary.
 Private sessions are hidden from \`happy session list\` and reject \`read\` and \`send\`.`,
+    mute: `Usage: happy session mute [sessionId] [--on | --off] [--pretty]
+   or: happy session unmute [sessionId] [--pretty]
+   or: happy session mute (--input '<json>' | --input - | --input-file <path>)
+
+Inspect or update push notification Do Not Disturb (mutes push & desktop notifications).
+With no arguments, inspects the current session's mute state.
+Options:
+  --on / --mute                Enable Do Not Disturb (mute push notifications)
+  --off / --unmute / --no-mute Disable Do Not Disturb (enable push notifications)`,
+    unmute: `Alias for \`happy session mute --off\`. Run \`happy session mute --help\` for options.`,
     rename: `Usage: happy session rename <title> [--unpin] [--pretty]
    or: happy session rename --title <title> [--unpin] [--pretty]
    or: happy session rename (--input '<json>' | --input - | --input-file <path>)
@@ -113,6 +125,7 @@ Subcommands:
   list      List subsessions owned by this session and their live status
   read      Read recent messages from a subsession (alias: show)
   send      Send a follow-up task to an idle subsession (auto-callbacks when done)
+  mute      Enable or disable push notification Do Not Disturb on subsessions (alias: unmute)
   stop      Abort a running subsession turn (alias: cancel)
   archive   Stop and archive a subsession
 
@@ -136,9 +149,10 @@ Single-subsession options:
   --create-dir                 Create the target directory automatically if it does not exist
   --use-worktree               Create an isolated Git worktree branch for this subsession
   --title <title>              Optional initial subsession title
+  --mute / --no-mute           Enable or disable push notification Do Not Disturb (default: muted)
 
 Parallel batch JSON (via --input / --input-file):
-  Pass either an array [{ "title": "...", "agent": "codex", "prompt": "...", "useWorktree": true }, ...]
+  Pass either an array [{ "title": "...", "agent": "codex", "prompt": "...", "useWorktree": true, "notificationsMuted": false }, ...]
   or { "tasks": [ ... ] } (up to 32 parallel subsessions).`,
     spawn: `Alias for \`happy subsession create\`. Run \`happy subsession create --help\` for options.`,
     list: `Usage: happy subsession list [--active-only] [--batch <batchId>] [--limit <n>] [--pretty]
@@ -174,6 +188,16 @@ Abort the currently running turn in one, several, or a batch of subsessions (kee
    or: happy subsession archive --batch <batchId> [--pretty]
 
 Stop (if running) and archive one, several, or a batch of subsessions.`,
+    mute: `Usage: happy subsession mute <subsessionId...> [--on | --off] [--pretty]
+   or: happy subsession mute --batch <batchId> [--on | --off] [--pretty]
+   or: happy subsession unmute <subsessionId...> [--pretty]
+
+Enable or disable push notification Do Not Disturb on one, several, or a batch of subsessions.
+Options:
+  --on / --mute                Enable Do Not Disturb (default for \`mute\`)
+  --off / --unmute / --no-mute Disable Do Not Disturb (enable push notifications)
+  --batch <batchId>            Apply to all subsessions in a batch`,
+    unmute: `Alias for \`happy subsession mute --off\`. Run \`happy subsession mute --help\` for options.`,
 };
 
 const CONTEXT_HELP = `Usage: happy context [--machine <id>] [--pretty]
@@ -334,6 +358,17 @@ function getBoolFlag(flags: ParsedPlatformArgs['flags'], ...names: string[]): bo
         const val = flags[name];
         if (typeof val === 'boolean') return val;
     }
+    return undefined;
+}
+
+function parseMuteFlag(flags: ParsedPlatformArgs['flags']): boolean | undefined {
+    const muteOn = flags.mute === true || flags.muted === true || flags.on === true;
+    const muteOff = flags['no-mute'] === true || flags.unmute === true || flags.unmuted === true || flags.off === true;
+    if (muteOn && muteOff) {
+        throw new HappyCliError('invalid_arguments', 'Pass either --mute/--on or --no-mute/--unmute/--off, not both.', { exitCode: 2 });
+    }
+    if (muteOn) return true;
+    if (muteOff) return false;
     return undefined;
 }
 
@@ -712,6 +747,13 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
         'public',
         'pin',
         'unpin',
+        'mute',
+        'muted',
+        'no-mute',
+        'unmute',
+        'unmuted',
+        'on',
+        'off',
         'create-dir',
         'create-directory',
         'use-worktree',
@@ -792,6 +834,7 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
             }
             case 'create': {
                 const prompt = getStringFlag(parsed.flags, 'prompt', 'message', 'msg');
+                const notificationsMuted = parseMuteFlag(parsed.flags);
                 const args = {
                     ...(jsonInput ?? {}),
                     ...pickDefined({
@@ -805,10 +848,33 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
                         prompt,
                         modelMode: getStringFlag(parsed.flags, 'model-mode', 'model'),
                         permissionMode: getStringFlag(parsed.flags, 'permission-mode'),
+                        notificationsMuted,
                     }),
                 };
                 const timeoutMs = prompt || typeof jsonInput?.prompt === 'string' ? 50_000 : 35_000;
                 const data = await invokeSessionBridgeAction('session.create', args, { timeoutMs });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'mute':
+            case 'unmute': {
+                const sessionId = getStringFlag(parsed.flags, 'session-id', 'id') ?? parsed.positionals[0];
+                const flagMuted = parseMuteFlag(parsed.flags);
+                if (subcommand === 'unmute' && flagMuted === true) {
+                    throw new HappyCliError('invalid_arguments', 'Cannot combine `unmute` with --on/--mute.', { exitCode: 2 });
+                }
+                const muted = subcommand === 'unmute'
+                    ? false
+                    : flagMuted !== undefined
+                        ? flagMuted
+                        : (sessionId && jsonInput?.muted === undefined && jsonInput?.notificationsMuted === undefined && jsonInput?.mute === undefined)
+                            ? true
+                            : undefined;
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ sessionId, muted }),
+                };
+                const data = await invokeSessionBridgeAction('session.mute', args, { timeoutMs: 20_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }
@@ -871,8 +937,21 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
     }
 
     const rest = argv.slice(1);
-    const booleanFlags = new Set(['active-only', 'create-dir', 'create-directory', 'use-worktree', 'include-messages']);
-    const repeatableFlags = (subcommand === 'stop' || subcommand === 'cancel' || subcommand === 'archive')
+    const booleanFlags = new Set([
+        'active-only',
+        'create-dir',
+        'create-directory',
+        'use-worktree',
+        'include-messages',
+        'mute',
+        'muted',
+        'no-mute',
+        'unmute',
+        'unmuted',
+        'on',
+        'off',
+    ]);
+    const repeatableFlags = (subcommand === 'stop' || subcommand === 'cancel' || subcommand === 'archive' || subcommand === 'mute' || subcommand === 'unmute')
         ? new Set(['subsession-id', 'session-id', 'id'])
         : undefined;
     let parsed: ParsedPlatformArgs;
@@ -900,11 +979,35 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
             case 'create':
             case 'spawn': {
                 const jsonValue = await readStructuredJsonValue(parsed.flags);
+                const notificationsMuted = parseMuteFlag(parsed.flags);
                 let payload: Record<string, unknown>;
                 if (Array.isArray(jsonValue)) {
-                    payload = { tasks: jsonValue };
+                    payload = {
+                        tasks: notificationsMuted !== undefined
+                            ? jsonValue.map((entry) => (
+                                entry && typeof entry === 'object' && !Array.isArray(entry)
+                                    && (entry as any).notificationsMuted === undefined
+                                    && (entry as any).muted === undefined
+                                    && (entry as any).mute === undefined
+                                    ? { ...(entry as Record<string, unknown>), notificationsMuted }
+                                    : entry
+                            ))
+                            : jsonValue,
+                    };
                 } else if (jsonValue && Array.isArray((jsonValue as any).tasks)) {
-                    payload = jsonValue;
+                    payload = notificationsMuted !== undefined
+                        ? {
+                            ...jsonValue,
+                            tasks: (jsonValue as any).tasks.map((entry: unknown) => (
+                                entry && typeof entry === 'object' && !Array.isArray(entry)
+                                    && (entry as any).notificationsMuted === undefined
+                                    && (entry as any).muted === undefined
+                                    && (entry as any).mute === undefined
+                                    ? { ...(entry as Record<string, unknown>), notificationsMuted }
+                                    : entry
+                            )),
+                        }
+                        : jsonValue;
                 } else {
                     const base = (jsonValue ?? {}) as Record<string, unknown>;
                     payload = {
@@ -920,6 +1023,7 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                             prompt: getStringFlag(parsed.flags, 'prompt', 'message', 'msg'),
                             modelMode: getStringFlag(parsed.flags, 'model-mode', 'model'),
                             permissionMode: getStringFlag(parsed.flags, 'permission-mode'),
+                            notificationsMuted,
                         }),
                     };
                 }
@@ -1000,6 +1104,42 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                     }),
                 };
                 const data = await invokeSessionBridgeAction(actionName, args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'mute':
+            case 'unmute': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const flagMuted = parseMuteFlag(parsed.flags);
+                if (subcommand === 'unmute' && flagMuted === true) {
+                    throw new HappyCliError('invalid_arguments', 'Cannot combine `unmute` with --on/--mute.', { exitCode: 2 });
+                }
+                const hasJsonMuted = typeof jsonInput?.muted === 'boolean'
+                    || typeof jsonInput?.notificationsMuted === 'boolean'
+                    || typeof jsonInput?.mute === 'boolean';
+                const muted = subcommand === 'unmute'
+                    ? false
+                    : flagMuted !== undefined
+                        ? flagMuted
+                        : hasJsonMuted
+                            ? undefined
+                            : true;
+                const flagIds = getStringListFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const batchId = getStringFlag(parsed.flags, 'batch', 'batch-id');
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        batchId,
+                        muted,
+                        ...(combinedIds.length === 1 && !batchId
+                            ? { subsessionId: combinedIds[0] }
+                            : combinedIds.length > 0
+                                ? { subsessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.mute', args, { timeoutMs: 30_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }

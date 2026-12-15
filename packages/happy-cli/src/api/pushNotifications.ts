@@ -72,11 +72,27 @@ export class PushNotificationClient {
     private readonly baseUrl: string
     private readonly expo: Expo
     private readonly completionChecks = new Map<string, Promise<void>>()
+    private readonly sessionMuteCheckers = new Map<string, () => boolean>()
 
     constructor(token: string, baseUrl: string = 'https://api.happy-next.com') {
         this.token = token
         this.baseUrl = baseUrl
         this.expo = new Expo()
+    }
+
+    registerSessionMuteChecker(sessionId: string, isMuted: () => boolean): void {
+        this.sessionMuteCheckers.set(sessionId, isMuted)
+    }
+
+    unregisterSessionMuteChecker(sessionId: string): void {
+        this.sessionMuteCheckers.delete(sessionId)
+    }
+
+    isSessionMuted(sessionId: string | null | undefined): boolean {
+        if (!sessionId) {
+            return false
+        }
+        return this.sessionMuteCheckers.get(sessionId)?.() ?? false
     }
 
     /**
@@ -278,6 +294,11 @@ export class PushNotificationClient {
      * @param data - Additional data to send with the notification
      */
     sendToAllDevices(title: string, body: string, data?: Record<string, any>): void {
+        const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : null
+        if (this.isSessionMuted(sessionId)) {
+            logger.debug(`[PUSH] Suppressing push notification for muted session ${sessionId}`)
+            return
+        }
         logger.debug(`[PUSH] sendToAllDevices called with title: "${title}", body: "${body}"`);
 
         // Execute async operations without awaiting
@@ -351,6 +372,11 @@ export class PushNotificationClient {
      * alive or permanently suppressing later, independent controller turns.
      */
     sendCompletionToAllDevices(title: string, body: string, completionData?: Record<string, any>): void {
+        const sessionId = typeof completionData?.sessionId === 'string' ? completionData.sessionId : null
+        if (this.isSessionMuted(sessionId)) {
+            logger.debug(`[PUSH] Suppressing completion notification for muted session ${sessionId}`)
+            return
+        }
         if (shouldSuppressScheduledTaskCompletionPush()) {
             logger.debug('[PUSH] Suppressing scheduled task completion notification per notifyPolicy')
             return

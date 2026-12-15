@@ -3,6 +3,7 @@ import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useRouter } from 'expo-router';
+import { isSessionNotificationsMuted } from 'happy-wire';
 
 import { storage, useLocalSetting } from '@/sync/storage';
 import { Modal } from '@/modal';
@@ -430,6 +431,9 @@ export function DesktopBridge() {
             }
 
             const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
+            if (isSessionNotificationsMuted(session)) {
+                return;
+            }
             const title = session ? getSessionName(session) : 'Happy Next';
             notificationPayloadRef.current.set(sessionId, { title, body: notificationBody });
 
@@ -487,6 +491,9 @@ export function DesktopBridge() {
 
             const state = storage.getState();
             const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
+            if (isSessionNotificationsMuted(session)) {
+                return;
+            }
             const title = session ? getSessionName(session) : 'Permission Request';
             const agentName = agentDisplayName(session?.metadata?.flavor, session?.metadata?.qoderBuild);
             const id = notificationId(sessionId);

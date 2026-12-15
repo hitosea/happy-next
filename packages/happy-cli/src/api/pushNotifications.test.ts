@@ -310,4 +310,45 @@ describe('PushNotificationClient completion notifications', () => {
 
         expect(source).toContain('.sendCompletionToAllDevices(')
     })
+
+    it('suppresses both permission and completion pushes when a session is muted and resumes when unmuted', async () => {
+        send.mockRestore()
+        let muted = true
+        client.registerSessionMuteChecker('muted-session-1', () => muted)
+
+        client.sendToAllDevices('Permission Request', 'Claude wants to Bash', {
+            sessionId: 'muted-session-1',
+            requestId: 'req-1',
+            tool: 'Bash',
+            type: 'permission_request',
+        })
+        client.sendCompletionToAllDevices('Ready', 'Waiting', { sessionId: 'muted-session-1' })
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(mockGet).not.toHaveBeenCalled()
+        expect(mockPost).not.toHaveBeenCalled()
+
+        muted = false
+        mockGet.mockResolvedValue({
+            data: {
+                tokens: [
+                    { id: '1', token: 'native-token', provider: 'doopush', createdAt: 1, updatedAt: 1 },
+                ],
+            },
+        })
+        mockPost
+            .mockResolvedValueOnce({ data: { badgeCount: 1 } })
+            .mockResolvedValueOnce({ data: { accepted: true, duplicate: false, deviceCount: 1 } })
+
+        client.sendToAllDevices('Permission Request', 'Claude wants to Bash', {
+            sessionId: 'muted-session-1',
+            requestId: 'req-2',
+            tool: 'Bash',
+            type: 'permission_request',
+        })
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(mockPost).toHaveBeenCalledTimes(2)
+        client.unregisterSessionMuteChecker('muted-session-1')
+    })
 })

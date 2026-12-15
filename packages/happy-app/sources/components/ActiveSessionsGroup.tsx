@@ -3,6 +3,7 @@ import { View, Pressable, Platform, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
 import { useRouter } from 'expo-router';
 import { Session } from '@/sync/storageTypes';
+import { isSessionNotificationsMuted } from 'happy-wire';
 import { Ionicons } from '@expo/vector-icons';
 import { getSessionName, useSessionStatus, getSessionAvatarId, formatLastSeen } from '@/utils/sessionUtils';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
@@ -605,6 +606,8 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const hasScheduled = useSessionHasScheduled(session.id);
     const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
     const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
+    const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
@@ -696,6 +699,17 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                                 <Ionicons
                                     name="create-outline"
                                     size={15}
+                                    color={styles.taskStatusText.color}
+                                />
+                            </View>
+                        )}
+
+                        {/* Session muted (Do Not Disturb) */}
+                        {showMutedIndicator && (
+                            <View style={styles.taskStatusContainer}>
+                                <Ionicons
+                                    name="notifications-off-outline"
+                                    size={14}
                                     color={styles.taskStatusText.color}
                                 />
                             </View>

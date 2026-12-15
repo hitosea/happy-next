@@ -60,6 +60,7 @@ import {
     buildModelMode,
     extractSearchableMessage,
     isSendFileToolName,
+    isSessionNotificationsMuted,
     isThinkingOnly,
     messageKind,
     messageLandmark,
@@ -341,6 +342,8 @@ export class ApiSessionClient extends EventEmitter {
     private peerCallChain: PeerCallChainState | null = null;
     /** In-flight privacy toggle override so concurrent peer requests and callers see the new state immediately. */
     private peerPrivateOverride: boolean | null = null;
+    /** In-flight Do Not Disturb toggle override so concurrent push/info calls see the new state immediately. */
+    private notificationsMutedOverride: boolean | null = null;
     /** Tracks whether a subsession turn is in progress and has not yet reported its outcome to the parent. */
     private subsessionTurnActive = false;
     private subsessionLastText = '';
@@ -2723,6 +2726,32 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    isNotificationsMuted(): boolean {
+        if (this.notificationsMutedOverride !== null) {
+            return this.notificationsMutedOverride;
+        }
+        if (typeof this.metadata?.notificationsMuted === 'boolean') {
+            return this.metadata.notificationsMuted;
+        }
+        const subMeta = this.getSubsessionMetadata();
+        return isSessionNotificationsMuted({
+            metadata: {
+                notificationsMuted: this.metadata?.notificationsMuted,
+                subsession: subMeta ?? this.metadata?.subsession,
+            },
+        });
+    }
+
+    async setNotificationsMuted(muted: boolean): Promise<boolean> {
+        this.notificationsMutedOverride = muted;
+        try {
+            await this.updateMetadataAsync((current) => ({ ...current, notificationsMuted: muted }));
+            return this.isNotificationsMuted();
+        } finally {
+            this.notificationsMutedOverride = null;
+        }
+    }
+
     getPeerCallChain(): PeerCallChainState | null {
         return this.peerCallChain ? { ...this.peerCallChain, visited: [...this.peerCallChain.visited] } : null;
     }
@@ -2794,6 +2823,7 @@ export class ApiSessionClient extends EventEmitter {
         const info: PeerSessionInfo = {
             sessionId: this.sessionId,
             peerPrivate: false,
+            notificationsMuted: this.isNotificationsMuted(),
             title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
             flavor: this.metadata?.flavor ?? null,
             machineId: this.metadata?.machineId ?? null,
@@ -3021,11 +3051,44 @@ export class ApiSessionClient extends EventEmitter {
         const accountKey = await this.loadOrchestratorKey();
         const req = openPeerPayload<{
             fromSessionId: string;
-            action: 'stop' | 'archive';
+            asParent?: boolean;
+            action: 'stop' | 'archive' | 'mute';
+            muted?: boolean;
         }>(rawParams, accountKey, {
             purpose: 'session-peer-control',
             targetSessionId: this.sessionId,
         });
+
+        if (req.action === 'mute') {
+            const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
+            if (!isParent && this.isPeerPrivate()) {
+                return sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: false,
+                    code: 'session_private',
+                    error: 'Target session is marked private and cannot be modified by other sessions.',
+                }, accountKey);
+            }
+            if (typeof req.muted !== 'boolean') {
+                return sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: false,
+                    code: 'invalid_arguments',
+                    error: 'Missing boolean "muted" value for mute action.',
+                }, accountKey);
+            }
+            const notificationsMuted = await this.setNotificationsMuted(req.muted);
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: this.sessionId,
+                action: 'mute',
+                notificationsMuted,
+            }, accountKey);
+        }
 
         const subMeta = this.getSubsessionMetadata();
         if (!subMeta) {
@@ -3945,6 +4008,7 @@ export class ApiSessionClient extends EventEmitter {
         prompt?: string;
         modelMode?: string;
         permissionMode?: string;
+        notificationsMuted?: boolean;
         resumeSubsessionId?: string;
         resumeSessionId?: string;
         worktreeBasePath?: string;
@@ -3961,6 +4025,7 @@ export class ApiSessionClient extends EventEmitter {
         machineId: string;
         directory: string;
         permissionMode: PermissionMode;
+        notificationsMuted: boolean;
         worktreeBasePath?: string;
         worktreeBranchName?: string;
         initialMessage?: PeerSendResult;
@@ -3974,6 +4039,7 @@ export class ApiSessionClient extends EventEmitter {
         const effectivePermissionMode = opts.permissionMode !== undefined
             ? validatePermissionModeForAgent(resolvedAgent.effectiveAgent, opts.permissionMode)
             : resolveInheritedSubsessionPermissionMode(this.lastObservedPermissionMode, resolvedAgent.effectiveAgent);
+        const effectiveNotificationsMuted = opts.notificationsMuted ?? Boolean(opts.subsession);
         const isSameMachine = !this.metadata?.machineId || targetMachineId === this.metadata.machineId;
         const explicitDirectory = opts.directory?.trim();
         // When targeting a remote machine without an explicit directory, omit it so the remote
@@ -3994,6 +4060,9 @@ export class ApiSessionClient extends EventEmitter {
             ...(resolvedAgent.spawnAgent ? { agent: resolvedAgent.spawnAgent } : {}),
             ...(resolvedAgent.qoderBuild ? { qoderBuild: resolvedAgent.qoderBuild } : {}),
             permissionMode: effectivePermissionMode,
+            ...(opts.notificationsMuted !== undefined || opts.subsession
+                ? { notificationsMuted: effectiveNotificationsMuted }
+                : {}),
             ...(opts.title ? { sessionTitle: opts.title } : {}),
             ...(opts.createDirectory ? { createDirectory: true } : {}),
             ...(opts.useWorktree ? { useWorktree: true } : {}),
@@ -4029,6 +4098,7 @@ export class ApiSessionClient extends EventEmitter {
             machineId: opened.machineId,
             directory: opened.directory,
             permissionMode: effectivePermissionMode,
+            notificationsMuted: effectiveNotificationsMuted,
             ...(opened.worktreeBasePath ? { worktreeBasePath: opened.worktreeBasePath } : {}),
             ...(opened.worktreeBranchName ? { worktreeBranchName: opened.worktreeBranchName } : {}),
         };
@@ -4090,6 +4160,7 @@ export class ApiSessionClient extends EventEmitter {
         prompt: string;
         modelMode?: string;
         permissionMode?: string;
+        notificationsMuted?: boolean;
     }>): Promise<{
         parentSessionId: string;
         batchId: string | null;
@@ -4101,6 +4172,7 @@ export class ApiSessionClient extends EventEmitter {
             agent?: string;
             modelMode?: string;
             permissionMode: string;
+            notificationsMuted: boolean;
             worktreeBasePath?: string;
             worktreeBranchName?: string;
             status: 'running';
@@ -4150,6 +4222,7 @@ export class ApiSessionClient extends EventEmitter {
                 prompt: task.prompt,
                 modelMode: task.modelMode,
                 permissionMode,
+                notificationsMuted: task.notificationsMuted ?? true,
                 subsession: {
                     parentSessionId: this.sessionId,
                     rootSessionId,
@@ -4165,6 +4238,7 @@ export class ApiSessionClient extends EventEmitter {
                 agent: resolvedAgent.displayAgent,
                 ...(task.modelMode ? { modelMode: task.modelMode } : {}),
                 permissionMode,
+                notificationsMuted: created.notificationsMuted,
                 ...(created.worktreeBasePath ? { worktreeBasePath: created.worktreeBasePath } : {}),
                 ...(created.worktreeBranchName ? { worktreeBranchName: created.worktreeBranchName } : {}),
                 status: 'running' as const,
@@ -4180,6 +4254,7 @@ export class ApiSessionClient extends EventEmitter {
             agent?: string;
             modelMode?: string;
             permissionMode: string;
+            notificationsMuted: boolean;
             worktreeBasePath?: string;
             worktreeBranchName?: string;
             status: 'running';
@@ -4817,6 +4892,121 @@ export class ApiSessionClient extends EventEmitter {
             }
         } catch (error) {
             logger.debug(`[SUBSESSION] Failed to persist archived metadata for offline subsession ${sessionId}:`, error);
+        }
+    }
+
+    private async updateOfflineSessionMutedMetadata(sessionId: string, muted: boolean): Promise<boolean> {
+        if (this.encryptionVariant !== 'legacy') {
+            return false;
+        }
+        try {
+            const response = await axios.get<{ metadata?: string; metadataVersion?: number }>(
+                `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(sessionId)}/metadata`,
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    timeout: 10_000,
+                },
+            );
+            const rawEncoded = response.data?.metadata;
+            const rawVersion = response.data?.metadataVersion;
+            if (typeof rawEncoded !== 'string' || typeof rawVersion !== 'number') {
+                return false;
+            }
+            let encoded: string = rawEncoded;
+            let expectedVersion: number = rawVersion;
+
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                const decrypted = decrypt(this.encryptionKey, 'legacy', decodeBase64(encoded));
+                if (!decrypted || typeof decrypted !== 'object') {
+                    return false;
+                }
+                const current = decrypted as Metadata;
+                const updated: Metadata = {
+                    ...current,
+                    notificationsMuted: muted,
+                };
+                const answer: any = await this.socket.timeout(10_000).emitWithAck('update-metadata', {
+                    sid: sessionId,
+                    expectedVersion,
+                    metadata: encodeBase64(encrypt(this.encryptionKey, 'legacy', updated)),
+                });
+                if (answer?.result === 'success') {
+                    return true;
+                }
+                if (answer?.result === 'version-mismatch' && typeof answer.metadata === 'string' && typeof answer.version === 'number') {
+                    encoded = answer.metadata;
+                    expectedVersion = answer.version;
+                    continue;
+                }
+                return false;
+            }
+            return false;
+        } catch (error) {
+            logger.debug(`[API] Failed to update offline session mute metadata for ${sessionId}:`, error);
+            return false;
+        }
+    }
+
+    async peerSetNotificationsMuted(
+        targetSessionId: string,
+        muted: boolean,
+        opts?: { asParent?: boolean },
+    ): Promise<{
+        sessionId: string;
+        notificationsMuted: boolean;
+    }> {
+        if (targetSessionId === this.sessionId) {
+            const notificationsMuted = await this.setNotificationsMuted(muted);
+            return { sessionId: this.sessionId, notificationsMuted };
+        }
+
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: this.sessionId,
+            targetSessionId,
+            ...(opts?.asParent ? { asParent: true } : {}),
+            action: 'mute',
+            muted,
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        try {
+            const sealedRes = await this.callMachineRpc(`${targetSessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            if (sealedRes && typeof sealedRes === 'object' && 'error' in (sealedRes as any) && !('sealed' in (sealedRes as any))) {
+                const err = new Error(String((sealedRes as any).error || `Failed to update mute setting for session ${targetSessionId}`));
+                (err as any).code = 'session_mute_failed';
+                throw err;
+            }
+            const opened = openPeerPayload<
+                | { ok: true; sessionId: string; action: 'mute'; notificationsMuted: boolean }
+                | { ok: false; code?: string; error?: string }
+            >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+            if (!opened.ok) {
+                const err = new Error(opened.error || `Failed to update mute setting for session ${targetSessionId}`);
+                (err as any).code = opened.code || 'session_mute_failed';
+                throw err;
+            }
+            return {
+                sessionId: opened.sessionId,
+                notificationsMuted: opened.notificationsMuted,
+            };
+        } catch (error: any) {
+            const message = typeof error?.message === 'string' ? error.message : '';
+            const isTargetOffline = message.includes('RPC method not available');
+            if (!isTargetOffline) {
+                throw error;
+            }
+            const updatedOffline = await this.updateOfflineSessionMutedMetadata(targetSessionId, muted);
+            if (updatedOffline) {
+                return { sessionId: targetSessionId, notificationsMuted: muted };
+            }
+            const err = new Error(
+                `Session "${targetSessionId}" is offline; toggle Do Not Disturb in the Happy app or wake the session first.`,
+            );
+            (err as any).code = 'session_offline';
+            throw err;
         }
     }
 

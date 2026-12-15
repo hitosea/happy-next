@@ -3,9 +3,11 @@ import { getRandomBytes } from '@/api/encryption';
 import {
     buildSubsessionEnvVars,
     formatSubsessionCallbackPrompt,
+    INITIAL_NOTIFICATIONS_MUTED_ENV,
     INITIAL_PERMISSION_MODE_ENV,
     openSubsessionSummary,
     parseSubsessionPermissionModeOption,
+    readInitialNotificationsMutedEnv,
     readInitialPermissionModeEnv,
     readSubsessionEnv,
     resolveDefaultSubsessionPermissionMode,
@@ -49,6 +51,13 @@ describe('subsession helpers', () => {
         expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'full-auto' })).toBe('full-auto');
         expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'not-a-real-mode' })).toBeNull();
         expect(readInitialPermissionModeEnv({})).toBeNull();
+
+        expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: '1' })).toBe(true);
+        expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: 'true' })).toBe(true);
+        expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: '0' })).toBe(false);
+        expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: 'false' })).toBe(false);
+        expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: 'invalid' })).toBeNull();
+        expect(readInitialNotificationsMutedEnv({})).toBeNull();
     });
 
     it('resolves the right default autonomous permission mode for every agent', () => {

@@ -18,6 +18,7 @@ export * from './messageLandmark';
 export * from './pendingSteer';
 export * from './scheduledTasks';
 export * from './subsessions';
+export * from './sessionNotifications';
 export * from './usage';
 export * from './accountQuota';
 export * from './sideQuestion';

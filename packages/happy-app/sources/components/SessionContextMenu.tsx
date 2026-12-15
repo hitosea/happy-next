@@ -32,7 +32,9 @@ import {
     machineForkQoderSession,
     machineSpawnNewSession,
     sessionDelete,
+    sessionSetNotificationsMuted,
 } from '@/sync/ops';
+import { isSessionNotificationsMuted } from 'happy-wire';
 import { ActionMenuModal } from './ActionMenuModal';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { ActionMenuItem } from './ActionMenu';
@@ -177,6 +179,7 @@ function useSessionQuickActions(session: Session) {
         && (!session.accessLevel || hasUnreadCompletionSince(session, 0));
     const canToggleRead = isUnread || canMarkUnread;
     const isPinned = useSessionPinned(session.id);
+    const isMuted = isSessionNotificationsMuted(session);
     const forkingSession = useSessionForking(session.id);
     const dismissToHome = useDismissToHome();
     const dismissIfViewing = useDismissToHomeIfViewing(session.id);
@@ -217,6 +220,17 @@ function useSessionQuickActions(session: Session) {
             showToast(t('sessionInfo.renameSessionSuccess'));
         }
     }, [session]);
+
+    const handleToggleMute = React.useCallback(async () => {
+        const nextMuted = !isMuted;
+        try {
+            await sessionSetNotificationsMuted(session.id, nextMuted);
+            showToast(nextMuted ? t('sessionInfo.muteNotificationsEnabledToast') : t('sessionInfo.muteNotificationsDisabledToast'));
+        } catch (error) {
+            console.error('Failed to update session mute setting:', error);
+            Modal.alert(t('common.error'), t('sessionInfo.muteNotificationsUpdateFailed'));
+        }
+    }, [isMuted, session.id]);
 
     const handleDelete = React.useCallback(() => {
         Modal.alert(t('sessionInfo.deleteSession'), t('sessionInfo.deleteSessionWarning'), [
@@ -366,6 +380,7 @@ function useSessionQuickActions(session: Session) {
             sync.markSessionUnread(session.id);
         },
         togglePin: () => sync.queueSessionPinUpdate(session.id, !isPinned),
+        toggleMute: handleToggleMute,
         newSession: handleNewSession,
         terminal: handleOpenTerminal,
         revealInFileManager: () => {
@@ -386,6 +401,7 @@ function useSessionQuickActions(session: Session) {
         renameSession: t('common.rename'),
         toggleRead: isUnread ? t('sessionInfo.markAsRead') : t('sessionInfo.markAsUnread'),
         togglePin: isPinned ? t('sessionInfo.unpinSession') : t('sessionInfo.pinSession'),
+        toggleMute: isMuted ? t('sessionInfo.unmuteNotifications') : t('sessionInfo.muteNotifications'),
         newSession: t('sessionInfo.newSession'),
         terminal: t('sessionInfo.openTerminal'),
         revealInFileManager: t(getRevealLabelKey(getDesktopPlatform())),
@@ -399,6 +415,7 @@ function useSessionQuickActions(session: Session) {
         renameSession: { family: 'antdesign', name: 'edit' },
         toggleRead: { family: 'ionicons', name: isUnread ? 'mail-open-outline' : 'mail-unread-outline' },
         togglePin: { family: 'octicons', name: isPinned ? 'pin-slash' : 'pin' },
+        toggleMute: { family: 'ionicons', name: isMuted ? 'notifications-outline' : 'notifications-off-outline' },
         newSession: { family: 'ionicons', name: 'add-circle-outline' },
         terminal: { family: 'ionicons', name: 'terminal-outline' },
         revealInFileManager: { family: 'ionicons', name: 'folder-open-outline' },
@@ -412,6 +429,7 @@ function useSessionQuickActions(session: Session) {
         renameSession: 'pencil',
         toggleRead: isUnread ? 'envelope.open' : 'envelope.badge',
         togglePin: isPinned ? 'pin.slash' : 'pin',
+        toggleMute: isMuted ? 'bell' : 'bell.slash',
         newSession: 'plus.circle',
         terminal: 'terminal',
         revealInFileManager: 'folder',
