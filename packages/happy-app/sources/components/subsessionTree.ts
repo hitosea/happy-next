@@ -3,18 +3,21 @@ import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
 import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 /**
- * Maximum number of direct (depth 1) subsessions shown inline under a parent before displaying
- * the "Show more (N more)" / "Show less" pagination toggle.
+ * For direct (depth 1) subsessions, up to 5 are shown inline without folding;
+ * once there are more than 5 (6+), show the top 4 plus the "More (N)" toggle so the
+ * collapsed section occupies at most 5 rows total.
  * Subsession trees are always expanded (no fold/collapse toggle on the parent row).
  */
-export const SUBSESSION_VISIBLE_LIMIT = 5;
+export const SUBSESSION_OVERFLOW_THRESHOLD = 5;
+export const SUBSESSION_VISIBLE_LIMIT = 4;
 
 /**
- * For nested subsessions (depth >= 2, e.g. grandchildren), up to 3 are shown inline without
- * folding; once there are more than 3 (4+), show the top 2 plus the "Show more (N more)" toggle.
+ * For nested subsessions (depth >= 2, e.g. grandchildren), up to 2 are shown inline without
+ * folding; once there are more than 2 (3+), show the top 1 plus the "More (N)" toggle so the
+ * collapsed section occupies at most 2 rows total.
  */
-export const NESTED_SUBSESSION_OVERFLOW_THRESHOLD = 3;
-export const NESTED_SUBSESSION_VISIBLE_LIMIT = 2;
+export const NESTED_SUBSESSION_OVERFLOW_THRESHOLD = 2;
+export const NESTED_SUBSESSION_VISIBLE_LIMIT = 1;
 
 export interface SubsessionSliceLimits {
     /** Maximum children shown inline without triggering the overflow toggle. */
@@ -31,7 +34,7 @@ export function getSubsessionSliceLimits(depth: number = 1): SubsessionSliceLimi
         };
     }
     return {
-        overflowThreshold: SUBSESSION_VISIBLE_LIMIT,
+        overflowThreshold: SUBSESSION_OVERFLOW_THRESHOLD,
         collapsedVisibleLimit: SUBSESSION_VISIBLE_LIMIT,
     };
 }
@@ -191,8 +194,8 @@ export interface SubsessionSlice {
 
 /**
  * Slices a parent's subsessions according to its nesting depth:
- * - depth 1: > 5 shows 5 + Expand more / Collapse
- * - depth >= 2: <= 3 shows all; > 3 (4+) shows 2 + Expand more / Collapse
+ * - depth 1: <= 5 shows all; > 5 (6+) shows 4 + More (N) / Show less
+ * - depth >= 2: <= 2 shows all; > 2 (3+) shows 1 + More (N) / Show less
  */
 export function sliceVisibleSubsessions(
     children: readonly Session[],

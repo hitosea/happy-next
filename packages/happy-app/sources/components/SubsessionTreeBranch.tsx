@@ -197,8 +197,8 @@ export interface SubsessionTreeBranchProps {
 /**
  * Renders a parent session's subsessions as an always-expanded compact tree directly beneath
  * the parent row, reusing the exact `CompactSessionRow` styling and tree-rail geometry.
- * - Depth 1 (direct subsessions): > 5 shows top 5 + "Show more (N more)" / "Show less".
- * - Depth >= 2 (grandchildren+): <= 3 shows all; > 3 (4+) shows top 2 + "Show more (N more)" / "Show less".
+ * - Depth 1 (direct subsessions): <= 5 shows all; > 5 (6+) shows top 4 + "More (N)" / "Show less".
+ * - Depth >= 2 (grandchildren+): <= 2 shows all; > 2 (3+) shows top 1 + "More (N)" / "Show less".
  * Expanded/collapsed state is persisted locally per parent session id.
  */
 export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({

@@ -8,6 +8,7 @@ import {
     NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
     NESTED_SUBSESSION_VISIBLE_LIMIT,
     sliceVisibleSubsessions,
+    SUBSESSION_OVERFLOW_THRESHOLD,
     SUBSESSION_VISIBLE_LIMIT,
     subtreeContainsSession,
     updateExpandedSubsessionBranches,
@@ -93,8 +94,9 @@ describe('subsessionTree', () => {
         ]);
     });
 
-    it('shows up to 5 subsessions without overflow toggle, and slices to 5 + expand/collapse when > 5', () => {
-        expect(SUBSESSION_VISIBLE_LIMIT).toBe(5);
+    it('shows up to 5 direct subsessions without overflow toggle, and slices > 5 to 4 + more/collapse', () => {
+        expect(SUBSESSION_OVERFLOW_THRESHOLD).toBe(5);
+        expect(SUBSESSION_VISIBLE_LIMIT).toBe(4);
         const five = Array.from({ length: 5 }, (_, i) => makeSession({ id: `s-${i}` }));
         expect(sliceVisibleSubsessions(five, false)).toEqual({
             visible: five,
@@ -102,47 +104,53 @@ describe('subsessionTree', () => {
             hasOverflow: false,
         });
 
-        const seven = Array.from({ length: 7 }, (_, i) => makeSession({ id: `s-${i}` }));
-        const collapsed = sliceVisibleSubsessions(seven, false);
-        expect(collapsed.visible).toHaveLength(5);
-        expect(collapsed.hiddenCount).toBe(2);
-        expect(collapsed.hasOverflow).toBe(true);
+        const six = Array.from({ length: 6 }, (_, i) => makeSession({ id: `s-${i}` }));
+        const collapsedSix = sliceVisibleSubsessions(six, false);
+        expect(collapsedSix.visible.map((s) => s.id)).toEqual(['s-0', 's-1', 's-2', 's-3']);
+        expect(collapsedSix.hiddenCount).toBe(2);
+        expect(collapsedSix.hasOverflow).toBe(true);
 
-        const expanded = sliceVisibleSubsessions(seven, true);
-        expect(expanded.visible).toHaveLength(7);
-        expect(expanded.hiddenCount).toBe(0);
-        expect(expanded.hasOverflow).toBe(true);
+        const expandedSix = sliceVisibleSubsessions(six, true);
+        expect(expandedSix.visible).toHaveLength(6);
+        expect(expandedSix.hiddenCount).toBe(0);
+        expect(expandedSix.hasOverflow).toBe(true);
+
+        const seven = Array.from({ length: 7 }, (_, i) => makeSession({ id: `s-${i}` }));
+        const collapsedSeven = sliceVisibleSubsessions(seven, false);
+        expect(collapsedSeven.visible).toHaveLength(4);
+        expect(collapsedSeven.hiddenCount).toBe(3);
+        expect(collapsedSeven.hasOverflow).toBe(true);
     });
 
-    it('shows up to 3 nested (depth >= 2) subsessions without folding, and slices > 3 to 2 + expand/collapse', () => {
-        expect(NESTED_SUBSESSION_OVERFLOW_THRESHOLD).toBe(3);
-        expect(NESTED_SUBSESSION_VISIBLE_LIMIT).toBe(2);
-        expect(getSubsessionSliceLimits(1)).toEqual({ overflowThreshold: 5, collapsedVisibleLimit: 5 });
-        expect(getSubsessionSliceLimits(2)).toEqual({ overflowThreshold: 3, collapsedVisibleLimit: 2 });
-        expect(getSubsessionSliceLimits(3)).toEqual({ overflowThreshold: 3, collapsedVisibleLimit: 2 });
+    it('shows up to 2 nested (depth >= 2) subsessions without folding, and slices > 2 to 1 + more/collapse', () => {
+        expect(NESTED_SUBSESSION_OVERFLOW_THRESHOLD).toBe(2);
+        expect(NESTED_SUBSESSION_VISIBLE_LIMIT).toBe(1);
+        expect(getSubsessionSliceLimits(1)).toEqual({ overflowThreshold: 5, collapsedVisibleLimit: 4 });
+        expect(getSubsessionSliceLimits(2)).toEqual({ overflowThreshold: 2, collapsedVisibleLimit: 1 });
+        expect(getSubsessionSliceLimits(3)).toEqual({ overflowThreshold: 2, collapsedVisibleLimit: 1 });
 
-        const three = Array.from({ length: 3 }, (_, i) => makeSession({ id: `g-${i}` }));
-        expect(sliceVisibleSubsessions(three, false, 2)).toEqual({
-            visible: three,
+        const two = Array.from({ length: 2 }, (_, i) => makeSession({ id: `g-${i}` }));
+        expect(sliceVisibleSubsessions(two, false, 2)).toEqual({
+            visible: two,
             hiddenCount: 0,
             hasOverflow: false,
         });
 
-        const four = Array.from({ length: 4 }, (_, i) => makeSession({ id: `g-${i}` }));
-        const collapsedFour = sliceVisibleSubsessions(four, false, 2);
-        expect(collapsedFour.visible.map((s) => s.id)).toEqual(['g-0', 'g-1']);
-        expect(collapsedFour.hiddenCount).toBe(2);
-        expect(collapsedFour.hasOverflow).toBe(true);
+        const three = Array.from({ length: 3 }, (_, i) => makeSession({ id: `g-${i}` }));
+        const collapsedThree = sliceVisibleSubsessions(three, false, 2);
+        expect(collapsedThree.visible.map((s) => s.id)).toEqual(['g-0']);
+        expect(collapsedThree.hiddenCount).toBe(2);
+        expect(collapsedThree.hasOverflow).toBe(true);
 
-        const expandedFour = sliceVisibleSubsessions(four, true, 2);
-        expect(expandedFour.visible).toHaveLength(4);
-        expect(expandedFour.hiddenCount).toBe(0);
-        expect(expandedFour.hasOverflow).toBe(true);
+        const expandedThree = sliceVisibleSubsessions(three, true, 2);
+        expect(expandedThree.visible).toHaveLength(3);
+        expect(expandedThree.hiddenCount).toBe(0);
+        expect(expandedThree.hasOverflow).toBe(true);
 
         const six = Array.from({ length: 6 }, (_, i) => makeSession({ id: `gg-${i}` }));
         const collapsedDeep = sliceVisibleSubsessions(six, false, 3);
-        expect(collapsedDeep.visible.map((s) => s.id)).toEqual(['gg-0', 'gg-1']);
-        expect(collapsedDeep.hiddenCount).toBe(4);
+        expect(collapsedDeep.visible.map((s) => s.id)).toEqual(['gg-0']);
+        expect(collapsedDeep.hiddenCount).toBe(5);
         expect(collapsedDeep.hasOverflow).toBe(true);
     });
 
