@@ -2998,7 +2998,7 @@ export const en: TranslationStructure = {
     },
 
     subsession: {
-        expandMore: ({ count }: { count: number }) => `Show more (${count} more)`,
+        expandMore: ({ count }: { count: number }) => `More (${count})`,
         collapse: 'Show less',
         parentSession: 'Parent session',
         parentSessionBadge: ({ name }: { name: string }) => `Parent: ${name}`,

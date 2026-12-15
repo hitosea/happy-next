@@ -2980,7 +2980,7 @@ export const zhHant: TranslationStructure = {
     },
 
     subsession: {
-        expandMore: ({ count }: { count: number }) => `展開更多（還有 ${count} 個）`,
+        expandMore: ({ count }: { count: number }) => `更多（${count}）`,
         collapse: '收起',
         parentSession: '所屬父會話',
         parentSessionBadge: ({ name }: { name: string }) => `父會話：${name}`,
