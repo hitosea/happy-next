@@ -50,7 +50,7 @@ import { rememberSentSuggestions } from '@/sync/recentSuggestions';
 import { useWebFileDrop } from '@/hooks/useWebFileDrop';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
-import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
+import { MODEL_MODE_DEFAULT, findAgentModel, isModelModeFormat, isModelModeOffered, normalizeProjectSettingsKey, parseModelMode, type MessageAttachment, type ScheduleSpec, type ScheduledTaskDooTaskActions, type ScheduledTaskExternalContext } from 'happy-wire';
 import { ScheduleRuleBar, type SchedulePolicyDraft } from '@/components/scheduledTasks/ScheduleRuleBar';
 import { getDeviceTimezone } from '@/components/scheduledTasks/scheduleDisplay';
 import { FolderPickerSheet } from '@/components/FolderPickerSheet';
@@ -64,12 +64,25 @@ import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { useAuth } from '@/auth/AuthContext';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
 import { McpIcon } from '@/components/McpIcon';
-import { computeNextMcpMemory, resolveSessionMcpServers } from '@/sync/mcp/sessionMcp';
+import { resolveSessionMcpServers } from '@/sync/mcp/sessionMcp';
 import {
     initNewSessionMcpDraft,
     setNewSessionMcpDooTaskLocked,
     useNewSessionMcpDraft,
 } from '@/sync/mcp/newSessionMcpDraft';
+import {
+    buildProjectSettingsHref,
+    getProjectManagedSettings,
+    isProjectManagedSettingsEmpty,
+} from '@/utils/projectSettings';
+import {
+    computeNextMcpMemoryWithProjectOverrides,
+    mergeProjectSpawnEnvVars,
+    resolveProjectDefaultAgent,
+    resolveProjectDefaultModelMode,
+    resolveProjectDefaultPermissionMode,
+    resolveProjectMcpDraft,
+} from '@/utils/projectSessionDefaults';
 
 const HEADER_LEADING_ACTION_MARGIN = Platform.OS === 'web' ? 8 : 4;
 
@@ -252,25 +265,12 @@ function NewSessionWizard() {
     const lastUsedSessionMcpDooTask = useSetting('lastUsedSessionMcpDooTask');
     const lastUsedSessionMcpGitHub = useSetting('lastUsedSessionMcpGitHub');
     const lastUsedSessionMcpIds = useSetting('lastUsedSessionMcpIds');
+    const projectSettings = useSetting('projectSettings');
     const sessionListSelectedTab = useLocalSetting('sessionListSelectedTab');
 
     // Session MCP settings (remembered from the last normal session; locked ON when entered from a DooTask task)
     const isDooTaskTaskEntry = activeTempData?.externalContext?.source === 'dootask';
     const mcpDraft = useNewSessionMcpDraft();
-    const mcpDraftInitializedRef = React.useRef(false);
-    React.useEffect(() => {
-        if (!mcpDraftInitializedRef.current) {
-            mcpDraftInitializedRef.current = true;
-            initNewSessionMcpDraft({
-                dootaskEnabled: lastUsedSessionMcpDooTask,
-                githubEnabled: lastUsedSessionMcpGitHub,
-                enabledCustomIds: lastUsedSessionMcpIds,
-                dootaskLocked: isDooTaskTaskEntry,
-            });
-            return;
-        }
-        setNewSessionMcpDooTaskLocked(isDooTaskTaskEntry);
-    }, [isDooTaskTaskEntry, lastUsedSessionMcpDooTask, lastUsedSessionMcpGitHub, lastUsedSessionMcpIds]);
 
     const effectiveDooTaskMcpEnabled = isDootaskConnected && (isDooTaskTaskEntry || mcpDraft.dootaskEnabled);
     const effectiveGitHubMcpEnabled = isGitHubConnected && mcpDraft.githubEnabled;
@@ -310,14 +310,18 @@ function NewSessionWizard() {
     const lastUsedSessionMode = useSessionModeLastUsed(agentChoice);
     const manualPermissionModeByAgentRef = React.useRef<Partial<Record<AgentChoice, PermissionMode>>>({});
     const manualModelModeByAgentRef = React.useRef<Partial<Record<AgentChoice, ModelMode>>>({});
+    const hasManualAgentSelectionRef = React.useRef(false);
+    const appliedProjectDefaultAgentRef = React.useRef(false);
 
-    // Persist agent selection changes (separate from setState to avoid race condition)
-    // This runs after agentType state is updated, ensuring the value is stable
-    React.useEffect(() => {
+    // Persist explicit user agent changes without polluting global lastUsedAgent when auto-selected by project defaults
+    const handleAgentChange = React.useCallback((choice: AgentChoice) => {
+        hasManualAgentSelectionRef.current = true;
+        appliedProjectDefaultAgentRef.current = false;
+        setAgentChoice(choice);
         if (isScheduleMode || editScheduledTaskId) return;
-        if (storage.getState().settings.lastUsedAgent === agentChoice) return;
-        sync.applySettings({ lastUsedAgent: agentChoice });
-    }, [agentChoice, isScheduleMode, editScheduledTaskId]);
+        if (storage.getState().settings.lastUsedAgent === choice) return;
+        sync.applySettings({ lastUsedAgent: choice });
+    }, [isScheduleMode, editScheduledTaskId]);
 
     const [sessionType, setSessionType] = React.useState<'simple' | 'worktree'>(persistedDraft?.sessionType || 'simple');
     const [selectedRepos, setSelectedRepos] = React.useState<SelectedRepo[]>([]);
@@ -677,6 +681,131 @@ function NewSessionWizard() {
 
     // CLI Detection - automatic, non-blocking detection of installed CLIs on selected machine
     const cliAvailability = useCLIDetection(selectedMachineId);
+    const lastCliMachineIdRef = React.useRef<string | null>(selectedMachineId);
+    const isCliAvailabilityFreshForMachine =
+        cliAvailability.timestamp > 0
+        && !cliAvailability.isDetecting
+        && lastCliMachineIdRef.current === selectedMachineId;
+    React.useEffect(() => {
+        lastCliMachineIdRef.current = selectedMachineId;
+    }, [selectedMachineId]);
+
+    // Project-managed defaults for the currently selected (machineId, path)
+    const currentProjectKey = React.useMemo(
+        () => (selectedMachineId && selectedPath.trim()
+            ? normalizeProjectSettingsKey(selectedMachineId, selectedPath)
+            : null),
+        [selectedMachineId, selectedPath],
+    );
+    const currentProjectManagedSettings = React.useMemo(
+        () => (selectedMachineId && selectedPath.trim()
+            ? getProjectManagedSettings(projectSettings, selectedMachineId, selectedPath)
+            : undefined),
+        [projectSettings, selectedMachineId, selectedPath],
+    );
+    const hasCurrentProjectSettings = React.useMemo(
+        () => !isProjectManagedSettingsEmpty(currentProjectManagedSettings),
+        [currentProjectManagedSettings],
+    );
+
+    // Initialize /new MCP draft on mount and whenever the user switches to a different (machineId, path).
+    // Staying on the same project preserves any temporary toggles made in /new/settings.
+    const lastMcpProjectKeyRef = React.useRef<string | null | undefined>(undefined);
+    React.useEffect(() => {
+        if (lastMcpProjectKeyRef.current !== currentProjectKey) {
+            lastMcpProjectKeyRef.current = currentProjectKey;
+            initNewSessionMcpDraft(
+                resolveProjectMcpDraft({
+                    globalDefaults: {
+                        dootaskEnabled: lastUsedSessionMcpDooTask,
+                        githubEnabled: lastUsedSessionMcpGitHub,
+                        enabledCustomIds: lastUsedSessionMcpIds,
+                    },
+                    customMcpServers,
+                    managedSettings: currentProjectManagedSettings,
+                    dootaskLocked: isDooTaskTaskEntry,
+                }),
+            );
+            return;
+        }
+        setNewSessionMcpDooTaskLocked(isDooTaskTaskEntry);
+    }, [
+        currentProjectKey,
+        currentProjectManagedSettings,
+        isDooTaskTaskEntry,
+        lastUsedSessionMcpDooTask,
+        lastUsedSessionMcpGitHub,
+        lastUsedSessionMcpIds,
+        customMcpServers,
+    ]);
+
+    // Apply project defaultAgent when selecting or switching (machineId, path),
+    // resetting manual per-page overrides only on project switch.
+    const lastAppliedProjectKeyRef = React.useRef<string | null | undefined>(undefined);
+    const lastAppliedProjectAgentRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+        if (editScheduledTaskId || reuseSessionIdParam) return;
+
+        const projectChanged = lastAppliedProjectKeyRef.current !== currentProjectKey;
+        const hadPreviousProject = lastAppliedProjectKeyRef.current !== undefined;
+        if (projectChanged) {
+            lastAppliedProjectKeyRef.current = currentProjectKey;
+            if (hadPreviousProject) {
+                hasManualAgentSelectionRef.current = false;
+                manualPermissionModeByAgentRef.current = {};
+                manualModelModeByAgentRef.current = {};
+            }
+        }
+
+        if (hasManualAgentSelectionRef.current) return;
+
+        const nextConfiguredAgent = currentProjectManagedSettings?.defaultAgent ?? null;
+        if (!projectChanged && nextConfiguredAgent === lastAppliedProjectAgentRef.current) {
+            return;
+        }
+        lastAppliedProjectAgentRef.current = nextConfiguredAgent;
+
+        const fallbackAgent: AgentChoice = tempSessionData?.agentType
+            ?? (isAgentChoice(lastUsedAgent) ? lastUsedAgent : 'claude');
+        const resolved = resolveProjectDefaultAgent(
+            currentProjectManagedSettings,
+            fallbackAgent,
+            {
+                cliAvailability: isCliAvailabilityFreshForMachine ? cliAvailability : undefined,
+                lockAgent: Boolean(tempSessionData?.agentType),
+            },
+        );
+
+        if (resolved.applied) {
+            appliedProjectDefaultAgentRef.current = true;
+            setAgentChoice((prev) => (prev === resolved.agentChoice ? prev : resolved.agentChoice));
+        } else if (projectChanged && appliedProjectDefaultAgentRef.current) {
+            appliedProjectDefaultAgentRef.current = false;
+            setAgentChoice((prev) => (prev === fallbackAgent ? prev : fallbackAgent));
+        }
+    }, [
+        currentProjectKey,
+        currentProjectManagedSettings,
+        editScheduledTaskId,
+        reuseSessionIdParam,
+        tempSessionData?.agentType,
+        lastUsedAgent,
+        isCliAvailabilityFreshForMachine,
+        cliAvailability,
+    ]);
+
+    const projectDefaultPermissionMode = React.useMemo(
+        () => (editScheduledTaskId || reuseSessionIdParam
+            ? undefined
+            : resolveProjectDefaultPermissionMode(currentProjectManagedSettings, agentChoice)),
+        [editScheduledTaskId, reuseSessionIdParam, currentProjectManagedSettings, agentChoice],
+    );
+    const projectDefaultModelMode = React.useMemo(
+        () => (editScheduledTaskId || reuseSessionIdParam
+            ? undefined
+            : resolveProjectDefaultModelMode(currentProjectManagedSettings, agentChoice)),
+        [editScheduledTaskId, reuseSessionIdParam, currentProjectManagedSettings, agentChoice],
+    );
 
     // Agents offered in the input's settings overlay: every one not detected as missing on the selected
     // machine (picking one would make the auto-correct below jump back to the first available agent).
@@ -860,13 +989,18 @@ function NewSessionWizard() {
             return;
         }
 
+        if (projectDefaultPermissionMode && validModes.includes(projectDefaultPermissionMode)) {
+            setPermissionMode((prev) => (prev === projectDefaultPermissionMode ? prev : projectDefaultPermissionMode));
+            return;
+        }
+
         const savedMode = lastUsedSessionMode?.permissionMode;
         if (savedMode && validModes.includes(savedMode)) {
             setPermissionMode((prev) => (prev === savedMode ? prev : savedMode));
         } else {
             setPermissionMode((prev) => (prev === 'default' ? prev : 'default'));
         }
-    }, [agentType, agentChoice, lastUsedSessionMode?.permissionMode]);
+    }, [agentType, agentChoice, projectDefaultPermissionMode, lastUsedSessionMode?.permissionMode]);
 
     // Restore saved model mode when agent type changes
     React.useEffect(() => {
@@ -876,13 +1010,18 @@ function NewSessionWizard() {
             return;
         }
 
+        if (projectDefaultModelMode && isModelModeAvailable(projectDefaultModelMode)) {
+            setModelMode((prev) => (prev === projectDefaultModelMode ? prev : (projectDefaultModelMode as ModelMode)));
+            return;
+        }
+
         const savedMode = lastUsedSessionMode?.modelMode;
         if (savedMode && isModelModeAvailable(savedMode)) {
             setModelMode((prev) => (prev === savedMode ? prev : (savedMode as ModelMode)));
         } else {
             setModelMode((prev) => (prev === fallbackModelMode ? prev : fallbackModelMode));
         }
-    }, [agentType, agentChoice, lastUsedSessionMode?.modelMode, agentModels, agentModelsComplete]);
+    }, [agentType, agentChoice, projectDefaultModelMode, lastUsedSessionMode?.modelMode, agentModels, agentModelsComplete]);
 
     // Restore saved fast mode when agent type changes
     React.useEffect(() => {
@@ -920,6 +1059,13 @@ function NewSessionWizard() {
                 },
             });
         }
+    }, [selectedMachineId, selectedPath, router]);
+
+    const handleProjectSettingsClick = React.useMemo(() => {
+        if (!selectedMachineId || !selectedPath.trim()) return undefined;
+        return () => {
+            router.push(buildProjectSettingsHref(selectedMachineId, selectedPath) as any);
+        };
     }, [selectedMachineId, selectedPath, router]);
 
     // Hydrate schedule spec and DooTask context from tempSessionData (e.g. DooTask detail -> Schedule)
@@ -1317,9 +1463,9 @@ function NewSessionWizard() {
                 passthroughServers: activeTempData?.mcpServers,
             });
 
-            // Save settings (remember MCP selections; DooTask task entry never overwrites DooTask MCP memory)
+            // Save settings (remember MCP selections; DooTask task entry and project MCP overrides never pollute global memory)
             const updatedPaths = [{ machineId: selectedMachineId, path: selectedPath }, ...recentMachinePaths.filter(rp => rp.machineId !== selectedMachineId)].slice(0, 10);
-            const nextMcpMemory = computeNextMcpMemory({
+            const nextMcpMemory = computeNextMcpMemoryWithProjectOverrides({
                 lockedDooTask: isDooTaskTaskEntry,
                 dootaskConnected: isDootaskConnected,
                 enableDooTask: mcpDraft.dootaskEnabled,
@@ -1328,13 +1474,24 @@ function NewSessionWizard() {
                 enableGitHub: mcpDraft.githubEnabled,
                 previousGitHubMemory: lastUsedSessionMcpGitHub,
                 enabledCustomIds: mcpDraft.enabledCustomIds,
+                previousCustomIds: lastUsedSessionMcpIds,
                 customMcpServers,
+                managedSettings: currentProjectManagedSettings,
             });
+            const shouldPersistLastUsedAgent =
+                hasManualAgentSelectionRef.current
+                || !currentProjectManagedSettings?.defaultAgent
+                || agentChoice !== currentProjectManagedSettings.defaultAgent;
             sync.applySettings({
                 recentMachinePaths: updatedPaths,
-                lastUsedAgent: agentChoice,
+                ...(shouldPersistLastUsedAgent ? { lastUsedAgent: agentChoice } : {}),
                 ...nextMcpMemory,
             });
+
+            const mergedEnvironmentVariables = mergeProjectSpawnEnvVars(
+                currentProjectManagedSettings,
+                activeTempData?.environmentVariables,
+            );
 
             const result = await machineSpawnNewSession({
                 machineId: selectedMachineId,
@@ -1342,7 +1499,7 @@ function NewSessionWizard() {
                 approvedNewDirectoryCreation: true,
                 agent: agentType,
                 qoderBuild,
-                ...(activeTempData?.environmentVariables ? { environmentVariables: activeTempData.environmentVariables } : {}),
+                ...(mergedEnvironmentVariables ? { environmentVariables: mergedEnvironmentVariables } : {}),
                 // Pass worktree metadata so CLI includes it in initial metadata (avoids race condition)
                 ...(sessionType === 'worktree' && worktreeBranchName ? {
                     worktreeBasePath: selectedPath,
@@ -1394,6 +1551,9 @@ function NewSessionWizard() {
                 if (modelMode && modelMode !== MODEL_MODE_DEFAULT) {
                     storage.getState().updateSessionModelMode(result.sessionId, modelMode);
                 }
+                const hasActiveProjectModeOverride =
+                    (Boolean(projectDefaultPermissionMode) && !manualPermissionModeByAgentRef.current[agentChoice])
+                    || (Boolean(projectDefaultModelMode) && !manualModelModeByAgentRef.current[agentChoice]);
                 sync.queueSessionModeConfigUpdate({
                     sessionId: result.sessionId,
                     agentType: agentChoice,
@@ -1401,7 +1561,7 @@ function NewSessionWizard() {
                     modelMode: modelMode || MODEL_MODE_DEFAULT,
                     fastMode,
                     includeSessionEntry: true,
-                    includeLastUsed: true,
+                    includeLastUsed: !hasActiveProjectModeOverride,
                 });
 
                 // Send initial message if provided. Use sendOrQueueMessage (the /send
@@ -1442,7 +1602,7 @@ function NewSessionWizard() {
             Modal.alert(t('common.error'), errorMessage);
             setIsCreating(false);
         }
-    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, boundReuseSessionId, linkedDooTaskContext, dooTaskActionsDraft]);
+    }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, boundReuseSessionId, linkedDooTaskContext, dooTaskActionsDraft, currentProjectManagedSettings, projectDefaultPermissionMode, projectDefaultModelMode, isDooTaskTaskEntry, isDootaskConnected, isGitHubConnected, dootaskProfile, auth.credentials, effectiveDooTaskMcpEnabled, effectiveGitHubMcpEnabled, mcpDraft.dootaskEnabled, mcpDraft.githubEnabled, mcpDraft.enabledCustomIds, lastUsedSessionMcpDooTask, lastUsedSessionMcpGitHub, lastUsedSessionMcpIds, customMcpServers]);
 
     const screenWidth = useWindowDimensions().width;
 
@@ -1835,7 +1995,7 @@ function NewSessionWizard() {
                         agentModelsLoading={agentModelsLoading}
                         onRefreshModels={refreshAgentModels}
                         availableAgents={availableAgents}
-                        onAgentChange={setAgentChoice}
+                        onAgentChange={handleAgentChange}
                         permissionMode={permissionMode}
                         onPermissionModeChange={handlePermissionModeChange}
                         modelMode={modelMode}
@@ -1848,6 +2008,8 @@ function NewSessionWizard() {
                         // The path belongs to the machine row, so it waits for the machines to load rather than showing alone.
                         currentPath={!selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : formatPathRelativeToHome(selectedPath, selectedMachine.metadata?.homeDir)}
                         onPathClick={sessionType === 'worktree' && selectedRepos.length > 0 ? undefined : handlePathClick}
+                        onProjectSettingsClick={handleProjectSettingsClick}
+                        hasProjectSettings={hasCurrentProjectSettings}
                         images={images}
                         onImagesChange={handleImagesChange}
                         onImageButtonPress={handleImageButtonPress}

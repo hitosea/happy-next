@@ -14,10 +14,21 @@ import {
     AccountQuotaSnapshotSchema,
     AgentModelListSchema,
     GET_SESSION_USAGE_RPC,
+    PROJECT_CONFIG_INSPECT_RPC,
+    PROJECT_CONFIG_MUTATE_RPC,
+    ProjectConfigInspectRequestSchema,
+    ProjectConfigInspectResponseSchema,
+    ProjectConfigMutateRequestSchema,
+    ProjectConfigMutateResponseSchema,
     type AccountQuotaSnapshot,
     type AgentModel,
     type GetSessionUsageRequest,
     type ModelListingAgent,
+    type ProjectConfigInspectRequest,
+    type ProjectConfigInspectResponse,
+    type ProjectConfigMutateAction,
+    type ProjectConfigMutateErrorCode,
+    type ProjectConfigMutateRequest,
     type UsageProvider,
 } from 'happy-wire';
 import type { AgentChoice, QoderBuild } from '@/utils/agentChoice';
@@ -2159,6 +2170,168 @@ export async function machineQoderModelDescriptions(machineId: string, build: Qo
         return result?.success ? result.descriptions : null;
     } catch {
         return null;
+    }
+}
+
+export type ProjectConfigRpcErrorKind = 'offline' | 'cliTooOld' | 'invalidResponse' | 'failed';
+
+export type ProjectConfigInspectResult =
+    | { ok: true; snapshot: ProjectConfigInspectResponse }
+    | { ok: false; errorKind: ProjectConfigRpcErrorKind; errorMessage: string };
+
+export type ProjectConfigMutateResult =
+    | { ok: true; changed: boolean; snapshot: ProjectConfigInspectResponse }
+    | {
+        ok: false;
+        errorKind: ProjectConfigRpcErrorKind | 'mutateError';
+        code?: ProjectConfigMutateErrorCode;
+        errorMessage: string;
+    };
+
+function classifyProjectConfigRpcError(error: unknown): {
+    errorKind: ProjectConfigRpcErrorKind;
+    errorMessage: string;
+} {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const lower = message.toLowerCase();
+
+    if (
+        isRpcMethodNotAvailable(message)
+        || lower.includes('method not found')
+        || lower.includes('not registered')
+        || lower.includes('unknown rpc')
+        || lower.includes('unsupported rpc')
+    ) {
+        return {
+            errorKind: 'cliTooOld',
+            errorMessage: message || 'This machine is running an older Happy CLI that does not support project configuration inspection.',
+        };
+    }
+
+    if (
+        lower.includes('offline')
+        || lower.includes('disconnected')
+        || lower.includes('not connected')
+        || lower.includes('socket')
+        || lower.includes('timed out')
+        || lower.includes('timeout')
+        || lower.includes('no encryption found')
+    ) {
+        return {
+            errorKind: 'offline',
+            errorMessage: message || 'Machine is offline or unreachable.',
+        };
+    }
+
+    return {
+        errorKind: 'failed',
+        errorMessage: message || 'Failed to communicate with machine.',
+    };
+}
+
+/**
+ * Inspect native agent configuration files on a machine for a given project directory
+ * (Claude memories, instruction files, directory trust, permission rules, repo MCPs, skills).
+ */
+export async function machineProjectConfigInspect(
+    machineId: string,
+    directory: string,
+    timeoutMs: number = 15_000,
+): Promise<ProjectConfigInspectResult> {
+    const reqParsed = ProjectConfigInspectRequestSchema.safeParse({ directory });
+    if (!reqParsed.success) {
+        return {
+            ok: false,
+            errorKind: 'failed',
+            errorMessage: 'Invalid project directory.',
+        };
+    }
+
+    try {
+        const raw = await apiSocket.machineRPC<unknown, ProjectConfigInspectRequest>(
+            machineId,
+            PROJECT_CONFIG_INSPECT_RPC,
+            reqParsed.data,
+            timeoutMs,
+        );
+        if (raw && typeof raw === 'object' && 'error' in raw && typeof (raw as { error?: unknown }).error === 'string') {
+            const errMsg = (raw as { error: string }).error;
+            if (isRpcMethodNotAvailable(errMsg)) {
+                return { ok: false, errorKind: 'cliTooOld', errorMessage: errMsg };
+            }
+            return { ok: false, errorKind: 'failed', errorMessage: errMsg };
+        }
+        const parsed = ProjectConfigInspectResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+            return {
+                ok: false,
+                errorKind: 'invalidResponse',
+                errorMessage: 'Received an unexpected project configuration payload from CLI.',
+            };
+        }
+        return { ok: true, snapshot: parsed.data };
+    } catch (error) {
+        const classified = classifyProjectConfigRpcError(error);
+        return { ok: false, ...classified };
+    }
+}
+
+/**
+ * Apply a project configuration mutation on a machine and return the refreshed snapshot.
+ */
+export async function machineProjectConfigMutate(
+    machineId: string,
+    directory: string,
+    action: ProjectConfigMutateAction,
+    timeoutMs: number = 15_000,
+): Promise<ProjectConfigMutateResult> {
+    const reqParsed = ProjectConfigMutateRequestSchema.safeParse({ directory, action });
+    if (!reqParsed.success) {
+        return {
+            ok: false,
+            errorKind: 'failed',
+            errorMessage: 'Invalid project configuration mutation request.',
+        };
+    }
+
+    try {
+        const raw = await apiSocket.machineRPC<unknown, ProjectConfigMutateRequest>(
+            machineId,
+            PROJECT_CONFIG_MUTATE_RPC,
+            reqParsed.data,
+            timeoutMs,
+        );
+        const parsed = ProjectConfigMutateResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+            if (raw && typeof raw === 'object' && 'error' in raw && typeof (raw as { error?: unknown }).error === 'string') {
+                const errMsg = (raw as { error: string }).error;
+                if (isRpcMethodNotAvailable(errMsg)) {
+                    return { ok: false, errorKind: 'cliTooOld', errorMessage: errMsg };
+                }
+                return { ok: false, errorKind: 'failed', errorMessage: errMsg };
+            }
+            return {
+                ok: false,
+                errorKind: 'invalidResponse',
+                errorMessage: 'Received an unexpected mutation response from CLI.',
+            };
+        }
+        if (!parsed.data.ok) {
+            return {
+                ok: false,
+                errorKind: 'mutateError',
+                code: parsed.data.code,
+                errorMessage: parsed.data.error,
+            };
+        }
+        return {
+            ok: true,
+            changed: parsed.data.changed,
+            snapshot: parsed.data.snapshot,
+        };
+    } catch (error) {
+        const classified = classifyProjectConfigRpcError(error);
+        return { ok: false, ...classified };
     }
 }
 

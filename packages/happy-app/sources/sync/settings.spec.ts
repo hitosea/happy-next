@@ -176,6 +176,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: true
@@ -221,6 +222,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             });
         });
 
@@ -266,6 +268,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             };
             const delta: Partial<Settings> = {};
             expect(applySettings(currentSettings, delta)).toEqual(currentSettings);
@@ -313,6 +316,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: false
@@ -365,6 +369,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             };
             expect(applySettings(currentSettings, {})).toEqual(currentSettings);
         });
@@ -426,6 +431,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
             };
             const delta: any = {
                 wrapLinesInDiffs: false,
@@ -497,6 +503,7 @@ describe('settings', () => {
                 claudeIdleCompactionEnabled: true,
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
+                projectSettings: {},
                 showThinkingMessages: false,
                 foldTurnProcess: true,
             });
@@ -836,6 +843,69 @@ describe('settings', () => {
             expect(merged.showFullProjectPath).toBe(true);
             expect(merged.machineOrder).toEqual(pendingChanges.machineOrder);
             expect(merged.machineAvatars).toEqual(pendingChanges.machineAvatars);
+        });
+    });
+
+    describe('projectSettings field', () => {
+        it('defaults projectSettings to an empty map', () => {
+            expect(settingsDefaults.projectSettings).toEqual({});
+            expect(settingsParse({}).projectSettings).toEqual({});
+        });
+
+        it('parses valid per-project managed settings', () => {
+            const parsed = settingsParse({
+                projectSettings: {
+                    'machine-1:/Users/alice/app': {
+                        defaultAgent: 'claude',
+                        defaultModelMode: 'claude-sonnet-4-5',
+                        defaultPermissionMode: 'acceptEdits',
+                        mcpOverrides: {
+                            'builtin:github': 'on',
+                            'custom-1': 'off',
+                        },
+                        envVars: [
+                            { key: 'NODE_ENV', value: 'development' },
+                            { key: 'API_TOKEN', value: 'secret-val', secret: true },
+                        ],
+                        updatedAt: 1700000000000,
+                    },
+                },
+            });
+
+            expect(parsed.projectSettings['machine-1:/Users/alice/app']).toEqual({
+                defaultAgent: 'claude',
+                defaultModelMode: 'claude-sonnet-4-5',
+                defaultPermissionMode: 'acceptEdits',
+                mcpOverrides: {
+                    'builtin:github': 'on',
+                    'custom-1': 'off',
+                },
+                envVars: [
+                    { key: 'NODE_ENV', value: 'development' },
+                    { key: 'API_TOKEN', value: 'secret-val', secret: true },
+                ],
+                updatedAt: 1700000000000,
+            });
+        });
+
+        it('falls back to defaults when projectSettings has invalid shape while preserving unknown fields', () => {
+            const parsed = settingsParse({
+                projectSettings: 'not-a-map',
+                futureFlag: true,
+            });
+            expect(parsed.projectSettings).toEqual({});
+            expect((parsed as any).futureFlag).toBe(true);
+        });
+
+        it('applies projectSettings delta via applySettings', () => {
+            const next = applySettings(settingsDefaults, {
+                projectSettings: {
+                    'm1:/repo': { defaultAgent: 'codex' },
+                },
+            });
+            expect(next.projectSettings).toEqual({
+                'm1:/repo': { defaultAgent: 'codex' },
+            });
         });
     });
 });

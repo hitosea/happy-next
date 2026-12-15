@@ -17,7 +17,21 @@ import {
 } from '@/cli/sessionPeer';
 import { registerTerminalHandlers } from '../modules/terminal/registerTerminalHandlers';
 import type { TerminalManager } from '../modules/terminal/terminalManager';
-import { isModelListingAgent, type ModelListingAgent, searchMessagesRequestSchema, userPromptText, type TerminalFrame, ScheduledTaskDispatchPayloadSchema, ScheduledTaskCancelPayloadSchema, type ScheduledTaskDispatchPayload, type ScheduledTaskCancelPayload } from 'happy-wire';
+import {
+    isModelListingAgent,
+    type ModelListingAgent,
+    searchMessagesRequestSchema,
+    userPromptText,
+    type TerminalFrame,
+    ScheduledTaskDispatchPayloadSchema,
+    ScheduledTaskCancelPayloadSchema,
+    type ScheduledTaskDispatchPayload,
+    type ScheduledTaskCancelPayload,
+    PROJECT_CONFIG_INSPECT_RPC,
+    PROJECT_CONFIG_MUTATE_RPC,
+    ProjectConfigInspectRequestSchema,
+    ProjectConfigMutateRequestSchema,
+} from 'happy-wire';
 import { searchMessageArchive } from '../modules/common/messageArchive';
 import { listClaudeSessionsFromIndex, getClaudeSessionPreview, findClaudeProjectId, readAllClaudeSessionUserMessages, saveClaudeSessionCacheStats } from '@/claude/utils/claudeSessionIndex';
 import { forkAndTruncateSession, forkSession } from '@/claude/utils/claudeSessionFork';
@@ -42,6 +56,7 @@ import type { CheckResult, CliUpdatePreflight, UpdateNowResult } from '@/daemon/
 import type { AgentCliUpdateResult } from '@/daemon/agentCliUpdater';
 import type { AgentCliStatus } from '@/api/types';
 import { discoverCapabilities, type DiscoverCapabilitiesAgent } from '@/daemon/discoverCapabilities';
+import { inspectProjectConfig, mutateProjectConfig } from '@/daemon/projectConfig';
 import { remoteShell } from '@/daemon/orchestratorShell';
 import { type OrchestratorShellDispatchPayload, type OrchestratorTransferDispatchPayload, type OrchestratorTransferSourceParams } from '@/orchestrator/common';
 import { AsyncLock } from '@/utils/lock';
@@ -348,7 +363,16 @@ export class ApiMachineClient {
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
             const { directory, sessionId, resumeSessionId, sessionTitle, appendSystemPrompt, forkedFrom, skipForkSession, machineId, approvedNewDirectoryCreation, agent, qoderBuild, token, environmentVariables, worktreeBasePath, worktreeBranchName, workspaceRepos, workspacePath, repoScripts, mcpServers } = params || {};
-            logger.debug(`[API MACHINE] Spawning session with params: ${JSON.stringify(params)}`);
+            const logSafeParams = params && typeof params === 'object' && !Array.isArray(params)
+                ? {
+                    ...params,
+                    ...(params.token ? { token: '[REDACTED]' } : {}),
+                    ...(params.environmentVariables && typeof params.environmentVariables === 'object' && !Array.isArray(params.environmentVariables)
+                        ? { environmentVariables: Object.keys(params.environmentVariables) }
+                        : {}),
+                }
+                : params;
+            logger.debug(`[API MACHINE] Spawning session with params: ${JSON.stringify(logSafeParams)}`);
 
             if (!directory) {
                 throw new Error('Directory is required');
@@ -356,11 +380,24 @@ export class ApiMachineClient {
 
             // Ordinary app-initiated spawns must never carry subsession ownership; only
             // SESSION_PEER_SPAWN_RPC may assign HAPPY_SUBSESSION_* variables.
-            const sanitizedEnvironmentVariables = environmentVariables && typeof environmentVariables === 'object'
+            // Also guard against non-plain objects, non-string values, or malformed env keys.
+            const sanitizedEnvironmentVariables: Record<string, string> | undefined = environmentVariables && typeof environmentVariables === 'object' && !Array.isArray(environmentVariables)
                 ? Object.fromEntries(
-                    Object.entries(environmentVariables).filter(([key]) => !key.startsWith('HAPPY_SUBSESSION_')),
+                    Object.entries(environmentVariables).filter(
+                        (entry): entry is [string, string] => {
+                            const [key, value] = entry;
+                            return (
+                                typeof key === 'string' &&
+                                key.length > 0 &&
+                                !key.includes('=') &&
+                                !key.includes('\0') &&
+                                !key.startsWith('HAPPY_SUBSESSION_') &&
+                                typeof value === 'string'
+                            );
+                        },
+                    ),
                 )
-                : environmentVariables;
+                : undefined;
 
             const result = await spawnSession({ directory, sessionId, resumeSessionId, sessionTitle, appendSystemPrompt, forkedFrom, skipForkSession, machineId, approvedNewDirectoryCreation, agent, qoderBuild: parseQoderBuild(qoderBuild), token, environmentVariables: sanitizedEnvironmentVariables, worktreeBasePath, worktreeBranchName, workspaceRepos, workspacePath, repoScripts, mcpServers });
 
@@ -772,6 +809,26 @@ export class ApiMachineClient {
                 throw new Error(`Unsupported agent: ${agent}`);
             }
             return discoverCapabilities(agent as DiscoverCapabilitiesAgent, directory, undefined, parseQoderBuild(params?.qoderBuild));
+        });
+
+        // Inspect native project configuration (Claude memories, instruction files, trust states,
+        // permission rules, repo MCP configs, and repo skills)
+        this.rpcHandlerManager.registerHandler(PROJECT_CONFIG_INSPECT_RPC, async (params: unknown) => {
+            const { directory } = ProjectConfigInspectRequestSchema.parse(params);
+            return inspectProjectConfig(directory);
+        });
+
+        // Mutate native project configuration with strict path containment and symlink validation
+        this.rpcHandlerManager.registerHandler(PROJECT_CONFIG_MUTATE_RPC, async (params: unknown) => {
+            const parsed = ProjectConfigMutateRequestSchema.safeParse(params);
+            if (!parsed.success) {
+                return {
+                    ok: false,
+                    code: 'invalid_request',
+                    error: parsed.error.message,
+                };
+            }
+            return mutateProjectConfig(parsed.data.directory, parsed.data.action);
         });
 
         // List Claude sessions from local index

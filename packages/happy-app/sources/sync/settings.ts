@@ -1,7 +1,12 @@
 import * as z from 'zod';
+import {
+    ProjectManagedSettingsMapSchema,
+    type ProjectManagedSettings,
+    type ProjectManagedSettingsMap,
+} from 'happy-wire';
 import { QuickCommandsListSchema, type QuickCommand } from '@/utils/quickCommands';
 
-export type { QuickCommand };
+export type { QuickCommand, ProjectManagedSettings, ProjectManagedSettingsMap };
 
 //
 // Settings Schema
@@ -86,6 +91,8 @@ export const SettingsSchema = z.object({
     idleSubprocessStopEnabled: z.boolean().describe('Release idle inner agent subprocesses after 60 minutes while keeping sessions online'),
     // User-defined global & repository quick prompt / terminal command templates (E2E encrypted)
     quickCommands: QuickCommandsListSchema.describe('User-defined global and repository quick prompt and terminal command templates'),
+    // Per-project Happy-managed preferences keyed by <machineId>:<normalizedPath> (E2E encrypted)
+    projectSettings: ProjectManagedSettingsMapSchema.describe('Per-project Happy-managed preferences keyed by machineId and normalized path'),
 });
 
 //
@@ -150,6 +157,7 @@ export const settingsDefaults: Settings = {
     claudeIdleCompactionEnabled: true,
     idleSubprocessStopEnabled: true,
     quickCommands: [],
+    projectSettings: {},
 };
 Object.freeze(settingsDefaults);
 

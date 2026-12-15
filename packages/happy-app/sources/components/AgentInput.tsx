@@ -134,6 +134,8 @@ interface AgentInputProps {
     onMachineClick?: () => void;
     currentPath?: string | null;
     onPathClick?: () => void;
+    onProjectSettingsClick?: () => void;
+    hasProjectSettings?: boolean;
     fastMode?: boolean;
     onFastModeChange?: (enabled: boolean) => void;
     isSendDisabled?: boolean;
@@ -2491,76 +2493,104 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                     </Pressable>
                                 )}
 
-                                {/* Path chip */}
-                                {props.currentPath && props.onPathClick && (
-                                    <Pressable
-                                        onPress={() => {
-                                            hapticsLight();
-                                            props.onPathClick?.();
-                                        }}
-                                        hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
-                                        style={(p) => ({
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            borderRadius: Platform.select({ default: 16, android: 20 }),
-                                            paddingHorizontal: 10,
-                                            paddingVertical: 6,
-                                            height: 32,
-                                            opacity: p.pressed ? 0.7 : 1,
-                                            gap: 6,
-                                            flexShrink: 1,
-                                            minWidth: 0,
-                                        })}
-                                    >
-                                        <Ionicons
-                                            name="folder-outline"
-                                            size={14}
-                                            color={theme.colors.textSecondary}
-                                        />
-                                        <Text
-                                            numberOfLines={1}
-                                            style={{
-                                                fontSize: 13,
-                                                color: theme.colors.text,
-                                                fontWeight: '600',
-                                                flexShrink: 1,
-                                                ...Typography.default('semiBold'),
-                                            }}
-                                        >
-                                            {props.currentPath}
-                                        </Text>
-                                    </Pressable>
-                                )}
-                                {/* Path hint (non-clickable) */}
-                                {props.currentPath && !props.onPathClick && (
-                                    <View
-                                        style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            paddingHorizontal: 10,
-                                            paddingVertical: 6,
-                                            height: 32,
-                                            gap: 6,
-                                            flexShrink: 1,
-                                            minWidth: 0,
-                                        }}
-                                    >
-                                        <Ionicons
-                                            name="folder-outline"
-                                            size={14}
-                                            color={theme.colors.textSecondary}
-                                        />
-                                        <Text
-                                            numberOfLines={1}
-                                            style={{
-                                                fontSize: 13,
-                                                color: theme.colors.textSecondary,
-                                                flexShrink: 1,
-                                                ...Typography.default('regular'),
-                                            }}
-                                        >
-                                            {props.currentPath}
-                                        </Text>
+                                {/* Path row (clickable chip or non-clickable hint + optional project settings button) */}
+                                {props.currentPath && (
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                        {props.onPathClick ? (
+                                            <Pressable
+                                                onPress={() => {
+                                                    hapticsLight();
+                                                    props.onPathClick?.();
+                                                }}
+                                                hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
+                                                style={(p) => ({
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    borderRadius: Platform.select({ default: 16, android: 20 }),
+                                                    paddingHorizontal: 10,
+                                                    paddingVertical: 6,
+                                                    height: 32,
+                                                    opacity: p.pressed ? 0.7 : 1,
+                                                    gap: 6,
+                                                    flex: 1,
+                                                    minWidth: 0,
+                                                })}
+                                            >
+                                                <Ionicons
+                                                    name="folder-outline"
+                                                    size={14}
+                                                    color={theme.colors.textSecondary}
+                                                />
+                                                <Text
+                                                    numberOfLines={1}
+                                                    style={{
+                                                        fontSize: 13,
+                                                        color: theme.colors.text,
+                                                        fontWeight: '600',
+                                                        flexShrink: 1,
+                                                        ...Typography.default('semiBold'),
+                                                    }}
+                                                >
+                                                    {props.currentPath}
+                                                </Text>
+                                            </Pressable>
+                                        ) : (
+                                            <View
+                                                style={{
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    paddingHorizontal: 10,
+                                                    paddingVertical: 6,
+                                                    height: 32,
+                                                    gap: 6,
+                                                    flex: 1,
+                                                    minWidth: 0,
+                                                }}
+                                            >
+                                                <Ionicons
+                                                    name="folder-outline"
+                                                    size={14}
+                                                    color={theme.colors.textSecondary}
+                                                />
+                                                <Text
+                                                    numberOfLines={1}
+                                                    style={{
+                                                        fontSize: 13,
+                                                        color: theme.colors.textSecondary,
+                                                        flexShrink: 1,
+                                                        ...Typography.default('regular'),
+                                                    }}
+                                                >
+                                                    {props.currentPath}
+                                                </Text>
+                                            </View>
+                                        )}
+                                        {props.onProjectSettingsClick && (
+                                            <Pressable
+                                                onPress={() => {
+                                                    hapticsLight();
+                                                    props.onProjectSettingsClick?.();
+                                                }}
+                                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={t('projectSettings.title')}
+                                                style={(p) => ({
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    height: 32,
+                                                    paddingHorizontal: 8,
+                                                    borderRadius: 16,
+                                                    opacity: p.pressed ? 0.65 : 1,
+                                                })}
+                                            >
+                                                <Ionicons
+                                                    name="settings-outline"
+                                                    size={15}
+                                                    color={props.hasProjectSettings ? theme.colors.textLink : theme.colors.textSecondary}
+                                                />
+                                            </Pressable>
+                                        )}
                                     </View>
                                 )}
                                 {props.contextFooter}

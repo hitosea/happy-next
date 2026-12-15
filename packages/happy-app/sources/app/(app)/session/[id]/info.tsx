@@ -8,7 +8,7 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, useSetting, storage } from '@/sync/storage';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
@@ -51,6 +51,13 @@ import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 import { usePushToSession } from '@/hooks/useNavigateToSession';
+import {
+    buildProjectSettingsHref,
+    extractProjectName,
+    getProjectManagedSettings,
+    isProjectManagedSettingsEmpty,
+} from '@/utils/projectSettings';
+import { formatAgentLabel } from '@/components/projectSettings/shared';
 
 function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
     const { theme } = useUnistyles();
@@ -95,6 +102,31 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
     const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
+    const projectSettingsMap = useSetting('projectSettings');
+    const projectSettingsMachineId = session.metadata?.machineId;
+    const projectSettingsPath = session.metadata?.worktreeBasePath || session.metadata?.path;
+    const canOpenProjectSettings = isAdmin && Boolean(projectSettingsMachineId && session.metadata?.path && projectSettingsPath);
+    const projectManagedSettings = React.useMemo(
+        () => (projectSettingsMachineId && projectSettingsPath
+            ? getProjectManagedSettings(projectSettingsMap, projectSettingsMachineId, projectSettingsPath)
+            : undefined),
+        [projectSettingsMap, projectSettingsMachineId, projectSettingsPath],
+    );
+    const projectSettingsName = React.useMemo(
+        () => (projectSettingsPath ? extractProjectName(projectSettingsPath) : ''),
+        [projectSettingsPath],
+    );
+    const projectSettingsSubtitle = React.useMemo(() => {
+        if (projectManagedSettings && !isProjectManagedSettingsEmpty(projectManagedSettings)) {
+            if (projectManagedSettings.defaultAgent) {
+                return t('projectSettings.configuredSummaryAgent', {
+                    agent: formatAgentLabel(projectManagedSettings.defaultAgent),
+                });
+            }
+            return t('projectSettings.configuredBadge');
+        }
+        return t('projectSettings.entrySubtitle');
+    }, [projectManagedSettings]);
     const sessionResources = useSessionResources(session.id);
     const resourceCount = sessionResources.resources.length;
     const gitStatus = useSessionGitStatus(session.id);
@@ -161,6 +193,11 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const handleCreateScheduledTask = useCallback(() => {
         router.push(`/new?mode=schedule&reuseSessionId=${encodeURIComponent(session.id)}`);
     }, [router, session.id]);
+
+    const handleOpenProjectSettings = useCallback(() => {
+        if (!projectSettingsMachineId || !projectSettingsPath) return;
+        router.push(buildProjectSettingsHref(projectSettingsMachineId, projectSettingsPath) as any);
+    }, [projectSettingsMachineId, projectSettingsPath, router]);
 
     const { openSession } = useOpenTerminal();
     const handleOpenTerminal = useCallback(() => {
@@ -819,6 +856,15 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         icon={<Ionicons name="attach-outline" size={29} color="#007AFF" />}
                         onPress={() => router.push(`/session/${session.id}/resources`)}
                     />
+                    {canOpenProjectSettings && (
+                        <Item
+                            title={t('projectSettings.title')}
+                            subtitle={projectSettingsSubtitle}
+                            detail={projectSettingsName || undefined}
+                            icon={<Ionicons name="settings-outline" size={29} color="#007AFF" />}
+                            onPress={handleOpenProjectSettings}
+                        />
+                    )}
                 </ItemGroup>
 
                 {/* Quick actions sit right under the content: they're used far more than the details below */}

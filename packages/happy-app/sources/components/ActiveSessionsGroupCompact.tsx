@@ -21,6 +21,10 @@ import { SessionRowFlash } from './SessionRowFlash';
 import { getProjectHeaderFlashId, registerProjectHeader } from './sessionProjectLocate';
 import { ProjectLabelText } from './ProjectLabelText';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
+import { ActionMenuModal } from './ActionMenuModal';
+import type { ActionMenuItem } from './ActionMenu';
+import { hapticsLight } from './haptics';
+import { buildProjectSettingsHref } from '@/utils/projectSettings';
 
 // Tree-guide compact alignment: the 24px rail column sits at `left: 16` (exact same horizontal
 // frame as the 24px project header icon and 24px dot slot).
@@ -131,13 +135,15 @@ const stylesheet = StyleSheet.create((theme) => ({
         alignItems: 'flex-end',
         justifyContent: 'center',
     },
-    // The + fades in over the git status, right-aligned in the slot.
+    // The hover actions fade in over the git status, right-aligned in the slot.
     sectionHeaderNewSessionLayer: {
         position: 'absolute',
         right: 0,
         top: 0,
         bottom: 0,
-        justifyContent: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
     },
     // Opens from nothing so an expanded project's git status keeps the right edge. The negative
     // margin takes back the row's gap, which would otherwise stand where the hidden chevron is.
@@ -185,6 +191,7 @@ function ProjectSectionHeader({
     collapsed,
     onToggle,
     onNewSession,
+    onProjectSettings,
     avatar,
     rightContent,
 }: {
@@ -192,15 +199,42 @@ function ProjectSectionHeader({
     collapsed: boolean;
     onToggle: () => void;
     onNewSession?: () => void;
+    onProjectSettings?: () => void;
     avatar: React.ReactNode;
     rightContent: React.ReactNode;
 }) {
     const styles = stylesheet;
     const [hovered, setHovered] = React.useState(false);
+    const [menuVisible, setMenuVisible] = React.useState(false);
     const hoverHandlers = Platform.OS === 'web' ? {
         onPointerEnter: () => setHovered(true),
         onPointerLeave: () => setHovered(false),
     } : {};
+    const hasActions = Boolean(onNewSession || onProjectSettings);
+    const actionMenuItems = React.useMemo<ActionMenuItem[]>(() => {
+        const items: ActionMenuItem[] = [];
+        if (onProjectSettings) {
+            items.push({
+                label: t('projectSettings.title'),
+                icon: { ionicon: 'settings-outline', sfSymbol: 'gearshape' },
+                onPress: () => {
+                    setMenuVisible(false);
+                    onProjectSettings();
+                },
+            });
+        }
+        if (onNewSession) {
+            items.push({
+                label: t('newSession.startNewSessionInFolder'),
+                icon: { ionicon: 'add-circle-outline', sfSymbol: 'plus.circle' },
+                onPress: () => {
+                    setMenuVisible(false);
+                    onNewSession();
+                },
+            });
+        }
+        return items;
+    }, [onProjectSettings, onNewSession]);
     const expansion = React.useRef(new Animated.Value(collapsed ? 0 : 1)).current;
     React.useEffect(() => {
         Animated.timing(expansion, {
@@ -210,7 +244,7 @@ function ProjectSectionHeader({
         }).start();
     }, [collapsed, expansion]);
     // The chevron sits on the right, after the git status. In the app it always shows. On the
-    // desktop it shows under the pointer, opening out beside the + that fades in over the git
+    // desktop it shows under the pointer, opening out beside the actions that fade in over the git
     // status, and while the project is collapsed, so it still reads as collapsed.
     const isWeb = Platform.OS === 'web';
     const hover = React.useRef(new Animated.Value(0)).current;
@@ -246,7 +280,11 @@ function ProjectSectionHeader({
             <Pressable
                 style={styles.projectHeader}
                 onPress={onToggle}
-                accessibilityRole={isWeb && onNewSession ? undefined : 'button'}
+                onLongPress={!isWeb && hasActions ? () => {
+                    hapticsLight();
+                    setMenuVisible(true);
+                } : undefined}
+                accessibilityRole={isWeb && hasActions ? undefined : 'button'}
                 accessibilityState={{ expanded: !collapsed }}
                 accessibilityLabel={`${collapsed ? t('duplicate.expandText') : t('duplicate.collapseText')} ${[projectGroup.label.name, projectGroup.label.detail].filter(Boolean).join(', ')}`}
             >
@@ -263,28 +301,46 @@ function ProjectSectionHeader({
                     {isWeb ? (
                         <>
                             <View style={styles.sectionHeaderActionSlot}>
-                                <Animated.View style={{ opacity: hover.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}>
+                                <Animated.View style={hasActions ? { opacity: hover.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) } : undefined}>
                                     {rightContent}
                                 </Animated.View>
-                                {onNewSession && (
+                                {hasActions && (
                                     <Animated.View
                                         pointerEvents={hovered ? 'auto' : 'none'}
                                         style={[styles.sectionHeaderNewSessionLayer, { opacity: hover }]}
                                     >
-                                        <Pressable
-                                            style={({ pressed }) => [
-                                                styles.newSessionHeaderButton,
-                                                pressed && { backgroundColor: '#00000012' },
-                                            ]}
-                                            onPress={(event) => {
-                                                event.stopPropagation?.();
-                                                onNewSession();
-                                            }}
-                                            accessibilityRole="button"
-                                            accessibilityLabel={t('newSession.startNewSessionInFolder')}
-                                        >
-                                            <Ionicons name="add" size={18} color={styles.sectionHeaderPath.color} />
-                                        </Pressable>
+                                        {onProjectSettings && (
+                                            <Pressable
+                                                style={({ pressed }) => [
+                                                    styles.newSessionHeaderButton,
+                                                    pressed && { backgroundColor: '#00000012' },
+                                                ]}
+                                                onPress={(event) => {
+                                                    event.stopPropagation?.();
+                                                    onProjectSettings();
+                                                }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={t('projectSettings.title')}
+                                            >
+                                                <Ionicons name="settings-outline" size={15} color={styles.sectionHeaderPath.color} />
+                                            </Pressable>
+                                        )}
+                                        {onNewSession && (
+                                            <Pressable
+                                                style={({ pressed }) => [
+                                                    styles.newSessionHeaderButton,
+                                                    pressed && { backgroundColor: '#00000012' },
+                                                ]}
+                                                onPress={(event) => {
+                                                    event.stopPropagation?.();
+                                                    onNewSession();
+                                                }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={t('newSession.startNewSessionInFolder')}
+                                            >
+                                                <Ionicons name="add" size={18} color={styles.sectionHeaderPath.color} />
+                                            </Pressable>
+                                        )}
                                     </Animated.View>
                                 )}
                             </View>
@@ -313,6 +369,14 @@ function ProjectSectionHeader({
                     )}
                 </View>
             </Pressable>
+            {!isWeb && hasActions && (
+                <ActionMenuModal
+                    visible={menuVisible}
+                    title={projectGroup.label.name}
+                    items={actionMenuItems}
+                    onClose={() => setMenuVisible(false)}
+                />
+            )}
         </View>
     );
 }
@@ -414,6 +478,15 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
         params.set('path', newSessionMetadata.path);
         router.push(`/new?${params.toString()}`);
     } : undefined;
+    const projectSettingsMachineId = !shared && newSessionSource && !newSessionSource.accessLevel
+        ? newSessionMetadata?.machineId
+        : undefined;
+    const projectSettingsPath = projectSettingsMachineId
+        ? (newSessionMetadata?.worktreeBasePath || newSessionMetadata?.path)
+        : undefined;
+    const handleProjectSettings = projectSettingsMachineId && projectSettingsPath ? () => {
+        router.push(buildProjectSettingsHref(projectSettingsMachineId, projectSettingsPath) as any);
+    } : undefined;
 
     return (
         <View style={styles.projectSection}>
@@ -422,6 +495,7 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
                 collapsed={collapsed}
                 onToggle={handleToggle}
                 onNewSession={handleNewSession}
+                onProjectSettings={handleProjectSettings}
                 avatar={shared ? (
                     <View style={styles.sectionHeaderSharedIcon}>
                         <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />

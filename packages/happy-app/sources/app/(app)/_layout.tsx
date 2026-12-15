@@ -120,6 +120,22 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="project/settings"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('projectSettings.title'),
+                }}
+            />
+            <Stack.Screen
+                name="project/[module]"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: '',
+                }}
+            />
+            <Stack.Screen
                 name="inbox/notice/[id]"
                 options={{
                     ...softHeaderOptions,
