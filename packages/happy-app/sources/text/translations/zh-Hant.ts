@@ -2804,7 +2804,7 @@ export const zhHant: TranslationStructure = {
         enabledSection: ({ count }: { count: number }) => `啟用中（${count}）`,
         inactiveSection: ({ count }: { count: number }) => `已暫停 / 已完成（${count}）`,
         notFound: "找不到該排程任務",
-        promptSection: "提示詞（端對端加密）",
+        promptSection: "提示詞",
         unreadableEnvelope: "無法解密任務內容",
         configSection: "設定",
         enabled: "啟用",

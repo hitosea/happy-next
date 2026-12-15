@@ -2805,7 +2805,7 @@ export const zhHans: TranslationStructure = {
         enabledSection: ({ count }: { count: number }) => `启用中（${count}）`,
         inactiveSection: ({ count }: { count: number }) => `已暂停 / 已完成（${count}）`,
         notFound: "未找到该定时任务",
-        promptSection: "提示词（端到端加密）",
+        promptSection: "提示词",
         unreadableEnvelope: "无法解密任务内容",
         configSection: "配置",
         enabled: "启用",

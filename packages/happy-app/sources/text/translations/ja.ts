@@ -2807,7 +2807,7 @@ export const ja: TranslationStructure = {
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         notFound: "Scheduled task not found",
-        promptSection: "Prompt (End-to-End Encrypted)",
+        promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
         configSection: "Configuration",
         enabled: "Enabled",
