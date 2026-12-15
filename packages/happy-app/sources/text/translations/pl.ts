@@ -2651,7 +2651,6 @@ export const pl: TranslationStructure = {
     accountQuota: {
         title: 'Limit i zużycie konta',
         commandDescription: 'Wyświetl natywny limit i zużycie konta',
-        liveQuotasSection: 'Aktualne limity konta',
         refresh: 'Odśwież',
         refreshing: 'Odświeżanie...',
         loading: 'Pobieranie natywnego limitu...',

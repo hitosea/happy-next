@@ -2643,7 +2643,6 @@ export const ja: TranslationStructure = {
     accountQuota: {
         title: 'アカウントクォータと使用量',
         commandDescription: 'ネイティブアカウントクォータと使用量を表示',
-        liveQuotasSection: 'ライブアカウントクォータ',
         refresh: '更新',
         refreshing: '更新中...',
         loading: 'ネイティブクォータを取得中...',

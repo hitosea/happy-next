@@ -2657,7 +2657,6 @@ export const en = {
     accountQuota: {
         title: 'Account Quota & Usage',
         commandDescription: 'View native account quota and usage',
-        liveQuotasSection: 'Live Account Quotas',
         refresh: 'Refresh',
         refreshing: 'Refreshing...',
         loading: 'Fetching native quota...',

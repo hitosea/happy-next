@@ -2651,7 +2651,6 @@ export const ru: TranslationStructure = {
     accountQuota: {
         title: 'Квота и использование аккаунта',
         commandDescription: 'Показать нативную квоту и использование аккаунта',
-        liveQuotasSection: 'Текущие квоты аккаунта',
         refresh: 'Обновить',
         refreshing: 'Обновление...',
         loading: 'Загрузка квоты...',

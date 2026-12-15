@@ -2641,7 +2641,6 @@ export const pt: TranslationStructure = {
     accountQuota: {
         title: 'Cota e uso da conta',
         commandDescription: 'Ver cota e uso nativos da conta',
-        liveQuotasSection: 'Cotas da conta ao vivo',
         refresh: 'Atualizar',
         refreshing: 'Atualizando...',
         loading: 'Buscando cota nativa...',

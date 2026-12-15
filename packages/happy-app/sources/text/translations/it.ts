@@ -2640,7 +2640,6 @@ export const it: TranslationStructure = {
     accountQuota: {
         title: 'Quota e utilizzo account',
         commandDescription: 'Visualizza quota e utilizzo nativi dell\'account',
-        liveQuotasSection: 'Quote account in tempo reale',
         refresh: 'Aggiorna',
         refreshing: 'Aggiornamento...',
         loading: 'Recupero quota nativa...',

@@ -2642,7 +2642,6 @@ export const zhHant: TranslationStructure = {
     accountQuota: {
         title: '原生帳號配額與用量',
         commandDescription: '檢視原生帳號配額與用量',
-        liveQuotasSection: '即時帳號配額',
         refresh: '重新整理',
         refreshing: '重新整理中...',
         loading: '正在取得原生配額...',

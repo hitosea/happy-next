@@ -2643,7 +2643,6 @@ export const zhHans: TranslationStructure = {
     accountQuota: {
         title: '原生账号配额与用量',
         commandDescription: '查看原生账号配额与用量',
-        liveQuotasSection: '实时账号配额',
         refresh: '刷新',
         refreshing: '刷新中...',
         loading: '正在获取原生配额...',

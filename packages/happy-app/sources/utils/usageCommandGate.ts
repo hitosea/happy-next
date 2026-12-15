@@ -1,5 +1,5 @@
 import type { AccountUsageMode, UsageProvider } from 'happy-wire';
-import type { Metadata, Session, SessionCapabilities } from '@/sync/storageTypes';
+import type { Metadata, SessionCapabilities } from '@/sync/storageTypes';
 
 const USAGE_COMMAND_PATTERN = /^\/usage(?:\s|$)/i;
 
@@ -78,45 +78,4 @@ export function shouldShowUsageCommand(
     capabilities?: SessionCapabilities | null,
 ): boolean {
     return resolveSessionAccountUsageSupport(metadata, capabilities).supported;
-}
-
-export interface ActiveUsageSessionCandidate {
-    sessionId: string;
-    provider: UsageProvider;
-    label: string | null;
-    updatedAt: number;
-}
-
-/**
- * Picks at most one online session per provider that supports native account quota queries,
- * preferring the most recently active session for each provider.
- */
-export function selectActiveQuotaSessions(
-    sessions: Record<string, Session>,
-    capabilitiesBySession: Record<string, { capabilities: SessionCapabilities; version: number; updatedAt?: number }>,
-): ActiveUsageSessionCandidate[] {
-    const bestByProvider = new Map<UsageProvider, ActiveUsageSessionCandidate>();
-
-    for (const session of Object.values(sessions)) {
-        if (session.presence !== 'online') continue;
-        const caps = capabilitiesBySession[session.id]?.capabilities;
-        const support = resolveSessionAccountUsageSupport(session.metadata, caps);
-        if (!support.supported || !support.provider) continue;
-
-        const score = Math.max(session.activeAt || 0, session.updatedAt || 0);
-        const existing = bestByProvider.get(support.provider);
-        if (!existing || score > existing.updatedAt) {
-            bestByProvider.set(support.provider, {
-                sessionId: session.id,
-                provider: support.provider,
-                label: session.metadata?.host ?? null,
-                updatedAt: score,
-            });
-        }
-    }
-
-    const providerOrder: UsageProvider[] = ['claude', 'codex', 'antigravity', 'deepseek', 'gemini', 'qoder'];
-    return Array.from(bestByProvider.values()).sort(
-        (a, b) => providerOrder.indexOf(a.provider) - providerOrder.indexOf(b.provider),
-    );
 }

@@ -2641,7 +2641,6 @@ export const ca: TranslationStructure = {
     accountQuota: {
         title: 'Quota i ús del compte',
         commandDescription: 'Mostra la quota i l\'ús natius del compte',
-        liveQuotasSection: 'Quotes del compte en directe',
         refresh: 'Actualitza',
         refreshing: 'Actualitzant...',
         loading: 'Obtenint la quota nativa...',
