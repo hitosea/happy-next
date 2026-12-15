@@ -1,4 +1,3 @@
-import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater';
 
@@ -32,6 +31,7 @@ export type DesktopUpdateSnapshot = {
 };
 
 type DesktopDiagnostics = {
+    appVersion?: string;
     identifier: string;
     buildProfile: string;
     updaterTestMode?: boolean;
@@ -69,12 +69,11 @@ export function subscribeToDesktopUpdate(listener: () => void): () => void {
     return () => listeners.delete(listener);
 }
 
-async function updaterIsSupported(): Promise<boolean> {
+async function loadDesktopDiagnostics(): Promise<DesktopDiagnostics | null> {
     if (!isTauriDesktop()) {
-        return false;
+        return null;
     }
-    const diagnostics = await invoke<DesktopDiagnostics>('get_desktop_diagnostics');
-    return isDesktopUpdaterBuild(diagnostics);
+    return invoke<DesktopDiagnostics>('get_desktop_diagnostics');
 }
 
 async function closeActiveUpdate(): Promise<void> {
@@ -104,9 +103,11 @@ export function checkForDesktopUpdate(): Promise<DesktopUpdateSnapshot> {
     }
 
     checkPromise = (async () => {
-        const currentVersion = await getVersion().catch(() => snapshot.currentVersion);
+        let currentVersion = snapshot.currentVersion;
         try {
-            if (!(await updaterIsSupported())) {
+            const diagnostics = await loadDesktopDiagnostics();
+            currentVersion = diagnostics?.appVersion || currentVersion;
+            if (!diagnostics || !isDesktopUpdaterBuild(diagnostics)) {
                 return publish({
                     phase: 'unsupported',
                     currentVersion,

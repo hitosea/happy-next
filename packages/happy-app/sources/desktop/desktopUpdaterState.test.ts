@@ -2,13 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     check: vi.fn(),
-    getVersion: vi.fn(),
     install: vi.fn(),
     invoke: vi.fn(),
     relaunch: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/app', () => ({ getVersion: mocks.getVersion }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: mocks.relaunch }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }));
@@ -18,20 +16,48 @@ describe('desktop updater state', () => {
     beforeEach(() => {
         vi.resetModules();
         vi.clearAllMocks();
-        mocks.getVersion.mockResolvedValue('2.0.0');
         mocks.invoke.mockResolvedValue({
+            appVersion: '2.38.0',
             identifier: 'com.hitosea.happy',
             buildProfile: 'release',
         });
     });
 
-    it('reports when the production client is current', async () => {
+    it('reports when the production client is current using diagnostics appVersion', async () => {
         mocks.check.mockResolvedValue(null);
         const updater = await import('./desktopUpdater');
 
         await expect(updater.checkForDesktopUpdate()).resolves.toMatchObject({
             phase: 'upToDate',
-            currentVersion: '2.0.0',
+            currentVersion: '2.38.0',
+        });
+        expect(mocks.invoke).toHaveBeenCalledTimes(1);
+        expect(mocks.invoke).toHaveBeenCalledWith('get_desktop_diagnostics');
+    });
+
+    it('preserves diagnostics appVersion when updates are unsupported on non-production builds', async () => {
+        mocks.invoke.mockResolvedValueOnce({
+            appVersion: '2.38.0',
+            identifier: 'com.hitosea.happy.dev',
+            buildProfile: 'debug',
+        });
+        const updater = await import('./desktopUpdater');
+
+        await expect(updater.checkForDesktopUpdate()).resolves.toMatchObject({
+            phase: 'unsupported',
+            currentVersion: '2.38.0',
+        });
+        expect(mocks.check).not.toHaveBeenCalled();
+    });
+
+    it('preserves diagnostics appVersion when the update check fails', async () => {
+        mocks.check.mockRejectedValueOnce(new Error('network down'));
+        const updater = await import('./desktopUpdater');
+
+        await expect(updater.checkForDesktopUpdate()).resolves.toMatchObject({
+            phase: 'error',
+            currentVersion: '2.38.0',
+            error: 'network down',
         });
     });
 
