@@ -16,6 +16,18 @@ describe('localSettings session project collapse state', () => {
         expect(localSettingsParse({ collapsedSessionProjectGroups }).collapsedSessionProjectGroups)
             .toEqual(collapsedSessionProjectGroups);
     });
+
+    it('defaults to empty expanded subsession branches and preserves them across persistence parsing', () => {
+        expect(localSettingsParse({}).expandedSubsessionBranches).toEqual({});
+        expect(localSettingsDefaults.expandedSubsessionBranches).toEqual({});
+
+        const expandedSubsessionBranches = {
+            'parent-1': true,
+            'child-2': false,
+        };
+        expect(localSettingsParse({ expandedSubsessionBranches }).expandedSubsessionBranches)
+            .toEqual(expandedSubsessionBranches);
+    });
 });
 
 describe('localSettings terminal state', () => {

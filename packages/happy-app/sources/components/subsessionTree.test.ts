@@ -4,9 +4,13 @@ import {
     buildSubsessionTree,
     collectArchivableDescendantSubsessions,
     collectDescendantSubsessions,
+    getSubsessionSliceLimits,
+    NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
+    NESTED_SUBSESSION_VISIBLE_LIMIT,
     sliceVisibleSubsessions,
     SUBSESSION_VISIBLE_LIMIT,
     subtreeContainsSession,
+    updateExpandedSubsessionBranches,
 } from './subsessionTree';
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
@@ -108,6 +112,54 @@ describe('subsessionTree', () => {
         expect(expanded.visible).toHaveLength(7);
         expect(expanded.hiddenCount).toBe(0);
         expect(expanded.hasOverflow).toBe(true);
+    });
+
+    it('shows up to 3 nested (depth >= 2) subsessions without folding, and slices > 3 to 2 + expand/collapse', () => {
+        expect(NESTED_SUBSESSION_OVERFLOW_THRESHOLD).toBe(3);
+        expect(NESTED_SUBSESSION_VISIBLE_LIMIT).toBe(2);
+        expect(getSubsessionSliceLimits(1)).toEqual({ overflowThreshold: 5, collapsedVisibleLimit: 5 });
+        expect(getSubsessionSliceLimits(2)).toEqual({ overflowThreshold: 3, collapsedVisibleLimit: 2 });
+        expect(getSubsessionSliceLimits(3)).toEqual({ overflowThreshold: 3, collapsedVisibleLimit: 2 });
+
+        const three = Array.from({ length: 3 }, (_, i) => makeSession({ id: `g-${i}` }));
+        expect(sliceVisibleSubsessions(three, false, 2)).toEqual({
+            visible: three,
+            hiddenCount: 0,
+            hasOverflow: false,
+        });
+
+        const four = Array.from({ length: 4 }, (_, i) => makeSession({ id: `g-${i}` }));
+        const collapsedFour = sliceVisibleSubsessions(four, false, 2);
+        expect(collapsedFour.visible.map((s) => s.id)).toEqual(['g-0', 'g-1']);
+        expect(collapsedFour.hiddenCount).toBe(2);
+        expect(collapsedFour.hasOverflow).toBe(true);
+
+        const expandedFour = sliceVisibleSubsessions(four, true, 2);
+        expect(expandedFour.visible).toHaveLength(4);
+        expect(expandedFour.hiddenCount).toBe(0);
+        expect(expandedFour.hasOverflow).toBe(true);
+
+        const six = Array.from({ length: 6 }, (_, i) => makeSession({ id: `gg-${i}` }));
+        const collapsedDeep = sliceVisibleSubsessions(six, false, 3);
+        expect(collapsedDeep.visible.map((s) => s.id)).toEqual(['gg-0', 'gg-1']);
+        expect(collapsedDeep.hiddenCount).toBe(4);
+        expect(collapsedDeep.hasOverflow).toBe(true);
+    });
+
+    it('updates persisted expandedSubsessionBranches map cleanly for expand and collapse', () => {
+        const expanded = updateExpandedSubsessionBranches({}, 'parent-1', true);
+        expect(expanded).toEqual({ 'parent-1': true });
+
+        const expandedChild = updateExpandedSubsessionBranches(expanded, 'child-1', true);
+        expect(expandedChild).toEqual({ 'parent-1': true, 'child-1': true });
+
+        // Collapsing normally removes the entry to keep local settings compact
+        const collapsedNormal = updateExpandedSubsessionBranches(expandedChild, 'parent-1', false, false);
+        expect(collapsedNormal).toEqual({ 'child-1': true });
+
+        // Collapsing while an overflowed descendant is selected preserves explicit false
+        const collapsedExplicit = updateExpandedSubsessionBranches(collapsedNormal, 'child-1', false, true);
+        expect(collapsedExplicit).toEqual({ 'child-1': false });
     });
 
     it('collects descendant subsessions recursively for parent archive cascade', () => {

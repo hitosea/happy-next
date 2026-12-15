@@ -20,6 +20,7 @@ export const LocalSettingsSchema = z.object({
     machineNameCache: z.record(z.string(), z.string()).describe('Cached machineId -> display name, so machine tabs keep their names before machines sync on restart'),
     collapsedSessionProjectGroups: z.record(z.string(), z.boolean()).describe('Collapsed project paths in the active session list'),
     collapsedSessionMachineSections: z.record(z.string(), z.boolean()).describe('Collapsed machine sections in the "All machines" session list, by section id'),
+    expandedSubsessionBranches: z.record(z.string(), z.boolean()).describe('Expanded/collapsed state of subsession branches in the session list, keyed by parent session id'),
     webSidebarWidth: z.number().finite().nullable().describe('Persisted web sidebar width in pixels'),
     // Terminal UI state (device-specific)
     terminalTabOrder: z.array(z.string()).describe('Order the terminal tabs were dragged into, by terminalTabKey'),
@@ -57,6 +58,7 @@ export const localSettingsDefaults: LocalSettings = {
     machineNameCache: {},
     collapsedSessionProjectGroups: {},
     collapsedSessionMachineSections: {},
+    expandedSubsessionBranches: {},
     webSidebarWidth: null,
     terminalTabOrder: [],
     terminalTabNames: {},

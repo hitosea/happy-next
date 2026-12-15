@@ -5,7 +5,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import type { Session } from '@/sync/storageTypes';
-import { useSetting } from '@/sync/storage';
+import { storage, useSetting } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
 import {
@@ -20,9 +20,10 @@ import {
     type CompactSessionRightTag,
 } from './CompactSessionRow';
 import {
+    getSubsessionSliceLimits,
     sliceVisibleSubsessions,
-    SUBSESSION_VISIBLE_LIMIT,
     subtreeContainsSession,
+    updateExpandedSubsessionBranches,
 } from './subsessionTree';
 import { t } from '@/text';
 
@@ -196,7 +197,9 @@ export interface SubsessionTreeBranchProps {
 /**
  * Renders a parent session's subsessions as an always-expanded compact tree directly beneath
  * the parent row, reusing the exact `CompactSessionRow` styling and tree-rail geometry.
- * When there are more than 5 subsessions, shows the top 5 plus a "Show more (N more)" / "Show less" toggle.
+ * - Depth 1 (direct subsessions): > 5 shows top 5 + "Show more (N more)" / "Show less".
+ * - Depth >= 2 (grandchildren+): <= 3 shows all; > 3 (4+) shows top 2 + "Show more (N more)" / "Show less".
+ * Expanded/collapsed state is persisted locally per parent session id.
  */
 export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     parentSession,
@@ -211,34 +214,63 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     const { theme } = useUnistyles();
     const machineNames = useMachineNameMap();
     const machineAvatars = useSetting('machineAvatars');
+    const persistedExpanded = storage((state) => state.localSettings.expandedSubsessionBranches[parentSession.id]);
     const children = childrenByParentId?.get(parentSession.id);
+    const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
     const selectedInOverflow = React.useMemo(() => {
-        if (!selectedSessionId || !children || children.length <= SUBSESSION_VISIBLE_LIMIT) {
+        if (!selectedSessionId || !children || children.length <= overflowThreshold) {
             return false;
         }
         return children
-            .slice(SUBSESSION_VISIBLE_LIMIT)
+            .slice(collapsedVisibleLimit)
             .some((child) => subtreeContainsSession(child.id, selectedSessionId, childrenByParentId));
-    }, [children, selectedSessionId, childrenByParentId]);
-    const [expanded, setExpanded] = React.useState(selectedInOverflow);
-    const lastAutoExpandedSelectionRef = React.useRef<string | null>(
-        selectedInOverflow ? (selectedSessionId ?? null) : null,
+    }, [children, selectedSessionId, childrenByParentId, overflowThreshold, collapsedVisibleLimit]);
+    const [autoExpandedForSelection, setAutoExpandedForSelection] = React.useState<string | null>(() =>
+        persistedExpanded === undefined && selectedInOverflow ? (selectedSessionId ?? null) : null,
     );
+    const prevSelectedSessionIdRef = React.useRef<string | undefined>(selectedSessionId);
     React.useEffect(() => {
+        const selectionChanged = prevSelectedSessionIdRef.current !== selectedSessionId;
+        prevSelectedSessionIdRef.current = selectedSessionId;
+
         if (!selectedSessionId || !selectedInOverflow) {
-            lastAutoExpandedSelectionRef.current = null;
+            if (autoExpandedForSelection !== null) {
+                setAutoExpandedForSelection(null);
+            }
             return;
         }
-        if (lastAutoExpandedSelectionRef.current === selectedSessionId) return;
-        lastAutoExpandedSelectionRef.current = selectedSessionId;
-        setExpanded(true);
-    }, [selectedSessionId, selectedInOverflow]);
+        if (persistedExpanded === true) {
+            return;
+        }
+        if (persistedExpanded === false && !selectionChanged) {
+            return;
+        }
+        if (autoExpandedForSelection !== selectedSessionId) {
+            setAutoExpandedForSelection(selectedSessionId);
+        }
+    }, [selectedSessionId, selectedInOverflow, persistedExpanded, autoExpandedForSelection]);
+
+    const expanded = persistedExpanded === true
+        || (autoExpandedForSelection !== null && autoExpandedForSelection === selectedSessionId && selectedInOverflow);
+
+    const handleToggleExpanded = React.useCallback(() => {
+        const nextExpanded = !expanded;
+        setAutoExpandedForSelection(null);
+        const current = storage.getState().localSettings.expandedSubsessionBranches;
+        const next = updateExpandedSubsessionBranches(
+            current,
+            parentSession.id,
+            nextExpanded,
+            selectedInOverflow,
+        );
+        storage.getState().applyLocalSettings({ expandedSubsessionBranches: next });
+    }, [expanded, parentSession.id, selectedInOverflow]);
 
     if (!children || children.length === 0) {
         return null;
     }
 
-    const { visible, hiddenCount, hasOverflow } = sliceVisibleSubsessions(children, expanded);
+    const { visible, hiddenCount, hasOverflow } = sliceVisibleSubsessions(children, expanded, depth);
     const { treeLeft, treeSlotWidth, treeSlotGap } = resolveTreeSlotGeometry(depth, compact, parentUnindented);
     const morePaddingLeft = Math.max(COMPACT_LIST_INSET - COMPACT_ROW_INSET, treeLeft - COMPACT_ROW_INSET);
 
@@ -309,7 +341,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                     </View>
                     <View style={styles.moreRowFrame}>
                         <Pressable
-                            onPress={() => setExpanded((prev) => !prev)}
+                            onPress={handleToggleExpanded}
                             style={({ hovered }: any) => [
                                 styles.moreRow,
                                 { paddingLeft: morePaddingLeft },

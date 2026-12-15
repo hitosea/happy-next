@@ -3,11 +3,38 @@ import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
 import { isSessionArchived } from '@/utils/sessionLifecycle';
 
 /**
- * Maximum number of subsessions shown inline under a parent before displaying
+ * Maximum number of direct (depth 1) subsessions shown inline under a parent before displaying
  * the "Show more (N more)" / "Show less" pagination toggle.
  * Subsession trees are always expanded (no fold/collapse toggle on the parent row).
  */
 export const SUBSESSION_VISIBLE_LIMIT = 5;
+
+/**
+ * For nested subsessions (depth >= 2, e.g. grandchildren), up to 3 are shown inline without
+ * folding; once there are more than 3 (4+), show the top 2 plus the "Show more (N more)" toggle.
+ */
+export const NESTED_SUBSESSION_OVERFLOW_THRESHOLD = 3;
+export const NESTED_SUBSESSION_VISIBLE_LIMIT = 2;
+
+export interface SubsessionSliceLimits {
+    /** Maximum children shown inline without triggering the overflow toggle. */
+    overflowThreshold: number;
+    /** Number of children shown when collapsed and count exceeds `overflowThreshold`. */
+    collapsedVisibleLimit: number;
+}
+
+export function getSubsessionSliceLimits(depth: number = 1): SubsessionSliceLimits {
+    if (depth >= 2) {
+        return {
+            overflowThreshold: NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
+            collapsedVisibleLimit: NESTED_SUBSESSION_VISIBLE_LIMIT,
+        };
+    }
+    return {
+        overflowThreshold: SUBSESSION_VISIBLE_LIMIT,
+        collapsedVisibleLimit: SUBSESSION_VISIBLE_LIMIT,
+    };
+}
 
 export function getSessionParentId(session: Session): string | null {
     const raw = session.metadata?.subsession?.parentSessionId ?? session.parentSessionId ?? null;
@@ -163,14 +190,17 @@ export interface SubsessionSlice {
 }
 
 /**
- * Slices a parent's subsessions according to the "> 5 shows 5 + Expand more / Collapse" rule.
+ * Slices a parent's subsessions according to its nesting depth:
+ * - depth 1: > 5 shows 5 + Expand more / Collapse
+ * - depth >= 2: <= 3 shows all; > 3 (4+) shows 2 + Expand more / Collapse
  */
 export function sliceVisibleSubsessions(
     children: readonly Session[],
     expanded: boolean,
-    limit: number = SUBSESSION_VISIBLE_LIMIT,
+    depth: number = 1,
 ): SubsessionSlice {
-    if (children.length <= limit) {
+    const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
+    if (children.length <= overflowThreshold) {
         return {
             visible: [...children],
             hiddenCount: 0,
@@ -185,10 +215,27 @@ export function sliceVisibleSubsessions(
         };
     }
     return {
-        visible: children.slice(0, limit),
-        hiddenCount: children.length - limit,
+        visible: children.slice(0, collapsedVisibleLimit),
+        hiddenCount: children.length - collapsedVisibleLimit,
         hasOverflow: true,
     };
+}
+
+export function updateExpandedSubsessionBranches(
+    current: Readonly<Record<string, boolean>>,
+    parentSessionId: string,
+    nextExpanded: boolean,
+    preserveExplicitCollapse: boolean = false,
+): Record<string, boolean> {
+    const next = { ...current };
+    if (nextExpanded) {
+        next[parentSessionId] = true;
+    } else if (preserveExplicitCollapse) {
+        next[parentSessionId] = false;
+    } else {
+        delete next[parentSessionId];
+    }
+    return next;
 }
 
 /**
