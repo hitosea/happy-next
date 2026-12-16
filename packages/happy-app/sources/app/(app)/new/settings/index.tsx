@@ -4,6 +4,7 @@ import { Stack, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
 import { ItemGroup } from '@/components/ItemGroup';
 import { McpIcon } from '@/components/McpIcon';
@@ -63,10 +64,9 @@ export default React.memo(function NewSessionSettingsScreen() {
 
     const headerRight = React.useCallback(() => (
         <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: Platform.OS === 'web' ? 8 : 0 }}>
-            <Pressable
+            <HeaderActionButton
                 onPress={handleOpenAdd}
                 hitSlop={10}
-                accessibilityRole="button"
                 accessibilityLabel={t('sessionMcp.addMcp')}
                 style={styles.headerActionBtn}
             >
@@ -75,7 +75,7 @@ export default React.memo(function NewSessionSettingsScreen() {
                     size={26}
                     color={theme.colors.header.tint}
                 />
-            </Pressable>
+            </HeaderActionButton>
         </View>
     ), [handleOpenAdd, theme.colors.header.tint]);
 

@@ -47,7 +47,7 @@ import { useHappyAction } from '@/hooks/useHappyAction';
 import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { HappyError } from '@/utils/errors';
 import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, isSessionNotificationsMuted, FAST_MODE_ICON_COLOR } from 'happy-wire';
-import { NativeMenu } from '@/components/NativeMenu';
+import { HeaderActionButton, NativeMenu } from '@/components/NativeMenu';
 import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
@@ -741,13 +741,13 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
             <Stack.Screen
                 options={{
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={handleRenameSession}
                             hitSlop={10}
                             style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
                         >
                             <AntDesign name="edit" size={22} color={theme.colors.text} />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

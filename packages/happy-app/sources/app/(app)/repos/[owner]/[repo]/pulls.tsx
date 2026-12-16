@@ -20,6 +20,7 @@ import {
 } from '@/components/repos';
 import { t } from '@/text';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { isRunningOnMac } from '@/utils/platform';
 
 export default function RepoPullsScreen() {
@@ -50,12 +51,12 @@ export default function RepoPullsScreen() {
             headerTitle: searchVisible ? '' : t('repository.pulls'),
             headerRight: searchVisible ? undefined : () => (
                 <View style={styles.headerRight}>
-                    <Pressable onPress={() => setSearchVisible(true)} hitSlop={8} style={styles.headerBtn}>
+                    <HeaderActionButton onPress={() => setSearchVisible(true)} hitSlop={8} style={styles.headerBtn}>
                         <Ionicons name="search" size={21} color={theme.colors.header.tint} />
-                    </Pressable>
-                    <Pressable onPress={() => router.push(`/repos/${owner}/${repoName}/pulls/new`)} hitSlop={8} style={styles.headerBtn}>
+                    </HeaderActionButton>
+                    <HeaderActionButton onPress={() => router.push(`/repos/${owner}/${repoName}/pulls/new`)} hitSlop={8} style={styles.headerBtn}>
                         <Ionicons name="add" size={24} color={theme.colors.header.tint} />
-                    </Pressable>
+                    </HeaderActionButton>
                 </View>
             ),
         });

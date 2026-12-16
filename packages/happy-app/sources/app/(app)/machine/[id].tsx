@@ -40,7 +40,7 @@ import { getNativeHeaderTitleWidth } from '@/utils/nativeHeaderTitleWidth';
 import { isRunningOnMac } from '@/utils/platform';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
 import { MODEL_MODE_DEFAULT } from 'happy-wire';
-import { NativeMenu } from '@/components/NativeMenu';
+import { HeaderActionButton, NativeMenu } from '@/components/NativeMenu';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { SessionHistoryCard } from '@/components/SessionHistoryCard';
 import { MachineIcon } from '@/components/MachineAvatar';
@@ -774,7 +774,7 @@ export default function MachineDetailScreen() {
                     headerSubtitle: useNativeSoftHeader ? (isMachineOnline(machine) ? t('status.online') : t('status.offline')) : undefined,
                     headerSubtitleColor: useNativeSoftHeader ? (isMachineOnline(machine) ? '#34C759' : '#999') : undefined,
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={handleRenameMachine}
                             hitSlop={10}
                             style={{
@@ -791,7 +791,7 @@ export default function MachineDetailScreen() {
                                 size={22}
                                 color={theme.colors.text}
                             />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

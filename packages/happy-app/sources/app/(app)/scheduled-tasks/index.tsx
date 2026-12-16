@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -154,14 +155,14 @@ export default React.memo(function ScheduledTasksScreen() {
                 options={{
                     headerTitle: t('scheduledTasks.title'),
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={handleCreate}
                             hitSlop={12}
                             accessibilityLabel={t('scheduledTasks.newTask')}
                             style={styles.headerAddButton}
                         >
                             <Ionicons name="add" size={26} color={theme.colors.header.tint} />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

@@ -20,6 +20,7 @@ import {
     type ProjectManagedSettings,
     type ProjectMcpOverride,
 } from 'happy-wire';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -265,11 +266,10 @@ export default React.memo(function ProjectSettingsScreen() {
     );
 
     const headerRight = React.useCallback(() => (
-        <Pressable
+        <HeaderActionButton
             onPress={() => void refresh()}
             disabled={inspectLoading}
             hitSlop={10}
-            accessibilityRole="button"
             accessibilityLabel={t('projectSettings.refresh')}
             style={styles.headerActionButton}
         >
@@ -278,7 +278,7 @@ export default React.memo(function ProjectSettingsScreen() {
             ) : (
                 <Ionicons name="refresh-outline" size={22} color={theme.colors.header.tint} />
             )}
-        </Pressable>
+        </HeaderActionButton>
     ), [refresh, inspectLoading, theme.colors.header.tint]);
 
     const screenOptions = React.useMemo(

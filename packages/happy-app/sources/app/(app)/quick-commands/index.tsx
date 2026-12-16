@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons, Octicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -74,15 +75,14 @@ export default React.memo(function QuickCommandsScreen() {
                 options={{
                     headerTitle: t('quickCommands.title'),
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={handleCreate}
                             hitSlop={12}
-                            accessibilityRole="button"
                             accessibilityLabel={t('quickCommands.newTitle')}
                             style={styles.headerAddButton}
                         >
                             <Ionicons name="add" size={26} color={theme.colors.header.tint} />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

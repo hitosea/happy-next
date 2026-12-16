@@ -7,6 +7,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
 import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns, useScheduledTaskRunsMeta, useSession } from '@/sync/storage';
@@ -270,11 +271,10 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                     headerTitle: title,
                     headerRight: task ? () => (
                         <View style={styles.headerActions}>
-                            <Pressable
+                            <HeaderActionButton
                                 onPress={() => void handleRunNow()}
                                 disabled={triggering}
                                 hitSlop={10}
-                                accessibilityRole="button"
                                 accessibilityLabel={t('scheduledTasks.runNow')}
                                 style={[styles.headerActionBtn, styles.headerLeadingActionBtn]}
                             >
@@ -283,16 +283,15 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                 ) : (
                                     <Ionicons name="play-outline" size={24} color={theme.colors.header.tint} />
                                 )}
-                            </Pressable>
-                            <Pressable
+                            </HeaderActionButton>
+                            <HeaderActionButton
                                 onPress={() => router.push(`/new?mode=schedule&editScheduledTaskId=${encodeURIComponent(task.id)}`)}
                                 hitSlop={10}
-                                accessibilityRole="button"
                                 accessibilityLabel={t('scheduledTasks.editTask')}
                                 style={styles.headerActionBtn}
                             >
                                 <Ionicons name="create-outline" size={24} color={theme.colors.header.tint} />
-                            </Pressable>
+                            </HeaderActionButton>
                         </View>
                     ) : undefined,
                 }}

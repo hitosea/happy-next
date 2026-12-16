@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, Platform, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { isUsingCustomServer } from '@/sync/serverConfig';
 import { t } from '@/text';
 
@@ -18,29 +19,26 @@ export const SettingsHeaderRight = React.memo(({ onScanPress, onManualEntryPress
 
     return (
         <View style={styles.buttons}>
-            <Pressable
+            <HeaderActionButton
                 onPress={isWeb ? onManualEntryPress : onScanPress}
                 disabled={isLoading}
                 hitSlop={15}
-                accessibilityRole="button"
                 accessibilityLabel={isWeb ? t('connect.enterUrlManually') : t('settings.scanQrCodeToAuthenticate')}
-                accessibilityState={{ disabled: isLoading, busy: isLoading }}
                 style={[styles.button, showServerButton && styles.leadingButton]}
             >
                 {isLoading
                     ? <ActivityIndicator size="small" color={theme.colors.header.tint} />
                     : <Ionicons name={isWeb ? 'link-outline' : 'scan-outline'} size={Platform.OS === "android" ? 22 : 24} color={theme.colors.header.tint} />}
-            </Pressable>
+            </HeaderActionButton>
             {showServerButton && (
-                <Pressable
+                <HeaderActionButton
                     onPress={() => router.push('/server')}
                     hitSlop={15}
-                    accessibilityRole="button"
                     accessibilityLabel={t('server.serverConfiguration')}
                     style={styles.button}
                 >
                     <Ionicons name="server-outline" size={24} color={theme.colors.header.tint} />
-                </Pressable>
+                </HeaderActionButton>
             )}
         </View>
     );

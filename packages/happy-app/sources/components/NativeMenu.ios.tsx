@@ -4,7 +4,12 @@ import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modu
 import { isRunningOnMac } from '@/utils/platform';
 import type { ActionMenuItem } from './ActionMenu';
 import { hapticsLight } from './haptics';
-import { NativeMenu as FallbackMenu, type NativeMenuProps } from './NativeMenu';
+import {
+    HeaderActionButton as FallbackHeaderActionButton,
+    NativeMenu as FallbackMenu,
+    type HeaderActionButtonProps,
+    type NativeMenuProps,
+} from './NativeMenu';
 
 type MenuButtonElement = {
     type: 'action' | 'group';
@@ -56,6 +61,44 @@ function menuButtonItems(items: ActionMenuItem[]): MenuButtonElement[] {
     });
     return sections;
 }
+
+const EMPTY_MENU: { items: MenuButtonElement[] } = { items: [] };
+const NOOP_SELECT = () => {};
+
+/**
+ * Native iOS `UIButton`-backed header action button (see `HeaderActionButton` in `NativeMenu.tsx`).
+ */
+export const HeaderActionButton = React.memo((props: HeaderActionButtonProps) => {
+    const { onPress, disabled, style, accessibilityLabel, children } = props;
+    const onPressRef = React.useRef(onPress);
+    onPressRef.current = onPress;
+    const handlePress = React.useCallback(() => onPressRef.current?.(), []);
+
+    if (!MenuButton) {
+        return <FallbackHeaderActionButton {...props} />;
+    }
+    return (
+        <View
+            style={style}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityState={disabled ? { disabled: true } : undefined}
+        >
+            {children}
+            {!disabled ? (
+                <MenuButton
+                    style={StyleSheet.absoluteFill}
+                    menu={EMPTY_MENU}
+                    opensOnTap={false}
+                    onPrimaryAction={handlePress}
+                    onSelectAction={NOOP_SELECT}
+                />
+            ) : null}
+        </View>
+    );
+});
+HeaderActionButton.displayName = 'HeaderActionButton';
 
 /**
  * A trigger that opens its menu as a native iOS menu, out of the trigger in the system's own glass:

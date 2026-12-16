@@ -8,6 +8,7 @@ import { Ionicons, Octicons } from '@expo/vector-icons';
 import { Text } from '@/components/StyledText';
 import { Item, type ItemProps } from '@/components/Item';
 import { FLAT_ROW_RADIUS } from '@/components/flatRow';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
 import { Typography } from '@/constants/Typography';
 import { SearchField } from '@/components/SearchField';
@@ -491,12 +492,12 @@ export default function FilesScreen() {
                 options={{
                     ...softHeaderOptions,
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={() => router.push(`/session/${sessionId}/commits`)}
                             style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
                         >
                             <Octicons name="git-commit" size={20} color={theme.colors.header.tint} />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

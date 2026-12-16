@@ -16,6 +16,7 @@ import {
     RepoSearchBar,
 } from '@/components/repos';
 import { useSoftHeaderInset } from '@/components/navigation/softHeader';
+import { HeaderActionButton } from '@/components/NativeMenu';
 
 export default function ReposListScreen() {
     const styles = stylesheet;
@@ -41,9 +42,9 @@ export default function ReposListScreen() {
             headerRight: () =>
                 searchVisible ? null : (
                     <View style={styles.headerRight}>
-                        <Pressable onPress={() => setSearchVisible(true)} hitSlop={8} style={styles.headerBtn}>
+                        <HeaderActionButton onPress={() => setSearchVisible(true)} hitSlop={8} style={styles.headerBtn}>
                             <Ionicons name="search" size={21} color={theme.colors.header.tint} />
-                        </Pressable>
+                        </HeaderActionButton>
                     </View>
                 ),
         });

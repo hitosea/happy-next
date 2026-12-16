@@ -7,6 +7,7 @@ import { Ionicons, Octicons } from '@expo/vector-icons';
 import { Text } from '@/components/StyledText';
 import { Item, type ItemProps } from '@/components/Item';
 import { FLAT_ROW_RADIUS } from '@/components/flatRow';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
 import { Typography } from '@/constants/Typography';
 import { getGitStatusFiles, GitFileStatus, GitStatusFiles } from '@/sync/gitStatusFiles';
@@ -365,7 +366,7 @@ export default function StatusScreen() {
             <Stack.Screen
                 options={{
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={handleCommit}
                             disabled={!hasStagedFiles || isOperating}
                             style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
@@ -375,7 +376,7 @@ export default function StatusScreen() {
                                 size={20}
                                 color={hasStagedFiles && !isOperating ? theme.colors.header.tint : theme.colors.textSecondary}
                             />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

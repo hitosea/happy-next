@@ -10,6 +10,7 @@ import {
     type ProjectManagedSettings,
     type ProjectMcpOverride,
 } from 'happy-wire';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
 import { showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
@@ -156,10 +157,9 @@ export default React.memo(function ProjectSettingsModuleScreen() {
     const headerRight = React.useMemo(() => {
         if (!showAddButton) return undefined;
         return () => (
-            <Pressable
+            <HeaderActionButton
                 onPress={handleToggleAdd}
                 hitSlop={12}
-                accessibilityRole="button"
                 accessibilityLabel={t('common.create')}
                 style={styles.headerActionButton}
             >
@@ -168,7 +168,7 @@ export default React.memo(function ProjectSettingsModuleScreen() {
                     size={26}
                     color={theme.colors.header.tint}
                 />
-            </Pressable>
+            </HeaderActionButton>
         );
     }, [showAddButton, handleToggleAdd, addFormOpen, theme.colors.header.tint]);
 

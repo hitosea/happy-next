@@ -19,6 +19,7 @@ import * as Clipboard from 'expo-clipboard';
 import { hapticsLight } from '@/components/haptics';
 import { showCopiedToast } from '@/components/Toast';
 import { softHeaderOptions, useSoftHeaderInset } from '@/components/navigation/softHeader';
+import { HeaderActionButton } from '@/components/NativeMenu';
 import { isRunningOnMac } from '@/utils/platform';
 
 interface DirectoryEntry {
@@ -339,7 +340,7 @@ export default function BrowserScreen() {
                 options={{
                     ...softHeaderOptions,
                     headerRight: () => (
-                        <Pressable
+                        <HeaderActionButton
                             onPress={toggleSearch}
                             style={{ paddingHorizontal: 8, paddingVertical: 4 }}
                         >
@@ -348,7 +349,7 @@ export default function BrowserScreen() {
                                 size={22}
                                 color={theme.colors.header.tint}
                             />
-                        </Pressable>
+                        </HeaderActionButton>
                     ),
                 }}
             />

@@ -1,6 +1,42 @@
 import * as React from 'react';
-import { Pressable, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, type Insets, type StyleProp, type ViewStyle } from 'react-native';
 import type { ActionMenuItem } from './ActionMenu';
+
+export type HeaderActionButtonProps = {
+    onPress?: () => void;
+    disabled?: boolean;
+    hitSlop?: number | Insets;
+    accessibilityLabel?: string;
+    style?: StyleProp<ViewStyle>;
+    children: React.ReactNode;
+};
+
+/**
+ * A button placed inside a native stack `headerRight`. On iOS (non-Catalyst) it overlays a native
+ * `UIButton` (`HappyMenuButton`, see `NativeMenu.ios.tsx`) so UIKit consumes the touch directly
+ * without triggering the screen's scroll view to jump to the top, while keeping exact custom layout
+ * and icon spacing. Elsewhere it renders a standard `Pressable`.
+ */
+export const HeaderActionButton = React.memo(({
+    onPress,
+    disabled,
+    hitSlop,
+    accessibilityLabel,
+    style,
+    children,
+}: HeaderActionButtonProps) => (
+    <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        hitSlop={hitSlop}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        style={style}
+    >
+        {children}
+    </Pressable>
+));
+HeaderActionButton.displayName = 'HeaderActionButton';
 
 export type NativeMenuProps = {
     /** The menu's rows, the same ones an `ActionMenuModal` takes. */
