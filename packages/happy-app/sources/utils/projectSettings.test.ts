@@ -5,7 +5,6 @@ import {
     BUILTIN_MCP_GITHUB_KEY,
     buildProjectSettingsHref,
     buildProjectSettingsModuleHref,
-    collectKnownProjects,
     extractMemoryPreview,
     extractProjectName,
     filterCreatableInstructionFiles,
@@ -18,9 +17,7 @@ import {
     isProjectManagedSettingsEmpty,
     isProjectSettingsModuleId,
     mergeProjectManagedSettings,
-    removeProjectManagedSettings,
     resolveInitialProjectSettingsModule,
-    resolveWideFallbackModule,
     sanitizeProjectDisplayName,
     sanitizeProjectManagedSettings,
     setProjectMcpOverride,
@@ -31,11 +28,11 @@ import {
 
 describe('projectSettings utilities', () => {
     describe('buildProjectSettingsHref', () => {
-        it('builds normalized query params without tab when omitted or all', () => {
+        it('builds normalized query params without tab when omitted', () => {
             expect(buildProjectSettingsHref(' m1 ', '/Users/alice/app///')).toBe(
                 '/project/settings?machineId=m1&path=%2FUsers%2Falice%2Fapp',
             );
-            expect(buildProjectSettingsHref('m1', 'C:\\work\\repo\\', 'all')).toBe(
+            expect(buildProjectSettingsHref('m1', 'C:\\work\\repo\\')).toBe(
                 '/project/settings?machineId=m1&path=C%3A%2Fwork%2Frepo',
             );
         });
@@ -44,8 +41,8 @@ describe('projectSettings utilities', () => {
             expect(buildProjectSettingsHref('m1', '/repo/app', 'memory')).toBe(
                 '/project/settings?machineId=m1&path=%2Frepo%2Fapp&tab=memory',
             );
-            expect(buildProjectSettingsHref('m1', '/repo/app', 'managed')).toBe(
-                '/project/settings?machineId=m1&path=%2Frepo%2Fapp&tab=managed',
+            expect(buildProjectSettingsHref('m1', '/repo/app', 'defaults')).toBe(
+                '/project/settings?machineId=m1&path=%2Frepo%2Fapp&tab=defaults',
             );
         });
     });
@@ -144,16 +141,6 @@ describe('projectSettings utilities', () => {
             expect(cleared).toEqual({});
         });
 
-        it('removes project settings cleanly', () => {
-            const map: ProjectManagedSettingsMap = {
-                'm1:/repo/a': { defaultAgent: 'claude' },
-                'm1:/repo/b': { defaultAgent: 'codex' },
-            };
-            expect(removeProjectManagedSettings(map, 'm1', '/repo/a/')).toEqual({
-                'm1:/repo/b': { defaultAgent: 'codex' },
-            });
-        });
-
         it('gets and sets MCP overrides with tri-state semantics', () => {
             expect(getProjectMcpOverride(undefined, BUILTIN_MCP_GITHUB_KEY)).toBe('inherit');
 
@@ -230,98 +217,6 @@ describe('projectSettings utilities', () => {
         });
     });
 
-    describe('collectKnownProjects', () => {
-        it('aggregates and deduplicates projects from sessions, recentMachinePaths, favoriteDirectories, and projectSettings', () => {
-            const projects = collectKnownProjects({
-                machines: [
-                    { id: 'm1', metadata: { host: 'macbook', homeDir: '/Users/alice', platform: 'darwin', happyCliVersion: '0.14.0', happyHomeDir: '/Users/alice/.happy' } },
-                    { id: 'm2', metadata: { host: 'linux', homeDir: '/home/dev', platform: 'linux', happyCliVersion: '0.14.0', happyHomeDir: '/home/dev/.happy' } },
-                ],
-                sessions: [
-                    {
-                        active: true,
-                        activeAt: 5000,
-                        updatedAt: 5000,
-                        metadata: {
-                            path: '/Users/alice/src/happy-next',
-                            host: 'macbook',
-                            machineId: 'm1',
-                            githubRepo: 'org/happy-next',
-                        },
-                    },
-                    {
-                        active: false,
-                        activeAt: 3000,
-                        updatedAt: 3500,
-                        metadata: {
-                            path: '/Users/alice/src/happy-next/.dev/worktree/feat',
-                            worktreeBasePath: '/Users/alice/src/happy-next/',
-                            host: 'macbook',
-                            machineId: 'm1',
-                        },
-                    },
-                ],
-                recentMachinePaths: [
-                    { machineId: 'm1', path: '~/src/happy-next' },
-                    { machineId: 'm2', path: '/home/dev/backend/' },
-                ],
-                favoriteDirectories: [
-                    '~/src/happy-next',
-                    '~/Documents',
-                ],
-                projectSettings: {
-                    'm2:/home/dev/backend': { defaultAgent: 'codex', updatedAt: 4000 },
-                    'm2:/home/dev/configured-only': { defaultAgent: 'claude', updatedAt: 2000 },
-                },
-                defaultMachineId: 'm1',
-            });
-
-            expect(projects.map((p) => p.key)).toEqual([
-                'm1:/Users/alice/src/happy-next',
-                'm2:/home/dev/backend',
-                'm2:/home/dev/configured-only',
-                'm1:/Users/alice/Documents',
-            ]);
-
-            const happyNext = projects[0];
-            expect(happyNext.name).toBe('happy-next');
-            expect(happyNext.sessionCount).toBe(2);
-            expect(happyNext.activeSessionCount).toBe(1);
-            expect(happyNext.githubRepo).toBe('org/happy-next');
-            expect(happyNext.sources).toEqual(expect.arrayContaining(['session', 'recent', 'favorite']));
-
-            const backend = projects[1];
-            expect(backend.hasManagedSettings).toBe(true);
-            expect(backend.managedSettings?.defaultAgent).toBe('codex');
-            expect(backend.sources).toEqual(expect.arrayContaining(['recent', 'settings']));
-
-            const docs = projects[3];
-            expect(docs.sources).toEqual(['favorite']);
-        });
-
-        it('names projects by their custom displayName, keeping the directory name', () => {
-            const projects = collectKnownProjects({
-                recentMachinePaths: [
-                    { machineId: 'm1', path: '/repo/zeta' },
-                    { machineId: 'm1', path: '/repo/alpha' },
-                ],
-                projectSettings: {
-                    'm1:/repo/zeta': { displayName: 'Aardvark' },
-                    // The directory name stored as a "custom" name is ignored
-                    'm1:/repo/alpha': { displayName: 'alpha', defaultAgent: 'codex' },
-                },
-            });
-            const zeta = projects.find((p) => p.path === '/repo/zeta')!;
-            expect(zeta.name).toBe('Aardvark');
-            expect(zeta.customName).toBe('Aardvark');
-            expect(zeta.directoryName).toBe('zeta');
-            const alpha = projects.find((p) => p.path === '/repo/alpha')!;
-            expect(alpha.name).toBe('alpha');
-            expect(alpha.customName).toBeUndefined();
-            expect(alpha.managedSettings).toEqual({ defaultAgent: 'codex' });
-        });
-    });
-
     describe('module routing helpers', () => {
         it('resolves direct module tabs and returns null for hub defaults', () => {
             expect(resolveInitialProjectSettingsModule(undefined)).toBeNull();
@@ -339,12 +234,7 @@ describe('projectSettings utilities', () => {
             expect(resolveInitialProjectSettingsModule(' env ')).toBe('env');
         });
 
-        it('resolves wide fallback modules and classifies native vs managed modules', () => {
-            expect(resolveWideFallbackModule(undefined)).toBe('memory');
-            expect(resolveWideFallbackModule('native')).toBe('memory');
-            expect(resolveWideFallbackModule('managed')).toBe('defaults');
-            expect(resolveWideFallbackModule('mcp')).toBe('mcp');
-
+        it('classifies native vs managed modules', () => {
             expect(isProjectSettingsModuleId('permissions')).toBe(true);
             expect(isProjectSettingsModuleId('unknown')).toBe(false);
             expect(isNativeProjectSettingsModule('memory')).toBe(true);

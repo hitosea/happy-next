@@ -14,7 +14,6 @@ import {
     isNativeProjectSettingsModule,
     isProjectSettingsModuleId,
     resolveInitialProjectSettingsModule,
-    resolveWideFallbackModule,
     shouldShowClaudeMemoryModule,
     type ProjectSettingsModuleId,
 } from '@/utils/projectSettings';
@@ -25,7 +24,6 @@ export {
     isNativeProjectSettingsModule,
     isProjectSettingsModuleId,
     resolveInitialProjectSettingsModule,
-    resolveWideFallbackModule,
     type ProjectSettingsModuleId,
 };
 

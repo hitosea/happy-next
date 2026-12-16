@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Platform, RefreshControl, Text, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
@@ -12,6 +13,7 @@ import {
 } from 'happy-wire';
 import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
+import { HeaderBackButton } from '@/components/navigation/Header';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
 import { showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
@@ -21,6 +23,7 @@ import { useProjectDisplayName } from '@/hooks/useProjectDisplayName';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { isRunningOnMac } from '@/utils/platform';
 import {
+    buildProjectSettingsHref,
     getInstalledMachineAgents,
     getProjectManagedSettings,
     isProjectSettingsModuleId,
@@ -45,6 +48,8 @@ function firstParam(value: string | string[] | undefined): string {
 
 export default React.memo(function ProjectSettingsModuleScreen() {
     const { theme } = useUnistyles();
+    const router = useRouter();
+    const navigation = useNavigation();
     const params = useLocalSearchParams<{
         module?: string | string[];
         machineId?: string | string[];
@@ -155,6 +160,18 @@ export default React.memo(function ProjectSettingsModuleScreen() {
         setAddFormOpen((prev) => !prev);
     }, []);
 
+    const handleBackPress = React.useCallback(() => {
+        if (navigation.canGoBack()) {
+            router.back();
+        } else if (machineId && normalizedPath) {
+            router.replace(buildProjectSettingsHref(machineId, normalizedPath) as any);
+        } else {
+            router.replace('/');
+        }
+    }, [navigation, router, machineId, normalizedPath]);
+
+    const headerTintColor = theme.colors.header.tint;
+
     const headerRight = React.useMemo(() => {
         if (!showAddButton) return undefined;
         return () => (
@@ -167,13 +184,29 @@ export default React.memo(function ProjectSettingsModuleScreen() {
                 <Ionicons
                     name={addFormOpen ? 'close' : 'add'}
                     size={26}
-                    color={theme.colors.header.tint}
+                    color={headerTintColor}
                 />
             </HeaderActionButton>
         );
-    }, [showAddButton, handleToggleAdd, addFormOpen, theme.colors.header.tint]);
+    }, [showAddButton, handleToggleAdd, addFormOpen, headerTintColor]);
 
     const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
+
+    const screenOptions = React.useMemo(
+        () => ({
+            ...softHeaderOptions,
+            headerShown: true,
+            headerTitle,
+            headerLeft: Platform.OS === 'web' ? () => (
+                <HeaderBackButton
+                    tintColor={headerTintColor}
+                    onPress={handleBackPress}
+                />
+            ) : undefined,
+            headerRight,
+        }),
+        [headerTitle, headerTintColor, handleBackPress, headerRight],
+    );
 
     if (!moduleId || !machineId || !normalizedPath) {
         return (
@@ -182,6 +215,12 @@ export default React.memo(function ProjectSettingsModuleScreen() {
                     options={{
                         headerShown: true,
                         headerTitle: t('projectSettings.title'),
+                        headerLeft: Platform.OS === 'web' ? () => (
+                            <HeaderBackButton
+                                tintColor={headerTintColor}
+                                onPress={handleBackPress}
+                            />
+                        ) : undefined,
                     }}
                 />
                 <View style={styles.invalidState}>
@@ -194,16 +233,6 @@ export default React.memo(function ProjectSettingsModuleScreen() {
     }
 
     const supportsPullRefresh = isNativeProjectSettingsModule(moduleId) || moduleId === 'mcp';
-
-    const screenOptions = React.useMemo(
-        () => ({
-            ...softHeaderOptions,
-            headerShown: true,
-            headerTitle,
-            headerRight,
-        }),
-        [headerTitle, headerRight],
-    );
 
     const listContent = (
         <ItemList

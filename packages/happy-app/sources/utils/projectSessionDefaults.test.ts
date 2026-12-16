@@ -9,7 +9,6 @@ import {
     resolveProjectDefaultModelMode,
     resolveProjectDefaultPermissionMode,
     resolveProjectMcpDraft,
-    resolveProjectSessionDefaults,
 } from './projectSessionDefaults';
 
 const CUSTOM_SERVERS: CustomMcpServer[] = [
@@ -253,74 +252,6 @@ describe('projectSessionDefaults', () => {
                 // srv-context7 updated to off because it was 'inherit' and user turned it off
                 lastUsedSessionMcpIds: ['srv-linear'],
             });
-        });
-    });
-
-    describe('resolveProjectSessionDefaults', () => {
-        it('resolves complete project defaults end-to-end', () => {
-            const resolved = resolveProjectSessionDefaults({
-                managedSettings: {
-                    defaultAgent: 'codex',
-                    defaultModelMode: 'gpt-5:medium',
-                    defaultPermissionMode: 'full-auto',
-                    mcpOverrides: {
-                        [BUILTIN_MCP_GITHUB_KEY]: 'on',
-                        'srv-context7': 'off',
-                    },
-                    envVars: [{ key: 'NODE_ENV', value: 'staging' }],
-                },
-                fallbackAgent: 'claude',
-                cliAvailability: { claude: true, codex: true },
-                globalMcpDefaults: {
-                    dootaskEnabled: false,
-                    githubEnabled: false,
-                    enabledCustomIds: ['srv-context7', 'srv-linear'],
-                },
-                customMcpServers: CUSTOM_SERVERS,
-                dootaskLocked: false,
-            });
-
-            expect(resolved).toEqual({
-                agentChoice: 'codex',
-                appliedDefaultAgent: true,
-                defaultModelMode: 'gpt-5:medium',
-                defaultPermissionMode: 'full-auto',
-                mcpDraft: {
-                    dootaskEnabled: false,
-                    githubEnabled: true,
-                    enabledCustomIds: ['srv-linear'],
-                    dootaskLocked: false,
-                },
-                environmentVariables: {
-                    NODE_ENV: 'staging',
-                },
-            });
-        });
-
-        it('gracefully falls back when project defaultAgent is not installed on machine', () => {
-            const resolved = resolveProjectSessionDefaults({
-                managedSettings: {
-                    defaultAgent: 'codex',
-                    defaultModelMode: 'gpt-5:medium',
-                    defaultPermissionMode: 'full-auto',
-                    envVars: [{ key: 'FOO', value: 'bar' }],
-                },
-                fallbackAgent: 'claude',
-                cliAvailability: { claude: true, codex: false },
-                globalMcpDefaults: {
-                    dootaskEnabled: false,
-                    githubEnabled: false,
-                    enabledCustomIds: [],
-                },
-                customMcpServers: CUSTOM_SERVERS,
-                dootaskLocked: false,
-            });
-
-            expect(resolved.agentChoice).toBe('claude');
-            expect(resolved.appliedDefaultAgent).toBe(false);
-            expect(resolved.defaultModelMode).toBeUndefined();
-            expect(resolved.defaultPermissionMode).toBeUndefined();
-            expect(resolved.environmentVariables).toEqual({ FOO: 'bar' });
         });
     });
 });

@@ -26,7 +26,6 @@ interface HeaderProps {
     headerTransparent?: boolean;
     safeAreaEnabled?: boolean;
     headerTitleAlign?: 'left' | 'center';
-    headerFullWidth?: boolean;
 }
 
 export const Header = React.memo((props: HeaderProps) => {
@@ -56,7 +55,6 @@ export const Header = React.memo((props: HeaderProps) => {
         headerTransparent = false,
         safeAreaEnabled = true,
         headerTitleAlign = 'center',
-        headerFullWidth = false,
     } = props;
 
     const leftAligned = headerTitleAlign === 'left';
@@ -93,7 +91,7 @@ export const Header = React.memo((props: HeaderProps) => {
     return (
         <View style={[containerStyle]}>
             <View {...desktopDragProps} style={styles.contentWrapper}>
-                <View style={[styles.content, headerFullWidth && styles.contentFullWidth, { height: headerHeight }]}>
+                <View style={[styles.content, { height: headerHeight }]}>
                     <View style={[
                         styles.leftContainer,
                         leftAligned && styles.sideContainerHug,
@@ -140,7 +138,6 @@ interface ExtendedNavigationOptions extends Partial<NativeStackHeaderProps['opti
     headerSubtitle?: string;
     headerSubtitleColor?: string;
     headerSubtitleStyle?: any;
-    headerFullWidth?: boolean;
 }
 
 export const HeaderBackButton = React.memo((props: { tintColor?: string; onPress: () => void }) => {
@@ -255,7 +252,6 @@ const NavigationHeaderComponent: React.FC<NativeStackHeaderProps> = React.memo((
             headerShadowVisible={options.headerShadowVisible}
             headerTransparent={options.headerTransparent}
             headerTitleAlign={options.headerTitleAlign}
-            headerFullWidth={extendedOptions.headerFullWidth}
         />
     );
 });
@@ -289,9 +285,6 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         paddingHorizontal: Platform.select({ ios: 8, default: 16 }),
         width: '100%',
         maxWidth: layout.headerMaxWidth,
-    },
-    contentFullWidth: {
-        maxWidth: '100%',
     },
     leftContainer: {
         flexGrow: 1,

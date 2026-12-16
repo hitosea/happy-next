@@ -13,7 +13,6 @@ import {
     type ProjectMcpOverride,
     type ProjectTrustState,
 } from 'happy-wire';
-import type { Machine, Session } from '@/sync/storageTypes';
 
 export type ProjectSettingsModuleId =
     | 'memory'
@@ -23,12 +22,6 @@ export type ProjectSettingsModuleId =
     | 'defaults'
     | 'mcp'
     | 'env';
-
-export type ProjectSettingsTab =
-    | 'all'
-    | 'native'
-    | 'managed'
-    | ProjectSettingsModuleId;
 
 const PROJECT_SETTINGS_MODULE_IDS: ReadonlySet<string> = new Set<ProjectSettingsModuleId>([
     'memory',
@@ -52,7 +45,7 @@ export function isNativeProjectSettingsModule(id: ProjectSettingsModuleId): bool
 
 /**
  * Resolves a URL `tab` query param into a direct module target.
- * Returns `null` when no specific module was requested (narrow screens land on the Overview Hub).
+ * Returns `null` when no specific module was requested (lands on the Overview Hub).
  */
 export function resolveInitialProjectSettingsModule(
     rawTab: string | null | undefined,
@@ -61,43 +54,8 @@ export function resolveInitialProjectSettingsModule(
     return isProjectSettingsModuleId(trimmed) ? trimmed : null;
 }
 
-/**
- * Resolves the default selected module for wide desktop dual-pane mode when no explicit module is active.
- */
-export function resolveWideFallbackModule(
-    rawTab: string | null | undefined,
-): ProjectSettingsModuleId {
-    const direct = resolveInitialProjectSettingsModule(rawTab);
-    if (direct) return direct;
-    if (rawTab?.trim() === 'managed') return 'defaults';
-    return 'memory';
-}
-
 export const BUILTIN_MCP_DOOTASK_KEY = 'builtin:dootask' as const;
 export const BUILTIN_MCP_GITHUB_KEY = 'builtin:github' as const;
-
-export type KnownProjectSource = 'session' | 'recent' | 'favorite' | 'settings';
-
-export interface KnownProject {
-    /** Canonical key `<machineId>:<normalizedPath>` */
-    key: string;
-    machineId: string;
-    /** Normalized project directory path */
-    path: string;
-    /** Name shown for the project: its custom `displayName`, or else the directory basename. */
-    name: string;
-    /** Directory basename (or root path), whatever the project is called. */
-    directoryName: string;
-    /** The user-defined project name, when one is set. */
-    customName?: string;
-    hasManagedSettings: boolean;
-    managedSettings?: ProjectManagedSettings;
-    sessionCount: number;
-    activeSessionCount: number;
-    lastActivityAt: number;
-    sources: KnownProjectSource[];
-    githubRepo?: string;
-}
 
 /**
  * Builds the Expo Router href for the Project Settings screen.
@@ -106,14 +64,14 @@ export interface KnownProject {
 export function buildProjectSettingsHref(
     machineId: string,
     path: string,
-    tab?: ProjectSettingsTab,
+    tab?: ProjectSettingsModuleId,
 ): string {
     const cleanMachineId = machineId.trim();
     const cleanPath = normalizeProjectPath(path);
     const params = new URLSearchParams();
     params.set('machineId', cleanMachineId);
     params.set('path', cleanPath);
-    if (tab && tab !== 'all') {
+    if (tab) {
         params.set('tab', tab);
     }
     return `/project/settings?${params.toString()}`;
@@ -342,31 +300,6 @@ export function mergeProjectManagedSettings(
 }
 
 /**
- * Immutably removes all stored overrides for `(machineId, path)` from `map`.
- */
-export function removeProjectManagedSettings(
-    map: ProjectManagedSettingsMap | null | undefined,
-    machineId: string,
-    path: string,
-): ProjectManagedSettingsMap {
-    const cleanMachineId = machineId.trim();
-    const normalizedPath = normalizeProjectPath(path);
-    const nextMap: ProjectManagedSettingsMap = { ...(map ?? {}) };
-    if (!cleanMachineId || !normalizedPath) {
-        return nextMap;
-    }
-    const canonicalKey = normalizeProjectSettingsKey(cleanMachineId, normalizedPath);
-    delete nextMap[canonicalKey];
-    for (const key of Object.keys(nextMap)) {
-        const parsed = parseProjectSettingsKey(key);
-        if (parsed && parsed.machineId === cleanMachineId && parsed.path === normalizedPath) {
-            delete nextMap[key];
-        }
-    }
-    return nextMap;
-}
-
-/**
  * Returns the effective project MCP override (`'inherit' | 'on' | 'off'`) for a server key.
  */
 export function getProjectMcpOverride(
@@ -450,189 +383,6 @@ export function slugifyMemoryFilename(
         suffix += 1;
     }
     return candidate;
-}
-
-function expandTildeForHomeDir(rawPath: string, homeDir?: string | null): string {
-    const normalized = normalizeProjectPath(rawPath);
-    if (!homeDir) return normalized;
-    const normalizedHome = normalizeProjectPath(homeDir);
-    if (!normalizedHome) return normalized;
-    if (normalized === '~') return normalizedHome;
-    if (normalized.startsWith('~/')) {
-        return normalizeProjectPath(`${normalizedHome}/${normalized.slice(2)}`);
-    }
-    return normalized;
-}
-
-export interface CollectKnownProjectsInput {
-    sessions?:
-        | Iterable<Pick<Session, 'active' | 'activeAt' | 'updatedAt' | 'metadata'>>
-        | Record<string, Pick<Session, 'active' | 'activeAt' | 'updatedAt' | 'metadata'>>
-        | null;
-    recentMachinePaths?: ReadonlyArray<{ machineId: string; path: string }> | null;
-    favoriteDirectories?: readonly string[] | null;
-    projectSettings?: ProjectManagedSettingsMap | null;
-    machines?:
-        | ReadonlyArray<Pick<Machine, 'id' | 'metadata'>>
-        | Record<string, Pick<Machine, 'id' | 'metadata'>>
-        | null;
-    /** Optional machine ID used when associating unmatched favoriteDirectories entries. */
-    defaultMachineId?: string | null;
-}
-
-/**
- * Aggregates all known projects across sessions, recentMachinePaths, favoriteDirectories,
- * and E2E-encrypted `settings.projectSettings`, deduplicated by canonical `<machineId>:<normalizedPath>`.
- */
-export function collectKnownProjects(input: CollectKnownProjectsInput): KnownProject[] {
-    const byKey = new Map<string, KnownProject>();
-
-    const machineList: Array<Pick<Machine, 'id' | 'metadata'>> = !input.machines
-        ? []
-        : Array.isArray(input.machines)
-            ? input.machines
-            : Object.values(input.machines);
-
-    const machineHomeById = new Map<string, string>();
-    for (const machine of machineList) {
-        if (machine.id && machine.metadata?.homeDir) {
-            const normHome = normalizeProjectPath(machine.metadata.homeDir);
-            if (normHome) {
-                machineHomeById.set(machine.id, normHome);
-            }
-        }
-    }
-
-    const ensureEntry = (
-        machineId: string,
-        rawPath: string,
-        source: KnownProjectSource,
-    ): KnownProject | null => {
-        const cleanMachineId = machineId.trim();
-        const expanded = expandTildeForHomeDir(rawPath, machineHomeById.get(cleanMachineId));
-        const normalizedPath = normalizeProjectPath(expanded);
-        if (!cleanMachineId || !normalizedPath) return null;
-
-        const key = normalizeProjectSettingsKey(cleanMachineId, normalizedPath);
-        let entry = byKey.get(key);
-        if (!entry) {
-            const directoryName = extractProjectName(normalizedPath);
-            entry = {
-                key,
-                machineId: cleanMachineId,
-                path: normalizedPath,
-                name: directoryName,
-                directoryName,
-                hasManagedSettings: false,
-                sessionCount: 0,
-                activeSessionCount: 0,
-                lastActivityAt: 0,
-                sources: [source],
-            };
-            byKey.set(key, entry);
-        } else if (!entry.sources.includes(source)) {
-            entry.sources.push(source);
-        }
-        return entry;
-    };
-
-    // 1. Sessions
-    const sessionIterable = !input.sessions
-        ? []
-        : Symbol.iterator in input.sessions
-            ? (input.sessions as Iterable<Pick<Session, 'active' | 'activeAt' | 'updatedAt' | 'metadata'>>)
-            : Object.values(input.sessions);
-
-    for (const session of sessionIterable) {
-        const machineId = session.metadata?.machineId;
-        const rawPath = session.metadata?.worktreeBasePath || session.metadata?.path;
-        if (!machineId || !rawPath) continue;
-        const entry = ensureEntry(machineId, rawPath, 'session');
-        if (!entry) continue;
-        entry.sessionCount += 1;
-        if (session.active) {
-            entry.activeSessionCount += 1;
-        }
-        const activity = Math.max(session.activeAt || 0, session.updatedAt || 0);
-        if (activity > entry.lastActivityAt) {
-            entry.lastActivityAt = activity;
-        }
-        if (!entry.githubRepo && session.metadata?.githubRepo) {
-            entry.githubRepo = session.metadata.githubRepo;
-        }
-    }
-
-    // 2. Recent machine paths
-    if (input.recentMachinePaths) {
-        for (const item of input.recentMachinePaths) {
-            if (!item.machineId || !item.path) continue;
-            ensureEntry(item.machineId, item.path, 'recent');
-        }
-    }
-
-    // 3. Stored project settings
-    if (input.projectSettings) {
-        for (const [rawKey, managed] of Object.entries(input.projectSettings)) {
-            const parsed = parseProjectSettingsKey(rawKey);
-            if (!parsed) continue;
-            const entry = ensureEntry(parsed.machineId, parsed.path, 'settings');
-            if (!entry) continue;
-            const sanitized = sanitizeProjectManagedSettings(managed, { path: entry.path });
-            if (sanitized) {
-                entry.hasManagedSettings = true;
-                entry.managedSettings = sanitized;
-                if (sanitized.displayName) {
-                    entry.customName = sanitized.displayName;
-                    entry.name = sanitized.displayName;
-                }
-                if (sanitized.updatedAt && sanitized.updatedAt > entry.lastActivityAt) {
-                    entry.lastActivityAt = sanitized.updatedAt;
-                }
-            }
-        }
-    }
-
-    // 4. Favorite directories (machine-agnostic strings in Settings)
-    if (input.favoriteDirectories && input.favoriteDirectories.length > 0) {
-        const fallbackMachineId = input.defaultMachineId?.trim()
-            || (machineList.length === 1 ? machineList[0].id : undefined);
-
-        for (const favRaw of input.favoriteDirectories) {
-            const normalizedFav = normalizeProjectPath(favRaw);
-            if (!normalizedFav) continue;
-
-            let matchedExisting = false;
-            for (const entry of byKey.values()) {
-                const expandedForMachine = expandTildeForHomeDir(
-                    normalizedFav,
-                    machineHomeById.get(entry.machineId),
-                );
-                if (entry.path === normalizedFav || entry.path === expandedForMachine) {
-                    if (!entry.sources.includes('favorite')) {
-                        entry.sources.push('favorite');
-                    }
-                    matchedExisting = true;
-                }
-            }
-
-            if (!matchedExisting && fallbackMachineId) {
-                ensureEntry(fallbackMachineId, normalizedFav, 'favorite');
-            }
-        }
-    }
-
-    return Array.from(byKey.values()).sort((a, b) => {
-        if (a.activeSessionCount !== b.activeSessionCount) {
-            return b.activeSessionCount - a.activeSessionCount;
-        }
-        if (a.lastActivityAt !== b.lastActivityAt) {
-            return b.lastActivityAt - a.lastActivityAt;
-        }
-        if (a.hasManagedSettings !== b.hasManagedSettings) {
-            return a.hasManagedSettings ? -1 : 1;
-        }
-        return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-    });
 }
 
 // ─── Claude Memory Display Helpers ────────────────────────────

@@ -36,26 +36,6 @@ export interface ResolveProjectMcpDraftParams {
     dootaskLocked: boolean;
 }
 
-export interface ResolveProjectSessionDefaultsParams {
-    managedSettings?: ProjectManagedSettings | null;
-    fallbackAgent: AgentChoice;
-    lockAgent?: boolean;
-    cliAvailability?: ProjectAgentAvailability | null;
-    globalMcpDefaults: GlobalMcpDefaults;
-    customMcpServers: readonly Pick<CustomMcpServer, 'id'>[];
-    dootaskLocked: boolean;
-    extraEnvVars?: Record<string, string> | null;
-}
-
-export interface ResolvedProjectSessionDefaults {
-    agentChoice: AgentChoice;
-    appliedDefaultAgent: boolean;
-    defaultModelMode?: string;
-    defaultPermissionMode?: PermissionMode;
-    mcpDraft: NewSessionMcpDraft;
-    environmentVariables?: Record<string, string>;
-}
-
 function toPermissionModeAgent(agent: AgentChoice): PermissionModeAgent {
     return agent === 'qodercn' ? 'qoder' : agent;
 }
@@ -252,53 +232,5 @@ export function computeNextMcpMemoryWithProjectOverrides(
         lastUsedSessionMcpDooTask: nextDooTask,
         lastUsedSessionMcpGitHub: nextGitHub,
         lastUsedSessionMcpIds: mergedCustomIds,
-    };
-}
-
-/**
- * Pure all-in-one resolver for initializing `/new` session parameters and spawn env vars
- * from a project's `ProjectManagedSettings`.
- */
-export function resolveProjectSessionDefaults(
-    params: ResolveProjectSessionDefaultsParams,
-): ResolvedProjectSessionDefaults {
-    const agentResolution = resolveProjectDefaultAgent(
-        params.managedSettings,
-        params.fallbackAgent,
-        {
-            cliAvailability: params.cliAvailability,
-            lockAgent: params.lockAgent,
-        },
-    );
-
-    const defaultModelMode = resolveProjectDefaultModelMode(
-        params.managedSettings,
-        agentResolution.agentChoice,
-    );
-
-    const defaultPermissionMode = resolveProjectDefaultPermissionMode(
-        params.managedSettings,
-        agentResolution.agentChoice,
-    );
-
-    const mcpDraft = resolveProjectMcpDraft({
-        globalDefaults: params.globalMcpDefaults,
-        customMcpServers: params.customMcpServers,
-        managedSettings: params.managedSettings,
-        dootaskLocked: params.dootaskLocked,
-    });
-
-    const environmentVariables = mergeProjectSpawnEnvVars(
-        params.managedSettings,
-        params.extraEnvVars,
-    );
-
-    return {
-        agentChoice: agentResolution.agentChoice,
-        appliedDefaultAgent: agentResolution.applied,
-        defaultModelMode,
-        defaultPermissionMode,
-        mcpDraft,
-        environmentVariables,
     };
 }
