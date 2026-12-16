@@ -1276,7 +1276,6 @@ export const zhHant: TranslationStructure = {
         viewMachine: '查看裝置',
         markAsRead: '標記已讀',
         markAsUnread: '標記未讀',
-        markSubsessionsRead: '子會話已讀',
         pinSession: '置頂',
         unpinSession: '取消置頂',
         muteNotifications: '免打擾',

@@ -5,7 +5,6 @@ export type SessionQuickActionKind =
     | 'details'
     | 'renameSession'
     | 'toggleRead'
-    | 'markSubsessionsRead'
     | 'togglePin'
     | 'toggleMute'
     | 'newSession'
@@ -29,7 +28,6 @@ const SESSION_QUICK_ACTION_SECTION: Record<SessionQuickActionKind, number> = {
     details: 0,
     renameSession: 0,
     toggleRead: 0,
-    markSubsessionsRead: 0,
     togglePin: 0,
     toggleMute: 0,
     // Where it runs — the machine and the directory behind it.
@@ -49,14 +47,11 @@ export function getSessionQuickActionKinds({
     session,
     isConnected,
     isLocalMachine,
-    hasUnreadSubsessions = false,
 }: {
     session: Session;
     isConnected: boolean;
     /** Whether the session runs on the computer this client is on. See `useLocalMachineIds`. */
     isLocalMachine: boolean;
-    /** Whether this session has at least one descendant subsession showing an unread completion dot. */
-    hasUnreadSubsessions?: boolean;
 }): SessionQuickActionKind[] {
     const isOwner = !session.accessLevel;
     const isForkable = !!(
@@ -75,8 +70,6 @@ export function getSessionQuickActionKinds({
     // not apply, the item is disabled instead so the capability stays discoverable on a session
     // that has simply never finished a task. See `markSessionUnread` for why that matters.
     actions.push('toggleRead');
-    // Only offered when at least one descendant subsession currently has an unread completion dot.
-    if (hasUnreadSubsessions) actions.push('markSubsessionsRead');
     // A pin is the viewer's own mark, kept in their session appearance, so shared sessions take one too.
     actions.push('togglePin');
     // Do Not Disturb writes to session metadata, so only the owner can toggle it.

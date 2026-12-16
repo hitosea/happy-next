@@ -6,6 +6,7 @@ import {
     collectDescendantSubsessions,
     collectUnreadDescendantSubsessions,
     getSubsessionSliceLimits,
+    hasUnreadDescendantSubsession,
     NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
     NESTED_SUBSESSION_VISIBLE_LIMIT,
     sliceVisibleSubsessions,
@@ -279,5 +280,29 @@ describe('subsessionTree', () => {
 
         const unread = collectUnreadDescendantSubsessions('p', sessions, (id) => viewed[id] ?? 0, now);
         expect(unread.map((s) => s.id).sort()).toEqual(['unread-direct', 'unread-grandchild']);
+        expect(hasUnreadDescendantSubsession('p', sessions, (id) => viewed[id] ?? 0, now)).toBe(true);
+        expect(hasUnreadDescendantSubsession('read-direct', sessions, (id) => viewed[id] ?? 0, now)).toBe(true);
+        expect(hasUnreadDescendantSubsession('unrelated-unread', sessions, (id) => viewed[id] ?? 0, now)).toBe(false);
+
+        const allViewed: Record<string, number> = {
+            ...viewed,
+            'unread-direct': now,
+            'unread-grandchild': now,
+        };
+        expect(hasUnreadDescendantSubsession('p', sessions, (id) => allViewed[id] ?? 0, now)).toBe(false);
+    });
+
+    it('detects unread grandchildren when all direct children are read and handles cycles safely', () => {
+        const now = 1_000_000;
+        const sessions = {
+            p: makeSession({ id: 'p', parentSessionId: 'cycle-leaf' }),
+            c1: makeSession({ id: 'c1', parentSessionId: 'p', agentState: { taskCompleted: now - 5_000 } }),
+            gc: makeSession({ id: 'gc', parentSessionId: 'c1', agentState: { taskCompleted: now - 1_000 } }),
+            cycleLeaf: makeSession({ id: 'cycle-leaf', parentSessionId: 'gc' }),
+        };
+        const viewed: Record<string, number> = { c1: now };
+
+        expect(hasUnreadDescendantSubsession('p', sessions, (id) => viewed[id] ?? 0, now)).toBe(true);
+        expect(hasUnreadDescendantSubsession('p', sessions, () => now, now)).toBe(false);
     });
 });

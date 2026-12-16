@@ -1277,7 +1277,6 @@ export const zhHans: TranslationStructure = {
         viewMachine: '查看设备',
         markAsRead: '标记已读',
         markAsUnread: '标记未读',
-        markSubsessionsRead: '子会话已读',
         pinSession: '置顶',
         unpinSession: '取消置顶',
         muteNotifications: '免打扰',

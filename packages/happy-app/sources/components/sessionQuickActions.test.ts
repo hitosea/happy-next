@@ -38,31 +38,6 @@ describe('getSessionQuickActionKinds', () => {
         ]);
     });
 
-    it('places markSubsessionsRead directly below toggleRead only when unread subsessions exist', () => {
-        expect(getSessionQuickActionKinds({
-            session: session(),
-            isConnected: true,
-            isLocalMachine: false,
-            hasUnreadSubsessions: false,
-        })).not.toContain('markSubsessionsRead');
-
-        const withUnread = getSessionQuickActionKinds({
-            session: session(),
-            isConnected: true,
-            isLocalMachine: false,
-            hasUnreadSubsessions: true,
-        });
-        expect(withUnread.indexOf('markSubsessionsRead')).toBe(withUnread.indexOf('toggleRead') + 1);
-        expect(getSessionQuickActionSections(withUnread)[0]).toEqual([
-            'details',
-            'renameSession',
-            'toggleRead',
-            'markSubsessionsRead',
-            'togglePin',
-            'toggleMute',
-        ]);
-    });
-
     it('offers a terminal only where the session names a machine', () => {
         // The terminal runs on that machine, so without one there is nothing to open it on.
         const withoutMachine = session();

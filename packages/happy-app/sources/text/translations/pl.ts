@@ -1286,7 +1286,6 @@ export const pl: TranslationStructure = {
         viewMachine: 'Zobacz maszynę',
         markAsRead: 'Oznacz jako przeczytane',
         markAsUnread: 'Oznacz jako nieprzeczytane',
-        markSubsessionsRead: 'Oznacz podsesje jako przeczytane',
         pinSession: 'Przypnij',
         unpinSession: 'Odepnij',
         muteNotifications: 'Nie przeszkadzać',

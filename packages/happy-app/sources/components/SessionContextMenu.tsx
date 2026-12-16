@@ -39,7 +39,7 @@ import { ActionMenuModal } from './ActionMenuModal';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { ActionMenuItem } from './ActionMenu';
 import { getSessionQuickActionKinds, getSessionQuickActionSections, SessionQuickActionKind } from './sessionQuickActions';
-import { collectUnreadDescendantSubsessions } from './subsessionTree';
+import { collectUnreadDescendantSubsessions, hasUnreadDescendantSubsession } from './subsessionTree';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
 import { SessionContextMenuPortal } from './SessionContextMenuPortal';
@@ -178,14 +178,15 @@ function useSessionQuickActions(session: Session) {
     const canMarkUnread = hasLiveCompletion(session)
         && !isWorking
         && (!session.accessLevel || hasUnreadCompletionSince(session, 0));
-    const canToggleRead = isUnread || canMarkUnread;
     const hasUnreadSubsessions = storage((state) =>
-        collectUnreadDescendantSubsessions(
+        hasUnreadDescendantSubsession(
             session.id,
             state.sessions,
             (id) => sessionLastViewedAt.get(id) ?? 0,
-        ).length > 0,
+        ),
     );
+    const hasAnyUnread = isUnread || hasUnreadSubsessions;
+    const canToggleRead = hasAnyUnread || canMarkUnread;
     const isPinned = useSessionPinned(session.id);
     const isMuted = isSessionNotificationsMuted(session);
     const forkingSession = useSessionForking(session.id);
@@ -375,8 +376,22 @@ function useSessionQuickActions(session: Session) {
         details: () => router.push(`/session/${session.id}/info`),
         renameSession: handleRename,
         toggleRead: () => {
-            if (isUnread) {
-                sync.markSessionRead(session.id);
+            if (hasAnyUnread) {
+                const unreadChildren = hasUnreadSubsessions
+                    ? collectUnreadDescendantSubsessions(
+                        session.id,
+                        storage.getState().sessions,
+                        (id) => sessionLastViewedAt.get(id) ?? 0,
+                    )
+                    : [];
+                const idsToRead = isUnread
+                    ? [session.id, ...unreadChildren.map((child) => child.id)]
+                    : unreadChildren.map((child) => child.id);
+                if (idsToRead.length === 1) {
+                    sync.markSessionRead(idsToRead[0]);
+                } else if (idsToRead.length > 1) {
+                    sync.markSessionsRead(idsToRead);
+                }
                 return;
             }
             // Nothing can read as unread while its own screen is open, so leave it the way the
@@ -386,15 +401,6 @@ function useSessionQuickActions(session: Session) {
                 dismissToHome();
             }
             sync.markSessionUnread(session.id);
-        },
-        markSubsessionsRead: () => {
-            const unreadChildren = collectUnreadDescendantSubsessions(
-                session.id,
-                storage.getState().sessions,
-                (id) => sessionLastViewedAt.get(id) ?? 0,
-            );
-            if (unreadChildren.length === 0) return;
-            sync.markSessionsRead(unreadChildren.map((child) => child.id));
         },
         togglePin: () => sync.queueSessionPinUpdate(session.id, !isPinned),
         toggleMute: handleToggleMute,
@@ -416,8 +422,7 @@ function useSessionQuickActions(session: Session) {
     const labels: Record<SessionQuickActionKind, string> = {
         details: t('common.details'),
         renameSession: t('common.rename'),
-        toggleRead: isUnread ? t('sessionInfo.markAsRead') : t('sessionInfo.markAsUnread'),
-        markSubsessionsRead: t('sessionInfo.markSubsessionsRead'),
+        toggleRead: hasAnyUnread ? t('sessionInfo.markAsRead') : t('sessionInfo.markAsUnread'),
         togglePin: isPinned ? t('sessionInfo.unpinSession') : t('sessionInfo.pinSession'),
         toggleMute: isMuted ? t('sessionInfo.unmuteNotifications') : t('sessionInfo.muteNotifications'),
         newSession: t('sessionInfo.newSession'),
@@ -431,8 +436,7 @@ function useSessionQuickActions(session: Session) {
     const icons: Record<SessionQuickActionKind, ActionIconSpec> = {
         details: { family: 'ionicons', name: 'information-circle-outline' },
         renameSession: { family: 'antdesign', name: 'edit' },
-        toggleRead: { family: 'ionicons', name: isUnread ? 'mail-open-outline' : 'mail-unread-outline' },
-        markSubsessionsRead: { family: 'ionicons', name: 'checkmark-done-outline' },
+        toggleRead: { family: 'ionicons', name: hasAnyUnread ? 'mail-open-outline' : 'mail-unread-outline' },
         togglePin: { family: 'octicons', name: isPinned ? 'pin-slash' : 'pin' },
         toggleMute: { family: 'ionicons', name: isMuted ? 'notifications-outline' : 'notifications-off-outline' },
         newSession: { family: 'ionicons', name: 'add-circle-outline' },
@@ -446,8 +450,7 @@ function useSessionQuickActions(session: Session) {
     const sfSymbols: Record<SessionQuickActionKind, string> = {
         details: 'info.circle',
         renameSession: 'pencil',
-        toggleRead: isUnread ? 'envelope.open' : 'envelope.badge',
-        markSubsessionsRead: 'text.badge.checkmark',
+        toggleRead: hasAnyUnread ? 'envelope.open' : 'envelope.badge',
         togglePin: isPinned ? 'pin.slash' : 'pin',
         toggleMute: isMuted ? 'bell' : 'bell.slash',
         newSession: 'plus.circle',
@@ -462,7 +465,6 @@ function useSessionQuickActions(session: Session) {
         session,
         isConnected: sessionStatus.isConnected,
         isLocalMachine,
-        hasUnreadSubsessions,
     }));
     // Flattened, with the head of every section after the first flagged so the renderer knows
     // where the dividers go.

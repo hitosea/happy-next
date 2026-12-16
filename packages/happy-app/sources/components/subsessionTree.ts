@@ -242,6 +242,31 @@ export function updateExpandedSubsessionBranches(
     return next;
 }
 
+const directChildrenIndexCache = new WeakMap<
+    Readonly<Record<string, Session>>,
+    Map<string, Session[]>
+>();
+
+function getDirectChildrenIndex(
+    allSessions: Readonly<Record<string, Session>>,
+): Map<string, Session[]> {
+    let index = directChildrenIndexCache.get(allSessions);
+    if (index) return index;
+
+    index = new Map<string, Session[]>();
+    for (const id in allSessions) {
+        const s = allSessions[id];
+        if (!s) continue;
+        const parentId = getSessionParentId(s);
+        if (!parentId) continue;
+        const bucket = index.get(parentId);
+        if (bucket) bucket.push(s);
+        else index.set(parentId, [s]);
+    }
+    directChildrenIndexCache.set(allSessions, index);
+    return index;
+}
+
 /**
  * Collects all descendant sessions of `parentId` from the given sessions map.
  */
@@ -249,33 +274,94 @@ export function collectDescendantSubsessions(
     parentId: string,
     allSessions: Readonly<Record<string, Session>>,
 ): Session[] {
-    let directChildren: Session[] | null = null;
-    for (const id in allSessions) {
-        const s = allSessions[id];
-        if (s && s.id !== parentId && getSessionParentId(s) === parentId) {
-            if (!directChildren) directChildren = [s];
-            else directChildren.push(s);
-        }
+    const index = getDirectChildrenIndex(allSessions);
+    const directChildren = index.get(parentId);
+    if (!directChildren || directChildren.length === 0) return [];
+
+    const descendants: Session[] = [];
+    const visited = new Set<string>([parentId]);
+    const queue: Session[] = [];
+    for (let i = 0; i < directChildren.length; i++) {
+        const child = directChildren[i];
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        descendants.push(child);
+        queue.push(child);
     }
-    if (!directChildren) return [];
 
-    const descendants: Session[] = [...directChildren];
-    const visited = new Set<string>([parentId, ...directChildren.map((s) => s.id)]);
-    const queue = directChildren.map((s) => s.id);
-    const sessions = Object.values(allSessions);
-
-    while (queue.length > 0) {
-        const currentParentId = queue.shift()!;
-        for (const s of sessions) {
-            if (visited.has(s.id)) continue;
-            if (getSessionParentId(s) === currentParentId) {
-                visited.add(s.id);
-                descendants.push(s);
-                queue.push(s.id);
-            }
+    for (let head = 0; head < queue.length; head++) {
+        const children = index.get(queue[head].id);
+        if (!children) continue;
+        for (let i = 0; i < children.length; i++) {
+            const child = children[i];
+            if (visited.has(child.id)) continue;
+            visited.add(child.id);
+            descendants.push(child);
+            queue.push(child);
         }
     }
     return descendants;
+}
+
+/**
+ * Returns true if any descendant subsession of `parentId` currently shows an unread completion dot.
+ * Short-circuits on the first match and reuses a per-snapshot parent->children index so selector
+ * checks across all rows stay O(1) for sessions without children and avoid allocating result arrays.
+ */
+export function hasUnreadDescendantSubsession(
+    parentId: string,
+    allSessions: Readonly<Record<string, Session>>,
+    getLocalLastViewedAt: (sessionId: string) => number,
+    now: number = Date.now(),
+): boolean {
+    const index = getDirectChildrenIndex(allSessions);
+    const directChildren = index.get(parentId);
+    if (!directChildren || directChildren.length === 0) return false;
+
+    // Fast path: check direct children first without allocating a traversal stack or visited set.
+    let hasGrandchildren = false;
+    for (let i = 0; i < directChildren.length; i++) {
+        const child = directChildren[i];
+        if (hasVisibleUnreadCompletionSince(child, getLocalLastViewedAt(child.id), now)) {
+            return true;
+        }
+        if (!hasGrandchildren && index.has(child.id)) {
+            hasGrandchildren = true;
+        }
+    }
+    if (!hasGrandchildren) return false;
+
+    // Deep path: DFS for grandchildren+ with cycle protection.
+    const visited = new Set<string>([parentId]);
+    const stack: Session[] = [];
+    for (let i = 0; i < directChildren.length; i++) {
+        const child = directChildren[i];
+        visited.add(child.id);
+        const grandchildren = index.get(child.id);
+        if (grandchildren) {
+            for (let j = 0; j < grandchildren.length; j++) {
+                stack.push(grandchildren[j]);
+            }
+        }
+    }
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (visited.has(current.id)) continue;
+        visited.add(current.id);
+        if (hasVisibleUnreadCompletionSince(current, getLocalLastViewedAt(current.id), now)) {
+            return true;
+        }
+        const nextChildren = index.get(current.id);
+        if (nextChildren) {
+            for (let i = 0; i < nextChildren.length; i++) {
+                const next = nextChildren[i];
+                if (!visited.has(next.id)) {
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    return false;
 }
 
 /**
