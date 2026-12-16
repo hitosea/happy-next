@@ -33,8 +33,7 @@ export const SessionsSearchField = React.memo(() => {
 const stylesheet = StyleSheet.create((theme) => ({
     row: {
         // As far under the header as the DooTask list's search field is.
-        paddingTop: 12,
-        paddingBottom: 8,
+        paddingVertical: 12,
         // In line with the session cards below.
         paddingHorizontal: Platform.select({ ios: 16, default: 12 }),
         backgroundColor: theme.colors.groupped.background,
