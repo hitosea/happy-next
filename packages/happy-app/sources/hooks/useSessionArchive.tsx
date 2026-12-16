@@ -27,7 +27,7 @@ import { cleanupWorkspace, cleanupWorktree } from '@/utils/worktreeOps';
 
 export function useSessionArchive(session: Session | null | undefined, options: {
     /** Runs as the archive starts, before the request. */
-    beforeArchive?: () => void;
+    beforeArchive?: (sessions: Session[]) => void;
     /** Runs once the session is archived. */
     onArchived?: () => void;
 } = {}) {
@@ -37,18 +37,33 @@ export function useSessionArchive(session: Session | null | undefined, options: 
     const runArchive = React.useCallback(async (includeChildren = false) => {
         const { session, options } = latestRef.current;
         if (!session) return;
-        options.beforeArchive?.();
-        if (includeChildren) {
-            const archivableChildren = collectArchivableDescendantSubsessions(session.id, storage.getState().sessions);
+        const archivableChildren = includeChildren
+            ? collectArchivableDescendantSubsessions(session.id, storage.getState().sessions)
+            : [];
+        options.beforeArchive?.([session, ...archivableChildren]);
+        if (archivableChildren.length > 0) {
             await Promise.allSettled(archivableChildren.map((child) => archiveSessionFromApp(child)));
         }
         const { nativeArchiveError } = await archiveSessionFromApp(session);
         if (nativeArchiveError) throw new HappyError(t('sessionInfo.codexArchiveFailed') + ': ' + nativeArchiveError, false);
         options.onArchived?.();
     }, []);
+    const runArchiveSubsessions = React.useCallback(async () => {
+        const { session, options } = latestRef.current;
+        if (!session) return;
+        const archivableChildren = collectArchivableDescendantSubsessions(session.id, storage.getState().sessions);
+        if (archivableChildren.length === 0) return;
+        options.beforeArchive?.(archivableChildren);
+        const results = await Promise.allSettled(archivableChildren.map((child) => archiveSessionFromApp(child)));
+        const failed = results.filter((result) => result.status === 'rejected').length;
+        if (failed > 0) {
+            throw new HappyError(t('subsession.archiveSubsessionsFailed', { count: failed }), false);
+        }
+    }, []);
     const [archivingParent, performArchiveParentOnly] = useHappyAction(() => runArchive(false));
     const [archivingWithChildren, performArchiveWithChildren] = useHappyAction(() => runArchive(true));
-    const archiving = archivingParent || archivingWithChildren;
+    const [archivingSubsessions, performArchiveSubsessions] = useHappyAction(runArchiveSubsessions);
+    const archiving = archivingParent || archivingWithChildren || archivingSubsessions;
 
     const [worktreeMenuVisible, setWorktreeMenuVisible] = React.useState(false);
     const [worktreeMenuItems, setWorktreeMenuItems] = React.useState<ActionMenuItem[]>([]);
@@ -127,6 +142,21 @@ export function useSessionArchive(session: Session | null | undefined, options: 
         confirmAndArchive();
     }, [confirmAndArchive]);
 
+    const archiveSubsessions = React.useCallback(() => {
+        const session = latestRef.current.session;
+        if (!session) return;
+        const archivableChildren = collectArchivableDescendantSubsessions(session.id, storage.getState().sessions);
+        if (archivableChildren.length === 0) return;
+        Modal.alert(
+            t('subsession.archiveSubsessions'),
+            t('subsession.archiveSubsessionsConfirm', { count: archivableChildren.length }),
+            [
+                { text: t('common.cancel'), style: 'cancel' },
+                { text: t('subsession.archiveSubsessions'), style: 'destructive', onPress: performArchiveSubsessions },
+            ],
+        );
+    }, [performArchiveSubsessions]);
+
     const archiveMenu = (
         <>
             <ActionMenuModal
@@ -149,7 +179,7 @@ export function useSessionArchive(session: Session | null | undefined, options: 
         </>
     );
 
-    return { archiving, archive, archiveMenu };
+    return { archiving, archive, archiveSubsessions, archiveMenu };
 }
 
 const styles = StyleSheet.create((theme) => ({

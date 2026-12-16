@@ -378,6 +378,71 @@ export function collectUnreadDescendantSubsessions(
     );
 }
 
+function isArchivableSubsession(session: Session): boolean {
+    if (session.accessLevel) return false;
+    if (isSessionArchived(session)) return false;
+    return session.active || Boolean(session.metadata?.machineId);
+}
+
+/**
+ * Returns true if any descendant subsession of `parentId` can be archived.
+ * Short-circuits on the first match and reuses the per-snapshot parent->children index so selector
+ * checks across all rows stay O(1) for sessions without children and avoid allocating result arrays.
+ */
+export function hasArchivableDescendantSubsession(
+    parentId: string,
+    allSessions: Readonly<Record<string, Session>>,
+): boolean {
+    const index = getDirectChildrenIndex(allSessions);
+    const directChildren = index.get(parentId);
+    if (!directChildren || directChildren.length === 0) return false;
+
+    // Fast path: check direct children first without allocating a traversal stack or visited set.
+    let hasGrandchildren = false;
+    for (let i = 0; i < directChildren.length; i++) {
+        const child = directChildren[i];
+        if (isArchivableSubsession(child)) {
+            return true;
+        }
+        if (!hasGrandchildren && index.has(child.id)) {
+            hasGrandchildren = true;
+        }
+    }
+    if (!hasGrandchildren) return false;
+
+    // Deep path: DFS for grandchildren+ with cycle protection (traverses through archived intermediates).
+    const visited = new Set<string>([parentId]);
+    const stack: Session[] = [];
+    for (let i = 0; i < directChildren.length; i++) {
+        const child = directChildren[i];
+        visited.add(child.id);
+        const grandchildren = index.get(child.id);
+        if (grandchildren) {
+            for (let j = 0; j < grandchildren.length; j++) {
+                stack.push(grandchildren[j]);
+            }
+        }
+    }
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (visited.has(current.id)) continue;
+        visited.add(current.id);
+        if (isArchivableSubsession(current)) {
+            return true;
+        }
+        const nextChildren = index.get(current.id);
+        if (nextChildren) {
+            for (let i = 0; i < nextChildren.length; i++) {
+                const next = nextChildren[i];
+                if (!visited.has(next.id)) {
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /**
  * Collects all descendant subsessions that have not been archived yet (both live and
  * offline/disconnected own sessions), so parent archiving can cascade cleanly without
@@ -387,9 +452,5 @@ export function collectArchivableDescendantSubsessions(
     parentId: string,
     allSessions: Readonly<Record<string, Session>>,
 ): Session[] {
-    return collectDescendantSubsessions(parentId, allSessions).filter((child) => {
-        if (child.accessLevel) return false;
-        if (isSessionArchived(child)) return false;
-        return child.active || Boolean(child.metadata?.machineId);
-    });
+    return collectDescendantSubsessions(parentId, allSessions).filter(isArchivableSubsession);
 }

@@ -135,6 +135,39 @@ describe('getSessionQuickActionKinds', () => {
         current.metadata = { ...current.metadata!, flavor: 'codex' };
         expect(getSessionQuickActionKinds({ session: current, isConnected: false, isLocalMachine: false })).not.toContain('archiveSession');
     });
+
+    it('offers archiveSubsessions right after archiveSession when the owner session has archivable subsessions', () => {
+        const actions = getSessionQuickActionKinds({
+            session: session(),
+            isConnected: true,
+            isLocalMachine: false,
+            hasArchivableSubsessions: true,
+        });
+        expect(actions.slice(-2)).toEqual(['archiveSession', 'archiveSubsessions']);
+    });
+
+    it('offers archiveSubsessions even if the parent is already archived when unarchived subsessions remain', () => {
+        const archivedParent = session({ active: false });
+        archivedParent.metadata = { ...archivedParent.metadata!, lifecycleState: 'archived' };
+        const actions = getSessionQuickActionKinds({
+            session: archivedParent,
+            isConnected: false,
+            isLocalMachine: false,
+            hasArchivableSubsessions: true,
+        });
+        expect(actions).not.toContain('archiveSession');
+        expect(actions).toContain('archiveSubsessions');
+        expect(actions).toContain('deleteSession');
+    });
+
+    it('never offers archiveSubsessions on shared sessions', () => {
+        expect(getSessionQuickActionKinds({
+            session: session({ accessLevel: 'view' }),
+            isConnected: true,
+            isLocalMachine: false,
+            hasArchivableSubsessions: true,
+        })).not.toContain('archiveSubsessions');
+    });
 });
 
 describe('getSessionQuickActionSections', () => {
@@ -150,10 +183,11 @@ describe('getSessionQuickActionSections', () => {
             'revealInFileManager',
             'forkSession',
             'archiveSession',
+            'archiveSubsessions',
         ])).toEqual([
             ['details', 'renameSession', 'toggleRead', 'togglePin', 'toggleMute'],
             ['newSession', 'terminal', 'revealInFileManager', 'forkSession'],
-            ['archiveSession'],
+            ['archiveSession', 'archiveSubsessions'],
         ]);
     });
 

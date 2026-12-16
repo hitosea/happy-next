@@ -6,6 +6,7 @@ import {
     collectDescendantSubsessions,
     collectUnreadDescendantSubsessions,
     getSubsessionSliceLimits,
+    hasArchivableDescendantSubsession,
     hasUnreadDescendantSubsession,
     NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
     NESTED_SUBSESSION_VISIBLE_LIMIT,
@@ -233,6 +234,61 @@ describe('subsessionTree', () => {
             'live-child',
             'offline-unarchived',
         ]);
+        expect(hasArchivableDescendantSubsession('p', sessions)).toBe(true);
+        expect(hasArchivableDescendantSubsession('archived-child', sessions)).toBe(true);
+        expect(hasArchivableDescendantSubsession('live-child', sessions)).toBe(false);
+    });
+
+    it('detects archivable grandchildren through archived direct children and handles cycles safely', () => {
+        const archivedOnly = {
+            p: makeSession({ id: 'p' }),
+            archivedChild: makeSession({
+                id: 'archived-child',
+                parentSessionId: 'p',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'archived' } as any,
+            }),
+            sharedChild: makeSession({
+                id: 'shared-child',
+                parentSessionId: 'p',
+                active: true,
+                accessLevel: 'view',
+            }),
+            offlineNoMachine: makeSession({
+                id: 'offline-no-machine',
+                parentSessionId: 'p',
+                active: false,
+                metadata: null,
+            }),
+        };
+        expect(hasArchivableDescendantSubsession('p', archivedOnly)).toBe(false);
+
+        const deepOnly = {
+            ...archivedOnly,
+            grandchild: makeSession({
+                id: 'grandchild',
+                parentSessionId: 'archived-child',
+                active: true,
+            }),
+        };
+        expect(hasArchivableDescendantSubsession('p', deepOnly)).toBe(true);
+
+        const cyclicArchived = {
+            p: makeSession({ id: 'p', parentSessionId: 'c2' }),
+            c1: makeSession({
+                id: 'c1',
+                parentSessionId: 'p',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'archived' } as any,
+            }),
+            c2: makeSession({
+                id: 'c2',
+                parentSessionId: 'c1',
+                active: false,
+                metadata: { path: '/repo', host: 'h', machineId: 'm1', lifecycleState: 'archived' } as any,
+            }),
+        };
+        expect(hasArchivableDescendantSubsession('p', cyclicArchived)).toBe(false);
     });
 
     it('collects only descendant subsessions with a visible unread completion dot', () => {

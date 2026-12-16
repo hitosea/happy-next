@@ -39,7 +39,11 @@ import { ActionMenuModal } from './ActionMenuModal';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { ActionMenuItem } from './ActionMenu';
 import { getSessionQuickActionKinds, getSessionQuickActionSections, SessionQuickActionKind } from './sessionQuickActions';
-import { collectUnreadDescendantSubsessions, hasUnreadDescendantSubsession } from './subsessionTree';
+import {
+    collectUnreadDescendantSubsessions,
+    hasArchivableDescendantSubsession,
+    hasUnreadDescendantSubsession,
+} from './subsessionTree';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
 import { SessionContextMenuPortal } from './SessionContextMenuPortal';
@@ -48,7 +52,7 @@ import { sessionHoverCard } from './sessionHoverCardController';
 import { SESSION_MARKER_COLOR_VALUES, SessionColorPalette, sessionMarkerColorLabels } from './SessionColorMarker';
 import { SESSION_MARKER_COLORS, type SessionMarkerColor } from '@/sync/sessionAppearance';
 import { hasLiveCompletion, hasUnreadCompletionSince } from '@/utils/sessionAttention';
-import { useDismissToHome, useDismissToHomeIfViewing } from '@/hooks/useDismissToHome';
+import { useDismissToHome } from '@/hooks/useDismissToHome';
 import { shouldDismissSessionMenuOnScroll, ScrollTarget } from './sessionContextMenuScroll';
 import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { getRevealLabelKey, revealItemInFileManager } from '@/desktop/desktopReveal';
@@ -185,17 +189,28 @@ function useSessionQuickActions(session: Session) {
             (id) => sessionLastViewedAt.get(id) ?? 0,
         ),
     );
+    const hasArchivableSubsessions = storage((state) =>
+        hasArchivableDescendantSubsession(session.id, state.sessions),
+    );
     const hasAnyUnread = isUnread || hasUnreadSubsessions;
     const canToggleRead = hasAnyUnread || canMarkUnread;
     const isPinned = useSessionPinned(session.id);
     const isMuted = isSessionNotificationsMuted(session);
     const forkingSession = useSessionForking(session.id);
     const dismissToHome = useDismissToHome();
-    const dismissIfViewing = useDismissToHomeIfViewing(session.id);
+    const dismissIfViewingAny = React.useCallback((sessionsToArchive: Session[]) => {
+        if (sessionsToArchive.some((target) => sync.isViewingSession(target.id))) {
+            dismissToHome();
+        }
+    }, [dismissToHome]);
 
     // Home first: the flip to inactive empties the composer on the session's own screen, so
     // archiving it would reflow that screen for the whole archive round trip before it pops.
-    const { archive: handleArchive, archiveMenu } = useSessionArchive(session, { beforeArchive: dismissIfViewing });
+    const {
+        archive: handleArchive,
+        archiveSubsessions: handleArchiveSubsessions,
+        archiveMenu,
+    } = useSessionArchive(session, { beforeArchive: dismissIfViewingAny });
 
     const [, performDelete] = useHappyAction(async () => {
         const result = await sessionDelete(session.id);
@@ -417,6 +432,7 @@ function useSessionQuickActions(session: Session) {
         leaveSharedSession: handleLeave,
         forkSession: handleFork,
         archiveSession: handleArchive,
+        archiveSubsessions: handleArchiveSubsessions,
         deleteSession: handleDelete,
     };
     const labels: Record<SessionQuickActionKind, string> = {
@@ -431,6 +447,7 @@ function useSessionQuickActions(session: Session) {
         leaveSharedSession: t('sessionInfo.leaveSharedSession'),
         forkSession: session.active ? t('sessionInfo.copySession') : t('sessionInfo.resumeSession'),
         archiveSession: t('sessionInfo.archiveSession'),
+        archiveSubsessions: t('subsession.archiveSubsessions'),
         deleteSession: t('sessionInfo.deleteSession'),
     };
     const icons: Record<SessionQuickActionKind, ActionIconSpec> = {
@@ -445,6 +462,7 @@ function useSessionQuickActions(session: Session) {
         leaveSharedSession: { family: 'ionicons', name: 'exit-outline' },
         forkSession: { family: 'ionicons', name: session.active ? 'copy-outline' : 'play-circle-outline' },
         archiveSession: { family: 'ionicons', name: 'archive-outline' },
+        archiveSubsessions: { family: 'ionicons', name: 'archive-outline' },
         deleteSession: { family: 'ionicons', name: 'trash-outline' },
     };
     const sfSymbols: Record<SessionQuickActionKind, string> = {
@@ -459,12 +477,14 @@ function useSessionQuickActions(session: Session) {
         leaveSharedSession: 'rectangle.portrait.and.arrow.right',
         forkSession: session.active ? 'doc.on.doc' : 'play.circle',
         archiveSession: 'archivebox',
+        archiveSubsessions: 'archivebox',
         deleteSession: 'trash',
     };
     const sections = getSessionQuickActionSections(getSessionQuickActionKinds({
         session,
         isConnected: sessionStatus.isConnected,
         isLocalMachine,
+        hasArchivableSubsessions,
     }));
     // Flattened, with the head of every section after the first flagged so the renderer knows
     // where the dividers go.
@@ -473,7 +493,7 @@ function useSessionQuickActions(session: Session) {
         label: labels[kind],
         icon: icons[kind],
         sfSymbol: sfSymbols[kind],
-        destructive: kind === 'leaveSharedSession' || kind === 'archiveSession' || kind === 'deleteSession',
+        destructive: kind === 'leaveSharedSession' || kind === 'archiveSession' || kind === 'archiveSubsessions' || kind === 'deleteSession',
         // Every action waits while the row is being forked: the row is busy and its menu is
         // not worth reaching, least of all archive or delete on a session that is mid-copy.
         disabled: forkingSession

@@ -13,6 +13,7 @@ export type SessionQuickActionKind =
     | 'forkSession'
     | 'leaveSharedSession'
     | 'archiveSession'
+    | 'archiveSubsessions'
     | 'deleteSession';
 
 /**
@@ -38,6 +39,7 @@ const SESSION_QUICK_ACTION_SECTION: Record<SessionQuickActionKind, number> = {
     // Leaving it behind.
     leaveSharedSession: 2,
     archiveSession: 2,
+    archiveSubsessions: 2,
     deleteSession: 2,
 };
 
@@ -47,11 +49,14 @@ export function getSessionQuickActionKinds({
     session,
     isConnected,
     isLocalMachine,
+    hasArchivableSubsessions = false,
 }: {
     session: Session;
     isConnected: boolean;
     /** Whether the session runs on the computer this client is on. See `useLocalMachineIds`. */
     isLocalMachine: boolean;
+    /** Whether the session has at least one unarchived descendant subsession that can be archived. */
+    hasArchivableSubsessions?: boolean;
 }): SessionQuickActionKind[] {
     const isOwner = !session.accessLevel;
     const isForkable = !!(
@@ -86,6 +91,7 @@ export function getSessionQuickActionKinds({
     if (isOwner && isForkable) actions.push('forkSession');
     if (!isOwner) actions.push('leaveSharedSession');
     if (canArchiveSession(session, isConnected)) actions.push('archiveSession');
+    if (isOwner && hasArchivableSubsessions) actions.push('archiveSubsessions');
     if (canDeleteSessionFromList(session, isConnected)) actions.push('deleteSession');
     return actions;
 }
