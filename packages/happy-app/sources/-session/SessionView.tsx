@@ -27,6 +27,8 @@ import { showToast } from '@/components/Toast';
 import { subscribeScheduleAtLimit } from '@/sync/usageLimitNotice';
 import { toggleVoiceFloatingExpanded } from '@/components/VoiceFloatingPlayer';
 import { useDraft } from '@/hooks/useDraft';
+import { useProjectDisplayName } from '@/hooks/useProjectDisplayName';
+import { WORKTREE_PATH_PATTERN } from '@/utils/projectLabels';
 import { useChatHeaderMenu } from '@/hooks/useChatHeaderMenu';
 import { DEFAULT_ALLOWED_TYPES, useImagePicker } from '@/hooks/useImagePicker';
 import { useFileAttachments } from '@/hooks/useFileAttachments';
@@ -74,7 +76,7 @@ import { useSharedValue } from 'react-native-reanimated';
 // iOS 26+ with Liquid Glass: the composer floats over the conversation as glass, and the list
 // scrolls on under it behind the soft bottom scroll edge effect.
 import { useDeviceType, useIsLandscape, useIsTablet } from '@/utils/responsive';
-import { formatPathRelativeToHome, generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
+import { generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { canEditSession, canForkSession, isSessionArchived } from '@/utils/sessionLifecycle';
@@ -276,8 +278,14 @@ export const SessionView = React.memo((props: { id: string }) => {
         : session
             ? getSessionName(session)
             : (sessionNotFound ? t('errors.sessionDeleted') : '');
+    // The project's name as shown everywhere — its custom name if it has one — with its worktree.
+    const headerProjectName = useProjectDisplayName(session?.metadata?.machineId, session?.metadata?.path, {
+        worktreeBasePath: session?.metadata?.worktreeBasePath,
+        homeDir: session?.metadata?.homeDir,
+    });
+    const headerWorktree = session?.metadata?.path?.match(WORKTREE_PATH_PATTERN)?.[2];
     const headerSubtitle = isDataReady && session?.metadata?.path
-        ? formatPathRelativeToHome(session.metadata.path, session.metadata?.homeDir)
+        ? [headerProjectName, headerWorktree && `${t('sessionInfo.worktree.title')} ${headerWorktree}`].filter(Boolean).join(' · ')
         : undefined;
     const headerAvatarId = isDataReady && session ? getSessionAvatarId(session) : undefined;
     const headerConnected = isDataReady && session?.presence === 'online';

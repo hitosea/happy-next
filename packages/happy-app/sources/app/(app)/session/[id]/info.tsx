@@ -8,7 +8,7 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, useSetting, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
@@ -34,6 +34,7 @@ import { buildReviewPrompt } from '@/utils/reviewPrompt';
 import { sync } from '@/sync/sync';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
+import { useProjectDisplayName } from '@/hooks/useProjectDisplayName';
 import { useSessionUpgrade } from '@/hooks/useSessionUpgrade';
 import { useSessionResources } from '@/hooks/useSessionResources';
 import { useUnistyles } from 'react-native-unistyles';
@@ -51,13 +52,7 @@ import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 import { usePushToSession } from '@/hooks/useNavigateToSession';
-import {
-    buildProjectSettingsHref,
-    extractProjectName,
-    getProjectManagedSettings,
-    isProjectManagedSettingsEmpty,
-} from '@/utils/projectSettings';
-import { formatAgentLabel } from '@/components/projectSettings/shared';
+import { buildProjectSettingsHref } from '@/utils/projectSettings';
 
 function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
     const { theme } = useUnistyles();
@@ -102,31 +97,12 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
     const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
-    const projectSettingsMap = useSetting('projectSettings');
     const projectSettingsMachineId = session.metadata?.machineId;
     const projectSettingsPath = session.metadata?.worktreeBasePath || session.metadata?.path;
     const canOpenProjectSettings = isAdmin && Boolean(projectSettingsMachineId && session.metadata?.path && projectSettingsPath);
-    const projectManagedSettings = React.useMemo(
-        () => (projectSettingsMachineId && projectSettingsPath
-            ? getProjectManagedSettings(projectSettingsMap, projectSettingsMachineId, projectSettingsPath)
-            : undefined),
-        [projectSettingsMap, projectSettingsMachineId, projectSettingsPath],
-    );
-    const projectSettingsName = React.useMemo(
-        () => (projectSettingsPath ? extractProjectName(projectSettingsPath) : ''),
-        [projectSettingsPath],
-    );
-    const projectSettingsSubtitle = React.useMemo(() => {
-        if (projectManagedSettings && !isProjectManagedSettingsEmpty(projectManagedSettings)) {
-            if (projectManagedSettings.defaultAgent) {
-                return t('projectSettings.configuredSummaryAgent', {
-                    agent: formatAgentLabel(projectManagedSettings.defaultAgent),
-                });
-            }
-            return t('projectSettings.configuredBadge');
-        }
-        return t('projectSettings.entrySubtitle');
-    }, [projectManagedSettings]);
+    const projectSettingsName = useProjectDisplayName(projectSettingsMachineId, projectSettingsPath, {
+        homeDir: session.metadata?.homeDir,
+    });
     const sessionResources = useSessionResources(session.id);
     const resourceCount = sessionResources.resources.length;
     const gitStatus = useSessionGitStatus(session.id);
@@ -859,9 +835,8 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     {canOpenProjectSettings && (
                         <Item
                             title={t('projectSettings.title')}
-                            subtitle={projectSettingsSubtitle}
                             detail={projectSettingsName || undefined}
-                            icon={<Ionicons name="settings-outline" size={29} color="#007AFF" />}
+                            icon={<Ionicons name="settings-outline" size={27} color="#007AFF" />}
                             onPress={handleOpenProjectSettings}
                         />
                     )}
@@ -873,7 +848,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                         <Item
                             title={t('sessionInfo.muteNotifications')}
                             subtitle={t('sessionInfo.muteNotificationsSubtitle')}
-                            icon={<Ionicons name={notificationsMuted ? 'notifications-off-outline' : 'notifications-outline'} size={29} color={notificationsMuted ? theme.colors.textSecondary : '#007AFF'} />}
+                            icon={<Ionicons name="notifications-off-outline" size={29} color="#007AFF" />}
                             rightElement={
                                 <Switch
                                     value={notificationsMuted}

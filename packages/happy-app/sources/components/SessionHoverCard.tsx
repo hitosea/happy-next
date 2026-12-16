@@ -14,6 +14,7 @@ import type { Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { agentModelName, formatLastSeen, formatPathRelativeToHome, getSessionName, useSessionStatus } from '@/utils/sessionUtils';
+import { useProjectCustomName } from '@/hooks/useProjectDisplayName';
 import { StatusDot } from './StatusDot';
 import { getMachineDisplayName } from './sessionListScope';
 import type { ScrollTarget } from './sessionContextMenuScroll';
@@ -256,7 +257,13 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const nameCache = useLocalSetting('machineNameCache');
 
     const metadata = session.metadata;
-    const path = metadata?.path ? formatPathRelativeToHome(metadata.path, metadata.homeDir) : null;
+    // The full path stays; a project the user renamed leads with its name, which the path no longer shows.
+    const customProjectName = useProjectCustomName(machineId, metadata?.path, {
+        worktreeBasePath: metadata?.worktreeBasePath,
+        homeDir: metadata?.homeDir,
+    });
+    const fullPath = metadata?.path ? formatPathRelativeToHome(metadata.path, metadata.homeDir) : null;
+    const path = fullPath && customProjectName ? `${customProjectName} · ${fullPath}` : fullPath;
     const machineName = machineId ? getMachineDisplayName(machine ?? undefined, machineId, nameCache) : null;
     const local = resolveLocalModelDisplay(session.modelMode);
     const model = formatModelDisplay(agentModelName(metadata, metadata?.model), metadata?.reasoningEffort)

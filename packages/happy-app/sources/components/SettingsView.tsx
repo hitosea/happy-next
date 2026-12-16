@@ -29,7 +29,7 @@ import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
-import { buildProjectSettingsHref, collectKnownProjects } from '@/utils/projectSettings';
+import { buildProjectSettingsHref, collectKnownProjects, hasProjectSessionOverrides } from '@/utils/projectSettings';
 import { formatPathRelativeToHome } from '@/utils/sessionUtils';
 import { formatAgentLabel } from '@/components/projectSettings/shared';
 
@@ -324,7 +324,9 @@ export const SettingsView = React.memo(function SettingsView() {
                             || t('projectSettings.unknownMachine');
                         const formattedPath = formatPathRelativeToHome(project.path, machine?.metadata?.homeDir);
                         const subtitle = `${machineName} · ${formattedPath}`;
-                        const detail = project.hasManagedSettings
+                        // A custom name alone is not a configuration: it shows as the title already.
+                        const hasOverrides = hasProjectSessionOverrides(project.managedSettings);
+                        const detail = hasOverrides
                             ? (project.managedSettings?.defaultAgent
                                 ? formatAgentLabel(project.managedSettings.defaultAgent)
                                 : t('projectSettings.configuredBadge'))
@@ -341,7 +343,7 @@ export const SettingsView = React.memo(function SettingsView() {
                                     <Ionicons
                                         name="folder-outline"
                                         size={29}
-                                        color={project.hasManagedSettings || project.activeSessionCount > 0 ? '#007AFF' : theme.colors.textSecondary}
+                                        color={hasOverrides || project.activeSessionCount > 0 ? '#007AFF' : theme.colors.textSecondary}
                                     />
                                 }
                                 onPress={() => router.push(buildProjectSettingsHref(project.machineId, project.path) as any)}

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { ModalState, ModalConfig, ModalContextValue } from './types';
 import { Modal } from './ModalManager';
 import { WebAlertModal } from './components/WebAlertModal';
@@ -50,12 +50,12 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
         Modal.setFunctions(showModal, hideModal, hideAllModals);
     }, [showModal, hideModal, hideAllModals]);
 
-    const contextValue: ModalContextValue = {
+    const contextValue: ModalContextValue = useMemo(() => ({
         state,
         showModal,
         hideModal,
         hideAllModals
-    };
+    }), [state, showModal, hideModal, hideAllModals]);
 
     const currentModal = state.modals[state.modals.length - 1];
 
@@ -86,7 +86,6 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
                             onClose={() => hideModal(currentModal.id)}
                             onConfirm={(value) => {
                                 Modal.resolvePrompt(currentModal.id, value);
-                                hideModal(currentModal.id);
                             }}
                         />
                     )}

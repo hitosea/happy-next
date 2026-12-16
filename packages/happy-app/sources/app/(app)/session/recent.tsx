@@ -6,6 +6,7 @@ import { useAllSessions, useAllMachines, storage } from '@/sync/storage';
 import { Session } from '@/sync/storageTypes';
 import { getSessionName, getSessionSubtitle } from '@/utils/sessionUtils';
 import { SessionProjectLabelsContext, useSessionProjectLabels } from '@/hooks/useSessionProjectLabel';
+import { useProjectDisplayNameResolver } from '@/hooks/useProjectDisplayName';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { NativeMenu } from '@/components/NativeMenu';
@@ -292,6 +293,7 @@ function SessionHistory() {
         autoLoadPageCountRef.current = 0;
     }, [selectedMachineId, selectedAgent, searchQuery]);
 
+    const resolveProjectName = useProjectDisplayNameResolver();
     const filteredSessions = React.useMemo(() => {
         let result = mergedSessions;
 
@@ -309,12 +311,19 @@ function SessionHistory() {
             result = result.filter(session => {
                 const name = getSessionName(session).toLowerCase();
                 const subtitle = getSessionSubtitle(session).toLowerCase();
-                return name.includes(query) || subtitle.includes(query);
+                // Also by the project's name as shown, which may be a custom one.
+                const projectName = session.metadata?.path
+                    ? resolveProjectName(session.metadata.machineId, session.metadata.path, {
+                        worktreeBasePath: session.metadata.worktreeBasePath,
+                        homeDir: session.metadata.homeDir,
+                    }).toLowerCase()
+                    : '';
+                return name.includes(query) || subtitle.includes(query) || projectName.includes(query);
             });
         }
 
         return result;
-    }, [mergedSessions, selectedMachineId, selectedAgent, searchQuery]);
+    }, [mergedSessions, selectedMachineId, selectedAgent, searchQuery, resolveProjectName]);
 
     const groupedItems = React.useMemo(() => {
         return groupSessionsByDate(filteredSessions);

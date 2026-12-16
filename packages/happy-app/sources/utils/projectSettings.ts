@@ -1,6 +1,7 @@
 import {
     isModelListingAgent,
     normalizeProjectPath,
+    PROJECT_DISPLAY_NAME_MAX_LENGTH,
     normalizeProjectSettingsKey,
     parseProjectSettingsKey,
     type ProjectAgent,
@@ -83,8 +84,12 @@ export interface KnownProject {
     machineId: string;
     /** Normalized project directory path */
     path: string;
-    /** Directory basename (or root path) */
+    /** Name shown for the project: its custom `displayName`, or else the directory basename. */
     name: string;
+    /** Directory basename (or root path), whatever the project is called. */
+    directoryName: string;
+    /** The user-defined project name, when one is set. */
+    customName?: string;
     hasManagedSettings: boolean;
     managedSettings?: ProjectManagedSettings;
     sessionCount: number;
@@ -145,6 +150,22 @@ export function extractProjectName(rawPath: string): string {
 }
 
 /**
+ * Cleans a user-entered project display name: trims it and caps it at
+ * `PROJECT_DISPLAY_NAME_MAX_LENGTH` characters. Returns `undefined` — meaning "use the directory
+ * name" — when it is empty or, given the project's path, the same as its directory name.
+ */
+export function sanitizeProjectDisplayName(
+    raw: string | null | undefined,
+    path?: string | null,
+): string | undefined {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = Array.from(raw.trim()).slice(0, PROJECT_DISPLAY_NAME_MAX_LENGTH).join('').trim();
+    if (!trimmed) return undefined;
+    if (path && trimmed === extractProjectName(path)) return undefined;
+    return trimmed;
+}
+
+/**
  * Finds the stored `ProjectManagedSettings` for `(machineId, path)`, checking the canonical
  * normalized key first and falling back to any equivalent unnormalized key.
  */
@@ -179,6 +200,7 @@ export function isProjectManagedSettingsEmpty(
     value: ProjectManagedSettings | null | undefined,
 ): boolean {
     if (!value) return true;
+    if (value.displayName?.trim()) return false;
     if (value.defaultAgent) return false;
     if (value.defaultModelMode?.trim()) return false;
     if (value.defaultPermissionMode) return false;
@@ -193,12 +215,29 @@ export function isProjectManagedSettingsEmpty(
 }
 
 /**
+ * Returns true if the settings entry overrides how sessions start (agent, model, permissions, MCP,
+ * env vars) — anything beyond the project's custom name, which is shown as its name instead.
+ */
+export function hasProjectSessionOverrides(
+    value: ProjectManagedSettings | null | undefined,
+): boolean {
+    return !!value && !isProjectManagedSettingsEmpty({ ...value, displayName: undefined });
+}
+
+/**
  * Cleans and normalizes a `ProjectManagedSettings` object, returning `null` if no overrides remain.
+ * Given the project's `path`, a `displayName` equal to its directory name is dropped as well.
  */
 export function sanitizeProjectManagedSettings(
     value: ProjectManagedSettings,
+    options?: { path?: string | null },
 ): ProjectManagedSettings | null {
     const next: ProjectManagedSettings = {};
+
+    const displayName = sanitizeProjectDisplayName(value.displayName, options?.path);
+    if (displayName) {
+        next.displayName = displayName;
+    }
 
     if (value.defaultAgent) {
         next.defaultAgent = value.defaultAgent;
@@ -289,7 +328,7 @@ export function mergeProjectManagedSettings(
         ...patch,
     };
 
-    const sanitized = sanitizeProjectManagedSettings(merged);
+    const sanitized = sanitizeProjectManagedSettings(merged, { path: normalizedPath });
     if (!sanitized) {
         delete nextMap[canonicalKey];
         return nextMap;
@@ -477,11 +516,13 @@ export function collectKnownProjects(input: CollectKnownProjectsInput): KnownPro
         const key = normalizeProjectSettingsKey(cleanMachineId, normalizedPath);
         let entry = byKey.get(key);
         if (!entry) {
+            const directoryName = extractProjectName(normalizedPath);
             entry = {
                 key,
                 machineId: cleanMachineId,
                 path: normalizedPath,
-                name: extractProjectName(normalizedPath),
+                name: directoryName,
+                directoryName,
                 hasManagedSettings: false,
                 sessionCount: 0,
                 activeSessionCount: 0,
@@ -536,10 +577,14 @@ export function collectKnownProjects(input: CollectKnownProjectsInput): KnownPro
             if (!parsed) continue;
             const entry = ensureEntry(parsed.machineId, parsed.path, 'settings');
             if (!entry) continue;
-            const sanitized = sanitizeProjectManagedSettings(managed);
+            const sanitized = sanitizeProjectManagedSettings(managed, { path: entry.path });
             if (sanitized) {
                 entry.hasManagedSettings = true;
                 entry.managedSettings = sanitized;
+                if (sanitized.displayName) {
+                    entry.customName = sanitized.displayName;
+                    entry.name = sanitized.displayName;
+                }
                 if (sanitized.updatedAt && sanitized.updatedAt > entry.lastActivityAt) {
                     entry.lastActivityAt = sanitized.updatedAt;
                 }

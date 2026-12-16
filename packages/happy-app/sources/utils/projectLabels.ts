@@ -1,33 +1,62 @@
 export type ProjectLabel = {
-    /** The project's directory name — for a worktree, the repository's. */
+    /**
+     * The project's name: its custom name when the user gave it one, else its directory name — for
+     * a worktree, the repository's.
+     */
     name: string;
     /** The worktree's name, for a path in a repository's `.dev/worktree/`. */
     worktree?: string;
     /**
-     * The parent directory, only where other projects have the same name: as many of its last
-     * directories as it takes to tell them apart (`…/wwwroot`), or all of it.
+     * Where the project is, only where other projects have the same name: as many of the last
+     * directories of its parent directory as it takes to tell them apart (`…/wwwroot`), or all of
+     * it. For a project renamed away from its directory name, of its own directory instead, which
+     * its name no longer shows.
      */
     parent?: string;
 };
 
-const WORKTREE = /^(.*)\/\.dev\/worktree\/(.+)$/;
+/** A project path to name, optionally under a key of its own and with its custom name. */
+export type ProjectLabelInput = {
+    /** Paths as displayed (`~/…`). */
+    path: string;
+    /** What the label is keyed by; the path when absent. */
+    key?: string;
+    /** The user's name for the project, which, set, replaces its directory name. */
+    name?: string;
+};
 
-// Names for project paths: the directory name, with the parent directory added for the paths that
-// share their name. Takes paths as displayed (`~/…`), keyed by them.
-export function projectLabels(paths: readonly string[]): Map<string, ProjectLabel> {
-    const parsed = Array.from(new Set(paths), path => {
-        const worktree = path.match(WORKTREE);
+/** A path in a repository's `.dev/worktree/`: the repository's path, then the worktree's name. */
+export const WORKTREE_PATH_PATTERN = /^(.*)\/\.dev\/worktree\/(.+)$/;
+
+// Names for project paths: the custom name or else the directory name, with where the project is
+// added for the projects that share their final name — so renaming one of two same-named projects
+// drops the detail from both, and two projects renamed alike gain one. Takes paths as displayed
+// (`~/…`), keyed by them unless given keys of their own.
+export function projectLabels(inputs: readonly (string | ProjectLabelInput)[]): Map<string, ProjectLabel> {
+    const unique = new Map<string, ProjectLabelInput>();
+    for (const input of inputs) {
+        const entry = typeof input === 'string' ? { path: input } : input;
+        const key = entry.key ?? entry.path;
+        if (!unique.has(key)) unique.set(key, entry);
+    }
+
+    const parsed = Array.from(unique, ([key, { path, name }]) => {
+        const worktree = path.match(WORKTREE_PATH_PATTERN);
         const project = worktree ? worktree[1] || '/' : path;
         const parts = project.split('/').filter(Boolean);
         const slash = project.lastIndexOf('/');
+        const directoryName = parts.at(-1) ?? project;
+        const customName = name?.trim() && name.trim() !== directoryName ? name.trim() : undefined;
+        // The home directory and the root have no parent.
+        const parent = parts.length > 1 || project.startsWith('/') && parts.length === 1
+            ? project.slice(0, slash) || '/'
+            : undefined;
         return {
-            path,
+            key,
             project,
-            label: { name: parts.at(-1) ?? project, worktree: worktree?.[2] } as ProjectLabel,
-            // The home directory and the root have no parent.
-            parent: parts.length > 1 || project.startsWith('/') && parts.length === 1
-                ? project.slice(0, slash) || '/'
-                : undefined,
+            label: { name: customName ?? directoryName, worktree: worktree?.[2] } as ProjectLabel,
+            // A renamed project is told apart by its directory, which its name no longer shows.
+            locator: customName ? project : parent,
         };
     });
 
@@ -38,13 +67,13 @@ export function projectLabels(paths: readonly string[]): Map<string, ProjectLabe
     }
     for (const clashing of clashes.values()) {
         if (new Set(clashing.map(entry => entry.project)).size < 2) continue;
-        const parents = shortestDistinct(clashing.flatMap(entry => entry.parent ?? []));
+        const locators = shortestDistinct(clashing.flatMap(entry => entry.locator ?? []));
         for (const entry of clashing) {
-            if (entry.parent) entry.label.parent = parents.get(entry.parent);
+            if (entry.locator) entry.label.parent = locators.get(entry.locator);
         }
     }
 
-    return new Map(parsed.map(entry => [entry.path, entry.label]));
+    return new Map(parsed.map(entry => [entry.key, entry.label]));
 }
 
 // The last directories of each path, as many as tell it apart from the others: `…/b/c`, or the path

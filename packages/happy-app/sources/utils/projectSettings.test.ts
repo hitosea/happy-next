@@ -13,6 +13,7 @@ import {
     getInstalledMachineAgents,
     getProjectManagedSettings,
     getProjectMcpOverride,
+    hasProjectSessionOverrides,
     isNativeProjectSettingsModule,
     isProjectManagedSettingsEmpty,
     isProjectSettingsModuleId,
@@ -20,6 +21,7 @@ import {
     removeProjectManagedSettings,
     resolveInitialProjectSettingsModule,
     resolveWideFallbackModule,
+    sanitizeProjectDisplayName,
     sanitizeProjectManagedSettings,
     setProjectMcpOverride,
     shouldShowClaudeMemoryModule,
@@ -167,6 +169,49 @@ describe('projectSettings utilities', () => {
         });
     });
 
+    describe('project displayName', () => {
+        it('trims and caps custom names, dropping empty ones and ones equal to the directory name', () => {
+            expect(sanitizeProjectDisplayName('  My App  ')).toBe('My App');
+            expect(sanitizeProjectDisplayName('   ')).toBeUndefined();
+            expect(sanitizeProjectDisplayName(undefined)).toBeUndefined();
+            expect(sanitizeProjectDisplayName('x'.repeat(80))).toBe('x'.repeat(64));
+            // Counted in characters, so emoji are never split
+            expect(sanitizeProjectDisplayName('😀'.repeat(70))).toBe('😀'.repeat(64));
+            expect(sanitizeProjectDisplayName('happy-next', '/Users/alice/happy-next')).toBeUndefined();
+            expect(sanitizeProjectDisplayName(' Happy ', '/Users/alice/happy-next')).toBe('Happy');
+        });
+
+        it('treats a displayName as a meaningful setting, but not as a session override', () => {
+            expect(isProjectManagedSettingsEmpty({ displayName: 'Happy' })).toBe(false);
+            expect(isProjectManagedSettingsEmpty({ displayName: '  ' })).toBe(true);
+            expect(hasProjectSessionOverrides({ displayName: 'Happy' })).toBe(false);
+            expect(hasProjectSessionOverrides({ displayName: 'Happy', defaultAgent: 'codex' })).toBe(true);
+            expect(hasProjectSessionOverrides(undefined)).toBe(false);
+        });
+
+        it('sanitizes displayName with the project path in mind', () => {
+            expect(sanitizeProjectManagedSettings({ displayName: '  Happy  ' })).toEqual({ displayName: 'Happy' });
+            expect(sanitizeProjectManagedSettings({ displayName: 'app' }, { path: '/repo/app' })).toBeNull();
+            expect(sanitizeProjectManagedSettings({ displayName: 'app', defaultAgent: 'codex' }, { path: '/repo/app' }))
+                .toEqual({ defaultAgent: 'codex' });
+        });
+
+        it('sets, renames and clears a displayName through merge, keeping other settings', () => {
+            const named = mergeProjectManagedSettings({}, 'm1', '/repo/app/', { displayName: ' Main App ' }, 100);
+            expect(named).toEqual({ 'm1:/repo/app': { displayName: 'Main App', updatedAt: 100 } });
+
+            const withAgent = mergeProjectManagedSettings(named, 'm1', '/repo/app', { defaultAgent: 'codex' }, 200);
+            expect(withAgent['m1:/repo/app']).toEqual({ displayName: 'Main App', defaultAgent: 'codex', updatedAt: 200 });
+
+            // Empty restores the directory name; the other settings stay
+            const cleared = mergeProjectManagedSettings(withAgent, 'm1', '/repo/app', { displayName: undefined }, 300);
+            expect(cleared['m1:/repo/app']).toEqual({ defaultAgent: 'codex', updatedAt: 300 });
+
+            // The directory name itself is no custom name: nothing left, so the entry goes
+            expect(mergeProjectManagedSettings(named, 'm1', '/repo/app', { displayName: 'app' }, 400)).toEqual({});
+        });
+    });
+
     describe('slugifyMemoryFilename', () => {
         it('produces safe ASCII .md filenames, avoids collisions and MEMORY.md', () => {
             expect(slugifyMemoryFilename('Always run typecheck', 'feedback', [])).toBe(
@@ -252,6 +297,28 @@ describe('projectSettings utilities', () => {
 
             const docs = projects[3];
             expect(docs.sources).toEqual(['favorite']);
+        });
+
+        it('names projects by their custom displayName, keeping the directory name', () => {
+            const projects = collectKnownProjects({
+                recentMachinePaths: [
+                    { machineId: 'm1', path: '/repo/zeta' },
+                    { machineId: 'm1', path: '/repo/alpha' },
+                ],
+                projectSettings: {
+                    'm1:/repo/zeta': { displayName: 'Aardvark' },
+                    // The directory name stored as a "custom" name is ignored
+                    'm1:/repo/alpha': { displayName: 'alpha', defaultAgent: 'codex' },
+                },
+            });
+            const zeta = projects.find((p) => p.path === '/repo/zeta')!;
+            expect(zeta.name).toBe('Aardvark');
+            expect(zeta.customName).toBe('Aardvark');
+            expect(zeta.directoryName).toBe('zeta');
+            const alpha = projects.find((p) => p.path === '/repo/alpha')!;
+            expect(alpha.name).toBe('alpha');
+            expect(alpha.customName).toBeUndefined();
+            expect(alpha.managedSettings).toEqual({ defaultAgent: 'codex' });
         });
     });
 

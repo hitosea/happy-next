@@ -165,7 +165,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -211,7 +210,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -257,7 +255,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -305,7 +302,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -358,7 +354,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -420,7 +415,6 @@ describe('settings', () => {
                 favoriteDirectories: [],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -492,7 +486,6 @@ describe('settings', () => {
                 favoriteDirectories: ['~/src', '~/Desktop', '~/Documents'],
                 favoriteMachines: [],
                 machineOrder: [],
-                showFullProjectPath: false,
                 hideIdleMachines: false,
                 machineAvatars: {},
                 sessionAvatars: {},
@@ -593,35 +586,35 @@ describe('settings', () => {
     describe('version-mismatch scenario (bug fix)', () => {
         it('should preserve pending changes when merging server settings', () => {
             // Simulates the bug scenario:
-            // 1. User enables showFullProjectPath (local change)
+            // 1. User enables hideIdleMachines (local change)
             // 2. Version-mismatch occurs (server has newer version from another device)
             // 3. Server settings don't have the flag (it was added by this device)
             // 4. Merge should preserve the pending change
 
             const serverSettings: Partial<Settings> = {
                 // Server settings from another device (version 11)
-                // Missing showFullProjectPath because other device doesn't have it
+                // Missing hideIdleMachines because other device doesn't have it
                 wrapLinesInDiffs: true,
                 machineOrder: ['server-machine']
             };
 
             const pendingChanges: Partial<Settings> = {
                 // User's local changes that haven't synced yet
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 machineOrder: ['local-machine']
             };
 
             // Parse server settings (fills in defaults for missing fields)
             const parsedServerSettings = settingsParse(serverSettings);
 
-            // Verify server settings default showFullProjectPath to false
-            expect(parsedServerSettings.showFullProjectPath).toBe(false);
+            // Verify server settings default hideIdleMachines to false
+            expect(parsedServerSettings.hideIdleMachines).toBe(false);
 
             // Apply pending changes on top of server settings
             const mergedSettings = applySettings(parsedServerSettings, pendingChanges);
 
             // CRITICAL: Pending changes should override defaults
-            expect(mergedSettings.showFullProjectPath).toBe(true);
+            expect(mergedSettings.hideIdleMachines).toBe(true);
             expect(mergedSettings.machineOrder).toEqual(pendingChanges.machineOrder);
             expect(mergedSettings.wrapLinesInDiffs).toBe(true); // Preserved from server
         });
@@ -633,14 +626,14 @@ describe('settings', () => {
             });
 
             const pendingChanges: Partial<Settings> = {
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 experiments: true,
                 machineOrder: []
             };
 
             const merged = applySettings(serverSettings, pendingChanges);
 
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             expect(merged.experiments).toBe(true);
             expect(merged.wrapLinesInDiffs).toBe(false); // From server
         });
@@ -649,37 +642,37 @@ describe('settings', () => {
             const serverSettings = settingsParse({});  // Server has no settings
 
             const pendingChanges: Partial<Settings> = {
-                showFullProjectPath: true
+                hideIdleMachines: true
             };
 
             const merged = applySettings(serverSettings, pendingChanges);
 
             // Pending change should override default
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             // Other fields use defaults
             expect(merged.wrapLinesInDiffs).toBe(false);
         });
 
         it('should preserve user flag when server lacks field', () => {
             // Exact bug scenario:
-            // Server has old settings without showFullProjectPath
+            // Server has old settings without hideIdleMachines
             const serverSettings = settingsParse({
                 schemaVersion: 1,
                 wrapLinesInDiffs: false,
-                // showFullProjectPath: NOT PRESENT
+                // hideIdleMachines: NOT PRESENT
             });
 
             // User enabled flag locally (in pending)
             const pendingChanges: Partial<Settings> = {
-                showFullProjectPath: true
+                hideIdleMachines: true
             };
 
             // Merge for version-mismatch retry
             const merged = applySettings(serverSettings, pendingChanges);
 
-            // BUG WOULD BE: merged.showFullProjectPath = false (from defaults)
-            // FIX IS: merged.showFullProjectPath = true (from pending)
-            expect(merged.showFullProjectPath).toBe(true);
+            // BUG WOULD BE: merged.hideIdleMachines = false (from defaults)
+            // FIX IS: merged.hideIdleMachines = true (from pending)
+            expect(merged.hideIdleMachines).toBe(true);
         });
 
         it('should handle accumulating pending changes across syncs', () => {
@@ -693,7 +686,7 @@ describe('settings', () => {
 
             // First pending change
             const pending1: Partial<Settings> = {
-                showFullProjectPath: true
+                hideIdleMachines: true
             };
 
             // Accumulate second change (simulates line 298: this.pendingSettings = { ...this.pendingSettings, ...delta })
@@ -706,7 +699,7 @@ describe('settings', () => {
             const merged = applySettings(serverSettings, pending2);
 
             // Both pending changes preserved
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             expect(merged.machineOrder).toHaveLength(1);
             expect(merged.machineOrder[0]).toBe('test-machine');
             // Server settings preserved
@@ -727,14 +720,14 @@ describe('settings', () => {
 
             // Device A's pending change
             const deviceAPending: Partial<Settings> = {
-                showFullProjectPath: true
+                hideIdleMachines: true
             };
 
             // Device A merges and retries
             const merged = applySettings(serverSettingsV11, deviceAPending);
 
             // Device A's flag preserved
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             // Device B's machine order preserved
             expect(merged.machineOrder).toHaveLength(1);
             expect(merged.machineOrder[0]).toBe('device-b-machine');
@@ -746,18 +739,18 @@ describe('settings', () => {
             // One POSTs first, other gets version-mismatch
 
             const serverSettings = settingsParse({
-                showFullProjectPath: false  // Device B won
+                hideIdleMachines: false  // Device B won
             });
 
             const deviceAPending: Partial<Settings> = {
-                showFullProjectPath: true  // Device A's conflicting change
+                hideIdleMachines: true  // Device A's conflicting change
             };
 
             // Device A merges (its pending overrides server)
             const merged = applySettings(serverSettings, deviceAPending);
 
             // Device A's value wins (last-write-wins for pending changes)
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
         });
 
         it('should handle server settings with extra fields + pending changes', () => {
@@ -769,14 +762,14 @@ describe('settings', () => {
             });
 
             const pendingChanges: Partial<Settings> = {
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 experiments: true
             };
 
             const merged = applySettings(serverSettings, pendingChanges);
 
             // Pending changes applied
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             expect(merged.experiments).toBe(true);
             // Server fields preserved
             expect(merged.wrapLinesInDiffs).toBe(true);
@@ -786,7 +779,7 @@ describe('settings', () => {
 
         it('should handle empty pending (no local changes)', () => {
             const serverSettings = settingsParse({
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 wrapLinesInDiffs: true
             });
 
@@ -807,7 +800,7 @@ describe('settings', () => {
 
             const pendingChanges: Partial<Settings> = {
                 wrapLinesInDiffs: true,
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 analyticsOptOut: true
             };
 
@@ -815,7 +808,7 @@ describe('settings', () => {
 
             // All pending changes applied
             expect(merged.wrapLinesInDiffs).toBe(true);
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             expect(merged.analyticsOptOut).toBe(true);
             // Un-changed field from server
             expect(merged.experiments).toBe(false);
@@ -830,7 +823,7 @@ describe('settings', () => {
             });
 
             const pendingChanges: Partial<Settings> = {
-                showFullProjectPath: true,
+                hideIdleMachines: true,
                 machineOrder: ['local-machine-1'],
                 machineAvatars: {
                     'machine-2': { icon: 'laptop', color: 'green' }
@@ -840,13 +833,36 @@ describe('settings', () => {
             const merged = applySettings(serverSettings, pendingChanges);
 
             // Pending changes completely override (not deep merge)
-            expect(merged.showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
             expect(merged.machineOrder).toEqual(pendingChanges.machineOrder);
             expect(merged.machineAvatars).toEqual(pendingChanges.machineAvatars);
         });
     });
 
+    describe('retired showFullProjectPath', () => {
+        it('is no longer a known setting with a default', () => {
+            expect('showFullProjectPath' in settingsDefaults).toBe(false);
+            expect('showFullProjectPath' in settingsParse({})).toBe(false);
+        });
+
+        it('passes through from older accounts untouched, for older clients still reading it', () => {
+            const parsed = settingsParse({ showFullProjectPath: true, wrapLinesInDiffs: true });
+            expect((parsed as any).showFullProjectPath).toBe(true);
+            expect(parsed.wrapLinesInDiffs).toBe(true);
+            const merged = applySettings(parsed, { hideIdleMachines: true });
+            expect((merged as any).showFullProjectPath).toBe(true);
+            expect(merged.hideIdleMachines).toBe(true);
+        });
+    });
+
     describe('projectSettings field', () => {
+        it('keeps custom project display names', () => {
+            const parsed = settingsParse({
+                projectSettings: { 'm1:/repo/app': { displayName: 'My App', updatedAt: 1 } },
+            });
+            expect(parsed.projectSettings['m1:/repo/app']?.displayName).toBe('My App');
+        });
+
         it('defaults projectSettings to an empty map', () => {
             expect(settingsDefaults.projectSettings).toEqual({});
             expect(settingsParse({}).projectSettings).toEqual({});

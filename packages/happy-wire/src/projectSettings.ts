@@ -75,7 +75,15 @@ export const ProjectEnvVarSchema = z.object({
 });
 export type ProjectEnvVar = z.infer<typeof ProjectEnvVarSchema>;
 
+/** Maximum length (after trimming) of a user-defined project display name. */
+export const PROJECT_DISPLAY_NAME_MAX_LENGTH = 64;
+
 export const ProjectManagedSettingsSchema = z.object({
+  /**
+   * User-defined project name shown across the app instead of the directory name.
+   * Absent means "use the directory name". Worktrees inherit their repository's name.
+   */
+  displayName: z.string().trim().min(1).max(PROJECT_DISPLAY_NAME_MAX_LENGTH).optional(),
   defaultAgent: ProjectAgentSchema.optional(),
   defaultModelMode: z.string().min(1).optional(),
   defaultPermissionMode: PermissionModeSchema.optional(),

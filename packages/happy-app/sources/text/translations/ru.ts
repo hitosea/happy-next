@@ -598,8 +598,6 @@ export const ru: TranslationStructure = {
         },
         compactSessionView: 'Компактный вид сессий',
         compactSessionViewDescription: 'Отображать активные сессии в более компактном виде',
-        showFullProjectPath: 'Полные пути проектов',
-        showFullProjectPathDescription: 'Показывать в списках сессий полный путь проекта, а не только имя папки',
         hideIdleMachines: 'Скрыть неактивные машины',
         hideIdleMachinesDescription: 'Не показывать в боковой панели машины без активных сессий',
     },
@@ -3080,6 +3078,13 @@ export const ru: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `Показать все ${count} проектов`,
         showLessProjects: 'Свернуть список проектов',
         projectActions: 'Действия проекта',
+        projectName: 'Название проекта',
+        renameProject: 'Переименовать проект',
+        renameProjectDescription: 'Задайте проекту собственное название, которое будет показываться во всём приложении. Оставьте пустым, чтобы использовать имя каталога.',
+        projectNamePlaceholder: 'Название проекта',
+        projectRenamedSuccess: 'Проект переименован',
+        projectNameReset: 'Восстановлено имя каталога',
+        editProjectName: 'Изменить название проекта',
 
         memory: {
             sectionTitle: 'Память проекта (Claude)',

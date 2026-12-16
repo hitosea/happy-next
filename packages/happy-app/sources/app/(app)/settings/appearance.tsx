@@ -26,7 +26,6 @@ export default function AppearanceSettingsScreen() {
     const [wrapLinesInDiffs, setWrapLinesInDiffs] = useSettingMutable('wrapLinesInDiffs');
     const [alwaysShowContextSize, setAlwaysShowContextSize] = useSettingMutable('alwaysShowContextSize');
     const [avatarStyle, setAvatarStyle] = useSettingMutable('avatarStyle');
-    const [showFullProjectPath, setShowFullProjectPath] = useSettingMutable('showFullProjectPath');
     const [hideIdleMachines, setHideIdleMachines] = useSettingMutable('hideIdleMachines');
     const [showThinkingMessages, setShowThinkingMessages] = useSettingMutable('showThinkingMessages');
     const [foldTurnProcess, setFoldTurnProcess] = useSettingMutable('foldTurnProcess');
@@ -106,17 +105,6 @@ export default function AppearanceSettingsScreen() {
                         <Switch
                             value={compactSessionView}
                             onValueChange={setCompactSessionView}
-                        />
-                    }
-                />
-                <Item
-                    title={t('settingsAppearance.showFullProjectPath')}
-                    subtitle={t('settingsAppearance.showFullProjectPathDescription')}
-                    icon={<Ionicons name="folder-outline" size={29} color="#5856D6" />}
-                    rightElement={
-                        <Switch
-                            value={showFullProjectPath}
-                            onValueChange={setShowFullProjectPath}
                         />
                     }
                 />

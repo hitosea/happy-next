@@ -35,9 +35,10 @@ import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
 import { resolveSessionIcon } from '@/components/Avatar';
 import { useCLIDetection } from '@/hooks/useCLIDetection';
+import { useProjectDisplayName } from '@/hooks/useProjectDisplayName';
 import { useAgentModels } from '@/hooks/useAgentModels';
 import { useNewSessionAutocomplete } from '@/hooks/useNewSessionAutocomplete';
-import { formatPathRelativeToHome, getSessionName } from '@/utils/sessionUtils';
+import { getSessionName } from '@/utils/sessionUtils';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { clearNewSessionDraft, loadNewSessionDraft, saveNewSessionDraft } from '@/sync/persistence';
 import { DEFAULT_ALLOWED_TYPES, useImagePicker } from '@/hooks/useImagePicker';
@@ -73,7 +74,7 @@ import {
 import {
     buildProjectSettingsHref,
     getProjectManagedSettings,
-    isProjectManagedSettingsEmpty,
+    hasProjectSessionOverrides,
 } from '@/utils/projectSettings';
 import {
     computeNextMcpMemoryWithProjectOverrides,
@@ -703,8 +704,11 @@ function NewSessionWizard() {
             : undefined),
         [projectSettings, selectedMachineId, selectedPath],
     );
+    // The selected directory by its project's name — its custom name if it has one.
+    // (`~` paths resolve against the selected machine's home directory.)
+    const currentProjectName = useProjectDisplayName(selectedMachineId, selectedPath);
     const hasCurrentProjectSettings = React.useMemo(
-        () => !isProjectManagedSettingsEmpty(currentProjectManagedSettings),
+        () => hasProjectSessionOverrides(currentProjectManagedSettings),
         [currentProjectManagedSettings],
     );
 
@@ -2006,7 +2010,7 @@ function NewSessionWizard() {
                         machineName={selectedMachine?.metadata?.displayName || selectedMachine?.metadata?.host}
                         onMachineClick={handleMachineClick}
                         // The path belongs to the machine row, so it waits for the machines to load rather than showing alone.
-                        currentPath={!selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : formatPathRelativeToHome(selectedPath, selectedMachine.metadata?.homeDir)}
+                        currentPath={!selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : currentProjectName}
                         onPathClick={sessionType === 'worktree' && selectedRepos.length > 0 ? undefined : handlePathClick}
                         onProjectSettingsClick={handleProjectSettingsClick}
                         hasProjectSettings={hasCurrentProjectSettings}

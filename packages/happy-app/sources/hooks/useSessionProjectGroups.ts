@@ -2,7 +2,6 @@ import * as React from 'react';
 import { useAllMachines, useLocalSettingMutable } from '@/sync/storage';
 import { Machine, Session } from '@/sync/storageTypes';
 import { t } from '@/text';
-import { projectLabels } from '@/utils/projectLabels';
 import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
 import { subtreeContainsSession } from '@/components/subsessionTree';
 import { SessionProjectLabel, useSessionProjectLabels } from './useSessionProjectLabel';
@@ -89,12 +88,12 @@ export function useSessionProjectGroups(
             projectGroup.sessions.sort(compareSessionsByLastMessage);
         }
 
-        // By name, whether full paths are shown or not, so switching between them leaves the order be.
-        // By machine, the same project on several machines sits together, its machines by name.
-        const names = projectLabels(Array.from(groups.values(), group => group.path));
+        // By the project's name as shown — its custom name if it has one — so a renamed project
+        // moves to where its new name sorts. By machine, the same project on several machines sits
+        // together, its machines by name.
         const machineName = (group: SessionProjectGroup) => group.machines.values().next().value?.machineName ?? '';
-        return Array.from(groups.values()).sort((a, b) => names.get(a.path)!.name
-            .localeCompare(names.get(b.path)!.name, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path)
+        return Array.from(groups.values()).sort((a, b) => a.label.name
+            .localeCompare(b.label.name, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path)
             || machineName(a).localeCompare(machineName(b)));
     }, [sessions, machinesMap, projectLabel, byMachine, disconnected]);
 }

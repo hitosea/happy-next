@@ -638,8 +638,6 @@ export const ca: TranslationStructure = {
         },
         compactSessionView: 'Vista compacta de sessions',
         compactSessionViewDescription: 'Mostra les sessions actives en un disseny més compacte',
-        showFullProjectPath: 'Camins complets dels projectes',
-        showFullProjectPathDescription: 'Mostra el camí complet de cada projecte a les llistes de sessions en lloc de només el nom del directori',
         hideIdleMachines: 'Amaga les màquines inactives',
         hideIdleMachinesDescription: 'No mostris a la barra lateral les màquines sense sessions actives',
     },
@@ -3070,6 +3068,13 @@ export const ca: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `Mostra tots els ${count} projectes`,
         showLessProjects: 'Mostra menys projectes',
         projectActions: 'Accions del projecte',
+        projectName: 'Nom del projecte',
+        renameProject: 'Canvia el nom del projecte',
+        renameProjectDescription: 'Dona a aquest projecte un nom personalitzat que es mostrarà a tota l\'app. Deixa-ho buit per utilitzar el nom del directori.',
+        projectNamePlaceholder: 'Nom del projecte',
+        projectRenamedSuccess: 'Projecte reanomenat',
+        projectNameReset: 'S\'ha restaurat el nom del directori',
+        editProjectName: 'Edita el nom del projecte',
 
         memory: {
             sectionTitle: 'Memòria del projecte (Claude)',

@@ -1,5 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, TextInput, Pressable, StyleSheet, KeyboardTypeOptions, Platform, useWindowDimensions } from 'react-native';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { View, Text, TextInput, Pressable, StyleSheet, KeyboardTypeOptions, useWindowDimensions, Keyboard } from 'react-native';
 import { BaseModal } from './BaseModal';
 import { PromptModalConfig } from '../types';
 import { Modal } from '../ModalManager';
@@ -22,29 +22,36 @@ export function WebPromptModal({ config, onClose, onConfirm }: WebPromptModalPro
     const { width: windowWidth } = useWindowDimensions();
     const [inputValue, setInputValue] = useState(config.defaultValue || '');
     const [checkboxChecked, setCheckboxChecked] = useState(config.checkbox?.defaultValue ?? false);
+    const [visible, setVisible] = useState(true);
     const inputRef = useRef<TextInput>(null);
-
-    useEffect(() => {
-        // Auto-focus the input when modal opens
-        const timer = setTimeout(() => {
-            inputRef.current?.focus();
-        }, 100);
-        return () => clearTimeout(timer);
-    }, []);
+    const closingRef = useRef(false);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
 
     useEffect(() => {
         Modal.setCheckboxState(config.id, checkboxChecked);
     }, [checkboxChecked, config.id]);
 
-    const handleCancel = () => {
-        onConfirm(null);
-        onClose();
-    };
+    // A modal shown over this one mid-fade unmounts it; it still has to leave the stack
+    useEffect(() => () => {
+        if (closingRef.current) onCloseRef.current();
+    }, []);
 
-    const handleConfirm = () => {
-        onConfirm(inputValue);
-        onClose();
-    };
+    const dismissWithValue = useCallback((value: string | null) => {
+        if (closingRef.current) return;
+        closingRef.current = true;
+        Keyboard.dismiss();
+        onConfirm(value);
+        setVisible(false);
+    }, [onConfirm]);
+
+    const handleCancel = useCallback(() => {
+        dismissWithValue(null);
+    }, [dismissWithValue]);
+
+    const handleConfirm = useCallback(() => {
+        dismissWithValue(inputValue);
+    }, [dismissWithValue, inputValue]);
 
     const getKeyboardType = (): KeyboardTypeOptions => {
         switch (config.inputType) {
@@ -59,7 +66,7 @@ export function WebPromptModal({ config, onClose, onConfirm }: WebPromptModalPro
 
     const modalWidth = Math.min(config.width ?? DEFAULT_MODAL_WIDTH, windowWidth - MODAL_HORIZONTAL_MARGIN);
 
-    const styles = StyleSheet.create({
+    const styles = useMemo(() => StyleSheet.create({
         container: {
             backgroundColor: theme.colors.surface,
             borderRadius: 14,
@@ -132,10 +139,10 @@ export function WebPromptModal({ config, onClose, onConfirm }: WebPromptModalPro
         cancelText: {
             fontWeight: '400'
         }
-    });
+    }), [theme, modalWidth]);
 
     return (
-        <BaseModal visible={true} onClose={handleCancel} closeOnBackdrop={false}>
+        <BaseModal visible={visible} onClose={handleCancel} onExited={onClose} closeOnBackdrop={false}>
             <View style={styles.container}>
                 <View style={styles.content}>
                     <Text style={[styles.title, Typography.default('semiBold')]}>
@@ -157,7 +164,7 @@ export function WebPromptModal({ config, onClose, onConfirm }: WebPromptModalPro
                         secureTextEntry={config.inputType === 'secure-text'}
                         autoCapitalize="none"
                         autoCorrect={false}
-                        autoFocus={Platform.OS === 'web'}
+                        autoFocus={true}
                         onSubmitEditing={handleConfirm}
                         returnKeyType="done"
                     />

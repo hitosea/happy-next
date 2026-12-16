@@ -653,8 +653,6 @@ export const en: TranslationStructure = {
         },
         compactSessionView: 'Compact Session View',
         compactSessionViewDescription: 'Show active sessions in a more compact layout',
-        showFullProjectPath: 'Full Project Paths',
-        showFullProjectPathDescription: 'Show each project\'s full path in session lists instead of just its directory name',
         hideIdleMachines: 'Hide idle machines',
         hideIdleMachinesDescription: 'Leave machines without active sessions out of the sidebar',
     },
@@ -3087,6 +3085,13 @@ export const en: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `Show all ${count} projects`,
         showLessProjects: 'Show fewer projects',
         projectActions: 'Project actions',
+        projectName: 'Project Name',
+        renameProject: 'Rename Project',
+        renameProjectDescription: 'Give this project a custom name, shown across the app. Leave empty to use the directory name.',
+        projectNamePlaceholder: 'Project name',
+        projectRenamedSuccess: 'Project renamed',
+        projectNameReset: 'Restored the directory name',
+        editProjectName: 'Edit project name',
 
         memory: {
             sectionTitle: 'Agent Project Memory (Claude)',

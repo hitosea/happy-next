@@ -12,6 +12,7 @@ import { layout } from '@/components/layout';
 import { t } from '@/text';
 import { MultiTextInput, MultiTextInputHandle } from '@/components/MultiTextInput';
 import { formatPathRelativeToHome } from '@/utils/sessionUtils';
+import { getCustomProjectDisplayName } from '@/utils/projectDisplayName';
 import { resolveAbsolutePath } from '@/utils/pathUtils';
 import { useDirectoryCompletions } from '@/utils/pathCompletion';
 import { useKeyboardState } from 'react-native-keyboard-controller';
@@ -94,6 +95,7 @@ export default function PathPickerScreen() {
     const sessions = useSessions();
     const inputRef = useRef<MultiTextInputHandle>(null);
     const recentMachinePaths = useSetting('recentMachinePaths');
+    const projectSettings = useSetting('projectSettings');
     // The list makes room for the keyboard by an inset of its own: iOS's automatic keyboard insets
     // also move the scroll offset, and under the soft header they leave the field behind it.
     const keyboardHeight = useKeyboardState((state) => state.height);
@@ -158,6 +160,14 @@ export default function PathPickerScreen() {
         return recentPaths.slice(0, MAX_COMPLETIONS).map((path) => formatPathRelativeToHome(path, homeDir));
     }, [homeDir, recentPaths]);
 
+    // The path stays what is listed and entered; a project the user renamed shows its name beneath.
+    const customNameOf = React.useCallback((path: string) => getCustomProjectDisplayName(
+        projectSettings,
+        params.machineId,
+        resolveAbsolutePath(path, homeDir),
+        { homeDir },
+    ), [projectSettings, params.machineId, homeDir]);
+
     const recentPathMatches = React.useMemo(() => {
         const query = customPath.trim().toLowerCase();
         if (!query) return recentPathDisplays;
@@ -165,10 +175,11 @@ export default function PathPickerScreen() {
             .map((path) => formatPathRelativeToHome(path, homeDir))
             .filter((path) => {
                 return path.toLowerCase().includes(query)
-                    || resolveAbsolutePath(path, homeDir).toLowerCase().includes(query);
+                    || resolveAbsolutePath(path, homeDir).toLowerCase().includes(query)
+                    || !!customNameOf(path)?.toLowerCase().includes(query);
             })
             .slice(0, MAX_COMPLETIONS);
-    }, [customPath, homeDir, recentPathDisplays, recentPaths]);
+    }, [customPath, homeDir, recentPathDisplays, recentPaths, customNameOf]);
 
     const { completions: directoryCompletions, loading: isLoadingCompletions } = useDirectoryCompletions({
         machineId: params.machineId,
@@ -229,6 +240,8 @@ export default function PathPickerScreen() {
                 <Item
                     key={path}
                     title={path}
+                    subtitle={customNameOf(path)}
+                    subtitleLines={1}
                     leftElement={renderPathIcon()}
                     onPress={() => {
                         if (path === customPath.trim()) {
@@ -263,6 +276,7 @@ export default function PathPickerScreen() {
             />
         );
     }, [
+        customNameOf,
         customPath,
         handleSelectPath,
         recommendedPaths,

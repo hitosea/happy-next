@@ -3,7 +3,9 @@
  * Groups sessions by machine ID and path to create project entities
  */
 
+import type { ProjectManagedSettingsMap } from "happy-wire";
 import { Session, MachineMetadata, GitStatus } from "./storageTypes";
+import { getProjectDisplayName as resolveProjectDisplayName } from "@/utils/projectDisplayName";
 
 /**
  * Unique project identifier based on machine ID and path
@@ -377,19 +379,16 @@ export function createProjectKey(machineId: string, path: string): ProjectKey {
 }
 
 /**
- * Helper function to get project display name
+ * Helper function to get project display name: its custom name from `projectSettings` when given
+ * one, else its directory name. Delegates to the app-wide `getProjectDisplayName`.
  */
-export function getProjectDisplayName(project: Project): string {
-    // Try to extract folder name from path
-    const pathParts = project.key.path.split('/').filter(Boolean);
-    const folderName = pathParts[pathParts.length - 1];
-    
-    if (folderName) {
-        return folderName;
-    }
-
-    // Fallback to path
-    return project.key.path || 'Unknown Project';
+export function getProjectDisplayName(project: Project, projectSettings?: ProjectManagedSettingsMap | null): string {
+    return resolveProjectDisplayName({
+        machineId: project.key.machineId,
+        path: project.key.path,
+        homeDir: project.machineMetadata?.homeDir,
+        projectSettings,
+    }) || project.key.path || 'Unknown Project';
 }
 
 /**

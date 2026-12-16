@@ -639,8 +639,6 @@ export const zhHant: TranslationStructure = {
         },
         compactSessionView: '緊湊工作階段檢視',
         compactSessionViewDescription: '以更緊湊的版面配置顯示活躍工作階段',
-        showFullProjectPath: '顯示完整目錄',
-        showFullProjectPathDescription: '工作階段列表中顯示專案的完整路徑，而不只是目錄名稱',
         hideIdleMachines: '隱藏無會話的裝置',
         hideIdleMachinesDescription: '側邊欄中不顯示沒有活躍會話的裝置',
     },
@@ -3069,6 +3067,13 @@ export const zhHant: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `展開全部 ${count} 個專案`,
         showLessProjects: '收合專案清單',
         projectActions: '專案操作',
+        projectName: '專案名稱',
+        renameProject: '重新命名專案',
+        renameProjectDescription: '為此專案設定自訂名稱，將在整個應用程式中顯示。留空則恢復為目錄名稱。',
+        projectNamePlaceholder: '專案名稱',
+        projectRenamedSuccess: '專案已重新命名',
+        projectNameReset: '已恢復為目錄名稱',
+        editProjectName: '編輯專案名稱',
 
         memory: {
             sectionTitle: 'Agent 專案記憶（Claude）',

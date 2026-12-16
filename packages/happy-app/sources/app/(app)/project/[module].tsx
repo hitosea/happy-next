@@ -15,10 +15,10 @@ import { showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
 import { useProjectConfig } from '@/sync/projectConfigCache';
 import { useAllSessions, useMachine, useSettingMutable } from '@/sync/storage';
+import { useProjectDisplayName } from '@/hooks/useProjectDisplayName';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { isRunningOnMac } from '@/utils/platform';
 import {
-    extractProjectName,
     getInstalledMachineAgents,
     getProjectManagedSettings,
     isProjectSettingsModuleId,
@@ -84,10 +84,9 @@ export default React.memo(function ProjectSettingsModuleScreen() {
         [projectSettingsMap, machineId, normalizedPath],
     );
 
-    const projectName = React.useMemo(
-        () => extractProjectName(normalizedPath) || t('projectSettings.title'),
-        [normalizedPath],
-    );
+    const projectName = useProjectDisplayName(machineId, normalizedPath, {
+        fallback: t('projectSettings.title'),
+    });
 
     const handleMutate = React.useCallback(async (action: ProjectConfigMutateAction): Promise<boolean> => {
         const result = await mutate(action);

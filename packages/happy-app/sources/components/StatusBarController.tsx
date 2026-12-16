@@ -86,16 +86,20 @@ export function StatusBarControllerProvider({ children }: { children?: React.Rea
         [baseSnapshot, intents]
     );
 
-    const applySnapshot = React.useCallback((animated = false) => {
+    const applyBarStyle = React.useCallback((animated = false) => {
         RNStatusBar.setBarStyle(snapshot.barStyle, animated);
-        UnistylesRuntime.setRootViewBackgroundColor(snapshot.rootBackgroundColor);
-        void SystemUI.setBackgroundColorAsync(snapshot.rootBackgroundColor);
 
         if (Platform.OS === 'android') {
             RNStatusBar.setTranslucent(snapshot.translucent);
             RNStatusBar.setBackgroundColor(snapshot.backgroundColor, animated);
         }
     }, [snapshot]);
+
+    const applySnapshot = React.useCallback((animated = false) => {
+        applyBarStyle(animated);
+        UnistylesRuntime.setRootViewBackgroundColor(snapshot.rootBackgroundColor);
+        void SystemUI.setBackgroundColorAsync(snapshot.rootBackgroundColor);
+    }, [applyBarStyle, snapshot.rootBackgroundColor]);
 
     const pushIntent = React.useCallback((intent: StatusBarIntentOptions) => {
         const id = intent.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -136,23 +140,24 @@ export function StatusBarControllerProvider({ children }: { children?: React.Rea
     React.useEffect(() => {
         const event = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
         const subscription = Keyboard.addListener(event, () => {
-            applySnapshot(false);
+            applyBarStyle(false);
         });
         return () => subscription.remove();
-    }, [applySnapshot]);
+    }, [applyBarStyle]);
 
     // iOS 26 can reset the native status bar style mid keyboard animation, so we
-    // re-apply the current snapshot once the show/hide animation has completed.
+    // re-apply only the status bar style once the show/hide animation has completed
+    // (avoiding redundant rootView/window background resets on every keyboard toggle).
     React.useEffect(() => {
         if (Platform.OS !== 'ios') {
             return;
         }
         const subscriptions = [
-            Keyboard.addListener('keyboardDidShow', () => applySnapshot(false)),
-            Keyboard.addListener('keyboardDidHide', () => applySnapshot(false)),
+            Keyboard.addListener('keyboardDidShow', () => applyBarStyle(false)),
+            Keyboard.addListener('keyboardDidHide', () => applyBarStyle(false)),
         ];
         return () => subscriptions.forEach((subscription) => subscription.remove());
-    }, [applySnapshot]);
+    }, [applyBarStyle]);
 
     const contextValue = React.useMemo<StatusBarControllerValue>(() => ({
         pushIntent,

@@ -5,9 +5,10 @@ import {
     TouchableWithoutFeedback,
     Animated,
     StyleSheet,
-    KeyboardAvoidingView,
+    KeyboardAvoidingView as RNKeyboardAvoidingView,
     Platform
 } from 'react-native';
+import { KeyboardAvoidingView as ControllerKeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { FullWindowOverlay } from 'react-native-screens';
 
 // On web, stop events from propagating to expo-router's modal overlay
@@ -70,8 +71,10 @@ export function BaseModal({
         }
     };
 
+    const AvoidingView = Platform.OS === 'ios' ? ControllerKeyboardAvoidingView : RNKeyboardAvoidingView;
+
     const content = (
-        <KeyboardAvoidingView
+        <AvoidingView
             // Fading out, it no longer takes touches
             style={[styles.container, !visible && styles.exiting]}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -107,7 +110,7 @@ export function BaseModal({
             >
                 {children}
             </Animated.View>
-        </KeyboardAvoidingView>
+        </AvoidingView>
     );
 
     if (Platform.OS === 'ios' && transparent) {

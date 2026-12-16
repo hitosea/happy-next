@@ -640,8 +640,6 @@ export const ja: TranslationStructure = {
         },
         compactSessionView: 'コンパクトセッション表示',
         compactSessionViewDescription: 'アクティブなセッションをコンパクトなレイアウトで表示',
-        showFullProjectPath: 'フルパスを表示',
-        showFullProjectPathDescription: 'セッション一覧でプロジェクトのディレクトリ名だけでなくフルパスを表示',
         hideIdleMachines: 'セッションのないマシンを隠す',
         hideIdleMachinesDescription: 'アクティブなセッションがないマシンをサイドバーに表示しません',
     },
@@ -3072,6 +3070,13 @@ export const ja: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `すべての ${count} 件のプロジェクトを表示`,
         showLessProjects: '表示件数を減らす',
         projectActions: 'プロジェクト操作',
+        projectName: 'プロジェクト名',
+        renameProject: 'プロジェクト名を変更',
+        renameProjectDescription: 'このプロジェクトにアプリ全体で表示されるカスタム名を付けます。空欄にするとディレクトリ名に戻ります。',
+        projectNamePlaceholder: 'プロジェクト名',
+        projectRenamedSuccess: 'プロジェクト名を変更しました',
+        projectNameReset: 'ディレクトリ名に戻しました',
+        editProjectName: 'プロジェクト名を編集',
 
         memory: {
             sectionTitle: 'Agent プロジェクトメモリ（Claude）',

@@ -12,8 +12,8 @@ export interface ProjectSettingsHeaderCardProps {
     projectName: string;
     displayPath: string;
     rawPath: string;
-    machineName: string;
-    machineOnline: boolean;
+    /** Opens the rename prompt; shows the edit button beside the name when set. */
+    onRename?: () => void;
 }
 
 /**
@@ -23,8 +23,7 @@ export const ProjectSettingsHeaderCard = React.memo<ProjectSettingsHeaderCardPro
     projectName,
     displayPath,
     rawPath,
-    machineName,
-    machineOnline,
+    onRename,
 }) => {
     const { theme } = useUnistyles();
 
@@ -40,25 +39,24 @@ export const ProjectSettingsHeaderCard = React.memo<ProjectSettingsHeaderCardPro
 
     return (
         <View style={styles.sidebarInner}>
-            <Text style={styles.projectName} numberOfLines={1}>
-                {projectName}
-            </Text>
-            <View style={styles.machineRow}>
-                <View
-                    style={[
-                        styles.statusDot,
-                        {
-                            backgroundColor: machineOnline
-                                ? theme.colors.status.connected
-                                : theme.colors.status.disconnected,
-                        },
-                    ]}
-                />
-                <Text style={styles.machineText} numberOfLines={1}>
-                    {machineName}
-                    {' · '}
-                    {machineOnline ? t('projectSettings.machineOnline') : t('projectSettings.machineOffline')}
+            <View style={styles.nameRow}>
+                <Text style={styles.projectName} numberOfLines={1}>
+                    {projectName}
                 </Text>
+                {onRename ? (
+                    <Pressable
+                        onPress={onRename}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('projectSettings.editProjectName')}
+                        style={({ pressed, hovered }: any) => [
+                            styles.renameButton,
+                            (hovered || pressed) && styles.renameButtonActive,
+                        ]}
+                    >
+                        <Ionicons name="pencil-outline" size={14} color={theme.colors.textSecondary} />
+                    </Pressable>
+                ) : null}
             </View>
             <Pressable
                 onPress={handleCopyPath}
@@ -83,26 +81,16 @@ const styles = StyleSheet.create((theme) => ({
         borderBottomColor: theme.colors.divider,
         gap: 5,
     },
+    nameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
     projectName: {
+        flexShrink: 1,
         fontSize: 16,
         color: theme.colors.text,
         ...Typography.default('semiBold'),
-    },
-    machineRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    statusDot: {
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-    },
-    machineText: {
-        fontSize: 13,
-        color: theme.colors.textSecondary,
-        flexShrink: 1,
-        ...Typography.default(),
     },
     pathRow: {
         flexDirection: 'row',
@@ -115,6 +103,18 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 12,
         color: theme.colors.textSecondary,
         ...Typography.mono(),
+    },
+    renameButton: {
+        width: 24,
+        height: 24,
+        borderRadius: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: 0.7,
+    },
+    renameButtonActive: {
+        opacity: 1,
+        backgroundColor: theme.colors.surfaceHighest,
     },
     pressed: {
         opacity: 0.6,

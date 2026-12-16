@@ -49,4 +49,60 @@ describe('projectLabels', () => {
             ['~/b/app/.dev/worktree/other', { name: 'app', worktree: 'other' }],
         ]));
     });
+
+    it('shows a custom name in place of the directory name', () => {
+        expect(projectLabels([
+            { path: '~/wwwroot/happy-next', name: 'Happy' },
+            { path: '~/code/api' },
+            // The directory name given as a name is no custom name
+            { path: '~/code/web', name: 'web' },
+        ])).toEqual(new Map([
+            ['~/wwwroot/happy-next', { name: 'Happy' }],
+            ['~/code/api', { name: 'api' }],
+            ['~/code/web', { name: 'web' }],
+        ]));
+    });
+
+    it('drops the detail from same-named projects once one is renamed', () => {
+        expect(projectLabels(['~/a/app', '~/b/app'])).toEqual(new Map([
+            ['~/a/app', { name: 'app', parent: '~/a' }],
+            ['~/b/app', { name: 'app', parent: '~/b' }],
+        ]));
+        expect(projectLabels([{ path: '~/a/app', name: 'Admin' }, { path: '~/b/app' }])).toEqual(new Map([
+            ['~/a/app', { name: 'Admin' }],
+            ['~/b/app', { name: 'app' }],
+        ]));
+    });
+
+    it('tells apart different projects renamed alike by their directories', () => {
+        expect(projectLabels([{ path: '~/x/one', name: 'Same' }, { path: '~/y/two', name: 'Same' }])).toEqual(new Map([
+            ['~/x/one', { name: 'Same', parent: '…/one' }],
+            ['~/y/two', { name: 'Same', parent: '…/two' }],
+        ]));
+        // Renamed to another project's directory name: both get told apart
+        expect(projectLabels([{ path: '~/x/foo', name: 'app' }, { path: '~/y/app' }])).toEqual(new Map([
+            ['~/x/foo', { name: 'app', parent: '…/foo' }],
+            ['~/y/app', { name: 'app', parent: '~/y' }],
+        ]));
+    });
+
+    it('gives a worktree its repository\'s custom name', () => {
+        expect(projectLabels([
+            { path: '~/wwwroot/happy-next', name: 'Happy' },
+            { path: '~/wwwroot/happy-next/.dev/worktree/warm-ocean', name: 'Happy' },
+        ])).toEqual(new Map([
+            ['~/wwwroot/happy-next', { name: 'Happy' }],
+            ['~/wwwroot/happy-next/.dev/worktree/warm-ocean', { name: 'Happy', worktree: 'warm-ocean' }],
+        ]));
+    });
+
+    it('keys labels by their own keys when given, for paths that read the same', () => {
+        expect(projectLabels([
+            { key: 'm1', path: '~/app', name: 'Prod' },
+            { key: 'm2', path: '~/app' },
+        ])).toEqual(new Map([
+            ['m1', { name: 'Prod' }],
+            ['m2', { name: 'app' }],
+        ]));
+    });
 });

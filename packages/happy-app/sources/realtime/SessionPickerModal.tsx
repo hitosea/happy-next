@@ -8,6 +8,7 @@ import { t } from '@/text';
 import type { Session } from '@/sync/storageTypes';
 import { storage } from '@/sync/storage';
 import { getSessionName, isSessionOnline, formatPathRelativeToHome } from '@/utils/sessionUtils';
+import { useSessionProjectLabels } from '@/hooks/useSessionProjectLabel';
 import { getCurrentRealtimeSessionId } from './RealtimeSession';
 import { ModalRegistry, type RegisteredVoiceModal } from './voiceModalRegistry';
 
@@ -36,7 +37,8 @@ interface SessionPickerContentProps {
 function SessionPickerContent({ title, intent, sessions, onSelect, onCancel }: SessionPickerContentProps) {
     const { theme } = useUnistyles();
     const currentId = getCurrentRealtimeSessionId();
-    const machines = storage.getState().machines;
+    // Projects by the name they go by everywhere else (a custom one if set), told apart as in the lists.
+    const projectLabel = useSessionProjectLabels(sessions);
 
     // Visible countdown on the cancel button, mirroring the safety timeout that
     // actually closes the picker (managed in showSessionPicker). Shown on the
@@ -55,10 +57,8 @@ function SessionPickerContent({ title, intent, sessions, onSelect, onCancel }: S
             <Text style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
             <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
                 {sessions.map((s, i) => {
-                    const machineId = s.metadata?.machineId;
-                    const machine = machineId ? machines[machineId] : null;
-                    const homeDir = machine?.metadata?.homeDir;
-                    const path = formatPathRelativeToHome(s.metadata?.path ?? '', homeDir);
+                    const label = projectLabel(s);
+                    const path = s.metadata?.path ? [label.name, label.detail].filter(Boolean).join(' · ') : '';
                     const isCurrent = s.id === currentId;
                     return (
                         <Pressable

@@ -640,8 +640,6 @@ export const zhHans: TranslationStructure = {
         },
         compactSessionView: '紧凑会话视图',
         compactSessionViewDescription: '以更紧凑的布局显示活跃会话',
-        showFullProjectPath: '显示完整目录',
-        showFullProjectPathDescription: '会话列表中显示项目的完整路径，而不只是目录名',
         hideIdleMachines: '隐藏无会话的设备',
         hideIdleMachinesDescription: '侧边栏中不显示没有活跃会话的设备',
     },
@@ -3070,6 +3068,13 @@ export const zhHans: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `展开全部 ${count} 个项目`,
         showLessProjects: '收起项目列表',
         projectActions: '项目操作',
+        projectName: '项目名称',
+        renameProject: '重命名项目',
+        renameProjectDescription: '为该项目设置自定义名称，将在整个应用中显示。留空则恢复为目录名。',
+        projectNamePlaceholder: '项目名称',
+        projectRenamedSuccess: '项目已重命名',
+        projectNameReset: '已恢复为目录名',
+        editProjectName: '编辑项目名称',
 
         memory: {
             sectionTitle: 'Agent 项目记忆（Claude）',

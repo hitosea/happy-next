@@ -11,6 +11,7 @@ import {
   ProjectConfigMutateRequestSchema,
   ProjectConfigMutateResponseSchema,
   ProjectManagedSettingsSchema,
+  PROJECT_DISPLAY_NAME_MAX_LENGTH,
 } from './projectSettings';
 
 describe('projectSettings wire schemas and helpers', () => {
@@ -62,6 +63,16 @@ describe('projectSettings wire schemas and helpers', () => {
         mcpOverrides: { broken: 'invalid' },
       }).success,
     ).toBe(false);
+  });
+
+  it('validates the optional project displayName (trimmed, 1-64 chars)', () => {
+    expect(ProjectManagedSettingsSchema.parse({ displayName: '  My App  ' }).displayName).toBe('My App');
+    expect(ProjectManagedSettingsSchema.parse({}).displayName).toBeUndefined();
+    expect(PROJECT_DISPLAY_NAME_MAX_LENGTH).toBe(64);
+    expect(ProjectManagedSettingsSchema.safeParse({ displayName: 'x'.repeat(64) }).success).toBe(true);
+    expect(ProjectManagedSettingsSchema.safeParse({ displayName: 'x'.repeat(65) }).success).toBe(false);
+    expect(ProjectManagedSettingsSchema.safeParse({ displayName: '   ' }).success).toBe(false);
+    expect(ProjectManagedSettingsSchema.safeParse({ displayName: '' }).success).toBe(false);
   });
 
   it('exports expected RPC names and validates inspect/mutate payloads', () => {

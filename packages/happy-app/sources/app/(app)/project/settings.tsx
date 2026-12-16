@@ -25,16 +25,16 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { layout } from '@/components/layout';
 import { hapticsLight } from '@/components/haptics';
-import { useSoftHeaderInset } from '@/components/navigation/softHeader';
+import { softHeaderOptions, useSoftHeaderInset } from '@/components/navigation/softHeader';
 import { showCopiedToast, showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
 import { useProjectConfig } from '@/sync/projectConfigCache';
 import { useAllSessions, useMachine, useSetting, useSettingMutable } from '@/sync/storage';
+import { useProjectDisplayName, useRenameProject } from '@/hooks/useProjectDisplayName';
 import { isAgentChoice } from '@/utils/agentChoice';
 import { isMachineOnline } from '@/utils/machineUtils';
 import {
     buildProjectSettingsModuleHref,
-    extractProjectName,
     getInstalledMachineAgents,
     getProjectManagedSettings,
     mergeProjectManagedSettings,
@@ -127,10 +127,10 @@ export default React.memo(function ProjectSettingsScreen() {
         [projectSettingsMap, machineId, normalizedPath],
     );
 
-    const projectName = React.useMemo(
-        () => extractProjectName(normalizedPath) || t('projectSettings.title'),
-        [normalizedPath],
-    );
+    const projectName = useProjectDisplayName(machineId, normalizedPath, {
+        fallback: t('projectSettings.title'),
+    });
+    const handleRenameProject = useRenameProject(machineId, normalizedPath);
 
     const machineName = machine?.metadata?.displayName
         || machine?.metadata?.host
@@ -283,8 +283,13 @@ export default React.memo(function ProjectSettingsScreen() {
 
     const screenOptions = React.useMemo(
         () => ({
+            ...softHeaderOptions,
             headerShown: true,
             headerTitle: projectName,
+            headerSubtitle: machineName,
+            headerSubtitleColor: machineOnline
+                ? theme.colors.status.connected
+                : theme.colors.status.disconnected,
             headerRight,
             ...(isWide
                 ? {
@@ -293,7 +298,15 @@ export default React.memo(function ProjectSettingsScreen() {
                 }
                 : {}),
         }),
-        [projectName, headerRight, isWide],
+        [
+            projectName,
+            machineName,
+            machineOnline,
+            theme.colors.status.connected,
+            theme.colors.status.disconnected,
+            headerRight,
+            isWide,
+        ],
     );
 
     const renderSidebarNavItem = (spec: ProjectSettingsModuleSpec) => {
@@ -364,8 +377,7 @@ export default React.memo(function ProjectSettingsScreen() {
                             projectName={projectName}
                             displayPath={displayPath}
                             rawPath={normalizedPath}
-                            machineName={machineName}
-                            machineOnline={machineOnline}
+                            onRename={handleRenameProject}
                         />
 
                         <ScrollView
@@ -463,34 +475,10 @@ export default React.memo(function ProjectSettingsScreen() {
                 {/* Native Project Info Group (consistent with session/[id]/info.tsx) */}
                 <ItemGroup>
                     <Item
-                        title={machineName}
-                        icon={
-                            <Ionicons
-                                name="desktop-outline"
-                                size={24}
-                                color={machineOnline ? theme.colors.status.connected : theme.colors.status.disconnected}
-                            />
-                        }
-                        rightElement={
-                            <View style={styles.onlineStatusRight}>
-                                <View
-                                    style={[
-                                        styles.statusDot,
-                                        {
-                                            backgroundColor: machineOnline
-                                                ? theme.colors.status.connected
-                                                : theme.colors.status.disconnected,
-                                        },
-                                    ]}
-                                />
-                                <Text style={styles.onlineStatusText}>
-                                    {machineOnline
-                                        ? t('projectSettings.machineOnline')
-                                        : t('projectSettings.machineOffline')}
-                                </Text>
-                            </View>
-                        }
-                        showChevron={false}
+                        title={t('projectSettings.projectName')}
+                        detail={projectName}
+                        icon={<Ionicons name="create-outline" size={24} color="#007AFF" />}
+                        onPress={handleRenameProject}
                     />
                     <Item
                         title={t('sessionInfo.path')}
@@ -550,21 +538,6 @@ const styles = StyleSheet.create((theme) => ({
         height: 36,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    onlineStatusRight: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    statusDot: {
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-    },
-    onlineStatusText: {
-        fontSize: 15,
-        color: theme.colors.textSecondary,
-        ...Typography.default(),
     },
     invalidState: {
         flex: 1,

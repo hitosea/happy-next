@@ -637,8 +637,6 @@ export const it: TranslationStructure = {
         },
         compactSessionView: 'Vista sessioni compatta',
         compactSessionViewDescription: 'Mostra le sessioni attive in un layout più compatto',
-        showFullProjectPath: 'Percorsi completi dei progetti',
-        showFullProjectPathDescription: 'Mostra il percorso completo di ogni progetto negli elenchi delle sessioni invece del solo nome della cartella',
         hideIdleMachines: 'Nascondi macchine inattive',
         hideIdleMachinesDescription: 'Non mostrare nella barra laterale le macchine senza sessioni attive',
     },
@@ -3069,6 +3067,13 @@ export const it: TranslationStructure = {
         showAllProjects: ({ count }: { count: number }) => `Mostra tutti i ${count} progetti`,
         showLessProjects: 'Mostra meno progetti',
         projectActions: 'Azioni progetto',
+        projectName: 'Nome progetto',
+        renameProject: 'Rinomina progetto',
+        renameProjectDescription: 'Assegna a questo progetto un nome personalizzato, mostrato in tutta l\'app. Lascia vuoto per usare il nome della cartella.',
+        projectNamePlaceholder: 'Nome progetto',
+        projectRenamedSuccess: 'Progetto rinominato',
+        projectNameReset: 'Ripristinato il nome della cartella',
+        editProjectName: 'Modifica nome progetto',
 
         memory: {
             sectionTitle: 'Memoria progetto (Claude)',

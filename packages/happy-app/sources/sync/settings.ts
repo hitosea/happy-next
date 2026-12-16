@@ -70,7 +70,6 @@ export const SettingsSchema = z.object({
     favoriteMachines: z.array(z.string()).describe('User-defined favorite machines (machine IDs) for quick access in machine selection'),
     // Machine order across the app's machine lists
     machineOrder: z.array(z.string()).describe('User-defined machine order (machine IDs); machines not listed follow in their default order'),
-    showFullProjectPath: z.boolean().describe('Show project paths in session lists in full instead of by directory name'),
     hideIdleMachines: z.boolean().describe('Leave online machines without active sessions out of the sidebar machine rail'),
     machineAvatars: z.record(z.string(), z.object({
         icon: z.string(),
@@ -146,7 +145,6 @@ export const settingsDefaults: Settings = {
     favoriteMachines: [],
     // Machine order (default order until the user reorders)
     machineOrder: [],
-    showFullProjectPath: false,
     hideIdleMachines: false,
     machineAvatars: {},
     sessionAvatars: {},
