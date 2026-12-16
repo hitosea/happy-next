@@ -618,7 +618,7 @@ export const ca: TranslationStructure = {
             dark: 'Usa sempre el tema fosc',
         },
         display: 'Pantalla',
-        displayDescription: 'Controla la disposició i l\'espaiat',
+        displayDescription: 'Personalitza com es mostren el contingut i els detalls a l\'app.',
         showThinkingMessages: 'Mostra missatges de pensament',
         showThinkingMessagesDescription: 'Mostra el procés de raonament de la IA al xat',
         foldTurnProcess: 'Replega els passos acabats',

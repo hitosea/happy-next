@@ -354,7 +354,7 @@ export default React.memo(function ProjectSettingsScreen() {
                 </View>
                 <View style={styles.navTextWrap}>
                     <Text
-                        style={[styles.navTitle, active && styles.navTitleActive]}
+                        style={styles.navTitle}
                         numberOfLines={1}
                     >
                         {spec.getTitle()}
@@ -652,9 +652,6 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 14,
         color: theme.colors.text,
         ...Typography.default(),
-    },
-    navTitleActive: {
-        ...Typography.default('semiBold'),
     },
     navSummary: {
         fontSize: 12,

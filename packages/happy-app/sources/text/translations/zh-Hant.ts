@@ -619,7 +619,7 @@ export const zhHant: TranslationStructure = {
             dark: '始終使用深色主題',
         },
         display: '顯示',
-        displayDescription: '控制版面配置和間距',
+        displayDescription: '自訂介面內容的顯示方式與細節。',
         showThinkingMessages: '顯示思考訊息',
         showThinkingMessagesDescription: '在聊天中顯示 AI 的推理和思考過程',
         foldTurnProcess: '折疊已結束的過程',

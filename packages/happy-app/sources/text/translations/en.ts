@@ -633,7 +633,7 @@ export const en: TranslationStructure = {
             dark: 'Always use dark theme',
         },
         display: 'Display',
-        displayDescription: 'Control layout and spacing',
+        displayDescription: 'Customize how content and details are displayed across the app.',
         showThinkingMessages: 'Show Thinking Messages',
         showThinkingMessagesDescription: 'Display AI reasoning and thinking process in chat',
         foldTurnProcess: 'Fold Finished Steps',

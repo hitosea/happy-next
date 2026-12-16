@@ -578,7 +578,7 @@ export const ru: TranslationStructure = {
             dark: 'Всегда использовать тёмную тему',
         },
         display: 'Отображение',
-        displayDescription: 'Управление макетом и интервалами',
+        displayDescription: 'Настройте отображение содержимого и деталей интерфейса.',
         showThinkingMessages: 'Показывать сообщения размышлений',
         showThinkingMessagesDescription: 'Отображать процесс рассуждений ИИ в чате',
         foldTurnProcess: 'Сворачивать завершённые шаги',

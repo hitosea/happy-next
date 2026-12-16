@@ -617,7 +617,7 @@ export const it: TranslationStructure = {
             dark: 'Usa sempre il tema scuro',
         },
         display: 'Schermo',
-        displayDescription: 'Controlla layout e spaziatura',
+        displayDescription: 'Personalizza il modo in cui contenuti e dettagli vengono mostrati nell\'app.',
         showThinkingMessages: 'Mostra messaggi di pensiero',
         showThinkingMessagesDescription: 'Mostra il processo di ragionamento dell\'IA nella chat',
         foldTurnProcess: 'Comprimi i passaggi conclusi',

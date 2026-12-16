@@ -629,7 +629,7 @@ export const pl: TranslationStructure = {
             dark: 'Zawsze używaj ciemnego motywu',
         },
         display: 'Wyświetlanie',
-        displayDescription: 'Kontroluj układ i odstępy',
+        displayDescription: 'Dostosuj sposób wyświetlania treści i szczegółów w aplikacji.',
         showThinkingMessages: 'Pokaż wiadomości myślenia',
         showThinkingMessagesDescription: 'Wyświetlaj proces rozumowania AI w czacie',
         foldTurnProcess: 'Zwijaj zakończone kroki',

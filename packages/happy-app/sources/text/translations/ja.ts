@@ -620,7 +620,7 @@ export const ja: TranslationStructure = {
             dark: '常にダークテーマを使用',
         },
         display: '表示',
-        displayDescription: 'レイアウトと間隔を調整',
+        displayDescription: '画面の内容や詳細の表示方法をカスタマイズします。',
         showThinkingMessages: '思考メッセージを表示',
         showThinkingMessagesDescription: 'チャットでAIの推論と思考プロセスを表示',
         foldTurnProcess: '完了した手順を折りたたむ',

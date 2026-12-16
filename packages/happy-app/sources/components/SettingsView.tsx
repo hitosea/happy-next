@@ -10,7 +10,7 @@ import { isTauriDesktop } from '@/utils/tauri';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
-import { useAllMachines, useAllSessions, useLocalSettingMutable, useProfile, useSetting, useSettingMutable } from '@/sync/storage';
+import { useAllMachines, useLocalSettingMutable, useProfile, useSetting, useSettingMutable } from '@/sync/storage';
 import { trackWhatsNewClicked } from '@/track';
 import { Modal } from '@/modal';
 import { useMultiClick } from '@/hooks/useMultiClick';
@@ -29,11 +29,6 @@ import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
 import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
-import { buildProjectSettingsHref, collectKnownProjects, hasProjectSessionOverrides } from '@/utils/projectSettings';
-import { formatPathRelativeToHome } from '@/utils/sessionUtils';
-import { formatAgentLabel } from '@/components/projectSettings/shared';
-
-const INITIAL_VISIBLE_PROJECTS = 6;
 
 const machineKey = (machine: Machine) => machine.id;
 // A machine's CLI update icon stands where Item's chevron would be, centered on it
@@ -50,35 +45,6 @@ export const SettingsView = React.memo(function SettingsView() {
     const experiments = useSetting('experiments');
     // Already in the shared machine order; reordered with the action beside the title.
     const machines = useAllMachines();
-    const sessions = useAllSessions();
-    const recentMachinePaths = useSetting('recentMachinePaths');
-    const favoriteDirectories = useSetting('favoriteDirectories');
-    const projectSettings = useSetting('projectSettings');
-    const [showAllProjects, setShowAllProjects] = React.useState(false);
-    const machinesById = React.useMemo(() => {
-        const map = new Map<string, Machine>();
-        for (const machine of machines) {
-            map.set(machine.id, machine);
-        }
-        return map;
-    }, [machines]);
-    const defaultProjectMachineId = recentMachinePaths[0]?.machineId ?? machines[0]?.id ?? null;
-    const knownProjects = React.useMemo(
-        () => collectKnownProjects({
-            sessions,
-            recentMachinePaths,
-            favoriteDirectories,
-            projectSettings,
-            machines,
-            defaultMachineId: defaultProjectMachineId,
-        }),
-        [sessions, recentMachinePaths, favoriteDirectories, projectSettings, machines, defaultProjectMachineId],
-    );
-    const visibleProjects = React.useMemo(
-        () => (showAllProjects ? knownProjects : knownProjects.slice(0, INITIAL_VISIBLE_PROJECTS)),
-        [knownProjects, showAllProjects],
-    );
-    const hasMoreProjects = knownProjects.length > INITIAL_VISIBLE_PROJECTS;
     const [machineOrder, setMachineOrder] = useSettingMutable('machineOrder');
     const saveMachineOrder = React.useCallback(
         (ids: string[]) => setMachineOrder(mergeMachineOrder(machineOrder, ids)),
@@ -310,63 +276,6 @@ export const SettingsView = React.memo(function SettingsView() {
                             renderItem={(machine, handle, _dragging, isLast) => renderMachineItem(machine, handle, isLast)}
                         />
                     ) : machines.map(machine => renderMachineItem(machine))}
-                </ItemGroup>
-            )}
-
-            {/* Projects aggregated from sessions, recent paths, favorites and managed settings */}
-            {knownProjects.length > 0 && (
-                <ItemGroup title={t('projectSettings.projectsGroupTitle')}>
-                    {visibleProjects.map((project) => {
-                        const machine = machinesById.get(project.machineId);
-                        const machineName = machine?.metadata?.displayName
-                            || machine?.metadata?.host
-                            || project.machineId
-                            || t('projectSettings.unknownMachine');
-                        const formattedPath = formatPathRelativeToHome(project.path, machine?.metadata?.homeDir);
-                        const subtitle = `${machineName} · ${formattedPath}`;
-                        // A custom name alone is not a configuration: it shows as the title already.
-                        const hasOverrides = hasProjectSessionOverrides(project.managedSettings);
-                        const detail = hasOverrides
-                            ? (project.managedSettings?.defaultAgent
-                                ? formatAgentLabel(project.managedSettings.defaultAgent)
-                                : t('projectSettings.configuredBadge'))
-                            : undefined;
-
-                        return (
-                            <Item
-                                key={project.key}
-                                title={project.name || formattedPath}
-                                subtitle={subtitle}
-                                subtitleEllipsizeMode="middle"
-                                detail={detail}
-                                icon={
-                                    <Ionicons
-                                        name="folder-outline"
-                                        size={29}
-                                        color={hasOverrides || project.activeSessionCount > 0 ? '#007AFF' : theme.colors.textSecondary}
-                                    />
-                                }
-                                onPress={() => router.push(buildProjectSettingsHref(project.machineId, project.path) as any)}
-                            />
-                        );
-                    })}
-                    {hasMoreProjects && (
-                        <Item
-                            title={showAllProjects
-                                ? t('projectSettings.showLessProjects')
-                                : t('projectSettings.showAllProjects', { count: knownProjects.length })}
-                            icon={
-                                <Ionicons
-                                    name={showAllProjects ? 'chevron-up-outline' : 'chevron-down-outline'}
-                                    size={22}
-                                    color={theme.colors.textLink}
-                                />
-                            }
-                            titleStyle={{ color: theme.colors.textLink }}
-                            showChevron={false}
-                            onPress={() => setShowAllProjects((prev) => !prev)}
-                        />
-                    )}
                 </ItemGroup>
             )}
 
