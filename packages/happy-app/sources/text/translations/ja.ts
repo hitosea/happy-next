@@ -1277,6 +1277,7 @@ export const ja: TranslationStructure = {
         viewMachine: 'マシンを表示',
         markAsRead: '既読にする',
         markAsUnread: '未読にする',
+        markSubsessionsRead: '子セッションを既読',
         pinSession: 'ピン留め',
         unpinSession: 'ピン留めを解除',
         muteNotifications: '通知をミュート',

@@ -232,7 +232,7 @@ export const sessionLastViewedAt = loadSessionLastViewedAt();
 const SESSIONS_CACHE_SAVE_DEBOUNCE_MS = 1_000;
 const SESSIONS_CACHE_SAVE_MIN_INTERVAL_MS = 30_000;
 
-function markSessionViewed(sessionId: string) {
+function markSessionViewed(sessionId: string, persist: boolean = true) {
     const state = storage.getState();
     const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
     // Use max(now, taskCompleted) to handle clock skew between CLI and app
@@ -241,7 +241,9 @@ function markSessionViewed(sessionId: string) {
 
     // Instant local update (no network latency)
     sessionLastViewedAt.set(sessionId, now);
-    saveSessionLastViewedAt(sessionLastViewedAt);
+    if (persist) {
+        saveSessionLastViewedAt(sessionLastViewedAt);
+    }
 
     // Sync to other devices via metadata (throttled to avoid feedback loops).
     // Skip for inactive sessions: the server-side metadata update triggers
@@ -932,6 +934,32 @@ class Sync {
     markSessionRead = (sessionId: string) => {
         markSessionViewed(sessionId);
         this.rerenderSessionRow(sessionId);
+    };
+
+    /** Batch version of `markSessionRead`: persists `lastViewedAt` once and re-renders in one pass. */
+    markSessionsRead = (sessionIds: readonly string[]) => {
+        if (sessionIds.length === 0) return;
+        for (const sessionId of sessionIds) {
+            markSessionViewed(sessionId, false);
+        }
+        saveSessionLastViewedAt(sessionLastViewedAt);
+
+        const state = storage.getState();
+        const ownToRerender: Session[] = [];
+        for (const sessionId of sessionIds) {
+            const session = state.sessions[sessionId];
+            if (session) {
+                ownToRerender.push({ ...session });
+                continue;
+            }
+            const sharedSession = state.sharedSessions[sessionId];
+            if (sharedSession) {
+                storage.getState().addSharedSession({ ...sharedSession });
+            }
+        }
+        if (ownToRerender.length > 0) {
+            this.applySessions(ownToRerender);
+        }
     };
 
     /**

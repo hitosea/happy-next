@@ -21,7 +21,7 @@ import { useHappyAction } from '@/hooks/useHappyAction';
 import { HappyError } from '@/utils/errors';
 import { beginSessionFork, endSessionFork, useSessionForking } from '@/utils/sessionForkProgress';
 import { storage } from '@/sync/storage';
-import { sync } from '@/sync/sync';
+import { sessionLastViewedAt, sync } from '@/sync/sync';
 import { leaveSharedSession } from '@/sync/apiSharing';
 import {
     machineForkClaudeSession,
@@ -39,6 +39,7 @@ import { ActionMenuModal } from './ActionMenuModal';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { ActionMenuItem } from './ActionMenu';
 import { getSessionQuickActionKinds, getSessionQuickActionSections, SessionQuickActionKind } from './sessionQuickActions';
+import { collectUnreadDescendantSubsessions } from './subsessionTree';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
 import { SessionContextMenuPortal } from './SessionContextMenuPortal';
@@ -178,6 +179,13 @@ function useSessionQuickActions(session: Session) {
         && !isWorking
         && (!session.accessLevel || hasUnreadCompletionSince(session, 0));
     const canToggleRead = isUnread || canMarkUnread;
+    const hasUnreadSubsessions = storage((state) =>
+        collectUnreadDescendantSubsessions(
+            session.id,
+            state.sessions,
+            (id) => sessionLastViewedAt.get(id) ?? 0,
+        ).length > 0,
+    );
     const isPinned = useSessionPinned(session.id);
     const isMuted = isSessionNotificationsMuted(session);
     const forkingSession = useSessionForking(session.id);
@@ -379,6 +387,15 @@ function useSessionQuickActions(session: Session) {
             }
             sync.markSessionUnread(session.id);
         },
+        markSubsessionsRead: () => {
+            const unreadChildren = collectUnreadDescendantSubsessions(
+                session.id,
+                storage.getState().sessions,
+                (id) => sessionLastViewedAt.get(id) ?? 0,
+            );
+            if (unreadChildren.length === 0) return;
+            sync.markSessionsRead(unreadChildren.map((child) => child.id));
+        },
         togglePin: () => sync.queueSessionPinUpdate(session.id, !isPinned),
         toggleMute: handleToggleMute,
         newSession: handleNewSession,
@@ -400,6 +417,7 @@ function useSessionQuickActions(session: Session) {
         details: t('common.details'),
         renameSession: t('common.rename'),
         toggleRead: isUnread ? t('sessionInfo.markAsRead') : t('sessionInfo.markAsUnread'),
+        markSubsessionsRead: t('sessionInfo.markSubsessionsRead'),
         togglePin: isPinned ? t('sessionInfo.unpinSession') : t('sessionInfo.pinSession'),
         toggleMute: isMuted ? t('sessionInfo.unmuteNotifications') : t('sessionInfo.muteNotifications'),
         newSession: t('sessionInfo.newSession'),
@@ -414,6 +432,7 @@ function useSessionQuickActions(session: Session) {
         details: { family: 'ionicons', name: 'information-circle-outline' },
         renameSession: { family: 'antdesign', name: 'edit' },
         toggleRead: { family: 'ionicons', name: isUnread ? 'mail-open-outline' : 'mail-unread-outline' },
+        markSubsessionsRead: { family: 'ionicons', name: 'checkmark-done-outline' },
         togglePin: { family: 'octicons', name: isPinned ? 'pin-slash' : 'pin' },
         toggleMute: { family: 'ionicons', name: isMuted ? 'notifications-outline' : 'notifications-off-outline' },
         newSession: { family: 'ionicons', name: 'add-circle-outline' },
@@ -428,6 +447,7 @@ function useSessionQuickActions(session: Session) {
         details: 'info.circle',
         renameSession: 'pencil',
         toggleRead: isUnread ? 'envelope.open' : 'envelope.badge',
+        markSubsessionsRead: 'text.badge.checkmark',
         togglePin: isPinned ? 'pin.slash' : 'pin',
         toggleMute: isMuted ? 'bell' : 'bell.slash',
         newSession: 'plus.circle',
@@ -442,6 +462,7 @@ function useSessionQuickActions(session: Session) {
         session,
         isConnected: sessionStatus.isConnected,
         isLocalMachine,
+        hasUnreadSubsessions,
     }));
     // Flattened, with the head of every section after the first flagged so the renderer knows
     // where the dividers go.

@@ -4,6 +4,7 @@ import {
     buildSubsessionTree,
     collectArchivableDescendantSubsessions,
     collectDescendantSubsessions,
+    collectUnreadDescendantSubsessions,
     getSubsessionSliceLimits,
     NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
     NESTED_SUBSESSION_VISIBLE_LIMIT,
@@ -231,5 +232,52 @@ describe('subsessionTree', () => {
             'live-child',
             'offline-unarchived',
         ]);
+    });
+
+    it('collects only descendant subsessions with a visible unread completion dot', () => {
+        const now = 1_000_000;
+        const sessions = {
+            p: makeSession({
+                id: 'p',
+                agentState: { taskCompleted: now - 1_000 },
+            }),
+            unreadDirect: makeSession({
+                id: 'unread-direct',
+                parentSessionId: 'p',
+                agentState: { taskCompleted: now - 2_000 },
+            }),
+            readDirect: makeSession({
+                id: 'read-direct',
+                parentSessionId: 'p',
+                agentState: { taskCompleted: now - 5_000 },
+            }),
+            thinkingDirect: makeSession({
+                id: 'thinking-direct',
+                parentSessionId: 'p',
+                thinking: true,
+                agentState: { taskCompleted: now - 2_000 },
+            }),
+            unreadGrandchild: makeSession({
+                id: 'unread-grandchild',
+                parentSessionId: 'read-direct',
+                agentState: { taskCompleted: now - 3_000 },
+            }),
+            inactiveChild: makeSession({
+                id: 'inactive-child',
+                parentSessionId: 'p',
+                active: false,
+                agentState: { taskCompleted: now - 2_000 },
+            }),
+            unrelatedUnread: makeSession({
+                id: 'unrelated-unread',
+                agentState: { taskCompleted: now - 1_000 },
+            }),
+        };
+        const viewed: Record<string, number> = {
+            'read-direct': now - 1_000,
+        };
+
+        const unread = collectUnreadDescendantSubsessions('p', sessions, (id) => viewed[id] ?? 0, now);
+        expect(unread.map((s) => s.id).sort()).toEqual(['unread-direct', 'unread-grandchild']);
     });
 });

@@ -28,3 +28,32 @@ export function hasUnreadCompletionSince(
     const syncedDismissedAt = session.metadata?.completionDismissedAt ?? 0;
     return taskCompleted > Math.max(localLastViewedAt, syncedDismissedAt);
 }
+
+/**
+ * Whether a session row currently displays an unread completion dot.
+ * Mirrors `useSessionStatus`: when online and actively pulsing (syncing, waiting for permission,
+ * thinking, or optimistically awaiting a response), the pulsing status takes precedence over the
+ * unread dot.
+ */
+export function hasVisibleUnreadCompletionSince(
+    session: Session,
+    localLastViewedAt: number,
+    now: number = Date.now(),
+    awaitingResponseMaxMs: number = 120_000,
+): boolean {
+    if (!hasUnreadCompletionSince(session, localLastViewedAt, now)) {
+        return false;
+    }
+
+    const isOnline = session.presence === 'online';
+    if (!isOnline) {
+        return true;
+    }
+    if (session.messageSyncing === true) return false;
+    if (session.agentState?.requests && Object.keys(session.agentState.requests).length > 0) return false;
+    if (session.thinking === true) return false;
+    if (session.awaitingResponseSince != null && now - session.awaitingResponseSince < awaitingResponseMaxMs) {
+        return false;
+    }
+    return true;
+}

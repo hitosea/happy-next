@@ -1,4 +1,5 @@
 import type { Session } from '@/sync/storageTypes';
+import { hasVisibleUnreadCompletionSince } from '@/utils/sessionAttention';
 import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
 import { isSessionArchived } from '@/utils/sessionLifecycle';
 
@@ -248,9 +249,19 @@ export function collectDescendantSubsessions(
     parentId: string,
     allSessions: Readonly<Record<string, Session>>,
 ): Session[] {
-    const descendants: Session[] = [];
-    const visited = new Set<string>([parentId]);
-    const queue = [parentId];
+    let directChildren: Session[] | null = null;
+    for (const id in allSessions) {
+        const s = allSessions[id];
+        if (s && s.id !== parentId && getSessionParentId(s) === parentId) {
+            if (!directChildren) directChildren = [s];
+            else directChildren.push(s);
+        }
+    }
+    if (!directChildren) return [];
+
+    const descendants: Session[] = [...directChildren];
+    const visited = new Set<string>([parentId, ...directChildren.map((s) => s.id)]);
+    const queue = directChildren.map((s) => s.id);
     const sessions = Object.values(allSessions);
 
     while (queue.length > 0) {
@@ -265,6 +276,20 @@ export function collectDescendantSubsessions(
         }
     }
     return descendants;
+}
+
+/**
+ * Collects all descendant subsessions of `parentId` that currently show an unread completion dot.
+ */
+export function collectUnreadDescendantSubsessions(
+    parentId: string,
+    allSessions: Readonly<Record<string, Session>>,
+    getLocalLastViewedAt: (sessionId: string) => number,
+    now: number = Date.now(),
+): Session[] {
+    return collectDescendantSubsessions(parentId, allSessions).filter((child) =>
+        hasVisibleUnreadCompletionSince(child, getLocalLastViewedAt(child.id), now),
+    );
 }
 
 /**

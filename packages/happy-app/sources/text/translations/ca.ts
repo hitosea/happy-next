@@ -1275,6 +1275,7 @@ export const ca: TranslationStructure = {
         viewMachine: 'Veure la màquina',
         markAsRead: 'Marca com a llegit',
         markAsUnread: 'Marca com a no llegit',
+        markSubsessionsRead: 'Llegeix les subsessions',
         pinSession: 'Fixa',
         unpinSession: 'Deixa de fixar',
         muteNotifications: 'No molestar',

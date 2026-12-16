@@ -1006,6 +1006,7 @@ export const ru: TranslationStructure = {
         viewMachine: 'Посмотреть машину',
         markAsRead: 'Отметить как прочитанное',
         markAsUnread: 'Отметить как непрочитанное',
+        markSubsessionsRead: 'Прочитать подсессии',
         pinSession: 'Закрепить',
         unpinSession: 'Открепить',
         muteNotifications: 'Не беспокоить',

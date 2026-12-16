@@ -1275,6 +1275,7 @@ export const pt: TranslationStructure = {
         viewMachine: 'Ver máquina',
         markAsRead: 'Marcar como lido',
         markAsUnread: 'Marcar como não lido',
+        markSubsessionsRead: 'Ler subsessões',
         pinSession: 'Fixar',
         unpinSession: 'Desafixar',
         muteNotifications: 'Não perturbe',
