@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Text, View } from 'react-native';
+import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import type { ProjectSkillSummary } from 'happy-wire';
@@ -10,9 +10,10 @@ import { t } from '@/text';
 
 export interface ProjectSkillsSectionProps {
     skills: readonly ProjectSkillSummary[];
+    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
 }
 
-export const ProjectSkillsSection = React.memo<ProjectSkillsSectionProps>(({ skills }) => {
+export const ProjectSkillsSection = React.memo<ProjectSkillsSectionProps>(({ skills, firstGroupHeaderStyle }) => {
     const { theme } = useUnistyles();
 
     return (
@@ -22,6 +23,7 @@ export const ProjectSkillsSection = React.memo<ProjectSkillsSectionProps>(({ ski
                     ? `${t('projectSettings.skills.sectionTitle')} (${skills.length})`
                     : t('projectSettings.skills.sectionTitle')
             }
+            headerStyle={firstGroupHeaderStyle}
             footer={t('projectSettings.skills.sectionFooter')}
         >
             {skills.length === 0 ? (

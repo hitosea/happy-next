@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
     MODEL_LISTING_AGENTS,
@@ -32,12 +32,14 @@ export interface SessionDefaultsSectionProps {
     machineId: string;
     managedSettings?: ProjectManagedSettings;
     onUpdate: (patch: Partial<ProjectManagedSettings>) => void;
+    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
 }
 
 export const SessionDefaultsSection = React.memo<SessionDefaultsSectionProps>(({
     machineId,
     managedSettings,
     onUpdate,
+    firstGroupHeaderStyle,
 }) => {
     const { theme } = useUnistyles();
     const lastUsedAgent = useSetting('lastUsedAgent');
@@ -150,6 +152,7 @@ export const SessionDefaultsSection = React.memo<SessionDefaultsSectionProps>(({
     return (
         <ItemGroup
             title={t('projectSettings.defaults.sectionTitle')}
+            headerStyle={firstGroupHeaderStyle}
             headerAction={
                 hasAnyOverride
                     ? {
@@ -252,7 +255,7 @@ export const SessionDefaultsSection = React.memo<SessionDefaultsSectionProps>(({
                         onPress={handleCustomModelPrompt}
                         style={[styles.pill, styles.pillDashed]}
                     >
-                        <Ionicons name="create-outline" size={13} color={theme.colors.textSecondary} />
+                        <EditSquareIcon size={13} color={theme.colors.textSecondary} />
                         <Text style={styles.pillText}>
                             {t('projectSettings.defaults.modelCustomButton')}
                         </Text>

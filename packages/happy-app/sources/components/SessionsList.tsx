@@ -7,6 +7,7 @@ import { buildSubsessionTree, isSubsessionBusy } from './subsessionTree';
 import { isSessionNotificationsMuted } from 'happy-wire';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { getSessionName, useSessionStatus, getSessionAvatarId, hasUnreadCompletion } from '@/utils/sessionUtils';
 import { getSessionProjectCollapseKey } from '@/hooks/useSessionProjectGroups';
 import { getSessionJumpPriority, pickNextJumpSession, subscribeToSessionListJump } from './sessionListJump';
@@ -1372,10 +1373,9 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                         <View style={styles.avatarBadges}>
                             {hasDraft && (
                                 <View style={styles.draftIconContainer}>
-                                    <Ionicons
-                                        name="create-outline"
+                                    <EditSquareIcon
                                         size={12}
-                                        style={styles.draftIconOverlay}
+                                        color={styles.draftIconOverlay.color}
                                     />
                                 </View>
                             )}

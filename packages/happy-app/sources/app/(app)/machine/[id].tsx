@@ -7,7 +7,7 @@ import { ItemList } from '@/components/ItemList';
 import { Typography } from '@/constants/Typography';
 import { useSessions, useMachine, storage } from '@/sync/storage';
 import type { PermissionMode } from '@/components/PermissionModeSelector';
-import { Ionicons, AntDesign, FontAwesome6 } from '@expo/vector-icons';
+import { Ionicons, FontAwesome6 } from '@expo/vector-icons';
 import type { Session } from '@/sync/storageTypes';
 import { machineBash, machineStopDaemon, machineUpdateMetadata } from '@/sync/ops';
 import { Modal } from '@/modal';
@@ -39,6 +39,7 @@ import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { getNativeHeaderTitleWidth } from '@/utils/nativeHeaderTitleWidth';
 import { isRunningOnMac } from '@/utils/platform';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { MODEL_MODE_DEFAULT } from 'happy-wire';
 import { HeaderActionButton, NativeMenu } from '@/components/NativeMenu';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
@@ -786,10 +787,9 @@ export default function MachineDetailScreen() {
                             }}
                             disabled={isRenamingMachine}
                         >
-                            <AntDesign
-                                name="edit"
-                                size={22}
-                                color={theme.colors.text}
+                            <EditSquareIcon
+                                size={24}
+                                color={theme.colors.header.tint}
                             />
                         </HeaderActionButton>
                     ),

@@ -12,6 +12,7 @@ import {
 import { BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput, BottomSheetView } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Octicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { AppBottomSheet } from '@/components/AppBottomSheet';
 import { sheetFill, sheetSafeAreaBottom } from '@/components/glassSheet';
@@ -317,7 +318,7 @@ const QuickCommandsSheetBody = React.memo(({
                             hitSlop={8}
                             style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
                         >
-                            <Ionicons name="create-outline" size={16} color={theme.colors.textSecondary} />
+                            <EditSquareIcon size={16} color={theme.colors.textSecondary} />
                         </Pressable>
                         <Pressable
                             onPress={(event) => {
@@ -635,7 +636,7 @@ const QuickCommandsSheetBody = React.memo(({
                                         {activeRepoLabel}
                                     </Text>
                                 </View>
-                                <Ionicons name="create-outline" size={15} color={theme.colors.textLink} />
+                                <EditSquareIcon size={15} color={theme.colors.textLink} />
                             </Pressable>
                         )}
 

@@ -190,7 +190,7 @@ export const PendingQueuePanel: React.FC<PendingQueuePanelProps> = React.memo((p
         }
         items.push({
             label: t('pendingQueue.edit'),
-            icon: { ionicon: 'create-outline', sfSymbol: 'pencil' },
+            icon: { ionicon: 'create-outline', sfSymbol: 'square.and.pencil' },
             onPress: () => openDetail(message, 'edit'),
         });
         items.push({

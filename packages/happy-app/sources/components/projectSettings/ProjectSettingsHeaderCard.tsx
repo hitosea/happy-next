@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
 import { hapticsLight } from '@/components/haptics';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { showCopiedToast } from '@/components/Toast';
 import { t } from '@/text';
 
@@ -54,7 +55,7 @@ export const ProjectSettingsHeaderCard = React.memo<ProjectSettingsHeaderCardPro
                             (hovered || pressed) && styles.renameButtonActive,
                         ]}
                     >
-                        <Ionicons name="pencil-outline" size={14} color={theme.colors.textSecondary} />
+                        <EditSquareIcon size={16} color={theme.colors.textSecondary} />
                     </Pressable>
                 ) : null}
             </View>

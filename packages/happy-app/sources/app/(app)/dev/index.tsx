@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ActivityIndicator, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -266,7 +267,7 @@ export default function DevScreen() {
                 <Item
                     title="Multi Text Input"
                     subtitle="Auto-growing multiline text input"
-                    icon={<Ionicons name="create-outline" size={28} color="#007AFF" />}
+                    icon={<EditSquareIcon size={28} color="#007AFF" />}
                     onPress={() => router.push('/dev/multi-text-input')}
                 />
                 <Item

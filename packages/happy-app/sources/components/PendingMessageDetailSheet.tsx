@@ -16,6 +16,7 @@
 
 import * as Clipboard from 'expo-clipboard';
 import { Octicons, Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput, BottomSheetView } from '@gorhom/bottom-sheet';
 import * as React from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -334,9 +335,14 @@ function Action({ icon, label, onPress, destructive }: {
 }) {
     const { theme } = useUnistyles();
     const color = destructive ? theme.colors.textDestructive : theme.colors.text;
+    const iconColor = destructive ? theme.colors.textDestructive : theme.colors.textLink;
     return (
         <Pressable style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]} onPress={onPress}>
-            <Ionicons name={icon} size={20} color={destructive ? theme.colors.textDestructive : theme.colors.textLink} />
+            {icon === 'create-outline' ? (
+                <EditSquareIcon size={20} color={iconColor} />
+            ) : (
+                <Ionicons name={icon} size={20} color={iconColor} />
+            )}
             <Text style={[styles.actionLabel, { color }]}>{label}</Text>
         </Pressable>
     );

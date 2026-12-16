@@ -2,7 +2,7 @@ import React, { useCallback } from 'react';
 import { View, Text, Pressable, Platform, ActivityIndicator, ScrollView } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
-import { Ionicons, AntDesign, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
@@ -48,6 +48,7 @@ import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { HappyError } from '@/utils/errors';
 import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, isSessionNotificationsMuted, FAST_MODE_ICON_COLOR } from 'happy-wire';
 import { HeaderActionButton, NativeMenu } from '@/components/NativeMenu';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { StatusDot } from '@/components/StatusDot';
 import { SessionAgentCircleIcon } from '@/components/SessionAvatar';
 import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
@@ -746,7 +747,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                             hitSlop={10}
                             style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
                         >
-                            <AntDesign name="edit" size={22} color={theme.colors.text} />
+                            <EditSquareIcon size={24} color={theme.colors.header.tint} />
                         </HeaderActionButton>
                     ),
                 }}

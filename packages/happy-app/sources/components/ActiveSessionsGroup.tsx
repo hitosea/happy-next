@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { Session } from '@/sync/storageTypes';
 import { isSessionNotificationsMuted } from 'happy-wire';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { getSessionName, useSessionStatus, getSessionAvatarId, formatLastSeen } from '@/utils/sessionUtils';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { Avatar } from './Avatar';
@@ -770,8 +771,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                         {/* Draft status indicator */}
                         {hasDraft && (
                             <View style={styles.taskStatusContainer}>
-                                <Ionicons
-                                    name="create-outline"
+                                <EditSquareIcon
                                     size={15}
                                     color={styles.taskStatusText.color}
                                 />

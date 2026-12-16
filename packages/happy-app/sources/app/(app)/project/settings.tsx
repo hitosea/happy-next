@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {
     ActivityIndicator,
+    Platform,
     Pressable,
     RefreshControl,
     ScrollView,
@@ -8,6 +9,7 @@ import {
     View,
     useWindowDimensions,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -21,11 +23,13 @@ import {
     type ProjectMcpOverride,
 } from 'happy-wire';
 import { HeaderActionButton } from '@/components/NativeMenu';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { layout } from '@/components/layout';
 import { hapticsLight } from '@/components/haptics';
+import { HeaderBackButton } from '@/components/navigation/Header';
 import { softHeaderOptions, useSoftHeaderInset } from '@/components/navigation/softHeader';
 import { showCopiedToast, showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
@@ -72,6 +76,7 @@ function firstParam(value: string | string[] | undefined): string {
 export default React.memo(function ProjectSettingsScreen() {
     const { theme } = useUnistyles();
     const router = useRouter();
+    const navigation = useNavigation();
     const { width } = useWindowDimensions();
     const isWide = width >= WIDE_BREAKPOINT;
     const softHeaderInset = useSoftHeaderInset();
@@ -265,6 +270,16 @@ export default React.memo(function ProjectSettingsScreen() {
         [snapshot, nativeStatus, managedSettings, boundQuickCommandsCount, fallbackAgent, installedAgents],
     );
 
+    const handleBackPress = React.useCallback(() => {
+        if (navigation.canGoBack()) {
+            router.back();
+        } else {
+            router.replace('/');
+        }
+    }, [navigation, router]);
+
+    const headerTintColor = theme.colors.header.tint;
+
     const headerRight = React.useCallback(() => (
         <HeaderActionButton
             onPress={() => void refresh()}
@@ -274,12 +289,12 @@ export default React.memo(function ProjectSettingsScreen() {
             style={styles.headerActionButton}
         >
             {inspectLoading ? (
-                <ActivityIndicator size="small" color={theme.colors.header.tint} />
+                <ActivityIndicator size="small" color={headerTintColor} />
             ) : (
-                <Ionicons name="refresh-outline" size={22} color={theme.colors.header.tint} />
+                <Ionicons name="refresh-outline" size={22} color={headerTintColor} />
             )}
         </HeaderActionButton>
-    ), [refresh, inspectLoading, theme.colors.header.tint]);
+    ), [refresh, inspectLoading, headerTintColor]);
 
     const screenOptions = React.useMemo(
         () => ({
@@ -290,6 +305,12 @@ export default React.memo(function ProjectSettingsScreen() {
             headerSubtitleColor: machineOnline
                 ? theme.colors.status.connected
                 : theme.colors.status.disconnected,
+            headerLeft: Platform.OS === 'web' ? () => (
+                <HeaderBackButton
+                    tintColor={headerTintColor}
+                    onPress={handleBackPress}
+                />
+            ) : undefined,
             headerRight,
             ...(isWide
                 ? {
@@ -304,6 +325,8 @@ export default React.memo(function ProjectSettingsScreen() {
             machineOnline,
             theme.colors.status.connected,
             theme.colors.status.disconnected,
+            headerTintColor,
+            handleBackPress,
             headerRight,
             isWide,
         ],
@@ -351,6 +374,12 @@ export default React.memo(function ProjectSettingsScreen() {
                     options={{
                         headerShown: true,
                         headerTitle: t('projectSettings.title'),
+                        headerLeft: Platform.OS === 'web' ? () => (
+                            <HeaderBackButton
+                                tintColor={headerTintColor}
+                                onPress={handleBackPress}
+                            />
+                        ) : undefined,
                     }}
                 />
                 <View style={styles.invalidState}>
@@ -473,11 +502,14 @@ export default React.memo(function ProjectSettingsScreen() {
                 }
             >
                 {/* Native Project Info Group (consistent with session/[id]/info.tsx) */}
-                <ItemGroup>
+                <ItemGroup
+                    title={t('projectSettings.sectionInfoTitle')}
+                    headerStyle={styles.firstGroupHeader}
+                >
                     <Item
                         title={t('projectSettings.projectName')}
                         detail={projectName}
-                        icon={<Ionicons name="create-outline" size={24} color="#007AFF" />}
+                        icon={<EditSquareIcon size={24} color="#007AFF" />}
                         onPress={handleRenameProject}
                     />
                     <Item
@@ -538,6 +570,9 @@ const styles = StyleSheet.create((theme) => ({
         height: 36,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    firstGroupHeader: {
+        paddingTop: Platform.select({ ios: 12, default: 12 }),
     },
     invalidState: {
         flex: 1,

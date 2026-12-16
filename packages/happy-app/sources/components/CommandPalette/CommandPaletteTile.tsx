@@ -2,6 +2,7 @@ import React from 'react';
 import { ActivityIndicator, View, Text, Pressable, Platform } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { Command } from './types';
 import { Typography } from '@/constants/Typography';
 
@@ -48,6 +49,11 @@ export function CommandPaletteTile({ command, isSelected, onPress, onHover, isEx
             <View style={styles.iconContainer}>
                 {isExecuting ? (
                     <ActivityIndicator size="small" color={theme.colors.textLink} />
+                ) : command.icon === 'create-outline' ? (
+                    <EditSquareIcon
+                        size={18}
+                        color={isSelected ? theme.colors.textLink : theme.colors.textSecondary}
+                    />
                 ) : (
                     <Ionicons
                         name={command.icon as any}

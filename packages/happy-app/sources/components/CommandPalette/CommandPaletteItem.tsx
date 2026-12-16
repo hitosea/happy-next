@@ -4,6 +4,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Command } from './types';
 import { Typography } from '@/constants/Typography';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { splitCommandHighlightSegments } from './highlight';
 import { formatLastSeen } from '@/utils/sessionUtils';
 
@@ -99,11 +100,18 @@ export function CommandPaletteItem({ command, isSelected, onPress, onHover, isEx
             <View style={styles.content}>
                 {command.icon && (
                     <View style={styles.iconContainer}>
-                        <Ionicons 
-                            name={command.icon as any} 
-                            size={18} 
-                            color={isSelected ? theme.colors.textLink : theme.colors.textSecondary}
-                        />
+                        {command.icon === 'create-outline' ? (
+                            <EditSquareIcon
+                                size={18}
+                                color={isSelected ? theme.colors.textLink : theme.colors.textSecondary}
+                            />
+                        ) : (
+                            <Ionicons 
+                                name={command.icon as any} 
+                                size={18} 
+                                color={isSelected ? theme.colors.textLink : theme.colors.textSecondary}
+                            />
+                        )}
                     </View>
                 )}
                 <View style={styles.textContainer}>

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, Text, View } from 'react-native';
+import { Platform, RefreshControl, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -12,6 +12,7 @@ import {
 } from 'happy-wire';
 import { HeaderActionButton } from '@/components/NativeMenu';
 import { ItemList } from '@/components/ItemList';
+import { softHeaderOptions } from '@/components/navigation/softHeader';
 import { showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
 import { useProjectConfig } from '@/sync/projectConfigCache';
@@ -194,9 +195,20 @@ export default React.memo(function ProjectSettingsModuleScreen() {
 
     const supportsPullRefresh = isNativeProjectSettingsModule(moduleId) || moduleId === 'mcp';
 
+    const screenOptions = React.useMemo(
+        () => ({
+            ...softHeaderOptions,
+            headerShown: true,
+            headerTitle,
+            headerRight,
+        }),
+        [headerTitle, headerRight],
+    );
+
     const listContent = (
         <ItemList
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
             refreshControl={
                 supportsPullRefresh ? (
                     <RefreshControl
@@ -224,33 +236,22 @@ export default React.memo(function ProjectSettingsModuleScreen() {
                 onUpdateManaged={handleUpdateManaged}
                 onSetMcpOverride={handleSetMcpOverride}
                 onUpdateEnvVars={handleUpdateEnvVars}
+                firstGroupHeaderStyle={styles.firstGroupHeader}
             />
         </ItemList>
     );
 
     return (
         <>
-            <Stack.Screen
-                options={{
-                    headerShown: true,
-                    headerTitle,
-                    headerRight,
-                }}
-            />
-            {useNativeKeyboardInsets ? (
-                <KeyboardAvoidingView style={styles.flex} behavior="padding">
-                    {listContent}
-                </KeyboardAvoidingView>
-            ) : (
-                listContent
-            )}
+            <Stack.Screen options={screenOptions} />
+            {listContent}
         </>
     );
 });
 
 const styles = StyleSheet.create((theme) => ({
-    flex: {
-        flex: 1,
+    firstGroupHeader: {
+        paddingTop: Platform.select({ ios: 12, default: 12 }),
     },
     headerActionButton: {
         width: 34,

@@ -8,6 +8,7 @@
 import React from 'react';
 import { View, Text, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Typography } from '@/constants/Typography';
@@ -161,14 +162,21 @@ export function ActionMenu({ items, onClose, title, headerContent, footerContent
                         >
                             <View style={styles.itemContent}>
                                 {item.icon ? (
-                                    <Ionicons
-                                        name={item.icon.ionicon}
-                                        size={22}
-                                        color={item.color
+                                    (() => {
+                                        const iconColor = item.color
                                             || (item.destructive ? theme.colors.textDestructive
                                                 : item.secondary ? theme.colors.textSecondary
-                                                    : theme.colors.textLink)}
-                                    />
+                                                    : theme.colors.textLink);
+                                        return item.icon.ionicon === 'create-outline' ? (
+                                            <EditSquareIcon size={22} color={iconColor} />
+                                        ) : (
+                                            <Ionicons
+                                                name={item.icon.ionicon}
+                                                size={22}
+                                                color={iconColor}
+                                            />
+                                        );
+                                    })()
                                 ) : null}
                                 <Text
                                     style={[

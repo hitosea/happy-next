@@ -8,6 +8,7 @@ import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { HeaderActionButton } from '@/components/NativeMenu';
+import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
 import { storage, useAllMachines, useScheduledTask, useScheduledTaskRuns, useScheduledTaskRunsMeta, useSession } from '@/sync/storage';
@@ -290,7 +291,7 @@ export default React.memo(function ScheduledTaskDetailScreen() {
                                 accessibilityLabel={t('scheduledTasks.editTask')}
                                 style={styles.headerActionBtn}
                             >
-                                <Ionicons name="create-outline" size={24} color={theme.colors.header.tint} />
+                                <EditSquareIcon size={24} color={theme.colors.header.tint} />
                             </HeaderActionButton>
                         </View>
                     ) : undefined,

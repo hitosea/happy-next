@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { EditSquareIcon } from './EditSquareIcon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
@@ -385,8 +386,7 @@ export const CompactSessionRow = React.memo(({
                                         }
                                         if (hasDraft) {
                                             return (
-                                                <Ionicons
-                                                    name="create-outline"
+                                                <EditSquareIcon
                                                     size={14}
                                                     color={theme.colors.textSecondary}
                                                     style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
