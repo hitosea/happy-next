@@ -699,7 +699,7 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         gap: 12,
         paddingHorizontal: 16,
-        paddingTop: 35,
+        paddingTop: 12,
     },
     halfColumn: {
         flex: 1,

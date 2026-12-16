@@ -280,7 +280,7 @@ export default React.memo(function DooTaskConnectPage() {
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             >
-                <ItemGroup>
+                <ItemGroup isFirst>
                     {/* Server URL */}
                     <View style={styles.fieldRow}>
                         <Text style={styles.fieldLabel}>{t('dootask.serverUrl')}</Text>

@@ -236,7 +236,6 @@ export default React.memo(function ProjectSettingsModuleScreen() {
                 onUpdateManaged={handleUpdateManaged}
                 onSetMcpOverride={handleSetMcpOverride}
                 onUpdateEnvVars={handleUpdateEnvVars}
-                firstGroupHeaderStyle={styles.firstGroupHeader}
             />
         </ItemList>
     );
@@ -250,9 +249,6 @@ export default React.memo(function ProjectSettingsModuleScreen() {
 });
 
 const styles = StyleSheet.create((theme) => ({
-    firstGroupHeader: {
-        paddingTop: Platform.select({ ios: 12, default: 12 }),
-    },
     headerActionButton: {
         width: 34,
         height: 34,

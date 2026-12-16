@@ -15,7 +15,7 @@ const styles = StyleSheet.create((theme, runtime) => ({
     },
     content: {
         paddingHorizontal: 16,
-        paddingTop: 16,
+        paddingTop: 12,
     },
     entryContainer: {
         marginBottom: 32,

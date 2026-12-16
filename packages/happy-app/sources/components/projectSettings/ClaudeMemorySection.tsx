@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
@@ -27,7 +27,7 @@ export interface ClaudeMemorySectionProps {
     onMutate: (action: ProjectConfigMutateAction) => Promise<boolean>;
     addFormOpen: boolean;
     onAddFormOpenChange: (open: boolean) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 const ORDERED_MEMORY_TYPES: readonly ClaudeMemoryType[] = [
@@ -58,7 +58,7 @@ export const ClaudeMemorySection = React.memo<ClaudeMemorySectionProps>(({
     onMutate,
     addFormOpen,
     onAddFormOpenChange,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
 
@@ -183,7 +183,7 @@ export const ClaudeMemorySection = React.memo<ClaudeMemorySectionProps>(({
             {addFormOpen ? (
                 <ItemGroup
                     title={t('projectSettings.memory.quickAddTitle')}
-                    headerStyle={firstGroupHeaderStyle}
+                    isFirst={isFirst}
                     headerAction={{
                         label: t('common.cancel'),
                         onPress: handleCancelAdd,
@@ -258,7 +258,7 @@ export const ClaudeMemorySection = React.memo<ClaudeMemorySectionProps>(({
                         ? `${t('projectSettings.memory.sectionTitle')} (${snapshot.files.length})`
                         : t('projectSettings.memory.sectionTitle')
                 }
-                headerStyle={!addFormOpen ? firstGroupHeaderStyle : undefined}
+                isFirst={isFirst && !addFormOpen}
                 footer={t('projectSettings.memory.sectionFooter')}
             >
                 {/* Compact MEMORY.md index bar */}

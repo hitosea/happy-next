@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons, Octicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -20,7 +20,7 @@ export interface ProjectEnvAndCommandsSectionProps {
     onUpdateEnvVars: (nextEnvVars: ProjectEnvVar[] | undefined) => void;
     addFormOpen: boolean;
     onAddFormOpenChange: (open: boolean) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 const VALID_ENV_KEY_RE = /^[^\s=]+$/;
@@ -31,7 +31,7 @@ export const ProjectEnvAndCommandsSection = React.memo<ProjectEnvAndCommandsSect
     onUpdateEnvVars,
     addFormOpen,
     onAddFormOpenChange,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
     const router = useRouter();
@@ -102,7 +102,7 @@ export const ProjectEnvAndCommandsSection = React.memo<ProjectEnvAndCommandsSect
             {addFormOpen ? (
                 <ItemGroup
                     title={t('projectSettings.envAndCommands.addEnvButton')}
-                    headerStyle={firstGroupHeaderStyle}
+                    isFirst={isFirst}
                     headerAction={{
                         label: t('common.cancel'),
                         onPress: handleCancelAdd,
@@ -171,7 +171,7 @@ export const ProjectEnvAndCommandsSection = React.memo<ProjectEnvAndCommandsSect
                         ? `${t('projectSettings.envAndCommands.envSectionTitle')} (${envVars.length})`
                         : t('projectSettings.envAndCommands.envSectionTitle')
                 }
-                headerStyle={!addFormOpen ? firstGroupHeaderStyle : undefined}
+                isFirst={isFirst && !addFormOpen}
                 footer={t('projectSettings.envAndCommands.envSectionFooter')}
             >
                 {envVars.length === 0 ? (

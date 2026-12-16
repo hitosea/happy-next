@@ -168,7 +168,7 @@ const styles = StyleSheet.create((theme) => ({
         width: '100%',
         maxWidth: layout.maxWidth,
         alignSelf: 'center',
-        paddingTop: Platform.select({ ios: 12, default: 16 }),
+        paddingTop: 12,
         paddingHorizontal: 16,
     },
     resultsGroup: {

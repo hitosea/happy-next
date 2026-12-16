@@ -294,7 +294,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     summary: {
         paddingHorizontal: 16,
-        paddingTop: 16,
+        paddingTop: 12,
         paddingBottom: 16,
         gap: 8,
     },

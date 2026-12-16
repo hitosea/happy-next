@@ -436,7 +436,8 @@ export default function FilesScreen() {
             {/* Search Input */}
             {!isLoading && gitStatusFiles && !isClean && (
                 <View style={{
-                    padding: 16,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
                     borderBottomWidth: Platform.select({ ios: StyleSheet.hairlineWidth, default: 1 }),
                     borderBottomColor: theme.colors.divider
                 }}>

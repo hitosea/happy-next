@@ -59,6 +59,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     sectionHeaderText: {
         fontSize: 13,
+        lineHeight: Platform.select({ ios: 18, default: 20 }),
         ...Typography.default('medium'),
         color: theme.colors.textSecondary,
         textTransform: 'uppercase',
@@ -106,9 +107,9 @@ function InboxUserRow({ user, showDivider, flat }: { user: UserProfile; showDivi
     );
 }
 
-// The first section's title stands as far under the header as the session list's first project name
-// (its 12 of top padding and half its 44 header, against half this list's 32).
-const INBOX_TOP_PADDING = 12 + 44 / 2 - 32 / 2;
+// Align the first section label's top (`12pt`) with `ItemList`'s first `ItemGroup` header
+// (e.g. WorkspaceView), accounting for the 32pt vertically centered `sectionHeader` row.
+const INBOX_TOP_PADDING = Platform.select({ ios: 12 - (32 - 18) / 2, default: 12 - (32 - 20) / 2 });
 
 interface InboxViewProps {
 }

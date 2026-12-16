@@ -46,13 +46,6 @@ const stylesheet = StyleSheet.create((theme) => ({
         textAlign: 'center',
         ...Typography.default(),
     },
-    // The field stands on the background by itself, no card around it: its edges are the list
-    // card's below, and it takes the card's surface so it still reads as a field on the grey.
-    // Its title's centre stands as far under the header as the inbox's first section title's: 34, its
-    // 12 top padding plus the middle of a 44 row.
-    pathInputHeader: {
-        paddingTop: 34 - Platform.select({ ios: 18, default: 20 }) / 2,
-    },
     pathInputGroup: {
         backgroundColor: 'transparent',
         shadowOpacity: 0,
@@ -361,7 +354,7 @@ export default function PathPickerScreen() {
                     scrollIndicatorInsets={keyboardInset}
                 >
                     <View style={styles.contentWrapper}>
-                        <ItemGroup title={t('wizard.enterPath')} headerStyle={styles.pathInputHeader} containerStyle={styles.pathInputGroup}>
+                        <ItemGroup isFirst title={t('wizard.enterPath')} containerStyle={styles.pathInputGroup}>
                             <View style={styles.pathInput}>
                                 <View style={styles.pathInputField}>
                                     <MultiTextInput

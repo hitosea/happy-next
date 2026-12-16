@@ -252,7 +252,7 @@ export default function BrowserScreen() {
             {searchActive && (
                 <View style={{
                     padding: 12,
-                    paddingTop: 8,
+                    paddingTop: 12,
                     borderBottomWidth: Platform.select({ ios: StyleSheet.hairlineWidth, default: 1 }),
                     borderBottomColor: theme.colors.divider,
                     backgroundColor: theme.colors.surfaceHigh,

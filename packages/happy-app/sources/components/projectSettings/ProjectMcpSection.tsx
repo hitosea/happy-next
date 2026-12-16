@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -24,7 +24,7 @@ export interface ProjectMcpSectionProps {
     managedSettings?: ProjectManagedSettings;
     repoMcpConfigs?: readonly ProjectRepoMcpConfig[];
     onSetMcpOverride: (serverKey: string, override: ProjectMcpOverride) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 const OVERRIDE_OPTIONS: readonly ProjectMcpOverride[] = ['inherit', 'on', 'off'];
@@ -89,7 +89,7 @@ export const ProjectMcpSection = React.memo<ProjectMcpSectionProps>(({
     managedSettings,
     repoMcpConfigs,
     onSetMcpOverride,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
     const { isDootaskConnected, dootaskProfile } = useDooTaskConnection();
@@ -103,7 +103,7 @@ export const ProjectMcpSection = React.memo<ProjectMcpSectionProps>(({
         <>
             <ItemGroup
                 title={t('projectSettings.mcp.sectionTitle')}
-                headerStyle={firstGroupHeaderStyle}
+                isFirst={isFirst}
                 footer={t('projectSettings.mcp.sectionFooter')}
             >
                 {/* Built-in: DooTask */}

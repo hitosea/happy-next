@@ -1,5 +1,4 @@
 import * as React from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
 import type {
     ProjectAgent,
     ProjectConfigInspectResponse,
@@ -56,7 +55,6 @@ export interface ProjectSettingsModuleContentProps {
     onUpdateManaged: (patch: Partial<ProjectManagedSettings>) => void;
     onSetMcpOverride: (serverKey: string, override: ProjectMcpOverride) => void;
     onUpdateEnvVars: (envVars: ProjectEnvVar[] | undefined) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
 }
 
 export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleContentProps>(({
@@ -77,7 +75,6 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
     onUpdateManaged,
     onSetMcpOverride,
     onUpdateEnvVars,
-    firstGroupHeaderStyle,
 }) => {
     if (isNativeProjectSettingsModule(moduleId)) {
         if (!snapshot) {
@@ -92,7 +89,6 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
         }
 
         const hasTopBanner = Boolean(nativeBannerStatus && nativeBannerStatus !== 'loading');
-        const effectiveFirstGroupHeaderStyle = hasTopBanner ? undefined : firstGroupHeaderStyle;
 
         return (
             <>
@@ -113,7 +109,7 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
                         onMutate={onMutate}
                         addFormOpen={addFormOpen}
                         onAddFormOpenChange={onAddFormOpenChange}
-                        firstGroupHeaderStyle={effectiveFirstGroupHeaderStyle}
+                        isFirst={!hasTopBanner}
                     />
                 ) : null}
 
@@ -126,7 +122,7 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
                         installedAgents={installedAgents}
                         createPickerOpen={addFormOpen}
                         onCreatePickerOpenChange={onAddFormOpenChange}
-                        firstGroupHeaderStyle={effectiveFirstGroupHeaderStyle}
+                        isFirst={!hasTopBanner}
                     />
                 ) : null}
 
@@ -137,14 +133,14 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
                         mutating={mutating}
                         onMutate={onMutate}
                         installedAgents={installedAgents}
-                        firstGroupHeaderStyle={effectiveFirstGroupHeaderStyle}
+                        isFirst={!hasTopBanner}
                     />
                 ) : null}
 
                 {moduleId === 'skills' ? (
                     <ProjectSkillsSection
                         skills={snapshot.skills}
-                        firstGroupHeaderStyle={effectiveFirstGroupHeaderStyle}
+                        isFirst={!hasTopBanner}
                     />
                 ) : null}
             </>
@@ -157,7 +153,7 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
                 machineId={machineId}
                 managedSettings={managedSettings}
                 onUpdate={onUpdateManaged}
-                firstGroupHeaderStyle={firstGroupHeaderStyle}
+                isFirst
             />
         );
     }
@@ -168,7 +164,7 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
                 managedSettings={managedSettings}
                 repoMcpConfigs={snapshot?.repoMcpConfigs}
                 onSetMcpOverride={onSetMcpOverride}
-                firstGroupHeaderStyle={firstGroupHeaderStyle}
+                isFirst
             />
         );
     }
@@ -180,7 +176,7 @@ export const ProjectSettingsModuleContent = React.memo<ProjectSettingsModuleCont
             onUpdateEnvVars={onUpdateEnvVars}
             addFormOpen={addFormOpen}
             onAddFormOpenChange={onAddFormOpenChange}
-            firstGroupHeaderStyle={firstGroupHeaderStyle}
+            isFirst
         />
     );
 });

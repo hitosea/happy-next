@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import type {
@@ -26,7 +26,7 @@ export interface ProjectPermissionsSectionProps {
     mutating: boolean;
     onMutate: (action: ProjectConfigMutateAction) => Promise<boolean>;
     installedAgents: ReadonlySet<ProjectAgent> | null;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 type DecisionFilter = 'all' | ProjectPermissionDecision;
@@ -59,7 +59,7 @@ export const ProjectPermissionsSection = React.memo<ProjectPermissionsSectionPro
     mutating,
     onMutate,
     installedAgents,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
 
@@ -176,7 +176,7 @@ export const ProjectPermissionsSection = React.memo<ProjectPermissionsSectionPro
             {/* Upper half: Directory Trust */}
             <ItemGroup
                 title={t('projectSettings.permissions.trustSubsection')}
-                headerStyle={firstGroupHeaderStyle}
+                isFirst={isFirst}
                 footer={visibleTrustStates.length > 0 ? t('projectSettings.permissions.trustFooter') : undefined}
             >
                 {visibleTrustStates.length === 0 ? (

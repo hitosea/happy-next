@@ -107,7 +107,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     searchContainer: {
         paddingHorizontal: 16,
-        paddingTop: 8,
+        paddingTop: 12,
         paddingBottom: 4,
     },
     filterRow: {
@@ -529,7 +529,6 @@ function SessionHistory() {
                 onEndReachedThreshold={0.4}
                 contentContainerStyle={{
                     paddingBottom: safeArea.bottom + 16,
-                    paddingTop: 8,
                     flex: 1,
                 }}
             />
@@ -553,7 +552,6 @@ function SessionHistory() {
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
                 paddingBottom: safeArea.bottom + 16,
-                paddingTop: 8,
             }}
         />
     );

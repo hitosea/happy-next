@@ -28,7 +28,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     contentWrapper: {
         width: '100%',
         maxWidth: layout.maxWidth,
-        paddingTop: 16,
+        paddingTop: 12,
     },
     emptyContainer: {
         flex: 1,

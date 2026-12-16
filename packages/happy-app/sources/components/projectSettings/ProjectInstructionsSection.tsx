@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import type { ProjectAgent, ProjectConfigMutateAction, ProjectInstructionFile } from 'happy-wire';
@@ -18,7 +18,7 @@ export interface ProjectInstructionsSectionProps {
     installedAgents: ReadonlySet<ProjectAgent> | null;
     createPickerOpen: boolean;
     onCreatePickerOpenChange: (open: boolean) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 function buildStarterContent(projectName: string): string {
@@ -33,7 +33,7 @@ export const ProjectInstructionsSection = React.memo<ProjectInstructionsSectionP
     installedAgents,
     createPickerOpen,
     onCreatePickerOpenChange,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
 
@@ -108,7 +108,7 @@ export const ProjectInstructionsSection = React.memo<ProjectInstructionsSectionP
             {createPickerOpen && creatableFiles.length > 0 ? (
                 <ItemGroup
                     title={t('projectSettings.instructions.addFileTitle')}
-                    headerStyle={firstGroupHeaderStyle}
+                    isFirst={isFirst}
                     headerAction={{
                         label: t('common.cancel'),
                         onPress: () => onCreatePickerOpenChange(false),
@@ -161,7 +161,7 @@ export const ProjectInstructionsSection = React.memo<ProjectInstructionsSectionP
                         ? `${t('projectSettings.instructions.sectionTitle')} (${existingFiles.length})`
                         : t('projectSettings.instructions.sectionTitle')
                 }
-                headerStyle={!(createPickerOpen && creatableFiles.length > 0) ? firstGroupHeaderStyle : undefined}
+                isFirst={isFirst && !(createPickerOpen && creatableFiles.length > 0)}
                 footer={t('projectSettings.instructions.sectionFooter')}
             >
                 {existingFiles.length === 0 ? (

@@ -29,6 +29,8 @@ export interface ItemGroupProps {
     titleStyle?: StyleProp<TextStyle>;
     footerTextStyle?: StyleProp<TextStyle>;
     containerStyle?: StyleProp<ViewStyle>;
+    /** Automatically set by `ItemList` when this group sits at the very top of the list. */
+    isFirst?: boolean;
 }
 
 const stylesheet = StyleSheet.create((theme, runtime) => ({
@@ -45,6 +47,9 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         paddingBottom: Platform.select({ ios: 6, default: 8 }),
         paddingHorizontal: Platform.select({ ios: 32, default: 24 }),
     },
+    headerFirst: {
+        paddingTop: 12,
+    },
     headerWithAction: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -58,6 +63,9 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
     },
     headerNoTitle: {
         paddingTop: Platform.select({ ios: 20, default: 16 }),
+    },
+    headerNoTitleFirst: {
+        paddingTop: 12,
     },
     headerText: {
         ...Typography.default('regular'),
@@ -107,7 +115,8 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
         footerStyle,
         titleStyle,
         footerTextStyle,
-        containerStyle
+        containerStyle,
+        isFirst = false,
     } = props;
 
     return (
@@ -115,7 +124,7 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
             <View style={styles.container}>
                 {/* Header */}
                 {title ? (
-                    <View style={[styles.header, headerAction && styles.headerWithAction, headerStyle]}>
+                    <View style={[styles.header, isFirst && styles.headerFirst, headerAction && styles.headerWithAction, headerStyle]}>
                         {typeof title === 'string' ? (
                             <Text style={[styles.headerText, titleStyle]}>
                                 {title}
@@ -138,7 +147,7 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
                     </View>
                 ) : (
                     // Add top margin when there's no title
-                    <View style={[styles.headerNoTitle, headerStyle]} />
+                    <View style={[styles.headerNoTitle, isFirst && styles.headerNoTitleFirst, headerStyle]} />
                 )}
 
                 {/* Content Container */}
@@ -183,3 +192,60 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
         </View>
     );
 });
+
+function markFirstItemGroupInternal(children: React.ReactNode): {
+    node: React.ReactNode;
+    handled: boolean;
+} {
+    const childArray = React.Children.toArray(children);
+    if (childArray.length === 0) {
+        return { node: children, handled: false };
+    }
+
+    let changed = false;
+    let handled = false;
+    const nextChildren = childArray.map((child) => {
+        if (handled) return child;
+        if (!React.isValidElement(child)) {
+            handled = true;
+            return child;
+        }
+        if (child.type === React.Fragment) {
+            const fragmentProps = child.props as { children?: React.ReactNode };
+            const result = markFirstItemGroupInternal(fragmentProps.children);
+            if (result.handled) {
+                handled = true;
+                if (result.node !== fragmentProps.children) {
+                    changed = true;
+                    return React.cloneElement(child, undefined, result.node);
+                }
+            }
+            return child;
+        }
+        handled = true;
+        if (child.type === ItemGroup) {
+            const groupProps = child.props as ItemGroupProps;
+            if (groupProps.isFirst === undefined) {
+                changed = true;
+                return React.cloneElement(child as React.ReactElement<ItemGroupProps>, {
+                    isFirst: true,
+                });
+            }
+        }
+        return child;
+    });
+
+    return {
+        node: changed ? nextChildren : children,
+        handled,
+    };
+}
+
+/**
+ * Marks the very first rendered element with `isFirst: true` if (and only if) it is an `ItemGroup`
+ * (traversing through leading `React.Fragment` wrappers). Non-`ItemGroup` leading elements such as
+ * hero headers or search bars stop traversal immediately so their spacing stays untouched.
+ */
+export function markFirstItemGroup(children: React.ReactNode): React.ReactNode {
+    return markFirstItemGroupInternal(children).node;
+}

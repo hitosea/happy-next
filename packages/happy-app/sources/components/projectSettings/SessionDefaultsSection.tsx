@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
@@ -32,14 +32,14 @@ export interface SessionDefaultsSectionProps {
     machineId: string;
     managedSettings?: ProjectManagedSettings;
     onUpdate: (patch: Partial<ProjectManagedSettings>) => void;
-    firstGroupHeaderStyle?: StyleProp<ViewStyle>;
+    isFirst?: boolean;
 }
 
 export const SessionDefaultsSection = React.memo<SessionDefaultsSectionProps>(({
     machineId,
     managedSettings,
     onUpdate,
-    firstGroupHeaderStyle,
+    isFirst = false,
 }) => {
     const { theme } = useUnistyles();
     const lastUsedAgent = useSetting('lastUsedAgent');
@@ -152,7 +152,7 @@ export const SessionDefaultsSection = React.memo<SessionDefaultsSectionProps>(({
     return (
         <ItemGroup
             title={t('projectSettings.defaults.sectionTitle')}
-            headerStyle={firstGroupHeaderStyle}
+            isFirst={isFirst}
             headerAction={
                 hasAnyOverride
                     ? {

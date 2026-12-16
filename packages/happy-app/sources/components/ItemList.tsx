@@ -8,6 +8,7 @@ import {
     ScrollViewProps
 } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { markFirstItemGroup } from './ItemGroup';
 
 export interface ItemListProps extends ScrollViewProps {
     children: React.ReactNode;
@@ -63,7 +64,7 @@ export const ItemList = React.memo(React.forwardRef<ScrollView, ItemListProps>((
             contentInsetAdjustmentBehavior={(isIOS && !isWeb) ? 'automatic' : undefined}
             {...scrollViewProps}
         >
-            {children}
+            {markFirstItemGroup(children)}
         </ScrollView>
     );
 }));

@@ -502,10 +502,7 @@ export default React.memo(function ProjectSettingsScreen() {
                 }
             >
                 {/* Native Project Info Group (consistent with session/[id]/info.tsx) */}
-                <ItemGroup
-                    title={t('projectSettings.sectionInfoTitle')}
-                    headerStyle={styles.firstGroupHeader}
-                >
+                <ItemGroup title={t('projectSettings.sectionInfoTitle')}>
                     <Item
                         title={t('projectSettings.projectName')}
                         detail={projectName}
@@ -570,9 +567,6 @@ const styles = StyleSheet.create((theme) => ({
         height: 36,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    firstGroupHeader: {
-        paddingTop: Platform.select({ ios: 12, default: 12 }),
     },
     invalidState: {
         flex: 1,

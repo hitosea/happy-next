@@ -360,7 +360,7 @@ export default function ClaudeSessionHistory() {
         <ItemList style={{ paddingTop: 0 }} onScroll={handleScroll} scrollEventThrottle={200}>
             <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
                 {(machines.length === 0 || machines.length > 1) && (
-                    <ItemGroup title={t('settings.machines')}>
+                    <ItemGroup isFirst title={t('settings.machines')}>
                         {machines.length === 0 && (
                             <Item
                                 title={t('claudeHistory.noMachines')}
@@ -406,7 +406,7 @@ export default function ClaudeSessionHistory() {
                 )}
 
                 {(loading || (sessions && sessions.length === 0)) && (
-                    <ItemGroup title={t('claudeHistory.title')}>
+                    <ItemGroup isFirst={!(machines.length === 0 || machines.length > 1)} title={t('claudeHistory.title')}>
                         {loading && (
                             <View style={{ paddingVertical: 24, alignItems: 'center' }}>
                                 <ActivityIndicator size="small" color={theme.colors.textSecondary} />
@@ -422,8 +422,12 @@ export default function ClaudeSessionHistory() {
                     </ItemGroup>
                 )}
 
-                {!loading && groupedSessions.map((group) => (
-                    <ItemGroup key={`date-${group.key}`} title={group.label}>
+                {!loading && groupedSessions.map((group, groupIndex) => (
+                    <ItemGroup
+                        key={`date-${group.key}`}
+                        isFirst={groupIndex === 0 && !(machines.length === 0 || machines.length > 1) && !(sessions && sessions.length === 0)}
+                        title={group.label}
+                    >
                         {group.entries.map((entry) => {
                             const time = formatTime(entry.updatedAt);
                             const displayPath = entry.originalPath

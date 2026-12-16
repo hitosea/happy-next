@@ -253,7 +253,7 @@ export default function AddProjectPage() {
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             >
                 {/* Project Name */}
-                <ItemGroup title={t('dootask.projectName') + ' *'}>
+                <ItemGroup isFirst title={t('dootask.projectName') + ' *'}>
                     <View style={styles.inputWrapper}>
                         <TextInput
                             style={styles.input}
