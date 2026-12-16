@@ -286,6 +286,7 @@ interface StorageState {
     appendScheduledTaskRuns: (taskId: string, page: ScheduledTaskRunsPage) => void;
     prependScheduledTaskRun: (taskId: string, run: DecryptedScheduledTaskRun) => void;
     markScheduledTaskViewed: (taskId: string, viewedAt?: number) => void;
+    applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => void;
     getActiveSessions: () => Session[];
     applyCachedSessions: (sessions: Record<string, Session>, sharedSessions: Record<string, Session>) => void;
     setDraft: (sessionId: string, draft: SessionDraft | null) => void;
@@ -1608,11 +1609,30 @@ export const storage = create<StorageState>()((set, get) => {
                 orchestratorTotalRunCount: { ...state.orchestratorTotalRunCount, ...totalRunCounts },
             }),
         })),
-        setScheduledTasks: (tasks: DecryptedScheduledTask[]) => set((state) => ({
-            ...state,
-            scheduledTasks: tasks,
-            scheduledTasksLoaded: true,
-        })),
+        setScheduledTasks: (tasks: DecryptedScheduledTask[]) => set((state) => {
+            // Prune local viewed timestamps for tasks that no longer exist on the server.
+            const liveIds = new Set(tasks.map((t) => t.id));
+            let nextViewed = state.scheduledTaskLastViewedAt;
+            let pruned = false;
+            for (const id of Object.keys(nextViewed)) {
+                if (!liveIds.has(id)) {
+                    if (!pruned) {
+                        nextViewed = { ...nextViewed };
+                        pruned = true;
+                    }
+                    delete nextViewed[id];
+                }
+            }
+            if (pruned) {
+                saveScheduledTaskLastViewedAt(nextViewed);
+            }
+            return {
+                ...state,
+                scheduledTasks: tasks,
+                scheduledTasksLoaded: true,
+                ...(pruned ? { scheduledTaskLastViewedAt: nextViewed } : {}),
+            };
+        }),
         upsertScheduledTask: (task: DecryptedScheduledTask) => set((state) => {
             const existingIdx = state.scheduledTasks.findIndex((t) => t.id === task.id);
             const next = existingIdx >= 0
@@ -1720,6 +1740,34 @@ export const storage = create<StorageState>()((set, get) => {
             return {
                 ...state,
                 scheduledTaskLastViewedAt: nextViewed,
+            };
+        }),
+        applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => set((state) => {
+            const parsedMs = Date.parse(lastViewedAt);
+            if (Number.isNaN(parsedMs)) return state;
+
+            let tasksChanged = false;
+            const nextTasks = state.scheduledTasks.map((t) => {
+                if (t.id !== taskId) return t;
+                const prevMs = t.lastViewedAt ? Date.parse(t.lastViewedAt) : 0;
+                if (!Number.isNaN(prevMs) && prevMs >= parsedMs) return t;
+                tasksChanged = true;
+                return { ...t, lastViewedAt };
+            });
+
+            const prevLocal = state.scheduledTaskLastViewedAt[taskId] ?? 0;
+            const localChanged = parsedMs > prevLocal;
+            let nextViewed = state.scheduledTaskLastViewedAt;
+            if (localChanged) {
+                nextViewed = { ...state.scheduledTaskLastViewedAt, [taskId]: parsedMs };
+                saveScheduledTaskLastViewedAt(nextViewed);
+            }
+
+            if (!tasksChanged && !localChanged) return state;
+            return {
+                ...state,
+                ...(tasksChanged ? { scheduledTasks: nextTasks } : {}),
+                ...(localChanged ? { scheduledTaskLastViewedAt: nextViewed } : {}),
             };
         }),
         setDraft: (sessionId: string, draft: SessionDraft | null) => set((state) => {

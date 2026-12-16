@@ -30,6 +30,7 @@ export interface RawScheduledTask {
     nextRunAt: string | null;
     lastRunAt: string | null;
     lastRunStatus: ScheduledTaskRunStatus | null;
+    lastViewedAt?: string | null;
     overlapPolicy: ScheduledTaskOverlapPolicy;
     offlinePolicy: ScheduledTaskOfflinePolicy;
     offlineGraceSec: number;
@@ -417,4 +418,15 @@ export async function cancelScheduledTaskRun(
     );
     const [run] = await openRunList([data.run], encryption);
     return run;
+}
+
+export async function markScheduledTaskViewed(
+    credentials: AuthCredentials,
+    taskId: string,
+): Promise<{ taskId: string; lastViewedAt: string }> {
+    return apiRequest<{ taskId: string; lastViewedAt: string }>(
+        credentials,
+        `/v1/scheduled-tasks/${encodeURIComponent(taskId)}/viewed`,
+        { method: 'POST' },
+    );
 }

@@ -22,6 +22,15 @@ describe('getScheduledTaskDot', () => {
         expect(getScheduledTaskDot({ lastRunStatus: 'succeeded', lastRunAt: T1 }, T1_MS + 1000)).toBe('none');
     });
 
+    it('clears the dot using synced server lastViewedAt even when local lastViewedAt is 0', () => {
+        const t2 = '2026-12-01T10:05:00.000Z';
+        expect(getScheduledTaskDot({ lastRunStatus: 'succeeded', lastRunAt: T1, lastViewedAt: T1 }, 0)).toBe('none');
+        expect(getScheduledTaskDot({ lastRunStatus: 'failed', lastRunAt: T1, lastViewedAt: t2 }, 0)).toBe('none');
+        expect(getScheduledTaskDot({ lastRunStatus: 'succeeded', lastRunAt: t2, lastViewedAt: T1 }, 0)).toBe('completed');
+        // Local viewed timestamp still wins when newer than stale server lastViewedAt
+        expect(getScheduledTaskDot({ lastRunStatus: 'succeeded', lastRunAt: t2, lastViewedAt: T1 }, Date.parse(t2))).toBe('none');
+    });
+
     it('returns error for failed/timed_out and warning for skipped_offline/skipped_overlap', () => {
         expect(getScheduledTaskDot({ lastRunStatus: 'failed', lastRunAt: T1 }, 0)).toBe('error');
         expect(getScheduledTaskDot({ lastRunStatus: 'timed_out', lastRunAt: T1 }, 0)).toBe('error');
@@ -91,6 +100,17 @@ describe('getAggregatedScheduledTaskDot', () => {
                 { '4': T1_MS },
             ),
         ).toBe('completed');
+
+        // Server-synced lastViewedAt also clears the aggregated dot across devices
+        expect(
+            getAggregatedScheduledTaskDot(
+                [
+                    { id: '1', lastRunStatus: 'succeeded', lastRunAt: T1, lastViewedAt: T1 },
+                    { id: '4', lastRunStatus: 'failed', lastRunAt: T1, lastViewedAt: T1 },
+                ],
+                {},
+            ),
+        ).toBe('none');
     });
 });
 

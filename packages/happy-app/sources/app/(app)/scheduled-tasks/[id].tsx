@@ -105,7 +105,7 @@ export default React.memo(function ScheduledTaskDetailScreen() {
         if (task.lastRunStatus && isScheduledTaskRunActive(task.lastRunStatus)) return;
         const lastRunMs = task.lastRunAt ? Date.parse(task.lastRunAt) : 0;
         const viewedAt = Number.isNaN(lastRunMs) ? Date.now() : Math.max(Date.now(), lastRunMs);
-        storage.getState().markScheduledTaskViewed(task.id, viewedAt);
+        sync.markScheduledTaskViewed(task.id, viewedAt);
     }, [isFocused, task?.id, task?.lastRunAt, task?.lastRunStatus]);
 
     const handleRefresh = React.useCallback(async () => {

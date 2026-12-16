@@ -54,6 +54,7 @@ const {
                     id: args.data.id ?? `task_${taskStore.length + 1}`,
                     lastRunAt: null,
                     lastRunStatus: null,
+                    lastViewedAt: null,
                     createdAt: now,
                     updatedAt: now,
                     ...args.data,
@@ -64,7 +65,11 @@ const {
             update: vi.fn(async (args: any) => {
                 const idx = taskStore.findIndex((t) => t.id === args?.where?.id);
                 if (idx === -1) throw new Error('Not found');
-                taskStore[idx] = { ...taskStore[idx], ...args.data, updatedAt: new Date('2026-12-01T00:01:00.000Z') };
+                taskStore[idx] = {
+                    ...taskStore[idx],
+                    ...args.data,
+                    updatedAt: args.data.updatedAt ?? new Date('2026-12-01T00:01:00.000Z'),
+                };
                 return taskStore[idx];
             }),
             findFirst: vi.fn(async (args: any) => {
@@ -128,7 +133,12 @@ vi.mock('@/app/scheduledTasks/scheduler', () => ({
     sendScheduledTaskCancelRpc: vi.fn(),
 }));
 vi.mock('@/app/events/eventRouter', () => ({
-    buildScheduledTaskUpdatedEphemeral: vi.fn((taskId: string, action: string) => ({ type: 'scheduled-task-updated', taskId, action })),
+    buildScheduledTaskUpdatedEphemeral: vi.fn((taskId: string, action: string, extra?: { lastViewedAt?: string }) => ({
+        type: 'scheduled-task-updated',
+        taskId,
+        action,
+        ...(extra?.lastViewedAt ? { lastViewedAt: extra.lastViewedAt } : {}),
+    })),
     buildScheduledTaskRunUpdatedEphemeral: vi.fn((taskId: string, runId: string, status: string, sessionId?: string | null) => ({ type: 'scheduled-task-run-updated', taskId, runId, status, sessionId })),
     eventRouter: {
         emitEphemeral: vi.fn(),
@@ -153,6 +163,7 @@ function makeTask(id = 'task_1') {
         nextRunAt: now,
         lastRunAt: null,
         lastRunStatus: null,
+        lastViewedAt: null,
         overlapPolicy: 'skip',
         offlinePolicy: 'skip',
         offlineGraceSec: 3600,
@@ -348,5 +359,58 @@ describe('scheduledTaskRoutes runs pagination', () => {
         expect(switchedToNew.statusCode).toBe(200);
         expect(switchedToNew.json().task.sessionMode).toBe('new');
         expect(switchedToNew.json().task.reuseSessionId).toBeNull();
+    });
+
+    it('POST /v1/scheduled-tasks/:id/viewed records monotonic lastViewedAt without changing updatedAt and broadcasts update', async () => {
+        const originalUpdatedAt = new Date('2026-12-01T00:00:00.000Z');
+        const futureLastRunAt = new Date(Date.now() + 60_000);
+        taskStore.push({
+            ...makeTask('task_view'),
+            lastRunAt: futureLastRunAt,
+            lastRunStatus: 'succeeded',
+            lastViewedAt: null,
+            updatedAt: originalUpdatedAt,
+        });
+
+        const { eventRouter } = await import('@/app/events/eventRouter');
+        vi.mocked(eventRouter.emitEphemeral).mockClear();
+
+        const first = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks/task_view/viewed',
+        });
+        expect(first.statusCode).toBe(200);
+        const firstBody = first.json();
+        expect(firstBody.taskId).toBe('task_view');
+        expect(firstBody.lastViewedAt).toBe(futureLastRunAt.toISOString());
+        expect(taskStore[0].updatedAt).toEqual(originalUpdatedAt);
+        expect(eventRouter.emitEphemeral).toHaveBeenCalledWith(expect.objectContaining({
+            userId: 'acc_1',
+            payload: {
+                type: 'scheduled-task-updated',
+                taskId: 'task_view',
+                action: 'updated',
+                lastViewedAt: futureLastRunAt.toISOString(),
+            },
+        }));
+
+        // Second call while existing lastViewedAt >= max(now, lastRunAt) is a no-op
+        dbMock.scheduledTask.update.mockClear();
+        vi.mocked(eventRouter.emitEphemeral).mockClear();
+        const second = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks/task_view/viewed',
+        });
+        expect(second.statusCode).toBe(200);
+        expect(second.json().lastViewedAt).toBe(futureLastRunAt.toISOString());
+        expect(dbMock.scheduledTask.update).not.toHaveBeenCalled();
+        expect(eventRouter.emitEphemeral).not.toHaveBeenCalled();
+
+        // Non-existent / other account task returns 404
+        const missing = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks/task_missing/viewed',
+        });
+        expect(missing.statusCode).toBe(404);
     });
 });

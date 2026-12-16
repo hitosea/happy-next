@@ -19,6 +19,7 @@ export type ScheduledTaskRowLike = {
     nextRunAt: Date | null;
     lastRunAt: Date | null;
     lastRunStatus: string | null;
+    lastViewedAt?: Date | null;
     overlapPolicy: string;
     offlinePolicy: string;
     offlineGraceSec: number;
@@ -65,6 +66,7 @@ export function serializeScheduledTask(task: ScheduledTaskRowLike) {
         nextRunAt: task.nextRunAt ? task.nextRunAt.toISOString() : null,
         lastRunAt: task.lastRunAt ? task.lastRunAt.toISOString() : null,
         lastRunStatus: task.lastRunStatus,
+        lastViewedAt: task.lastViewedAt ? task.lastViewedAt.toISOString() : null,
         overlapPolicy: task.overlapPolicy,
         offlinePolicy: task.offlinePolicy,
         offlineGraceSec: task.offlineGraceSec,
@@ -103,10 +105,11 @@ export function emitScheduledTaskUpdated(
     accountId: string,
     taskId: string,
     action: 'created' | 'updated' | 'deleted',
+    extra?: { lastViewedAt?: string },
 ): void {
     eventRouter.emitEphemeral({
         userId: accountId,
-        payload: buildScheduledTaskUpdatedEphemeral(taskId, action),
+        payload: buildScheduledTaskUpdatedEphemeral(taskId, action, extra),
         recipientFilter: { type: 'user-scoped-only' },
     });
 }

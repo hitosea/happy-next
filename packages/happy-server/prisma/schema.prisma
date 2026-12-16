@@ -796,6 +796,7 @@ model ScheduledTask {
   nextRunAt          DateTime?
   lastRunAt          DateTime?
   lastRunStatus      String?
+  lastViewedAt       DateTime?
   overlapPolicy      String             @default("skip")
   offlinePolicy      String             @default("skip")
   offlineGraceSec    Int                @default(3600)

@@ -268,6 +268,7 @@ export type EphemeralEvent = {
     type: 'scheduled-task-updated';
     taskId: string;
     action: 'created' | 'updated' | 'deleted';
+    lastViewedAt?: string;
 } | {
     type: 'scheduled-task-run-updated';
     taskId: string;
@@ -846,11 +847,13 @@ export function buildSubsessionCallbackEphemeral(
 export function buildScheduledTaskUpdatedEphemeral(
     taskId: string,
     action: 'created' | 'updated' | 'deleted',
+    extra?: { lastViewedAt?: string },
 ): EphemeralPayload {
     return {
         type: 'scheduled-task-updated',
         taskId,
         action,
+        ...(extra?.lastViewedAt ? { lastViewedAt: extra.lastViewedAt } : {}),
     };
 }
 

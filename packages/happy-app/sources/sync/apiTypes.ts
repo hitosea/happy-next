@@ -385,6 +385,7 @@ export const ApiEphemeralScheduledTaskUpdatedSchema = z.object({
     type: z.literal('scheduled-task-updated'),
     taskId: z.string(),
     action: z.enum(['created', 'updated', 'deleted']),
+    lastViewedAt: z.string().optional(),
 });
 
 export const ApiEphemeralScheduledTaskRunUpdatedSchema = z.object({

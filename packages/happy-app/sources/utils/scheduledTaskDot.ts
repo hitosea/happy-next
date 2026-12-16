@@ -20,8 +20,14 @@ const DOT_SEVERITY: Record<ScheduledTaskDot, number> = {
     error: 4,
 };
 
+function parseIsoTimestampMs(iso: string | null | undefined): number {
+    if (!iso) return 0;
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function getScheduledTaskDot(
-    task: Pick<DecryptedScheduledTask, 'lastRunStatus' | 'lastRunAt'>,
+    task: Pick<DecryptedScheduledTask, 'lastRunStatus' | 'lastRunAt' | 'lastViewedAt'>,
     lastViewedAt: number = 0,
 ): ScheduledTaskDot {
     const status = task.lastRunStatus;
@@ -33,7 +39,8 @@ export function getScheduledTaskDot(
 
     if (!task.lastRunAt) return 'none';
     const lastRunMs = Date.parse(task.lastRunAt);
-    if (Number.isNaN(lastRunMs) || lastRunMs <= lastViewedAt) {
+    const effectiveViewedAt = Math.max(lastViewedAt, parseIsoTimestampMs(task.lastViewedAt));
+    if (Number.isNaN(lastRunMs) || lastRunMs <= effectiveViewedAt) {
         return 'none';
     }
 
@@ -59,7 +66,7 @@ export function pickStrongerScheduledTaskDot(
 }
 
 export function getAggregatedScheduledTaskDot(
-    tasks: ReadonlyArray<Pick<DecryptedScheduledTask, 'id' | 'lastRunStatus' | 'lastRunAt'>>,
+    tasks: ReadonlyArray<Pick<DecryptedScheduledTask, 'id' | 'lastRunStatus' | 'lastRunAt' | 'lastViewedAt'>>,
     lastViewedByTaskId: Readonly<Record<string, number>> = {},
 ): ScheduledTaskDot {
     let best: ScheduledTaskDot = 'none';

@@ -355,6 +355,63 @@ export function scheduledTaskRoutes(app: Fastify) {
         return reply.send({ deleted: true });
     });
 
+    // Mark a scheduled task as viewed across devices (monotonic server timestamp, preserves updatedAt)
+    app.post('/v1/scheduled-tasks/:id/viewed', {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({ id: z.string().min(1) }),
+        },
+    }, async (request, reply) => {
+        const accountId = request.userId;
+        const { id } = request.params;
+
+        const existing = await db.scheduledTask.findFirst({
+            where: { id, accountId },
+            select: {
+                id: true,
+                lastRunAt: true,
+                lastViewedAt: true,
+                updatedAt: true,
+            },
+        });
+        if (!existing) {
+            return reply.code(404).send({ error: 'Scheduled task not found' });
+        }
+
+        const nowMs = Date.now();
+        const lastRunMs = existing.lastRunAt ? existing.lastRunAt.getTime() : 0;
+        const candidateMs = Math.max(nowMs, lastRunMs);
+        const existingViewedMs = existing.lastViewedAt ? existing.lastViewedAt.getTime() : 0;
+
+        if (existing.lastViewedAt && candidateMs <= existingViewedMs) {
+            return reply.send({
+                taskId: existing.id,
+                lastViewedAt: existing.lastViewedAt.toISOString(),
+            });
+        }
+
+        const nextViewedAt = new Date(candidateMs);
+        const updated = await db.scheduledTask.update({
+            where: { id: existing.id },
+            data: {
+                lastViewedAt: nextViewedAt,
+                // Preserve updatedAt so viewing a task does not re-sort it to the top of the list.
+                updatedAt: existing.updatedAt,
+            },
+            select: {
+                id: true,
+                lastViewedAt: true,
+            },
+        });
+
+        const iso = (updated.lastViewedAt ?? nextViewedAt).toISOString();
+        emitScheduledTaskUpdated(accountId, existing.id, 'updated', { lastViewedAt: iso });
+        return reply.send({
+            taskId: existing.id,
+            lastViewedAt: iso,
+        });
+    });
+
     // Manually trigger a scheduled task ("Run now")
     app.post('/v1/scheduled-tasks/:id/trigger', {
         preHandler: app.authenticate,

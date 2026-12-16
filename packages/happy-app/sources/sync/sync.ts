@@ -51,6 +51,7 @@ import {
     fetchScheduledTaskDetail as apiFetchScheduledTaskDetail,
     fetchScheduledTaskRuns as apiFetchScheduledTaskRuns,
     fetchScheduledTasks as apiFetchScheduledTasks,
+    markScheduledTaskViewed as apiMarkScheduledTaskViewed,
     triggerScheduledTaskNow as apiTriggerScheduledTaskNow,
     updateScheduledTask as apiUpdateScheduledTask,
     type DecryptedScheduledTask,
@@ -2516,9 +2517,40 @@ class Sync {
         return updated;
     }
 
+    private scheduledTaskViewedReportedRunAt = new Map<string, number>();
+
+    public markScheduledTaskViewed = (taskId: string, viewedAt?: number): void => {
+        // Immediate local dismissal so the dot disappears with zero latency.
+        storage.getState().markScheduledTaskViewed(taskId, viewedAt);
+
+        if (!this.credentials) return;
+        const task = storage.getState().scheduledTasks.find((t) => t.id === taskId);
+        if (!task?.lastRunAt) return;
+        const lastRunMs = Date.parse(task.lastRunAt);
+        if (Number.isNaN(lastRunMs)) return;
+
+        const syncedViewedMs = task.lastViewedAt ? Date.parse(task.lastViewedAt) : 0;
+        if (!Number.isNaN(syncedViewedMs) && syncedViewedMs >= lastRunMs) return;
+        if (this.scheduledTaskViewedReportedRunAt.get(taskId) === lastRunMs) return;
+
+        this.scheduledTaskViewedReportedRunAt.set(taskId, lastRunMs);
+        void apiMarkScheduledTaskViewed(this.credentials, taskId)
+            .then((res) => {
+                storage.getState().applyScheduledTaskViewed(taskId, res.lastViewedAt);
+            })
+            .catch(() => {
+                // Local state is already dismissed; clear dedupe key so the next view can retry,
+                // and silently fall back to local-only when connected to an older server.
+                if (this.scheduledTaskViewedReportedRunAt.get(taskId) === lastRunMs) {
+                    this.scheduledTaskViewedReportedRunAt.delete(taskId);
+                }
+            });
+    }
+
     public deleteScheduledTask = async (taskId: string): Promise<void> => {
         if (!this.credentials) throw new Error('Not authenticated');
         await apiDeleteScheduledTask(this.credentials, taskId);
+        this.scheduledTaskViewedReportedRunAt.delete(taskId);
         storage.getState().removeScheduledTask(taskId);
     }
 
@@ -5967,7 +5999,10 @@ class Sync {
 
         if (updateData.type === 'scheduled-task-updated') {
             if (updateData.action === 'deleted') {
+                this.scheduledTaskViewedReportedRunAt.delete(updateData.taskId);
                 storage.getState().removeScheduledTask(updateData.taskId);
+            } else if (updateData.action === 'updated' && updateData.lastViewedAt) {
+                storage.getState().applyScheduledTaskViewed(updateData.taskId, updateData.lastViewedAt);
             } else {
                 void this.refreshScheduledTasks();
             }
