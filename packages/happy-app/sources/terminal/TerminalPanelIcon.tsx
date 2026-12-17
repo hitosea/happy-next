@@ -1,15 +1,14 @@
 import { memo } from 'react';
-import { Octicons } from '@expo/vector-icons';
 import Svg, { Path, Rect } from 'react-native-svg';
 
 /**
  * The terminal panel's header icons, drawn here so they share one size and one line weight.
  *
  * Plus and cross are drawn on a 24 grid, edge to edge: Ionicons' own leave most of their box
- * empty and look a size smaller than the icons beside them. The rest are Ionicons' outlines
- * (`trash-outline`, `browsers-outline`, `scan-outline`) on their 512 grid, framed with a little
- * margin so they sit a touch smaller than the plus and cross. Both draw their lines at a sixteenth
- * of the box, so they come out the same weight at any size.
+ * empty and look a size smaller than the icons beside them. The rest (`trash`, `window`,
+ * `maximize`, `quick`) sit on a 512 grid framed with a little margin so they sit a touch smaller
+ * than the plus and cross. All draw their lines at a sixteenth of the box, so they come out the
+ * same weight at any size.
  */
 const IONICON_MARGIN = 12;
 const IONICON_VIEW_BOX = `${-IONICON_MARGIN} ${-IONICON_MARGIN} ${512 + IONICON_MARGIN * 2} ${512 + IONICON_MARGIN * 2}`;
@@ -65,6 +64,14 @@ export const TerminalPanelIcon = memo(({ name, color, size = 16 }: {
                 </Svg>
             );
         case 'quick':
-            return <Octicons name="zap" size={size} color={color} />;
+            return (
+                <Svg height={size} viewBox={IONICON_VIEW_BOX} width={size}>
+                    <Path
+                        {...line}
+                        d="M304 48L112 288H248L208 464L400 224H264Z"
+                        strokeWidth={IONICON_STROKE}
+                    />
+                </Svg>
+            );
     }
 });
