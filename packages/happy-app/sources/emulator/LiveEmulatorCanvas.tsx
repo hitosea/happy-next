@@ -64,7 +64,7 @@ const MODIFIER_ONLY_KEYS = new Set([
     'ScrollLock',
 ]);
 
-function iosPhysicalSetupHintMessage(hint: IosPhysicalSetupHint): string {
+export function iosPhysicalSetupHintMessage(hint: IosPhysicalSetupHint): string {
     switch (hint.kind) {
         case 'device-locked':
             return t('emulatorPanel.iosDeviceLockedHint');

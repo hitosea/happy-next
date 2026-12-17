@@ -20,7 +20,6 @@ import {
 } from './emulatorDirectConnection';
 import {
     canConnectWebRtcEmulatorTransport,
-    closeWebRtcEmulatorTransport,
     connectWebRtcEmulatorTransport,
     getActiveWebRtcEmulatorTransport,
     resetWebRtcEmulatorConnectionsForTests,
@@ -305,7 +304,7 @@ describe('connectWebRtcEmulatorTransport & WebRtcEmulatorTransport', () => {
         expect(getActiveWebRtcEmulatorTransport('m1')).toBe(t1);
 
         // Close sends { type: 'close' } and releases RTCPeerConnection + signaling handler
-        closeWebRtcEmulatorTransport('m1');
+        t1!.close();
         expect(t1?.isOpen()).toBe(false);
         expect(pc.closed).toBe(true);
         expect(pc.channel?.closed).toBe(true);

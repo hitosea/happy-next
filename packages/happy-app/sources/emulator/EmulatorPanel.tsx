@@ -65,9 +65,8 @@ import {
     type EmulatorPlatform,
     type EmulatorQualityPreset,
     type EmulatorStreamStats,
-    type IosPhysicalSetupHint,
 } from './emulatorTypes';
-import { LiveEmulatorCanvas } from './LiveEmulatorCanvas';
+import { iosPhysicalSetupHintMessage, LiveEmulatorCanvas } from './LiveEmulatorCanvas';
 import type { EmulatorStreamRoute, EmulatorStreamRouteDetail } from './emulatorClient';
 import {
     ActivityLogIcon,
@@ -165,19 +164,6 @@ function actionNoticeMessage(notice: EmulatorActionNotice): string {
             return t('emulatorPanel.rotateNoEffectHint');
         case 'screenshot-failed':
             return t('emulatorPanel.screenshotFailed');
-    }
-}
-
-function iosPhysicalSetupHintMessage(hint: IosPhysicalSetupHint): string {
-    switch (hint.kind) {
-        case 'device-locked':
-            return t('emulatorPanel.iosDeviceLockedHint');
-        case 'wda':
-            return t('emulatorPanel.iosWdaSetupHint');
-        case 'developer-mode':
-            return t('emulatorPanel.iosDeveloperModeHint');
-        case 'wda-and-developer-mode':
-            return t('emulatorPanel.iosPhysicalSetupCombinedHint');
     }
 }
 
@@ -569,7 +555,10 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     }, [activeSessionKey]);
 
     useEffect(() => {
-        if (!activeSession || activeSession.status !== 'connected') {
+        if (
+            !activeSession ||
+            (activeSession.status !== 'connected' && activeSession.status !== 'switching-quality')
+        ) {
             setStreamStats(null);
             setStreamRoute(null);
             setStreamRouteDetail(null);

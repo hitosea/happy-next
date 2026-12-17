@@ -26,8 +26,6 @@ import {
     type EmulatorSetQualityResponse,
     type EmulatorShutdownRequest,
     type EmulatorShutdownResponse,
-    type EmulatorStatusRequest,
-    type EmulatorStatusResponse,
     type EmulatorStreamInputEvent,
     type EmulatorStreamPacket,
     type EmulatorTypeRequest,
@@ -157,20 +155,6 @@ export async function emulatorDevices(
             refresh: false,
             ...params,
         },
-    });
-    if (response.availability) {
-        updateMachineDirectStreamEndpoint(machineId, response.availability.directStream ?? null);
-    }
-    return response;
-}
-
-export async function emulatorStatus(
-    machineId: string,
-    params: Partial<EmulatorStatusRequest> = {},
-): Promise<EmulatorStatusResponse> {
-    const response = await callEmulatorControl(machineId, {
-        action: 'status',
-        params,
     });
     if (response.availability) {
         updateMachineDirectStreamEndpoint(machineId, response.availability.directStream ?? null);

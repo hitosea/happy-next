@@ -57,7 +57,6 @@ import {
     EmulatorControlRpcError,
     emulatorButton,
     emulatorDevices,
-    emulatorStatus,
     getActiveDirectEmulatorTransport,
     sendEmulatorInput,
     subscribeEmulatorStream,
@@ -427,7 +426,7 @@ describe('sendEmulatorInput', () => {
 });
 
 describe('direct stream integration & seamless relay fallback', () => {
-    it('caches directStream endpoint automatically from emulatorDevices and emulatorStatus', async () => {
+    it('caches directStream endpoint automatically from emulatorDevices', async () => {
         machineRPC.mockResolvedValueOnce({
             ok: true,
             result: {
@@ -452,33 +451,6 @@ describe('direct stream integration & seamless relay fallback', () => {
         expect(getMachineDirectStreamEndpoint('m1')).toEqual({
             urls: ['ws://127.0.0.1:54321/emulator'],
             token: 'tok-from-devices',
-            version: 1,
-        });
-
-        machineRPC.mockResolvedValueOnce({
-            ok: true,
-            result: {
-                action: 'status',
-                data: {
-                    session: null,
-                    sessions: [],
-                    availability: {
-                        android: { available: true },
-                        ios: { available: false },
-                        directStream: {
-                            urls: ['ws://192.168.1.50:54321/emulator'],
-                            token: 'tok-from-status',
-                            version: 1,
-                        },
-                    },
-                },
-            },
-        });
-
-        await emulatorStatus('m1');
-        expect(getMachineDirectStreamEndpoint('m1')).toEqual({
-            urls: ['ws://192.168.1.50:54321/emulator'],
-            token: 'tok-from-status',
             version: 1,
         });
     });

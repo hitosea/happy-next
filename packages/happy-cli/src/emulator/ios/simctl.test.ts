@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { IosEmulatorError } from './errors'
 import {
     captureSimctlScreenshot,
-    checkSimctlAvailable,
     ensureSimulatorBooted,
     getSimulatorClipboard,
     getSimulatorLogs,
@@ -170,7 +169,6 @@ describe('simctl operations with mocked runner', () => {
     it('gracefully handles non-macOS hosts', async () => {
         const runner = vi.fn<ProcessRunner>()
         expect(await listSimulatorDevices({ platform: 'linux', runner })).toEqual([])
-        expect(await checkSimctlAvailable({ platform: 'win32', runner })).toBe(false)
         await expect(
             shutdownSimulatorDevice('11111111-2222-3333-4444-555555555555', {
                 platform: 'linux',

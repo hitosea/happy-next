@@ -185,7 +185,7 @@ function parseUpgradeUrl(request: IncomingMessage): URL | null {
   }
 }
 
-function tokenMatches(actualToken: string, expectedToken: string): boolean {
+export function timingSafeTokenMatches(actualToken: string, expectedToken: string): boolean {
   const expected = Buffer.from(expectedToken, 'utf8');
   const actual = Buffer.from(actualToken, 'utf8');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
@@ -302,16 +302,8 @@ export class EmulatorStreamDemandCoordinator {
     return this.relayCounts.get(deviceId.trim()) ?? 0;
   }
 
-  getDirectCount(deviceId: string): number {
-    return this.directCounts.get(deviceId.trim()) ?? 0;
-  }
-
   hasAnyRelayDemand(): boolean {
     return this.relayCounts.size > 0;
-  }
-
-  hasAnyDirectDemand(): boolean {
-    return this.directCounts.size > 0;
   }
 
   private emitMerged(deviceId: string, requestKeyFrame: boolean): EmulatorDeviceDemandCounts {
@@ -421,7 +413,7 @@ export class EmulatorDirectStreamServer {
       if (
         !parsed ||
         parsed.pathname !== EMULATOR_DIRECT_WS_PATH ||
-        !tokenMatches(tokenParam, this.token)
+        !timingSafeTokenMatches(tokenParam, this.token)
       ) {
         stream.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         stream.destroy();

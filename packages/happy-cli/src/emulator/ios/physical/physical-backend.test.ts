@@ -313,7 +313,7 @@ describe('IosPhysicalBackend', () => {
         const fakeMjpeg: MjpegStreamLike = {
             start: vi.fn(),
             stop: vi.fn(),
-            setQuality: vi.fn((preset) => backend.getQuality(IPAD_UDID)),
+            setQuality: vi.fn((_preset) => backend.getQuality(IPAD_UDID)),
         }
         const videoStream = backend.createVideoStream(
             IPAD_UDID,

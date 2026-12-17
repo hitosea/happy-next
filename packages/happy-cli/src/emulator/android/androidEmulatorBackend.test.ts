@@ -90,7 +90,7 @@ describe('AndroidEmulatorBackend availability & device resolution', () => {
     }
 
     const backend = new AndroidEmulatorBackend({ sdk: SDK, runner })
-    await backend.shutdownAvd('emulator-5554')
+    await backend.shutdownDevice('emulator-5554')
     expect(calls).toContainEqual(['-s', 'emulator-5554', 'emu', 'kill'])
 
     await expect(backend.shutdownDevice('ZX1G22')).rejects.toMatchObject({

@@ -678,17 +678,6 @@ export function getActiveWebRtcEmulatorTransport(
     return transport;
 }
 
-export function closeWebRtcEmulatorTransport(machineId: string): void {
-    const abortPending = pendingAbortByMachine.get(machineId);
-    if (abortPending) {
-        abortPending(false);
-    }
-    const existing = activeWebRtcByMachine.get(machineId);
-    if (existing) {
-        existing.close();
-    }
-}
-
 /**
  * Synchronously checks whether `machineId` can attempt a WebRTC DataChannel connection
  * (has an open transport, an in-flight connection, or a non-cooled-down endpoint with

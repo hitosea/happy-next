@@ -60,11 +60,6 @@ export function isUSKeyboardText(text: string): boolean {
   return true
 }
 
-/** Looks up the USB HID usage + shift modifier for a printable US ASCII character (or Enter/Tab). */
-export function lookupUsHidKey(char: string): KeyUsage | null {
-  return Object.hasOwn(ASCII_KEY_USAGES, char) ? ASCII_KEY_USAGES[char] : null
-}
-
 export type AndroidTextInputPlan =
   | { kind: 'keys' }
   | { kind: 'paste'; text: string; enterCount: number }

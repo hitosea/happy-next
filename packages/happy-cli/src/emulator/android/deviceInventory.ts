@@ -25,13 +25,6 @@ export async function listConfirmedAdbDevices(
   return result.code === 0 ? parseAdbDevices(result.stdout) : null
 }
 
-export async function listConfirmedAdbSerials(
-  runner: AndroidCommandRunner,
-  sdk: AndroidSdkPaths
-): Promise<string[] | null> {
-  return (await listConfirmedAdbDevices(runner, sdk))?.map((device) => device.serial) ?? null
-}
-
 export async function listAvdNames(
   runner: AndroidCommandRunner,
   sdk: AndroidSdkPaths

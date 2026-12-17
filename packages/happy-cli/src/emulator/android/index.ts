@@ -89,7 +89,6 @@ export {
   listAndroidDevices,
   listAvdNames,
   listConfirmedAdbDevices,
-  listConfirmedAdbSerials,
   listRunningAdbDevices,
   mergeAndroidDevices,
   resolveRunningAvdNames
@@ -259,7 +258,6 @@ export {
 
 export {
   isUSKeyboardText,
-  lookupUsHidKey,
   planAndroidTextInput,
   type AndroidTextInputPlan
 } from './textInputPlan'

@@ -224,21 +224,6 @@ async function execXcrun(
     }
 }
 
-export async function checkSimctlAvailable(options: SimctlContextOptions = {}): Promise<boolean> {
-    if (!isDarwinPlatform(options.platform)) {
-        return false
-    }
-    try {
-        const result = await execXcrun(['simctl', 'help'], {
-            ...options,
-            timeoutMs: 10_000,
-        })
-        return result.code === 0 && !result.timedOut
-    } catch {
-        return false
-    }
-}
-
 export async function listSimulatorDevices(
     options: ListSimulatorDevicesOptions = {}
 ): Promise<IosSimulatorDevice[]> {

@@ -11,7 +11,6 @@ export {
     CMIO_HELPER_BINARY_NAME,
     CMIO_HELPER_SOURCE_SHA256,
     CMIO_HELPER_SWIFT_SOURCE,
-    computeCmioScaledDimensions,
     computeCmioSourceHash,
     ensureCmioCaptureBinary,
     IosCmioH264Stream,

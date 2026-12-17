@@ -418,10 +418,6 @@ export class WdaClient {
         return this.windowSizePoints
     }
 
-    getCachedScreenScale(): number | null {
-        return this.screenScale
-    }
-
     private async requestJson(
         method: 'GET' | 'POST' | 'DELETE',
         path: string,

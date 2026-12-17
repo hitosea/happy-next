@@ -28,7 +28,6 @@ import { AndroidDeviceInput } from './deviceInput'
 import {
   findRunningAvdSerial,
   listAndroidDevices,
-  listConfirmedAdbSerials,
   listRunningAdbDevices
 } from './deviceInventory'
 import { AndroidEmulatorError, errorMessage } from './errors'
@@ -46,7 +45,6 @@ import {
   type AndroidCrashReport,
   type AndroidCrashSummary,
   type AndroidDevice,
-  type AndroidDeviceResolution,
   type AndroidExecOptions,
   type AndroidExecResult,
   type AndroidGesturePoint,
@@ -252,11 +250,6 @@ export class AndroidEmulatorBackend {
     })
   }
 
-  async listRunningDeviceIds(): Promise<string[] | null> {
-    const sdk = this.sdkState.resolve()
-    return sdk ? listConfirmedAdbSerials(this.runner, sdk) : null
-  }
-
   async ownsDevice(id: string): Promise<boolean> {
     const sdk = this.sdkState.resolve()
     if (!sdk) {
@@ -289,10 +282,6 @@ export class AndroidEmulatorBackend {
 
   // ---- AVD boot / shutdown lifecycle ----
 
-  async bootAvd(avdName: string, options?: AndroidBootAvdOptions): Promise<string> {
-    return this.ensureBooted(avdName, options)
-  }
-
   async ensureBooted(deviceOrName: string, options?: AndroidBootAvdOptions): Promise<string> {
     const inFlight = this.bootsInFlight.get(deviceOrName)
     if (inFlight) {
@@ -309,10 +298,6 @@ export class AndroidEmulatorBackend {
     })
     this.bootsInFlight.set(deviceOrName, boot)
     return boot
-  }
-
-  async shutdownAvd(deviceId: string): Promise<void> {
-    await this.shutdownDevice(deviceId)
   }
 
   async shutdownDevice(deviceId: string): Promise<void> {
@@ -372,10 +357,6 @@ export class AndroidEmulatorBackend {
 
   subscribeVideo(deviceId: string, subscriber: AndroidVideoSubscriber): () => void {
     return this.registry.subscribe(deviceId, subscriber)
-  }
-
-  getVideoSize(deviceId: string): AndroidDeviceResolution | null {
-    return this.registry.control(deviceId)?.videoSize() ?? null
   }
 
   // ---- Input & hardware control ----

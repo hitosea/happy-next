@@ -7,7 +7,6 @@
  * where plaintext `ws://` LAN connections are blocked by mixed-content policy.
  */
 
-import { timingSafeEqual } from 'node:crypto';
 import {
   RTCPeerConnection,
   type DCState,
@@ -28,6 +27,7 @@ import {
   type EmulatorRtcDaemonSignal,
 } from 'happy-wire';
 import { logger } from '@/ui/logger';
+import { timingSafeTokenMatches } from './directStreamServer';
 import { isEmulatorDirectStreamDisabled } from './directStreamServer';
 
 export const EMULATOR_WEBRTC_DISABLED_ENV = 'HAPPY_EMULATOR_WEBRTC_DISABLED';
@@ -177,12 +177,6 @@ function normalizeIceServers(
     }
   }
   return normalized;
-}
-
-function tokenMatches(actualToken: string, expectedToken: string): boolean {
-  const expected = Buffer.from(expectedToken, 'utf8');
-  const actual = Buffer.from(actualToken, 'utf8');
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 function invokeUnsubscriber(unsubscriber: WebRtcEventUnsubscriber): void {
@@ -427,7 +421,7 @@ export class EmulatorWebRtcStreamServer {
     if (this.expectedToken) {
       const provided = typeof token === 'string' && token.length > 0;
       const valid = provided
-        ? tokenMatches(token, this.expectedToken)
+        ? timingSafeTokenMatches(token, this.expectedToken)
         : !this.requireToken;
       if (!valid) {
         logger.debug(`[EMULATOR WEBRTC] Rejecting offer from peer ${peerId}: invalid token`);

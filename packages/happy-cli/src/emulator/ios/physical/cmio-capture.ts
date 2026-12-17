@@ -17,10 +17,10 @@ import {
 } from 'node:fs'
 import { homedir as osHomedir, platform as osPlatform } from 'node:os'
 import { dirname, join } from 'node:path'
+import { parseH264SpsPictureSize } from '../../android/h264Sps'
 import { IosEmulatorError } from '../errors'
 import {
     AnnexBH264StreamAssembler,
-    computeScaledEvenDimensions,
     type AnnexBH264Packet,
 } from '../ffmpeg-transcoder'
 import { defaultProcessRunner } from '../process-runner'
@@ -1120,32 +1120,6 @@ export function buildCmioCaptureArgs(
     return args
 }
 
-/**
- * Computes scaled even output dimensions without upscaling beyond the source size.
- */
-export function computeCmioScaledDimensions(
-    srcWidth: number,
-    srcHeight: number,
-    maxSize: number
-): IosPhysicalScreenSize {
-    const safeW = Math.max(2, Math.floor(srcWidth))
-    const safeH = Math.max(2, Math.floor(srcHeight))
-    if (maxSize <= 0) {
-        return {
-            width: Math.max(2, Math.floor(safeW / 2) * 2),
-            height: Math.max(2, Math.floor(safeH / 2) * 2),
-        }
-    }
-    const safeMax = Math.max(2, Math.floor(maxSize))
-    if (Math.max(safeW, safeH) <= safeMax) {
-        return {
-            width: Math.max(2, Math.floor(safeW / 2) * 2),
-            height: Math.max(2, Math.floor(safeH / 2) * 2),
-        }
-    }
-    return computeScaledEvenDimensions(safeW, safeH, safeMax)
-}
-
 function normalizeDeviceId(value: string | undefined): string {
     if (!value) {
         return ''
@@ -1268,280 +1242,15 @@ export function parseCmioReadyLine(line: string): IosPhysicalScreenSize | null {
     return { width, height }
 }
 
-class H264BitReader {
-    private bitOffset = 0
-
-    constructor(private readonly data: Uint8Array) {}
-
-    readBits(count: number): number | null {
-        if (count <= 0 || count > 32) {
-            return null
-        }
-        if (this.bitOffset + count > this.data.length * 8) {
-            return null
-        }
-        let value = 0
-        for (let i = 0; i < count; i += 1) {
-            const byteIdx = this.bitOffset >> 3
-            const bitIdx = 7 - (this.bitOffset & 7)
-            value = (value << 1) | ((this.data[byteIdx] >> bitIdx) & 1)
-            this.bitOffset += 1
-        }
-        return value >>> 0
-    }
-
-    readUE(): number | null {
-        let leadingZeroBits = 0
-        while (true) {
-            const bit = this.readBits(1)
-            if (bit === null) {
-                return null
-            }
-            if (bit === 1) {
-                break
-            }
-            leadingZeroBits += 1
-            if (leadingZeroBits > 31) {
-                return null
-            }
-        }
-        if (leadingZeroBits === 0) {
-            return 0
-        }
-        const suffix = this.readBits(leadingZeroBits)
-        if (suffix === null) {
-            return null
-        }
-        return (1 << leadingZeroBits) - 1 + suffix
-    }
-
-    readSE(): number | null {
-        const codeNum = this.readUE()
-        if (codeNum === null) {
-            return null
-        }
-        const sign = (codeNum & 1) === 1 ? 1 : -1
-        return sign * Math.ceil(codeNum / 2)
-    }
-}
-
-function stripEmulationPreventionBytes(nalPayload: Uint8Array): Uint8Array {
-    const out: number[] = []
-    let zeroCount = 0
-    for (let i = 0; i < nalPayload.length; i += 1) {
-        const byte = nalPayload[i]
-        if (zeroCount === 2 && byte === 0x03) {
-            zeroCount = 0
-            continue
-        }
-        out.push(byte)
-        zeroCount = byte === 0x00 ? zeroCount + 1 : 0
-    }
-    return Uint8Array.from(out)
-}
-
-function findSpsNalBody(annexB: Buffer): Uint8Array | null {
-    const len = annexB.length
-    let i = 0
-    while (i <= len - 4) {
-        let scLen = 0
-        if (annexB[i] === 0x00 && annexB[i + 1] === 0x00) {
-            if (annexB[i + 2] === 0x00 && i + 3 < len && annexB[i + 3] === 0x01) {
-                scLen = 4
-            } else if (annexB[i + 2] === 0x01) {
-                scLen = 3
-            }
-        }
-        if (scLen === 0) {
-            i += 1
-            continue
-        }
-        const nalStart = i + scLen
-        if (nalStart >= len) {
-            break
-        }
-        // Locate next start code or end of buffer.
-        let nalEnd = len
-        for (let j = nalStart + 1; j <= len - 3; j += 1) {
-            if (
-                annexB[j] === 0x00 &&
-                annexB[j + 1] === 0x00 &&
-                (annexB[j + 2] === 0x01 ||
-                    (j + 3 < len && annexB[j + 2] === 0x00 && annexB[j + 3] === 0x01))
-            ) {
-                nalEnd = j
-                break
-            }
-        }
-        const nalType = annexB[nalStart] & 0x1f
-        if (nalType === 7 && nalEnd > nalStart + 1) {
-            return annexB.subarray(nalStart + 1, nalEnd)
-        }
-        i = nalEnd
-    }
-    return null
-}
-
-const HIGH_PROFILE_IDCS = new Set([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135])
-
 /**
  * Parses decoded `(width, height)` from an Annex-B buffer containing an H.264 SPS (NAL type 7).
  */
 export function parseH264SpsDimensions(annexB: Buffer): IosPhysicalScreenSize | null {
-    const spsBody = findSpsNalBody(annexB)
-    if (!spsBody || spsBody.length < 4) {
+    const size = parseH264SpsPictureSize(annexB)
+    if (!size || size.width <= 0 || size.height <= 0 || size.width > 16_384 || size.height > 16_384) {
         return null
     }
-    const rbsp = stripEmulationPreventionBytes(spsBody)
-    const reader = new H264BitReader(rbsp)
-
-    const profileIdc = reader.readBits(8)
-    const constraintFlags = reader.readBits(8)
-    const levelIdc = reader.readBits(8)
-    const spsId = reader.readUE()
-    if (profileIdc === null || constraintFlags === null || levelIdc === null || spsId === null) {
-        return null
-    }
-
-    let chromaFormatIdc = 1
-    let separateColourPlaneFlag = 0
-    if (HIGH_PROFILE_IDCS.has(profileIdc)) {
-        const cfi = reader.readUE()
-        if (cfi === null) {
-            return null
-        }
-        chromaFormatIdc = cfi
-        if (chromaFormatIdc === 3) {
-            const scpf = reader.readBits(1)
-            if (scpf === null) {
-                return null
-            }
-            separateColourPlaneFlag = scpf
-        }
-        if (
-            reader.readUE() === null || // bit_depth_luma_minus8
-            reader.readUE() === null || // bit_depth_chroma_minus8
-            reader.readBits(1) === null // qpprime_y_zero_transform_bypass_flag
-        ) {
-            return null
-        }
-        const scalingMatrixPresent = reader.readBits(1)
-        if (scalingMatrixPresent === null) {
-            return null
-        }
-        if (scalingMatrixPresent === 1) {
-            const count = chromaFormatIdc !== 3 ? 8 : 12
-            for (let i = 0; i < count; i += 1) {
-                const present = reader.readBits(1)
-                if (present === null) {
-                    return null
-                }
-                if (present === 1) {
-                    const sizeOfList = i < 6 ? 16 : 64
-                    let lastScale = 8
-                    let nextScale = 8
-                    for (let j = 0; j < sizeOfList; j += 1) {
-                        if (nextScale !== 0) {
-                            const delta = reader.readSE()
-                            if (delta === null) {
-                                return null
-                            }
-                            nextScale = (lastScale + delta + 256) % 256
-                        }
-                        lastScale = nextScale === 0 ? lastScale : nextScale
-                    }
-                }
-            }
-        }
-    }
-
-    if (reader.readUE() === null) {
-        return null
-    }
-    const picOrderCntType = reader.readUE()
-    if (picOrderCntType === null) {
-        return null
-    }
-    if (picOrderCntType === 0) {
-        if (reader.readUE() === null) {
-            return null
-        }
-    } else if (picOrderCntType === 1) {
-        if (
-            reader.readBits(1) === null ||
-            reader.readSE() === null ||
-            reader.readSE() === null
-        ) {
-            return null
-        }
-        const numRefFramesInCycle = reader.readUE()
-        if (numRefFramesInCycle === null || numRefFramesInCycle > 256) {
-            return null
-        }
-        for (let i = 0; i < numRefFramesInCycle; i += 1) {
-            if (reader.readSE() === null) {
-                return null
-            }
-        }
-    }
-
-    if (reader.readUE() === null || reader.readBits(1) === null) {
-        return null
-    }
-    const picWidthInMbsMinus1 = reader.readUE()
-    const picHeightInMapUnitsMinus1 = reader.readUE()
-    const frameMbsOnlyFlag = reader.readBits(1)
-    if (
-        picWidthInMbsMinus1 === null ||
-        picHeightInMapUnitsMinus1 === null ||
-        frameMbsOnlyFlag === null
-    ) {
-        return null
-    }
-    if (frameMbsOnlyFlag === 0 && reader.readBits(1) === null) {
-        return null
-    }
-    if (reader.readBits(1) === null) {
-        return null
-    }
-    const frameCroppingFlag = reader.readBits(1)
-    if (frameCroppingFlag === null) {
-        return null
-    }
-
-    let cropLeft = 0
-    let cropRight = 0
-    let cropTop = 0
-    let cropBottom = 0
-    if (frameCroppingFlag === 1) {
-        const cl = reader.readUE()
-        const cr = reader.readUE()
-        const ct = reader.readUE()
-        const cb = reader.readUE()
-        if (cl === null || cr === null || ct === null || cb === null) {
-            return null
-        }
-        cropLeft = cl
-        cropRight = cr
-        cropTop = ct
-        cropBottom = cb
-    }
-
-    const chromaArrayType = separateColourPlaneFlag ? 0 : chromaFormatIdc
-    const subWidthC = chromaArrayType === 1 || chromaArrayType === 2 ? 2 : 1
-    const subHeightC = chromaArrayType === 1 ? 2 : 1
-    const cropUnitX = chromaArrayType === 0 ? 1 : subWidthC
-    const cropUnitY = (chromaArrayType === 0 ? 1 : subHeightC) * (2 - frameMbsOnlyFlag)
-
-    const width = (picWidthInMbsMinus1 + 1) * 16 - (cropLeft + cropRight) * cropUnitX
-    const height =
-        (2 - frameMbsOnlyFlag) * (picHeightInMapUnitsMinus1 + 1) * 16 -
-        (cropTop + cropBottom) * cropUnitY
-
-    if (width <= 0 || height <= 0 || width > 16_384 || height > 16_384) {
-        return null
-    }
-    return { width, height }
+    return size
 }
 
 const inFlightCompiles = new Map<string, Promise<string>>()

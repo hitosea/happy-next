@@ -9,7 +9,6 @@ import {
     buildCmioSwiftcArgs,
     CMIO_HELPER_SOURCE_SHA256,
     CMIO_HELPER_SWIFT_SOURCE,
-    computeCmioScaledDimensions,
     computeCmioSourceHash,
     ensureCmioCaptureBinary,
     IosCmioH264Stream,
@@ -509,15 +508,6 @@ describe('listCmioIosDevices & parsers', () => {
 
         const sps = buildBaselineSpsAnnexB(500, 1080)
         expect(parseH264SpsDimensions(sps)).toEqual({ width: 500, height: 1080 })
-
-        // Does not upscale when source fits inside maxSize
-        expect(computeCmioScaledDimensions(390, 844, 1080)).toEqual({ width: 390, height: 844 })
-        // Downscales proportionally to even dimensions when exceeding maxSize
-        expect(computeCmioScaledDimensions(1179, 2556, 1080)).toEqual({ width: 498, height: 1080 })
-        // Native preset (maxSize <= 0): preserves source dimensions truncated to even values
-        expect(computeCmioScaledDimensions(1179, 2556, 0)).toEqual({ width: 1178, height: 2556 })
-        expect(computeCmioScaledDimensions(1290, 2796, 0)).toEqual({ width: 1290, height: 2796 })
-        expect(computeCmioScaledDimensions(1179, 2557, -1)).toEqual({ width: 1178, height: 2556 })
 
         expect(
             buildCmioCaptureArgs(
