@@ -47,6 +47,18 @@ import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import { UsageSyncer } from '@/usage/syncer';
 import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
+import type { EmulatorDirectStreamEndpoint } from 'happy-wire';
+import { EmulatorManager } from '@/emulator/manager';
+import { EmulatorStreamBridge } from '@/emulator/streamBridge';
+import {
+  EmulatorDirectStreamServer,
+  EmulatorStreamDemandCoordinator,
+  isEmulatorDirectStreamDisabled,
+} from '@/emulator/directStreamServer';
+import {
+  EmulatorWebRtcStreamServer,
+  isEmulatorWebRtcStreamDisabled,
+} from '@/emulator/webrtcStreamServer';
 
 const ORCHESTRATOR_RECONCILE_DEADLINE_MS = 5 * 60_000;
 
@@ -781,6 +793,39 @@ export async function startDaemon(): Promise<void> {
       pidToTrackedSession.delete(pid);
     };
 
+    // Lazily initialize mobile emulator manager & live stream bridge on first emulator request
+    let emulatorManager: EmulatorManager | null = null;
+    let emulatorStreamBridge: EmulatorStreamBridge | null = null;
+    let emulatorDirectStreamServer: EmulatorDirectStreamServer | null = null;
+    let emulatorWebRtcStreamServer: EmulatorWebRtcStreamServer | null = null;
+    let emulatorDirectStreamToken: string | null = null;
+    let apiMachine: ReturnType<ApiClient['machineSyncClient']> | null = null;
+    const getDirectStreamEndpoint = (): EmulatorDirectStreamEndpoint | undefined => {
+      const wsEndpoint = emulatorDirectStreamServer?.getEndpoint();
+      const webrtcEnabled = Boolean(emulatorWebRtcStreamServer?.isEnabled());
+      if (wsEndpoint) {
+        return webrtcEnabled ? { ...wsEndpoint, webrtc: true } : wsEndpoint;
+      }
+      if (webrtcEnabled && emulatorDirectStreamToken) {
+        return {
+          urls: [],
+          token: emulatorDirectStreamToken,
+          version: 1,
+          webrtc: true,
+        };
+      }
+      return undefined;
+    };
+    const getEmulatorManager = (): EmulatorManager => {
+      emulatorManager ??= new EmulatorManager({
+        machineId,
+        getDirectStreamEndpoint,
+      });
+      return emulatorManager;
+    };
+    const handleEmulatorControl = (request: unknown) =>
+      getEmulatorManager().handleControlRequest(request);
+
     // Start control server
     const { port: controlPort, server: controlHttpServer, stop: stopControlServer } = await startDaemonControlServer({
       getChildren: getCurrentChildren,
@@ -789,7 +834,18 @@ export async function startDaemon(): Promise<void> {
       requestShutdown: () => requestShutdown('happy-cli'),
       onHappySessionWebhook,
       onScheduledRunActivity: (runId, dispatchToken) => scheduledTaskExecutor?.touchRun(runId, dispatchToken) ?? false,
-      onScheduledRunSettled: (runId, dispatchToken) => scheduledTaskExecutor?.markSettled(runId, dispatchToken) ?? false
+      onScheduledRunSettled: (runId, dispatchToken) => scheduledTaskExecutor?.markSettled(runId, dispatchToken) ?? false,
+      onEmulatorControl: handleEmulatorControl,
+      onRemoteEmulatorControl: async (targetMachine, request, timeoutMs) => {
+        if (!apiMachine) {
+          return {
+            ok: false,
+            code: 'unavailable',
+            error: 'Happy daemon is still connecting to the server. Please retry in a moment.',
+          };
+        }
+        return apiMachine.callRemoteEmulatorControl(targetMachine, request, timeoutMs);
+      },
     });
 
     // Write initial daemon state (no lock needed for state file)
@@ -844,7 +900,105 @@ export async function startDaemon(): Promise<void> {
     logger.debug(`[DAEMON RUN] Machine registered: ${machine.id}`);
 
     // Create realtime machine session
-    const apiMachine = api.machineSyncClient(machine);
+    const machineClient = api.machineSyncClient(machine);
+    apiMachine = machineClient;
+
+    const emulatorDemandCoordinator = new EmulatorStreamDemandCoordinator({
+      onMergedDemand: (demand, counts) => {
+        const directOnly = counts.directCount > 0 && counts.relayCount === 0;
+        (demand.subscriberCount > 0 ? getEmulatorManager() : emulatorManager)?.setDeviceDirectOnly(
+          demand.deviceId,
+          directOnly,
+        );
+        if (demand.subscriberCount === 0 && !emulatorStreamBridge) {
+          return;
+        }
+        getEmulatorStreamBridge().handleDemand(demand);
+      },
+    });
+
+    const getEmulatorStreamBridge = (): EmulatorStreamBridge => {
+      emulatorStreamBridge ??= new EmulatorStreamBridge({
+        manager: getEmulatorManager(),
+        sendPacket: (outbound) => {
+          const counts = emulatorDemandCoordinator.getCounts(outbound.deviceId);
+          const hasDirectTransport = Boolean(emulatorDirectStreamServer || emulatorWebRtcStreamServer);
+          machineClient.sendEmulatorPacket(outbound, {
+            sendToRelay: counts.relayCount > 0,
+            onEncryptedFrame:
+              counts.directCount > 0 && hasDirectTransport
+                ? (relayedFrame) => {
+                    emulatorDirectStreamServer?.broadcastFrame(relayedFrame);
+                    emulatorWebRtcStreamServer?.broadcastFrame(relayedFrame);
+                  }
+                : undefined,
+          });
+        },
+        isBackpressured: (deviceId) => {
+          const hasRelay = deviceId
+            ? emulatorDemandCoordinator.getRelayCount(deviceId) > 0
+            : emulatorDemandCoordinator.hasAnyRelayDemand();
+          return hasRelay && machineClient.isEmulatorStreamBackpressured();
+        },
+        onError: (context, error) => {
+          logger.debug(`[DAEMON RUN] Emulator stream error (${context})`, error);
+        },
+      });
+      return emulatorStreamBridge;
+    };
+
+    const reportMergedDirectDemand = (deviceId: string, requestKeyFrame: boolean): void => {
+      const wsCount = emulatorDirectStreamServer?.getDirectSubscriberCount(deviceId) ?? 0;
+      const webrtcCount = emulatorWebRtcStreamServer?.getSubscriberCount(deviceId) ?? 0;
+      emulatorDemandCoordinator.updateDirectDemand(
+        deviceId,
+        wsCount + webrtcCount,
+        requestKeyFrame,
+      );
+    };
+
+    if (!isEmulatorDirectStreamDisabled()) {
+      const directServer = new EmulatorDirectStreamServer({
+        onDirectDemandChange: (deviceId, _wsSubscriberCount, requestKeyFrame) => {
+          reportMergedDirectDemand(deviceId, requestKeyFrame);
+        },
+        onEncryptedInput: ({ deviceId, payload }) => {
+          machineClient.handleEmulatorInput({ deviceId, payload });
+        },
+      });
+      emulatorDirectStreamToken = directServer.getToken();
+      try {
+        const endpoint = await directServer.start();
+        if (endpoint) {
+          emulatorDirectStreamServer = directServer;
+          logger.debug(
+            `[DAEMON RUN] Emulator direct stream server listening (${endpoint.urls.join(', ')})`,
+          );
+        }
+      } catch (error) {
+        logger.warn(
+          '[DAEMON RUN] Failed to start emulator direct stream server; continuing without direct WebSocket',
+          error,
+        );
+      }
+    }
+
+    if (!isEmulatorWebRtcStreamDisabled()) {
+      emulatorDirectStreamToken ??= randomBytes(32).toString('hex');
+      emulatorWebRtcStreamServer = new EmulatorWebRtcStreamServer({
+        expectedToken: emulatorDirectStreamToken,
+        onDirectDemandChange: (deviceId, _webrtcSubscriberCount, requestKeyFrame) => {
+          reportMergedDirectDemand(deviceId, requestKeyFrame);
+        },
+        onEncryptedInput: ({ deviceId, payload }) => {
+          machineClient.handleEmulatorInput({ deviceId, payload });
+        },
+        onSendSignal: (envelope) => {
+          machineClient.sendEmulatorRtcSignal(envelope);
+        },
+      });
+      logger.debug('[DAEMON RUN] Emulator WebRTC DataChannel stream server enabled');
+    }
 
     // Restart on the CLI version now on disk: the new daemon takes over from us.
     // Used by the heartbeat (installs done elsewhere) and right after an install asked for from the app.
@@ -879,7 +1033,7 @@ export async function startDaemon(): Promise<void> {
     // Check the installed agent CLIs for updates; these too install only when asked for from the app
     const agentCliUpdater = startAgentCliUpdater({
       reportStatus: (agentClis) => {
-        apiMachine.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', agentClis })).catch((error) => {
+        machineClient.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', agentClis })).catch((error) => {
           logger.debug('[DAEMON RUN] Failed to report agent CLI update status', error);
         });
       },
@@ -889,11 +1043,11 @@ export async function startDaemon(): Promise<void> {
     const cliUpdater = startCliUpdater({
       getActivity: () => ({
         sessions: pidToTrackedSession.size,
-        terminals: apiMachine.terminalsLostOnRestart,
+        terminals: machineClient.terminalsLostOnRestart,
         executions: (shellExecutor?.liveExecutionIds().length ?? 0) + (transferExecutor?.liveExecutionIds().length ?? 0),
       }),
       reportStatus: (cliUpdate) => {
-        apiMachine.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', cliUpdate })).catch((error) => {
+        machineClient.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', cliUpdate })).catch((error) => {
           logger.debug('[DAEMON RUN] Failed to report CLI update status', error);
         });
       },
@@ -911,7 +1065,7 @@ export async function startDaemon(): Promise<void> {
     let terminalWebRtcServer: TerminalWebRtcServer | null = null;
 
     // Set RPC handlers
-    apiMachine.setRPCHandlers({
+    machineClient.setRPCHandlers({
       spawnSession,
       stopSession,
       requestShutdown: () => requestShutdown('happy-app'),
@@ -937,11 +1091,16 @@ export async function startDaemon(): Promise<void> {
       updateAgentCli: agentCliUpdater.updateNow,
       syncUsageNow: () => usageSyncer.sync(),
       loadAccountKey: () => api.orchestratorKey(),
+      emulatorControl: handleEmulatorControl,
+      emulatorStreamDemand: (demand) => emulatorDemandCoordinator.updateRelayDemand(demand),
+      emulatorStreamInput: (deviceId, event) => getEmulatorStreamBridge().handleInput(deviceId, event),
+      emulatorStreamDisconnect: () => emulatorDemandCoordinator.resetRelayDemand(),
+      emulatorRtcSignal: (signal) => emulatorWebRtcStreamServer?.handleSignal(signal),
       terminalRtcSignal: (signal) => terminalWebRtcServer?.handleSignal(signal),
     });
 
     // Connect to server
-    apiMachine.connect();
+    machineClient.connect();
 
     // Backfill local agent usage logs shortly after startup, then incrementally every 5 minutes
     const usageInitialSyncTimer = setTimeout(() => {
@@ -959,23 +1118,23 @@ export async function startDaemon(): Promise<void> {
     const localTerminalServer = startLocalTerminalServer({
       server: controlHttpServer,
       token: fileState.localToken!,
-      handleRequest: (method, params) => apiMachine.handleLocalRequest(method, params),
-      onFrame: (listener) => apiMachine.onTerminalFrame(listener),
+      handleRequest: (method, params) => machineClient.handleLocalRequest(method, params),
+      onFrame: (listener) => machineClient.onTerminalFrame(listener),
     });
 
     // Direct WebRTC DataChannel transport for remote terminal clients (same E2EE RPC & frames)
     if (!isTerminalWebRtcDisabled()) {
       terminalWebRtcServer = new TerminalWebRtcServer({
-        handleRequest: (method, params) => apiMachine.handleLocalRequest(method, params),
-        onFrame: (listener) => apiMachine.onTerminalFrame(listener),
-        onSendSignal: (envelope) => apiMachine.sendTerminalRtcSignal(envelope),
+        handleRequest: (method, params) => machineClient.handleLocalRequest(method, params),
+        onFrame: (listener) => machineClient.onTerminalFrame(listener),
+        onSendSignal: (envelope) => machineClient.sendTerminalRtcSignal(envelope),
       });
       logger.debug('[DAEMON RUN] Terminal WebRTC DataChannel server enabled');
     }
 
     // Update machine metadata on server (ensures version is current after daemon restart)
     // Merge with current metadata to preserve fields set by the app (e.g. displayName)
-    apiMachine.updateMachineMetadata((current) => ({ ...current, ...initialMachineMetadata })).catch((error) => {
+    machineClient.updateMachineMetadata((current) => ({ ...current, ...initialMachineMetadata })).catch((error) => {
       logger.debug('[DAEMON RUN] Failed to update machine metadata', error);
     });
 
@@ -1075,7 +1234,7 @@ export async function startDaemon(): Promise<void> {
       }
 
       // Update daemon state before shutting down
-      await apiMachine.updateDaemonState((state: DaemonState | null) => ({
+      await machineClient.updateDaemonState((state: DaemonState | null) => ({
         ...state,
         status: 'shutting-down',
         shutdownRequestedAt: Date.now(),
@@ -1085,13 +1244,26 @@ export async function startDaemon(): Promise<void> {
       // Give time for metadata update to send
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      await Promise.all([shellExecutor?.stopAll(), transferExecutor?.stopAll()]);
+      emulatorStreamBridge?.dispose();
+      await Promise.all([
+        shellExecutor?.stopAll(),
+        transferExecutor?.stopAll(),
+        emulatorDirectStreamServer?.stop().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to stop emulator direct stream server', error);
+        }),
+        emulatorWebRtcStreamServer?.stop().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to stop emulator WebRTC stream server', error);
+        }),
+        emulatorManager?.dispose().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to dispose emulator manager', error);
+        }),
+      ]);
 
       localTerminalServer.stop();
       await terminalWebRtcServer?.stop().catch((error) => {
         logger.debug('[DAEMON RUN] Failed to stop terminal WebRTC server', error);
       });
-      apiMachine.shutdown();
+      machineClient.shutdown();
       await stopControlServer();
       await cleanupDaemonState();
       await stopCaffeinate();

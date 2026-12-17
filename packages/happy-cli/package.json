@@ -160,6 +160,7 @@
   },
   "packageManager": "yarn@1.22.22",
   "optionalDependencies": {
+    "serve-sim": "0.1.47",
     "sharp": "^0.34.5"
   }
 }

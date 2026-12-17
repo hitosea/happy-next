@@ -29,6 +29,12 @@ export const LocalSettingsSchema = z.object({
     terminalPanelOpen: z.boolean().describe('Whether the bottom terminal panel was left open (web and desktop)'),
     terminalPanelHeight: z.number().finite().nullable().describe('Height the bottom terminal panel was dragged to, in pixels'),
     terminalPanelListWidth: z.number().finite().nullable().describe('Width the terminal list beside the bottom panel was dragged to, in pixels'),
+    // Emulator panel UI state (device-specific, web and desktop)
+    emulatorPanelOpen: z.boolean().describe('Whether the right mobile emulator panel was left open (web and desktop)'),
+    emulatorPanelWidth: z.number().finite().nullable().describe('Width the right mobile emulator panel was dragged to, in pixels'),
+    emulatorSelectedMachineId: z.string().nullable().describe('Selected machine id in the mobile emulator workbench'),
+    emulatorActiveDeviceByMachine: z.record(z.string(), z.string()).describe('Last attached/viewed emulator device id per machine'),
+    emulatorQualityByMachine: z.record(z.string(), z.enum(['smooth', 'standard', 'hd', 'hd60', 'native'])).describe('Last selected emulator stream quality preset per machine'),
 });
 
 //
@@ -66,6 +72,11 @@ export const localSettingsDefaults: LocalSettings = {
     terminalPanelOpen: false,
     terminalPanelHeight: null,
     terminalPanelListWidth: null,
+    emulatorPanelOpen: false,
+    emulatorPanelWidth: null,
+    emulatorSelectedMachineId: null,
+    emulatorActiveDeviceByMachine: {},
+    emulatorQualityByMachine: {},
 };
 Object.freeze(localSettingsDefaults);
 

@@ -13,6 +13,11 @@ import { configuration } from '@/configuration';
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI';
 import { delay } from '@/utils/time';
 import { dropSessionEnv } from './sessionEnv';
+import {
+  EmulatorControlResponseSchema,
+  type EmulatorControlRequest,
+  type EmulatorControlResponse,
+} from 'happy-wire';
 
 async function daemonPost(path: string, body?: any): Promise<{ error?: string } | any> {
   const state = await readDaemonState();
@@ -109,6 +114,109 @@ export async function spawnDaemonSession(directory: string, sessionId?: string):
 
 export async function stopDaemonHttp(): Promise<void> {
   await daemonPost('/stop');
+}
+
+function defaultEmulatorHttpTimeoutMs(request: EmulatorControlRequest): number {
+  const envTimeout = process.env.HAPPY_DAEMON_EMULATOR_TIMEOUT
+    ? Number.parseInt(process.env.HAPPY_DAEMON_EMULATOR_TIMEOUT, 10)
+    : Number.NaN;
+  if (Number.isFinite(envTimeout) && envTimeout > 0) {
+    return envTimeout;
+  }
+  switch (request.action) {
+    case 'attach':
+    case 'start':
+      return Math.max(180_000, (request.params.waitForReadyMs ?? 120_000) + 30_000);
+    case 'exec':
+      return Math.max(45_000, (request.params.timeoutMs ?? 30_000) + 15_000);
+    case 'app':
+    case 'shutdown':
+    case 'screenshot':
+    case 'logs':
+      return 60_000;
+    default:
+      return 30_000;
+  }
+}
+
+export async function callDaemonEmulatorControl(
+  request: EmulatorControlRequest,
+  options?: { timeoutMs?: number; machine?: string },
+): Promise<EmulatorControlResponse> {
+  const state = await readDaemonState();
+  if (!state?.httpPort) {
+    return {
+      ok: false,
+      code: 'unavailable',
+      error: 'Happy daemon is not running. Start it with `happy daemon start`.',
+    };
+  }
+
+  try {
+    process.kill(state.pid, 0);
+  } catch {
+    return {
+      ok: false,
+      code: 'unavailable',
+      error: 'Happy daemon is not running (stale state file). Start it with `happy daemon start`.',
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? defaultEmulatorHttpTimeoutMs(request);
+  const machine = options?.machine?.trim();
+  const payload = machine
+    ? {
+        ...request,
+        machine,
+        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      }
+    : request;
+  try {
+    const response = await fetch(`http://127.0.0.1:${state.httpPort}/emulator/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const rawBody = await response.text();
+    if (rawBody) {
+      try {
+        const parsed = EmulatorControlResponseSchema.safeParse(JSON.parse(rawBody));
+        if (parsed.success) {
+          return parsed.data;
+        }
+      } catch {
+        // Fall through to generic HTTP error handling
+      }
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        code: response.status === 404 ? 'unavailable' : 'command_failed',
+        error:
+          response.status === 404
+            ? 'Running Happy daemon does not support emulator control. Restart it with `happy daemon restart`.'
+            : `Daemon emulator request failed with HTTP ${response.status}${rawBody ? `: ${rawBody}` : ''}`,
+      };
+    }
+
+    return {
+      ok: false,
+      code: 'internal_error',
+      error: 'Received invalid response from Happy daemon emulator endpoint.',
+    };
+  } catch (error) {
+    const isTimeout = error instanceof Error && error.name === 'TimeoutError';
+    return {
+      ok: false,
+      code: isTimeout ? 'timeout' : 'unavailable',
+      error: isTimeout
+        ? `Emulator request "${request.action}" timed out after ${timeoutMs}ms.`
+        : `Failed to reach Happy daemon: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }
 
 /**

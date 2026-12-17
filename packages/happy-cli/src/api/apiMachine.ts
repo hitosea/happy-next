@@ -10,6 +10,7 @@ import { isDebug } from '@/utils/env';
 import { MachineMetadata, DaemonState, Machine, Update, UpdateMachineBody } from './types';
 import { registerCommonHandlers, SpawnSessionOptions, SpawnSessionResult } from '../modules/common/registerCommonHandlers';
 import {
+    EMULATOR_PEER_CONTROL_RPC,
     openPeerPayload,
     sealPeerPayload,
     SESSION_PEER_SPAWN_RPC,
@@ -34,7 +35,26 @@ import {
     PROJECT_CONFIG_MUTATE_RPC,
     ProjectConfigInspectRequestSchema,
     ProjectConfigMutateRequestSchema,
+    EMULATOR_CONTROL_RPC,
+    EMULATOR_FRAME_EVENT,
+    EMULATOR_INPUT_EVENT,
+    EMULATOR_RTC_SIGNAL_EVENT,
+    EMULATOR_STREAM_DEMAND_EVENT,
+    EmulatorControlResponseSchema,
+    EmulatorDaemonInputSchema,
+    EmulatorRtcDaemonSignalSchema,
+    EmulatorStreamDemandSchema,
+    EmulatorStreamInputEventSchema,
+    type EmulatorControlRequest,
+    type EmulatorControlResponse,
+    type EmulatorDaemonInput,
+    type EmulatorEncryptedFrame,
+    type EmulatorRelayedFrame,
+    type EmulatorRtcDaemonSignal,
+    type EmulatorStreamDemand,
+    type EmulatorStreamInputEvent,
 } from 'happy-wire';
+import type { EmulatorOutboundStreamPacket } from '@/emulator/streamBridge';
 import { searchMessageArchive } from '../modules/common/messageArchive';
 import { listClaudeSessionsFromIndex, getClaudeSessionPreview, findClaudeProjectId, readAllClaudeSessionUserMessages, saveClaudeSessionCacheStats } from '@/claude/utils/claudeSessionIndex';
 import { forkAndTruncateSession, forkSession } from '@/claude/utils/claudeSessionFork';
@@ -75,6 +95,108 @@ import { paginateSessionUserMessages, resolveSessionUserMessage, type SessionUse
 import type { UsageSyncRunResult } from '@/usage/syncer';
 
 const execAsync = promisify(exec);
+const EMULATOR_STREAM_HIGH_WATER_BYTES = 1024 * 1024;
+const REMOTE_EMULATOR_CONTEXT_TIMEOUT_MS = 15_000;
+
+export interface OrchestratorContextMachine {
+    machineId: string;
+    name?: string;
+    host?: string;
+    hostname?: string;
+    active?: boolean;
+    online?: boolean;
+    platform?: string;
+}
+
+export type ResolveRemoteEmulatorMachineResult =
+    | { ok: true; target: OrchestratorContextMachine; isSelf: boolean }
+    | { ok: false; code: 'invalid_request' | 'device_not_found' | 'unavailable'; error: string };
+
+function formatMachineCandidate(machine: OrchestratorContextMachine): string {
+    const label = machine.name?.trim() || machine.hostname?.trim() || machine.host?.trim();
+    const base = label ? `${label} (${machine.machineId})` : machine.machineId;
+    const isOffline = machine.active === false || machine.online === false;
+    return isOffline ? `${base} [offline]` : base;
+}
+
+/**
+ * Resolves a `--machine` reference against `/v1/orchestrator/context` machine entries:
+ * exact `machineId` first, then case-insensitive exact match on `name` / `hostname` / `host`.
+ */
+export function resolveRemoteEmulatorMachine(
+    targetMachineRef: string,
+    machines: readonly OrchestratorContextMachine[],
+    selfMachineId: string,
+): ResolveRemoteEmulatorMachineResult {
+    const ref = targetMachineRef.trim();
+    const refLower = ref.toLowerCase();
+
+    const exactIdMatch = machines.find((m) => m.machineId === ref);
+    let matches: OrchestratorContextMachine[];
+    if (exactIdMatch) {
+        matches = [exactIdMatch];
+    } else {
+        matches = machines.filter((m) => {
+            const names = [m.name, m.hostname, m.host]
+                .map((value) => value?.trim().toLowerCase())
+                .filter((value): value is string => Boolean(value));
+            return names.includes(refLower);
+        });
+    }
+
+    if (matches.length > 1) {
+        const candidates = matches.map((m) => `${m.name?.trim() || m.hostname?.trim() || m.host?.trim() || m.machineId} (${m.machineId})`).join(', ');
+        return {
+            ok: false,
+            code: 'invalid_request',
+            error: `Multiple machines match "${ref}": ${candidates}. Please specify the exact machineId.`,
+        };
+    }
+
+    if (matches.length === 0) {
+        const available = machines.map(formatMachineCandidate).join(', ');
+        return {
+            ok: false,
+            code: 'device_not_found',
+            error: available
+                ? `Machine "${ref}" not found. Available machines: ${available}.`
+                : `Machine "${ref}" not found. No machines are registered on this account.`,
+        };
+    }
+
+    const target = matches[0];
+    if (target.machineId === selfMachineId) {
+        return { ok: true, target, isSelf: true };
+    }
+
+    if (target.active === false || target.online === false) {
+        const label = target.name?.trim() || target.hostname?.trim() || target.host?.trim() || target.machineId;
+        return {
+            ok: false,
+            code: 'unavailable',
+            error: `Target machine "${label}" (${target.machineId}) is currently offline.`,
+        };
+    }
+
+    return { ok: true, target, isSelf: false };
+}
+
+function defaultRemoteEmulatorTimeoutMs(request: EmulatorControlRequest): number {
+    switch (request.action) {
+        case 'attach':
+        case 'start':
+            return Math.max(180_000, (request.params.waitForReadyMs ?? 120_000) + 30_000);
+        case 'exec':
+            return Math.max(45_000, (request.params.timeoutMs ?? 30_000) + 15_000);
+        case 'app':
+        case 'shutdown':
+        case 'screenshot':
+        case 'logs':
+            return 60_000;
+        default:
+            return 30_000;
+    }
+}
 
 // Prints `<provider>:true` for each agent CLI installed. Qoder's installer puts qodercli (or the
 // China build qoderclicn) in ~/.local/bin, which the daemon's PATH may lack.
@@ -143,6 +265,9 @@ interface ServerToDaemonEvents {
     'rpc-error': (data: { type: string, error: string }) => void;
     auth: (data: { success: boolean, user: string }) => void;
     error: (data: { message: string }) => void;
+    [EMULATOR_STREAM_DEMAND_EVENT]: (data: EmulatorStreamDemand) => void;
+    [EMULATOR_INPUT_EVENT]: (data: EmulatorDaemonInput) => void;
+    [EMULATOR_RTC_SIGNAL_EVENT]: (data: EmulatorRtcDaemonSignal) => void;
     [TERMINAL_RTC_SIGNAL_EVENT]: (data: TerminalRtcDaemonSignal) => void;
 }
 
@@ -192,6 +317,8 @@ interface DaemonToServerEvents {
         error?: string
     }) => void) => void;
     'terminal-frame': (data: TerminalFrame) => void;
+    [EMULATOR_FRAME_EVENT]: (data: EmulatorEncryptedFrame) => void;
+    [EMULATOR_RTC_SIGNAL_EVENT]: (data: EmulatorRtcDaemonSignal) => void;
     [TERMINAL_RTC_SIGNAL_EVENT]: (data: TerminalRtcDaemonSignal) => void;
 }
 
@@ -254,6 +381,16 @@ type MachineRpcHandlers = {
     cliUpdatePreflight: () => Promise<CliUpdatePreflight>;
     /** Scan local agent logs and push changed hourly usage buckets to the server */
     syncUsageNow?: () => Promise<UsageSyncRunResult>;
+    /** Project-scoped mobile emulator control (Android + iOS) */
+    emulatorControl?: (params: unknown) => Promise<EmulatorControlResponse>;
+    /** Viewer demand updates (`emulator-stream-demand`) for live emulator streaming */
+    emulatorStreamDemand?: (demand: EmulatorStreamDemand) => void;
+    /** Fast one-way decrypted emulator stream input events (`emulator-input`) */
+    emulatorStreamInput?: (deviceId: string, event: EmulatorStreamInputEvent) => Promise<void> | void;
+    /** Invoked on socket disconnect so active emulator streams pause cleanly */
+    emulatorStreamDisconnect?: () => void;
+    /** WebRTC DataChannel signaling (`emulator-rtc-signal`) for P2P direct emulator streaming */
+    emulatorRtcSignal?: (signal: EmulatorRtcDaemonSignal) => void | Promise<void>;
     /** WebRTC DataChannel signaling (`terminal-rtc-signal`) for P2P direct terminal sessions */
     terminalRtcSignal?: (signal: TerminalRtcDaemonSignal) => void | Promise<void>;
 }
@@ -293,6 +430,16 @@ export class ApiMachineClient {
     private codexArchiveLock = new AsyncLock();
 
     private orchestratorReconcile: (() => Promise<void>) | null = null;
+    private loadAccountKeyHandler: (() => Promise<Uint8Array>) | null = null;
+    private emulatorControlHandler: ((params: unknown) => Promise<EmulatorControlResponse>) | null = null;
+    private emulatorStreamDemandHandler: ((demand: EmulatorStreamDemand) => void) | null = null;
+    private emulatorStreamInputHandler:
+        | ((deviceId: string, event: EmulatorStreamInputEvent) => Promise<void> | void)
+        | null = null;
+    private emulatorStreamDisconnectHandler: (() => void) | null = null;
+    private emulatorRtcSignalHandler:
+        | ((signal: EmulatorRtcDaemonSignal) => void | Promise<void>)
+        | null = null;
     private terminalRtcSignalHandler:
         | ((signal: TerminalRtcDaemonSignal) => void | Promise<void>)
         | null = null;
@@ -367,9 +514,20 @@ export class ApiMachineClient {
         updateAgentCli,
         syncUsageNow,
         loadAccountKey,
+        emulatorControl,
+        emulatorStreamDemand,
+        emulatorStreamInput,
+        emulatorStreamDisconnect,
+        emulatorRtcSignal,
         terminalRtcSignal,
     }: MachineRpcHandlers) {
         this.orchestratorReconcile = orchestratorReconcile;
+        this.loadAccountKeyHandler = loadAccountKey ?? null;
+        this.emulatorControlHandler = emulatorControl ?? null;
+        this.emulatorStreamDemandHandler = emulatorStreamDemand ?? null;
+        this.emulatorStreamInputHandler = emulatorStreamInput ?? null;
+        this.emulatorStreamDisconnectHandler = emulatorStreamDisconnect ?? null;
+        this.emulatorRtcSignalHandler = emulatorRtcSignal ?? null;
         this.terminalRtcSignalHandler = terminalRtcSignal ?? null;
 
         // Register spawn session handler
@@ -842,6 +1000,28 @@ export class ApiMachineClient {
             }
             return mutateProjectConfig(parsed.data.directory, parsed.data.action);
         });
+
+        // Mobile emulator control (Android + iOS), validated and dispatched via EmulatorManager
+        if (emulatorControl) {
+            this.rpcHandlerManager.registerHandler(EMULATOR_CONTROL_RPC, async (params: unknown) => {
+                return emulatorControl(params);
+            });
+        }
+
+        // Cross-machine E2EE peer emulator control sealed with the shared account key
+        if (loadAccountKey && emulatorControl) {
+            this.rpcHandlerManager.registerHandler(EMULATOR_PEER_CONTROL_RPC, async (rawParams: unknown) => {
+                const accountKey = await loadAccountKey();
+                const req = openPeerPayload<{ request: EmulatorControlRequest }>(rawParams, accountKey, {
+                    purpose: 'emulator-peer-control',
+                    targetMachineId: this.machine.id,
+                });
+                const response = await emulatorControl(req.request);
+                return sealPeerPayload({ response }, accountKey, {
+                    purpose: 'session-peer-response',
+                });
+            });
+        }
 
         // List Claude sessions from local index
         this.rpcHandlerManager.registerHandler('claude-list-sessions', async (params: any) => {
@@ -1460,6 +1640,26 @@ export class ApiMachineClient {
             logger.debug('[API MACHINE] Disconnected from server');
             this.rpcHandlerManager.onSocketDisconnect();
             this.stopKeepAlive();
+            try {
+                this.emulatorStreamDisconnectHandler?.();
+            } catch (error) {
+                logger.debug('[API MACHINE] Failed to reset emulator stream demand on disconnect', error);
+            }
+        });
+
+        // Live emulator viewer demand gating (0 <-> N viewers + keyframe requests)
+        this.socket.on(EMULATOR_STREAM_DEMAND_EVENT, (rawData: unknown) => {
+            this.handleEmulatorStreamDemand(rawData);
+        });
+
+        // Fast one-way E2EE emulator input events (touch, scroll, key, text, button)
+        this.socket.on(EMULATOR_INPUT_EVENT, (rawData: unknown) => {
+            this.handleEmulatorInput(rawData);
+        });
+
+        // WebRTC DataChannel signaling for P2P direct emulator streaming (offer / ICE / close)
+        this.socket.on(EMULATOR_RTC_SIGNAL_EVENT, (rawData: unknown) => {
+            this.handleEmulatorRtcSignal(rawData);
         });
 
         // WebRTC DataChannel signaling for P2P direct terminal sessions (offer / ICE / close)
@@ -1535,6 +1735,140 @@ export class ApiMachineClient {
         };
     }
 
+    /**
+     * E2EE-encrypts an outbound `EmulatorStreamPacket` with the machine key.
+     */
+    encryptEmulatorPacket(outbound: EmulatorOutboundStreamPacket): EmulatorEncryptedFrame {
+        return {
+            deviceId: outbound.deviceId,
+            seq: outbound.seq,
+            codec: outbound.codec,
+            ...(outbound.keyFrame !== undefined ? { keyFrame: outbound.keyFrame } : {}),
+            ...(outbound.config !== undefined ? { config: outbound.config } : {}),
+            payload: encodeBase64(
+                encrypt(this.machine.encryptionKey, this.machine.encryptionVariant, outbound.packet),
+            ),
+        };
+    }
+
+    /**
+     * E2EE-encrypts an outbound `EmulatorStreamPacket` with the machine key and dispatches
+     * it to optional LAN/loopback direct subscribers and/or the cloud relay Socket.IO transport.
+     *
+     * When `sendToRelay` is `false` (e.g. all active viewers are connected over LAN direct WS),
+     * zero bytes are emitted to the cloud relay socket.
+     */
+    sendEmulatorPacket(
+        outbound: EmulatorOutboundStreamPacket,
+        options?: {
+            sendToRelay?: boolean;
+            onEncryptedFrame?: (frame: EmulatorRelayedFrame) => void;
+        },
+    ): void {
+        const sendToRelay = options?.sendToRelay ?? true;
+        const hasDirectConsumer = typeof options?.onEncryptedFrame === 'function';
+        const canEmitRelay = sendToRelay && Boolean(this.socket?.connected);
+        if (!canEmitRelay && !hasDirectConsumer) {
+            return;
+        }
+        const encryptedFrame = this.encryptEmulatorPacket(outbound);
+        if (hasDirectConsumer) {
+            options.onEncryptedFrame!({
+                ...encryptedFrame,
+                machineId: this.machine.id,
+            });
+        }
+        if (canEmitRelay) {
+            this.socket.emit(EMULATOR_FRAME_EVENT, encryptedFrame);
+        }
+    }
+
+    /** Returns true when the underlying Socket.IO WebSocket write buffer is congested. */
+    isEmulatorStreamBackpressured(): boolean {
+        if (!this.socket?.connected) {
+            return false;
+        }
+        const engine = (this.socket.io as unknown as {
+            engine?: { transport?: { ws?: { bufferedAmount?: number } } };
+        })?.engine;
+        const bufferedAmount = engine?.transport?.ws?.bufferedAmount;
+        return typeof bufferedAmount === 'number' && bufferedAmount > EMULATOR_STREAM_HIGH_WATER_BYTES;
+    }
+
+    /** Validates and dispatches an incoming `emulator-stream-demand` event from the server. */
+    handleEmulatorStreamDemand(rawData: unknown): void {
+        const parsed = EmulatorStreamDemandSchema.safeParse(rawData);
+        if (!parsed.success) {
+            logger.debug('[API MACHINE] Ignoring invalid emulator-stream-demand payload', parsed.error.message);
+            return;
+        }
+        try {
+            this.emulatorStreamDemandHandler?.(parsed.data);
+        } catch (error) {
+            logger.debug('[API MACHINE] Failed to handle emulator-stream-demand', error);
+        }
+    }
+
+    /** Validates, E2EE-decrypts, and dispatches an incoming `emulator-input` event from the server. */
+    handleEmulatorInput(rawData: unknown): void {
+        const parsedEnvelope = EmulatorDaemonInputSchema.safeParse(rawData);
+        if (!parsedEnvelope.success) {
+            logger.debug('[API MACHINE] Ignoring invalid emulator-input envelope', parsedEnvelope.error.message);
+            return;
+        }
+        const handler = this.emulatorStreamInputHandler;
+        if (!handler) {
+            return;
+        }
+        let decrypted: unknown;
+        try {
+            decrypted = decrypt(
+                this.machine.encryptionKey,
+                this.machine.encryptionVariant,
+                decodeBase64(parsedEnvelope.data.payload),
+            );
+        } catch (error) {
+            logger.debug('[API MACHINE] Failed to decrypt emulator-input payload', error);
+            return;
+        }
+        if (decrypted === null || decrypted === undefined) {
+            logger.debug('[API MACHINE] Failed to decrypt emulator-input payload');
+            return;
+        }
+        const parsedEvent = EmulatorStreamInputEventSchema.safeParse(decrypted);
+        if (!parsedEvent.success) {
+            logger.debug('[API MACHINE] Ignoring invalid decrypted emulator-input event', parsedEvent.error.message);
+            return;
+        }
+        void Promise.resolve(handler(parsedEnvelope.data.deviceId, parsedEvent.data)).catch((error) => {
+            logger.debug('[API MACHINE] Failed to dispatch emulator-input event', error);
+        });
+    }
+
+    /** Validates and dispatches an incoming `emulator-rtc-signal` event from the server. */
+    handleEmulatorRtcSignal(rawData: unknown): void {
+        const parsed = EmulatorRtcDaemonSignalSchema.safeParse(rawData);
+        if (!parsed.success) {
+            logger.debug('[API MACHINE] Ignoring invalid emulator-rtc-signal payload', parsed.error.message);
+            return;
+        }
+        const handler = this.emulatorRtcSignalHandler;
+        if (!handler) {
+            return;
+        }
+        void Promise.resolve(handler(parsed.data)).catch((error) => {
+            logger.debug('[API MACHINE] Failed to handle emulator-rtc-signal', error);
+        });
+    }
+
+    /** Emits an outbound `emulator-rtc-signal` envelope (`answer` / `ice` / `close`) to the server. */
+    sendEmulatorRtcSignal(envelope: EmulatorRtcDaemonSignal): void {
+        if (!this.socket?.connected) {
+            return;
+        }
+        this.socket.emit(EMULATOR_RTC_SIGNAL_EVENT, envelope);
+    }
+
     /** Validates and dispatches an incoming `terminal-rtc-signal` event from the server. */
     handleTerminalRtcSignal(rawData: unknown): void {
         const parsed = TerminalRtcDaemonSignalSchema.safeParse(rawData);
@@ -1558,9 +1892,213 @@ export class ApiMachineClient {
         }
         this.socket.emit(TERMINAL_RTC_SIGNAL_EVENT, envelope);
     }
+
     /** Runs an encrypted call that reached the daemon over loopback instead of the server. */
     handleLocalRequest(method: string, params: string): Promise<unknown> {
         return this.rpcHandlerManager.handleRequest({ method: `${this.machine.id}:${method}`, params });
+    }
+
+    /**
+     * Dispatches an emulator control request to another machine on the same account via
+     * account-key-sealed `emulator-peer-control` RPC, transparently falling back to local
+     * execution when `targetMachineRef` resolves to this machine.
+     */
+    async callRemoteEmulatorControl(
+        targetMachineRef: string,
+        request: EmulatorControlRequest,
+        timeoutMs?: number,
+    ): Promise<EmulatorControlResponse> {
+        const ref = targetMachineRef.trim();
+        const refLower = ref.toLowerCase();
+        const localDisplayName = this.machine.metadata?.displayName?.trim();
+        const localHost = this.machine.metadata?.host?.trim();
+
+        const isDirectLocal =
+            !ref ||
+            refLower === 'current' ||
+            refLower === 'local' ||
+            ref === this.machine.id ||
+            (localDisplayName !== undefined && localDisplayName.toLowerCase() === refLower) ||
+            (localHost !== undefined && localHost.toLowerCase() === refLower);
+
+        if (isDirectLocal) {
+            if (!this.emulatorControlHandler) {
+                return {
+                    ok: false,
+                    code: 'unavailable',
+                    error: 'Emulator control is not enabled on this daemon.',
+                };
+            }
+            return this.emulatorControlHandler(request);
+        }
+
+        if (!this.loadAccountKeyHandler) {
+            return {
+                ok: false,
+                code: 'unavailable',
+                error: 'Account encryption key loader is not configured on this daemon.',
+            };
+        }
+
+        let machines: OrchestratorContextMachine[];
+        try {
+            const contextRes = await fetch(`${configuration.serverUrl}/v1/orchestrator/context`, {
+                method: 'GET',
+                headers: {
+                    Authorization: `Bearer ${this.token}`,
+                },
+                signal: AbortSignal.timeout(REMOTE_EMULATOR_CONTEXT_TIMEOUT_MS),
+            });
+            if (!contextRes.ok) {
+                return {
+                    ok: false,
+                    code: 'unavailable',
+                    error: `Failed to resolve target machine "${ref}" (server returned HTTP ${contextRes.status}).`,
+                };
+            }
+            const body = (await contextRes.json()) as {
+                ok?: boolean;
+                data?: { machines?: unknown };
+            };
+            const rawMachines = body?.data?.machines;
+            if (!Array.isArray(rawMachines)) {
+                return {
+                    ok: false,
+                    code: 'unavailable',
+                    error: 'Server returned an unexpected response from /v1/orchestrator/context.',
+                };
+            }
+            machines = rawMachines.filter(
+                (item): item is OrchestratorContextMachine =>
+                    Boolean(item && typeof item === 'object' && typeof (item as { machineId?: unknown }).machineId === 'string'),
+            );
+        } catch (error) {
+            const isTimeout = error instanceof Error && error.name === 'TimeoutError';
+            return {
+                ok: false,
+                code: isTimeout ? 'timeout' : 'unavailable',
+                error: `Failed to fetch machines from Happy server: ${error instanceof Error ? error.message : String(error)}`,
+            };
+        }
+
+        const resolved = resolveRemoteEmulatorMachine(ref, machines, this.machine.id);
+        if (!resolved.ok) {
+            return {
+                ok: false,
+                code: resolved.code,
+                error: resolved.error,
+            };
+        }
+
+        if (resolved.isSelf) {
+            if (!this.emulatorControlHandler) {
+                return {
+                    ok: false,
+                    code: 'unavailable',
+                    error: 'Emulator control is not enabled on this daemon.',
+                };
+            }
+            return this.emulatorControlHandler(request);
+        }
+
+        if (!this.socket?.connected) {
+            return {
+                ok: false,
+                code: 'unavailable',
+                error: 'Local Happy daemon is not connected to the Happy server.',
+            };
+        }
+
+        const targetMachineId = resolved.target.machineId;
+        const targetLabel =
+            resolved.target.name?.trim() ||
+            resolved.target.hostname?.trim() ||
+            resolved.target.host?.trim() ||
+            targetMachineId;
+        const effectiveTimeout =
+            typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+                ? Math.floor(timeoutMs)
+                : defaultRemoteEmulatorTimeoutMs(request);
+
+        try {
+            const accountKey = await this.loadAccountKeyHandler();
+            const sealedReq = sealPeerPayload(
+                { targetMachineId, request },
+                accountKey,
+                { purpose: 'emulator-peer-control', targetMachineId },
+            );
+
+            const rpcRes = await this.socket
+                .timeout(effectiveTimeout)
+                .emitWithAck('rpc-call', {
+                    method: `${targetMachineId}:${EMULATOR_PEER_CONTROL_RPC}`,
+                    params: sealedReq,
+                });
+
+            if (!rpcRes?.ok) {
+                const errText = rpcRes?.error || 'Remote emulator RPC call failed';
+                if (/RPC method not available|Method not found/i.test(errText)) {
+                    return {
+                        ok: false,
+                        code: 'unavailable',
+                        error: `Target machine "${targetLabel}" does not support remote emulator control yet (please update happy-cli and restart daemon on that machine).`,
+                    };
+                }
+                return {
+                    ok: false,
+                    code: 'unavailable',
+                    error: `Remote emulator control on "${targetLabel}" failed: ${errText}`,
+                };
+            }
+
+            if (
+                rpcRes.result &&
+                typeof rpcRes.result === 'object' &&
+                !('sealed' in rpcRes.result) &&
+                typeof (rpcRes.result as { error?: unknown }).error === 'string'
+            ) {
+                const errText = (rpcRes.result as { error: string }).error;
+                if (/RPC method not available|Method not found/i.test(errText)) {
+                    return {
+                        ok: false,
+                        code: 'unavailable',
+                        error: `Target machine "${targetLabel}" does not support remote emulator control yet (please update happy-cli and restart daemon on that machine).`,
+                    };
+                }
+                return {
+                    ok: false,
+                    code: 'command_failed',
+                    error: `Remote emulator control on "${targetLabel}" failed: ${errText}`,
+                };
+            }
+
+            const opened = openPeerPayload<{ response: EmulatorControlResponse }>(
+                rpcRes.result,
+                accountKey,
+                { purpose: 'session-peer-response' },
+            );
+            const parsed = EmulatorControlResponseSchema.safeParse(opened?.response);
+            if (!parsed.success) {
+                return {
+                    ok: false,
+                    code: 'internal_error',
+                    error: `Received invalid emulator response from "${targetLabel}".`,
+                };
+            }
+            return parsed.data;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const isTimeout =
+                (error instanceof Error && error.name === 'TimeoutError') ||
+                /operation has timed out|timed out/i.test(message);
+            return {
+                ok: false,
+                code: isTimeout ? 'timeout' : 'unavailable',
+                error: isTimeout
+                    ? `Remote emulator request "${request.action}" on "${targetLabel}" timed out after ${effectiveTimeout}ms.`
+                    : `Remote emulator control on "${targetLabel}" failed: ${message}`,
+            };
+        }
     }
 
     get terminalsLostOnRestart(): number {

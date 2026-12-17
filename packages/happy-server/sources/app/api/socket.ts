@@ -13,6 +13,7 @@ import { sessionUpdateHandler } from "./socket/sessionUpdateHandler";
 import { machineUpdateHandler } from "./socket/machineUpdateHandler";
 import { accessKeyHandler } from "./socket/accessKeyHandler";
 import { terminalStreamHandler } from "./socket/terminalStreamHandler";
+import { emulatorStreamHandler } from "./socket/emulatorStreamHandler";
 import { cleanupUserRpcSocket, getOrCreateUserRpcListeners } from "./socket/rpcRegistry";
 
 export function startSocket(app: Fastify) {
@@ -26,7 +27,8 @@ export function startSocket(app: Fastify) {
         transports: ['websocket', 'polling'],
         pingTimeout: 45000,
         pingInterval: 15000,
-        maxHttpBufferSize: 5e6,
+        // 10MB headroom so 2-4MB emulator keyframes/MJPEG frames survive double base64 + E2EE overhead
+        maxHttpBufferSize: 10e6,
         path: '/v1/updates',
         allowUpgrades: true,
         upgradeTimeout: 10000,
@@ -193,6 +195,7 @@ export function startSocket(app: Fastify) {
         machineUpdateHandler(userId, socket);
         accessKeyHandler(userId, socket);
         terminalStreamHandler(userId, socket, connection);
+        emulatorStreamHandler(userId, socket, connection);
 
         // Ready
         log({ module: 'websocket' }, `User connected: ${userId}`);

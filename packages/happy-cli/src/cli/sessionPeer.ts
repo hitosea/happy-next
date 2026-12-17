@@ -24,12 +24,14 @@ export const SESSION_PEER_INFO_RPC = 'session-peer-info';
 export const SESSION_PEER_READ_RPC = 'session-peer-read';
 export const SESSION_PEER_SEND_RPC = 'session-peer-send';
 export const SESSION_PEER_SPAWN_RPC = 'session-peer-spawn';
+export const EMULATOR_PEER_CONTROL_RPC = 'emulator-peer-control';
 
 export const SESSION_PEER_RPC_METHODS = [
     SESSION_PEER_INFO_RPC,
     SESSION_PEER_READ_RPC,
     SESSION_PEER_SEND_RPC,
     SESSION_PEER_SPAWN_RPC,
+    EMULATOR_PEER_CONTROL_RPC,
 ] as const;
 
 export const DEFAULT_MAX_PEER_CALL_DEPTH = 6;
@@ -141,12 +143,20 @@ export type PeerRpcPurpose =
     | 'session-peer-send'
     | 'session-peer-spawn'
     | 'session-peer-control'
+    | 'emulator-peer-control'
     | 'session-peer-response'
     | 'peer-directory-cache';
 
 export type SealedPeerEnvelope = {
     sealed: string;
 };
+
+export interface SealPeerPayloadMeta {
+    purpose?: PeerRpcPurpose;
+    targetSessionId?: string;
+    targetMachineId?: string;
+    issuedAt?: number;
+}
 
 export function resolveMaxPeerCallDepth(env: NodeJS.ProcessEnv = process.env): number {
     const raw = env.HAPPY_SESSION_PEER_MAX_HOPS?.trim();
@@ -165,8 +175,22 @@ export function isSessionPeerPrivate(
     return env.HAPPY_SESSION_PEER_PRIVATE === '1' || env.HAPPY_SESSION_PEER_PRIVATE === 'true';
 }
 
-export function sealPeerPayload(payload: Record<string, unknown>, accountKey: Uint8Array): SealedPeerEnvelope {
-    const encrypted = encryptWithDataKey(payload, accountKey);
+export function sealPeerPayload(
+    payload: Record<string, unknown>,
+    accountKey: Uint8Array,
+    meta?: SealPeerPayloadMeta,
+): SealedPeerEnvelope {
+    const fullPayload = meta
+        ? {
+            v: 1,
+            issuedAt: meta.issuedAt ?? Date.now(),
+            ...payload,
+            ...(meta.purpose ? { purpose: meta.purpose } : {}),
+            ...(meta.targetSessionId ? { targetSessionId: meta.targetSessionId } : {}),
+            ...(meta.targetMachineId ? { targetMachineId: meta.targetMachineId } : {}),
+        }
+        : payload;
+    const encrypted = encryptWithDataKey(fullPayload, accountKey);
     return { sealed: encodeBase64(encrypted) };
 }
 

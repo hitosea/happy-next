@@ -7,6 +7,7 @@ export const PUBLIC_HAPPY_COMMANDS = [
   'daemon',
   'deepseek',
   'doctor',
+  'emulator',
   'exec',
   'gemini',
   'login',

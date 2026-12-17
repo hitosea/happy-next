@@ -80,7 +80,7 @@ describe('resolveCliInvocation', () => {
       kind: 'happy-command',
       command: 'qodercn',
     });
-    for (const cmd of ['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']) {
+    for (const cmd of ['status', 'context', 'emulator', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']) {
       expect(resolveCliInvocation([cmd, '--help'])).toEqual({
         kind: 'happy-command',
         command: cmd,

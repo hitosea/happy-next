@@ -28,7 +28,35 @@ export interface HappyCliCommandClassification {
     reason?: string;
 }
 
-const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule']);
+const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule', 'emulator']);
+
+const EMULATOR_LEADING_VALUE_FLAGS = new Set(['-m', '--machine', '--machine-id', '-d', '--device', '--emulator', '-p', '--platform']);
+const EMULATOR_READ_ONLY_SUBCOMMANDS = new Set(['status', 'devices', 'ax']);
+const EMULATOR_WRITE_SUBCOMMANDS = new Set([
+    'start',
+    'attach',
+    'stop',
+    'detach',
+    'shutdown',
+    'quality',
+    'screenshot',
+    'tap',
+    'double-tap',
+    'doubleTap',
+    'long-press',
+    'longPress',
+    'swipe',
+    'gesture',
+    'type',
+    'button',
+    'rotate',
+    'app',
+    'permissions',
+    'open-url',
+    'openUrl',
+    'clipboard',
+    'exec',
+]);
 
 const READ_ONLY_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['status'],
@@ -266,6 +294,48 @@ export function classifyHappyCliCommand(
     // Help flag on any known platform namespace (`happy session --help`, `happy orch submit --help`, etc.).
     if (KNOWN_PLATFORM_GROUPS.has(args[0]) && (args.includes('--help') || args.includes('-h'))) {
         return { kind: 'read-only', subcommand: [args[0], '--help'] };
+    }
+
+    // `happy emulator` supports leading `-m/--machine` options before the subcommand.
+    if (args[0] === 'emulator') {
+        let idx = 1;
+        while (idx < args.length) {
+            const token = args[idx];
+            if (EMULATOR_LEADING_VALUE_FLAGS.has(token)) {
+                if (idx + 1 >= args.length) {
+                    return { kind: 'unsafe', reason: `Option "${token}" requires a value` };
+                }
+                idx += 2;
+                continue;
+            }
+            if (/^--(machine|machine-id|device|emulator|platform)=/.test(token) || token === '--json') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+        const emuRest = args.slice(idx);
+        if (emuRest.length === 0 || emuRest[0] === 'help') {
+            return { kind: 'read-only', subcommand: ['emulator', '--help'] };
+        }
+        const sub = emuRest[0];
+        if (EMULATOR_READ_ONLY_SUBCOMMANDS.has(sub)) {
+            return { kind: 'read-only', subcommand: ['emulator', sub] };
+        }
+        if (sub === 'logs' || sub === 'logcat') {
+            const clears = emuRest.includes('--clear');
+            return { kind: clears ? 'write' : 'read-only', subcommand: ['emulator', 'logs'] };
+        }
+        if (sub === 'app' && emuRest[1] === 'list') {
+            return { kind: 'read-only', subcommand: ['emulator', 'app', 'list'] };
+        }
+        if (sub === 'clipboard' && emuRest[1] === 'get') {
+            return { kind: 'read-only', subcommand: ['emulator', 'clipboard', 'get'] };
+        }
+        if (EMULATOR_WRITE_SUBCOMMANDS.has(sub)) {
+            return { kind: 'write', subcommand: ['emulator', sub] };
+        }
+        return { kind: 'unsafe', reason: `Unrecognized emulator subcommand: ${sub}` };
     }
 
     // `happy session privacy` without mutating flags (--private / --public / --input*) is a pure read-only query.

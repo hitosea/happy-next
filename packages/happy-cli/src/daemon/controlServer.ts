@@ -11,6 +11,73 @@ import { logger } from '@/ui/logger';
 import { Metadata } from '@/api/types';
 import { TrackedSession } from './types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
+import {
+  EMULATOR_CONTROL_ACTIONS,
+  EmulatorControlRequestSchema,
+  type EmulatorControlAction,
+  type EmulatorControlRequest,
+  type EmulatorControlResponse,
+  type EmulatorErrorCode,
+} from 'happy-wire';
+
+const EMULATOR_ACTION_ROUTE_ALIASES: Readonly<Record<string, EmulatorControlAction>> = {
+  devices: 'devices',
+  status: 'status',
+  attach: 'attach',
+  start: 'start',
+  detach: 'detach',
+  stop: 'detach',
+  shutdown: 'shutdown',
+  quality: 'setQuality',
+  setQuality: 'setQuality',
+  'set-quality': 'setQuality',
+  screenshot: 'screenshot',
+  tap: 'tap',
+  doubleTap: 'doubleTap',
+  'double-tap': 'doubleTap',
+  longPress: 'longPress',
+  'long-press': 'longPress',
+  swipe: 'swipe',
+  gesture: 'gesture',
+  type: 'type',
+  button: 'button',
+  rotate: 'rotate',
+  app: 'app',
+  permissions: 'permissions',
+  openUrl: 'openUrl',
+  'open-url': 'openUrl',
+  clipboard: 'clipboard',
+  ax: 'ax',
+  logs: 'logs',
+  exec: 'exec',
+  crashes: 'crashes',
+};
+
+function emulatorErrorHttpStatus(code: EmulatorErrorCode): number {
+  switch (code) {
+    case 'invalid_request':
+      return 400;
+    case 'device_not_found':
+      return 404;
+    case 'already_attached':
+    case 'not_attached':
+    case 'device_offline':
+      return 409;
+    case 'unsupported_platform':
+    case 'unsupported_action':
+      return 501;
+    case 'unavailable':
+      return 503;
+    case 'timeout':
+    case 'boot_timeout':
+      return 504;
+    case 'boot_failed':
+    case 'command_failed':
+    case 'internal_error':
+    default:
+      return 500;
+  }
+}
 
 export function startDaemonControlServer({
   getChildren,
@@ -19,7 +86,9 @@ export function startDaemonControlServer({
   requestShutdown,
   onHappySessionWebhook,
   onScheduledRunActivity,
-  onScheduledRunSettled
+  onScheduledRunSettled,
+  onEmulatorControl,
+  onRemoteEmulatorControl
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
@@ -28,6 +97,12 @@ export function startDaemonControlServer({
   onHappySessionWebhook: (sessionId: string, metadata: Metadata) => void;
   onScheduledRunActivity?: (runId: string, dispatchToken: string) => boolean;
   onScheduledRunSettled?: (runId: string, dispatchToken: string) => boolean;
+  onEmulatorControl?: (request: unknown) => Promise<EmulatorControlResponse>;
+  onRemoteEmulatorControl?: (
+    machine: string,
+    request: EmulatorControlRequest,
+    timeoutMs?: number,
+  ) => Promise<EmulatorControlResponse>;
 }): Promise<{ port: number; server: Server; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
     const app = fastify({
@@ -212,6 +287,108 @@ export function startDaemonControlServer({
             error: result.errorMessage
           };
       }
+    });
+
+    // Emulator control endpoints (unified envelope + per-action routes)
+    const dispatchEmulatorControl = async (
+      payload: unknown,
+      reply: { code: (statusCode: number) => unknown },
+      remote?: { machine: string; timeoutMs?: number },
+    ): Promise<EmulatorControlResponse> => {
+      if (remote) {
+        if (!onRemoteEmulatorControl) {
+          reply.code(503);
+          return {
+            ok: false,
+            code: 'unavailable',
+            error: 'Remote emulator control is not enabled on this daemon',
+          };
+        }
+        const parsed = EmulatorControlRequestSchema.safeParse(payload);
+        if (!parsed.success) {
+          reply.code(400);
+          return {
+            ok: false,
+            code: 'invalid_request',
+            error: parsed.error.issues
+              .map((issue) => `${issue.path.join('.') || 'request'}: ${issue.message}`)
+              .join('; '),
+          };
+        }
+        const response = await onRemoteEmulatorControl(remote.machine, parsed.data, remote.timeoutMs);
+        if (!response.ok) {
+          reply.code(emulatorErrorHttpStatus(response.code));
+        }
+        return response;
+      }
+
+      if (!onEmulatorControl) {
+        reply.code(503);
+        return {
+          ok: false,
+          code: 'unavailable',
+          error: 'Emulator control is not enabled on this daemon',
+        };
+      }
+      const response = await onEmulatorControl(payload);
+      if (!response.ok) {
+        reply.code(emulatorErrorHttpStatus(response.code));
+      }
+      return response;
+    };
+
+    app.post('/emulator/control', async (request, reply) => {
+      logger.debug('[CONTROL SERVER] Emulator control request');
+      const body = request.body;
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const record = body as Record<string, unknown>;
+        const rawMachine = typeof record.machine === 'string' ? record.machine.trim() : '';
+        if (rawMachine) {
+          const rawTimeout = record.timeoutMs;
+          const timeoutMs =
+            typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+              ? Math.floor(rawTimeout)
+              : undefined;
+          return dispatchEmulatorControl(
+            { action: record.action, params: record.params },
+            reply,
+            { machine: rawMachine, timeoutMs },
+          );
+        }
+      }
+      return dispatchEmulatorControl(body, reply);
+    });
+
+    app.post<{ Params: { action: string } }>('/emulator/:action', async (request, reply) => {
+      const rawAction = request.params.action;
+      const mappedAction = EMULATOR_ACTION_ROUTE_ALIASES[rawAction];
+      if (!mappedAction) {
+        reply.code(400);
+        return {
+          ok: false as const,
+          code: 'invalid_request' as const,
+          error: `Unknown emulator action "${rawAction}". Expected one of: ${EMULATOR_CONTROL_ACTIONS.join(', ')}.`,
+        };
+      }
+      logger.debug(`[CONTROL SERVER] Emulator action request: ${mappedAction}`);
+      const rawParams =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const rawMachine = typeof rawParams.machine === 'string' ? rawParams.machine.trim() : '';
+      if (rawMachine) {
+        const { machine: _machine, timeoutMs: rawTimeout, ...params } = rawParams;
+        const timeoutMs =
+          typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+            ? Math.floor(rawTimeout)
+            : undefined;
+        return dispatchEmulatorControl(
+          { action: mappedAction, params },
+          reply,
+          { machine: rawMachine, timeoutMs },
+        );
+      }
+      return dispatchEmulatorControl({ action: mappedAction, params: rawParams }, reply);
     });
 
     // Stop daemon

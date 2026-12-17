@@ -17,6 +17,7 @@ import {
     computeNextPeerCallChain,
     DEFAULT_MAX_PEER_CALL_DEPTH,
     DEFAULT_PEER_READ_MAX_CHARS,
+    EMULATOR_PEER_CONTROL_RPC,
     extractReadablePeerMessage,
     formatIncomingPeerMessage,
     formatQuotedSessionData,
@@ -78,6 +79,20 @@ describe('sessionPeer protocol & safety guardrails', () => {
             targetSessionId: 'sess-b',
             now: now + 10 * 60_000,
         })).toThrow(/expired/);
+
+        // Emulator peer control envelope with meta argument
+        expect(EMULATOR_PEER_CONTROL_RPC).toBe('emulator-peer-control');
+        const sealedEmu = sealPeerPayload(
+            { request: { action: 'status', params: {} } },
+            accountKey,
+            { purpose: 'emulator-peer-control', targetMachineId: 'machine-mac', issuedAt: now },
+        );
+        const openedEmu = openPeerPayload<{ request: { action: string } }>(sealedEmu, accountKey, {
+            purpose: 'emulator-peer-control',
+            targetMachineId: 'machine-mac',
+            now: now + 1_000,
+        });
+        expect(openedEmu.request.action).toBe('status');
     });
 
     it('enforces self-call refusal and autonomous call-chain hop limit circuit breaker', () => {

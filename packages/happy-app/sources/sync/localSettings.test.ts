@@ -69,3 +69,59 @@ describe('localSettings terminal state', () => {
         expect(parsed.terminalTabOrder).toEqual([]);
     });
 });
+
+describe('localSettings emulator workbench state', () => {
+    it('defaults to no selected machine, no remembered device per machine, and empty quality map', () => {
+        expect(localSettingsDefaults.emulatorPanelOpen).toBe(false);
+        expect(localSettingsDefaults.emulatorPanelWidth).toBeNull();
+        expect(localSettingsDefaults.emulatorSelectedMachineId).toBeNull();
+        expect(localSettingsDefaults.emulatorActiveDeviceByMachine).toEqual({});
+        expect(localSettingsDefaults.emulatorQualityByMachine).toEqual({});
+
+        const parsed = localSettingsParse({});
+        expect(parsed.emulatorPanelOpen).toBe(false);
+        expect(parsed.emulatorPanelWidth).toBeNull();
+        expect(parsed.emulatorSelectedMachineId).toBeNull();
+        expect(parsed.emulatorActiveDeviceByMachine).toEqual({});
+        expect(parsed.emulatorQualityByMachine).toEqual({});
+    });
+
+    it('preserves selected machine, per-machine active devices, and per-machine quality across persistence parsing', () => {
+        const parsed = localSettingsParse({
+            emulatorPanelOpen: true,
+            emulatorPanelWidth: 420,
+            emulatorSelectedMachineId: 'machine_b',
+            emulatorActiveDeviceByMachine: {
+                machine_a: 'emulator-5554',
+                machine_b: 'sim-iphone-16',
+            },
+            emulatorQualityByMachine: {
+                machine_a: 'hd',
+                machine_b: 'smooth',
+            },
+        });
+
+        expect(parsed.emulatorPanelOpen).toBe(true);
+        expect(parsed.emulatorPanelWidth).toBe(420);
+        expect(parsed.emulatorSelectedMachineId).toBe('machine_b');
+        expect(parsed.emulatorActiveDeviceByMachine).toEqual({
+            machine_a: 'emulator-5554',
+            machine_b: 'sim-iphone-16',
+        });
+        expect(parsed.emulatorQualityByMachine).toEqual({
+            machine_a: 'hd',
+            machine_b: 'smooth',
+        });
+    });
+
+    it('gracefully ignores legacy emulatorActiveDeviceByProject field during migration', () => {
+        const parsed = localSettingsParse({
+            emulatorPanelOpen: true,
+            emulatorActiveDeviceByProject: { 'machine_a:/repo': 'emulator-5554' },
+        });
+
+        expect(parsed.emulatorPanelOpen).toBe(true);
+        expect(parsed.emulatorSelectedMachineId).toBeNull();
+        expect(parsed.emulatorActiveDeviceByMachine).toEqual({});
+    });
+});

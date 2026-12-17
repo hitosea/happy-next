@@ -36,6 +36,7 @@ const PLAINTEXT_METHODS = new Set([
     'session-peer-send',
     'session-peer-spawn',
     'session-peer-control',
+    'emulator-peer-control',
 ]);
 
 export class RpcHandlerManager {

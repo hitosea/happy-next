@@ -17,6 +17,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { isDedicatedTerminalWindow } from '@/terminal/terminalPopupWindow';
 import { TerminalPanelDock } from '@/terminal/TerminalPanelDock';
+import { EmulatorPanelDock } from '@/emulator/EmulatorPanelDock';
 
 export const unstable_settings = {
     initialRouteName: 'index',
@@ -837,5 +838,9 @@ export default function RootLayout() {
     if (Platform.OS !== 'web') {
         return stack;
     }
-    return <TerminalPanelDock>{stack}</TerminalPanelDock>;
+    return (
+        <EmulatorPanelDock>
+            <TerminalPanelDock>{stack}</TerminalPanelDock>
+        </EmulatorPanelDock>
+    );
 }

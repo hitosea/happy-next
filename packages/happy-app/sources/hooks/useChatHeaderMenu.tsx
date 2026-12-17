@@ -10,6 +10,8 @@ import { useRouter } from 'expo-router';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { useDismissToHomeIfViewing } from '@/hooks/useDismissToHome';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
+import { useEmulatorPanelAvailable } from '@/emulator/useEmulatorPanelAvailable';
+import { openEmulatorPanel } from '@/emulator/emulatorPanelState';
 import { useSessionArchive } from '@/hooks/useSessionArchive';
 import { useSessionUpgrade } from '@/hooks/useSessionUpgrade';
 import type { Session } from '@/sync/storageTypes';
@@ -32,9 +34,13 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
     sessionRef.current = session;
 
     const { openSession } = useOpenTerminal();
+    const emulatorPanelAvailable = useEmulatorPanelAvailable();
     const handleOpenTerminal = React.useCallback(() => {
         if (sessionRef.current) openSession(sessionRef.current);
     }, [openSession]);
+    const handleOpenEmulator = React.useCallback(() => {
+        openEmulatorPanel(sessionRef.current?.metadata?.machineId ?? null);
+    }, []);
     const handleNewSessionElsewhere = React.useCallback(() => router.push('/new'), [router]);
     // Leaving the chat once the session is archived, as archiving from its row does — after the
     // request rather than before, so a failure is still shown here.
@@ -73,11 +79,14 @@ export function useChatHeaderMenu(session: Session | null | undefined, actions: 
         if (canOpenTerminal) {
             items.push({ label: t('sessionScope.openTerminal'), icon: { ionicon: 'terminal-outline', sfSymbol: 'apple.terminal' }, onPress: handleOpenTerminal, startsSection: !onNewSessionHere });
         }
+        if (emulatorPanelAvailable) {
+            items.push({ label: t('emulatorPanel.togglePanel'), icon: { ionicon: 'phone-portrait-outline', sfSymbol: 'iphone' }, onPress: handleOpenEmulator });
+        }
         if (canArchive) {
             items.push({ label: t('sessionInfo.archiveSession'), icon: { ionicon: 'archive-outline', sfSymbol: 'archivebox' }, destructive: true, onPress: archive, startsSection: true });
         }
         return items.length > 1 ? items : null;
-    }, [subsessionAutoCallback, onToggleSubsessionAutoCallback, onDetails, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, canArchive, archive]);
+    }, [subsessionAutoCallback, onToggleSubsessionAutoCallback, onDetails, cliUpgrade, handleUpgrade, onNewSessionHere, handleNewSessionElsewhere, canOpenTerminal, handleOpenTerminal, emulatorPanelAvailable, handleOpenEmulator, canArchive, archive]);
 
     return { items, archiveMenu };
 }

@@ -15,6 +15,7 @@ import { useMouseReorder } from '@/hooks/useMouseReorder';
 import { MACHINE_AVATAR_COLORS, MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
 import { useSetting } from '@/sync/storage';
 import { getMachineInitials, type SessionListSelection, type SessionMachineGroup, type SessionScopeDot as Dot } from './sessionListScope';
+import { EmulatorPhoneIcon } from '@/emulator/EmulatorIcons';
 
 export const MACHINE_RAIL_BUTTON_SIZE = 34;
 const BUTTON_SIZE = MACHINE_RAIL_BUTTON_SIZE;
@@ -141,6 +142,9 @@ export const MachineRail = React.memo(({
     settingsActive,
     onSettings,
     onToggleTerminalPanel,
+    onToggleEmulatorPanel,
+    emulatorPanelOpen = false,
+    emulatorConnected = false,
     onMachineDetails,
     onNewSession,
     onOpenTerminal,
@@ -168,6 +172,9 @@ export const MachineRail = React.memo(({
     // Shows and hides the terminal panel. A switch rather than a place, so its button is never
     // marked as the one you are on.
     onToggleTerminalPanel?: () => void;
+    onToggleEmulatorPanel?: () => void;
+    emulatorPanelOpen?: boolean;
+    emulatorConnected?: boolean;
     // The right-click menus (web): a machine's actions, and the rail's own display option.
     onMachineDetails: (machineId: string) => void;
     onNewSession: (machineId: string) => void;
@@ -370,6 +377,19 @@ export const MachineRail = React.memo(({
                         onPress={onToggleTerminalPanel}
                     >
                         <TerminalIcon size={20} color={toolIconColor(false)} />
+                    </RailButton>
+                )}
+                {onToggleEmulatorPanel && (
+                    <RailButton
+                        label={t('emulatorPanel.togglePanel')}
+                        active={emulatorPanelOpen}
+                        customDot={emulatorConnected
+                            ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.success }} />
+                            : undefined}
+                        plain
+                        onPress={onToggleEmulatorPanel}
+                    >
+                        <EmulatorPhoneIcon size={20} color={toolIconColor(emulatorPanelOpen)} />
                     </RailButton>
                 )}
                 <RailButton

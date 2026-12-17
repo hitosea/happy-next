@@ -22,6 +22,8 @@ import { useSessionListScope } from '@/hooks/useSessionListScope';
 import type { SessionMachineGroup } from './sessionListScope';
 import { useOpenTerminal, useTerminalPanelAvailable } from '@/hooks/useOpenTerminal';
 import { toggleTerminalPanel } from '@/terminal/terminalPanelState';
+import { toggleEmulatorPanel, useEmulatorPanelOpen, useEmulatorRuntime } from '@/emulator/emulatorPanelState';
+import { useEmulatorPanelAvailable } from '@/emulator/useEmulatorPanelAvailable';
 import { mergeMachineOrder } from '@/utils/machineOrder';
 
 const stylesheet = StyleSheet.create((theme, runtime) => ({
@@ -156,6 +158,11 @@ const SidebarMachineRail = React.memo(({
     const pathname = usePathname();
     const { openMachine: openMachineTerminal } = useOpenTerminal();
     const terminalPanelAvailable = useTerminalPanelAvailable();
+    const emulatorPanelAvailable = useEmulatorPanelAvailable();
+    const emulatorPanelOpen = useEmulatorPanelOpen();
+    const emulatorConnected = useEmulatorRuntime((s) =>
+        Object.values(s.sessionsByDevice).some((item) => item.status === 'connected'),
+    );
     const [hideIdleMachines, setHideIdleMachines] = useSettingMutable('hideIdleMachines');
     const [machineOrder, setMachineOrder] = useSettingMutable('machineOrder');
     // The saved order as reordering began, put back if it is cancelled.
@@ -205,6 +212,9 @@ const SidebarMachineRail = React.memo(({
             onNewSession={handleNewSession}
             onOpenTerminal={handleOpenTerminal}
             onToggleTerminalPanel={terminalPanelAvailable ? toggleTerminalPanel : undefined}
+            onToggleEmulatorPanel={emulatorPanelAvailable ? toggleEmulatorPanel : undefined}
+            emulatorPanelOpen={emulatorPanelOpen}
+            emulatorConnected={emulatorConnected}
             hideIdleMachines={hideIdleMachines}
             onHideIdleMachinesChange={setHideIdleMachines}
             onReorderMachines={handleReorderMachines}
