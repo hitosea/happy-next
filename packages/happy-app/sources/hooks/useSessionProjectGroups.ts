@@ -1,8 +1,11 @@
 import * as React from 'react';
-import { useAllMachines, useLocalSettingMutable } from '@/sync/storage';
+import { useShallow } from 'zustand/react/shallow';
+import { storage, useLocalSettingMutable, useSetting } from '@/sync/storage';
 import { Machine, Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { compareSessionsByLastMessage } from '@/utils/sessionLastMessageAt';
+import { applyMachineOrder } from '@/utils/machineOrder';
+import { getMachineDisplayName } from '@/components/sessionListScope';
 import { subtreeContainsSession } from '@/components/subsessionTree';
 import { SessionProjectLabel, useSessionProjectLabels } from './useSessionProjectLabel';
 
@@ -29,17 +32,47 @@ export function getSessionProjectCollapseKey(projectPath: string, machineId?: st
     return disconnected ? `disconnected:${key}` : key;
 }
 
+// Single-machine views sort by project name -> path; phone's "All machines" (byMachine) sorts
+// by machine order first (matching desktop's buildSessionMachineGroups), then project name -> path.
+export function sortSessionProjectGroups(
+    groups: readonly SessionProjectGroup[],
+    { byMachine = false, machineOrder = [], unknownMachineKey }: {
+        byMachine?: boolean;
+        machineOrder?: readonly string[];
+        unknownMachineKey?: string;
+    } = {},
+): SessionProjectGroup[] {
+    const machineIdOf = (group: SessionProjectGroup) => group.machines.keys().next().value ?? '';
+    const machineNameOf = (group: SessionProjectGroup) => group.machines.values().next().value?.machineName ?? '';
+    const byProject = (a: SessionProjectGroup, b: SessionProjectGroup) =>
+        a.label.name.localeCompare(b.label.name, undefined, { sensitivity: 'base' })
+        || a.path.localeCompare(b.path);
+
+    if (!byMachine) {
+        return [...groups].sort((a, b) => byProject(a, b) || machineNameOf(a).localeCompare(machineNameOf(b)));
+    }
+
+    const isUnknown = (group: SessionProjectGroup) => {
+        const id = machineIdOf(group);
+        return !id || (unknownMachineKey !== undefined && id === unknownMachineKey);
+    };
+    const known = groups.filter((group) => !isUnknown(group)).sort((a, b) =>
+        machineNameOf(a).localeCompare(machineNameOf(b))
+        || machineIdOf(a).localeCompare(machineIdOf(b))
+        || byProject(a, b));
+    const unknown = groups.filter(isUnknown).sort(byProject);
+
+    return [...applyMachineOrder(known, machineIdOf, machineOrder), ...unknown];
+}
+
 // By machine (the phone's "All machines" view), the same path on two machines is two projects.
 export function useSessionProjectGroups(
     sessions: Session[],
     { byMachine = false, disconnected = false }: { byMachine?: boolean; disconnected?: boolean } = {},
 ): SessionProjectGroup[] {
-    const machines = useAllMachines();
-    const machinesMap = React.useMemo(() => {
-        const map: Record<string, Machine> = {};
-        for (const machine of machines) map[machine.id] = machine;
-        return map;
-    }, [machines]);
+    const allMachines = storage(useShallow((state) => state.machines));
+    const [machineNameCache] = useLocalSettingMutable('machineNameCache');
+    const machineOrder = useSetting('machineOrder');
     const projectLabel = useSessionProjectLabels(sessions, { byMachine });
 
     return React.useMemo(() => {
@@ -48,11 +81,13 @@ export function useSessionProjectGroups(
 
         for (const session of sessions) {
             const projectPath = session.metadata?.path || '';
-            const machineId = session.metadata?.machineId || unknownText;
-            const machine = machineId !== unknownText ? machinesMap[machineId] : null;
-            const machineName = machine?.metadata?.displayName
-                || machine?.metadata?.host
-                || (machineId !== unknownText ? machineId : `<${unknownText}>`);
+            const rawMachineId = session.metadata?.machineId;
+            const machineId = rawMachineId || unknownText;
+            const syncedMachine = rawMachineId ? allMachines[rawMachineId] : undefined;
+            const machine = syncedMachine?.active ? syncedMachine : null;
+            const machineName = rawMachineId
+                ? getMachineDisplayName(syncedMachine, rawMachineId, machineNameCache)
+                : `<${unknownText}>`;
 
             const groupKey = byMachine ? `${projectPath}\0${machineId}` : projectPath;
             let projectGroup = groups.get(groupKey);
@@ -88,14 +123,12 @@ export function useSessionProjectGroups(
             projectGroup.sessions.sort(compareSessionsByLastMessage);
         }
 
-        // By the project's name as shown — its custom name if it has one — so a renamed project
-        // moves to where its new name sorts. By machine, the same project on several machines sits
-        // together, its machines by name.
-        const machineName = (group: SessionProjectGroup) => group.machines.values().next().value?.machineName ?? '';
-        return Array.from(groups.values()).sort((a, b) => a.label.name
-            .localeCompare(b.label.name, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path)
-            || machineName(a).localeCompare(machineName(b)));
-    }, [sessions, machinesMap, projectLabel, byMachine, disconnected]);
+        return sortSessionProjectGroups(Array.from(groups.values()), {
+            byMachine,
+            machineOrder,
+            unknownMachineKey: unknownText,
+        });
+    }, [sessions, allMachines, machineNameCache, machineOrder, projectLabel, byMachine, disconnected]);
 }
 
 export function useCollapsedSessionProjectGroups(
