@@ -25,6 +25,10 @@ import { writeDaemonState, DaemonLocallyPersistedState, readDaemonState, acquire
 import { cleanupDaemonState, isDaemonRunningCurrentlyInstalledHappyVersion, stopDaemon } from './controlClient';
 import { startDaemonControlServer } from './controlServer';
 import { startLocalTerminalServer } from '@/modules/terminal/localTerminalServer';
+import {
+  TerminalWebRtcServer,
+  isTerminalWebRtcDisabled,
+} from '@/modules/terminal/terminalWebRtcServer';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { execSync, exec } from 'child_process';
@@ -904,6 +908,8 @@ export async function startDaemon(): Promise<void> {
       token: credentials.token,
     });
 
+    let terminalWebRtcServer: TerminalWebRtcServer | null = null;
+
     // Set RPC handlers
     apiMachine.setRPCHandlers({
       spawnSession,
@@ -931,6 +937,7 @@ export async function startDaemon(): Promise<void> {
       updateAgentCli: agentCliUpdater.updateNow,
       syncUsageNow: () => usageSyncer.sync(),
       loadAccountKey: () => api.orchestratorKey(),
+      terminalRtcSignal: (signal) => terminalWebRtcServer?.handleSignal(signal),
     });
 
     // Connect to server
@@ -955,6 +962,16 @@ export async function startDaemon(): Promise<void> {
       handleRequest: (method, params) => apiMachine.handleLocalRequest(method, params),
       onFrame: (listener) => apiMachine.onTerminalFrame(listener),
     });
+
+    // Direct WebRTC DataChannel transport for remote terminal clients (same E2EE RPC & frames)
+    if (!isTerminalWebRtcDisabled()) {
+      terminalWebRtcServer = new TerminalWebRtcServer({
+        handleRequest: (method, params) => apiMachine.handleLocalRequest(method, params),
+        onFrame: (listener) => apiMachine.onTerminalFrame(listener),
+        onSendSignal: (envelope) => apiMachine.sendTerminalRtcSignal(envelope),
+      });
+      logger.debug('[DAEMON RUN] Terminal WebRTC DataChannel server enabled');
+    }
 
     // Update machine metadata on server (ensures version is current after daemon restart)
     // Merge with current metadata to preserve fields set by the app (e.g. displayName)
@@ -1071,6 +1088,9 @@ export async function startDaemon(): Promise<void> {
       await Promise.all([shellExecutor?.stopAll(), transferExecutor?.stopAll()]);
 
       localTerminalServer.stop();
+      await terminalWebRtcServer?.stop().catch((error) => {
+        logger.debug('[DAEMON RUN] Failed to stop terminal WebRTC server', error);
+      });
       apiMachine.shutdown();
       await stopControlServer();
       await cleanupDaemonState();

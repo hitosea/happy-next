@@ -1883,6 +1883,7 @@ export const zhHans: TranslationStructure = {
         closePanel: '关闭面板',
         openInWindow: '在新窗口中打开',
         routeLocal: '直连',
+        routeP2p: 'P2P 直连',
     },
 
 

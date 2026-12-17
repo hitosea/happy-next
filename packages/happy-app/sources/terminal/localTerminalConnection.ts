@@ -1,13 +1,22 @@
 import { invoke } from '@tauri-apps/api/core';
-import type {
-    LocalTerminalClientMessage,
-    LocalTerminalMethod,
-    LocalTerminalServerMessage,
-    TerminalFrame,
+import {
+    TERMINAL_RTC_CHUNK_SIZE,
+    TerminalDirectChunkMessageSchema,
+    type LocalTerminalClientMessage,
+    type LocalTerminalMethod,
+    type LocalTerminalServerMessage,
+    type TerminalDirectChunkMessage,
+    type TerminalFrame,
 } from 'happy-wire';
 import { apiSocket } from '@/sync/apiSocket';
 import { getLocalMachineIds, loadLocalMachineIds } from '@/desktop/desktopLocalMachine';
 import { isTauriDesktop } from '@/utils/tauri';
+import {
+    getActiveWebRtcTerminalConnection,
+    getWebRtcTerminalConnection,
+} from './webrtcTerminalConnection';
+
+export { getWebRtcTerminalConnection };
 
 /** Loopback either answers at once or is not there; anything slower is not worth waiting for. */
 const CONNECT_TIMEOUT_MS = 2000;
@@ -15,8 +24,36 @@ const CONNECT_TIMEOUT_MS = 2000;
 const RETRY_AFTER_MS = 5000;
 const DEFAULT_RPC_TIMEOUT_MS = 30000;
 
+/** Matches WebSocket.OPEN (1) without depending on global WebSocket existing. */
+const CHANNEL_OPEN = 1;
+const MAX_CHUNKS_PER_MESSAGE = 256;
+
+export const DIRECT_TERMINAL_HEARTBEAT_INTERVAL_MS = 15_000;
+export const DIRECT_TERMINAL_MAX_IN_FLIGHT_CHUNKS = 8;
+
+export type DirectTerminalRouteKind = 'local' | 'p2p';
+
 /**
- * The call never left: the loopback socket was already gone. Unlike a call
+ * Minimal bidirectional string channel shared by loopback WebSockets and WebRTC
+ * DataChannel adapters so `LocalTerminalConnection` treats both identically.
+ */
+export interface DirectTerminalChannel {
+    readonly readyState: number;
+    send(data: string): void;
+    close(): void;
+    onmessage: ((event: { data: unknown }) => void) | null;
+    onclose: (() => void) | null;
+    onerror: ((event?: unknown) => void) | null;
+}
+
+export interface LocalTerminalConnectionOptions {
+    routeKind?: DirectTerminalRouteKind;
+    /** Heartbeat ping interval in ms; defaults to 15s for `'p2p'` and disabled (`0`) for `'local'`. */
+    heartbeatIntervalMs?: number;
+}
+
+/**
+ * The call never left: the direct channel was already gone. Unlike a call
  * that was cut off on its way, this one is safe to send through the server.
  */
 export class LocalTerminalUnavailableError extends Error {
@@ -36,46 +73,171 @@ interface PendingCall {
     timer: ReturnType<typeof setTimeout>;
 }
 
+interface ChunkAssemblyEntry {
+    total: number;
+    received: number;
+    parts: Array<string | undefined>;
+}
+
+const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+function utf8ByteLength(text: string): number {
+    if (textEncoder) {
+        return textEncoder.encode(text).byteLength;
+    }
+    let bytes = 0;
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        if (code <= 0x7f) {
+            bytes += 1;
+        } else if (code <= 0x7ff) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+            const next = text.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                i += 1;
+            } else {
+                bytes += 3;
+            }
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
+function splitUtf8Chunks(text: string, maxBytes: number): string[] {
+    const totalBytes = utf8ByteLength(text);
+    if (totalBytes <= maxBytes) {
+        return [text];
+    }
+    if (totalBytes === text.length) {
+        const chunks: string[] = [];
+        for (let offset = 0; offset < text.length; offset += maxBytes) {
+            chunks.push(text.slice(offset, offset + maxBytes));
+        }
+        return chunks;
+    }
+    const chunks: string[] = [];
+    let start = 0;
+    let currentBytes = 0;
+    let i = 0;
+    while (i < text.length) {
+        const code = text.charCodeAt(i);
+        let charUnits = 1;
+        let charBytes: number;
+        if (code <= 0x7f) {
+            charBytes = 1;
+        } else if (code <= 0x7ff) {
+            charBytes = 2;
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+            const next = text.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                charUnits = 2;
+                charBytes = 4;
+            } else {
+                charBytes = 3;
+            }
+        } else {
+            charBytes = 3;
+        }
+        if (currentBytes + charBytes > maxBytes && i > start) {
+            chunks.push(text.slice(start, i));
+            start = i;
+            currentBytes = 0;
+        }
+        currentBytes += charBytes;
+        i += charUnits;
+    }
+    if (start < text.length) {
+        chunks.push(text.slice(start));
+    }
+    return chunks;
+}
+
 /**
- * The desktop app's own line to the daemon on this computer, for its terminals.
+ * Direct channel to a daemon for its terminals — either a loopback WebSocket
+ * (`routeKind = 'local'`) or a WebRTC DataChannel (`routeKind = 'p2p'`).
  *
  * Carries the same encrypted calls and the same frames as the server, so
  * whatever reads them does not care which path they came by. One per machine,
  * shared by every terminal on it; once closed it stays closed and the next
- * request opens a new one, since a daemon that went away comes back on a
- * different port with a different token.
+ * request opens a new one.
  */
 export class LocalTerminalConnection {
+    readonly routeKind: DirectTerminalRouteKind;
+
+    private readonly channel: DirectTerminalChannel;
     private nextId = 1;
+    private nextChunkId = 1;
     private readonly pending = new Map<number, PendingCall>();
     private readonly frameHandlers = new Map<string, Set<(frame: TerminalFrame) => void>>();
     private readonly closeListeners = new Set<() => void>();
+    private readonly chunkBuffers = new Map<number, ChunkAssemblyEntry>();
+    private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    private awaitingPong = false;
+    private lastActivityAt = Date.now();
     private closed = false;
 
     constructor(
         private readonly machineId: string,
-        private readonly socket: WebSocket,
+        socket: DirectTerminalChannel | WebSocket,
+        options?: LocalTerminalConnectionOptions,
     ) {
-        socket.onmessage = (event) => {
-            let message: LocalTerminalServerMessage;
-            try {
-                message = JSON.parse(String(event.data)) as LocalTerminalServerMessage;
-            } catch {
-                return;
-            }
-            this.handleMessage(message);
+        this.routeKind = options?.routeKind ?? 'local';
+        this.channel = socket as DirectTerminalChannel;
+
+        this.channel.onmessage = (event) => {
+            this.handleRawMessage(event?.data);
         };
-        socket.onclose = () => this.handleClose();
-        socket.onerror = () => socket.close();
+        this.channel.onclose = () => this.handleClose();
+        this.channel.onerror = () => this.close();
+
+        const heartbeatIntervalMs =
+            options?.heartbeatIntervalMs ??
+            (this.routeKind === 'p2p' ? DIRECT_TERMINAL_HEARTBEAT_INTERVAL_MS : 0);
+
+        if (heartbeatIntervalMs > 0) {
+            this.heartbeatTimer = setInterval(() => {
+                if (this.closed || this.channel.readyState !== CHANNEL_OPEN) {
+                    this.close();
+                    return;
+                }
+                if (
+                    this.awaitingPong &&
+                    Date.now() - this.lastActivityAt >= heartbeatIntervalMs
+                ) {
+                    this.close();
+                    return;
+                }
+                this.awaitingPong = true;
+                if (!this.send({ type: 'ping', ts: Date.now() })) {
+                    this.close();
+                }
+            }, heartbeatIntervalMs);
+
+            const timerWithUnref = this.heartbeatTimer as unknown as { unref?: () => void };
+            if (typeof timerWithUnref?.unref === 'function') {
+                timerWithUnref.unref();
+            }
+        }
     }
 
     get isClosed(): boolean {
         return this.closed;
     }
 
+    close(): void {
+        if (this.closed) {
+            return;
+        }
+        this.handleClose();
+    }
+
     async rpc<R, A>(method: LocalTerminalMethod, params: A, timeout = DEFAULT_RPC_TIMEOUT_MS): Promise<R> {
         const encrypted = await apiSocket.encryptMachinePayload(this.machineId, params);
-        if (this.closed) {
+        if (this.closed || this.channel.readyState !== CHANNEL_OPEN) {
             throw new LocalTerminalUnavailableError();
         }
         const id = this.nextId++;
@@ -85,7 +247,11 @@ export class LocalTerminalConnection {
                 reject(new Error('Local terminal call timed out'));
             }, timeout);
             this.pending.set(id, { resolve, reject, timer });
-            this.send({ type: 'rpc', id, method, params: encrypted });
+            if (!this.send({ type: 'rpc', id, method, params: encrypted })) {
+                this.pending.delete(id);
+                clearTimeout(timer);
+                reject(new LocalTerminalUnavailableError());
+            }
         });
         return await apiSocket.decryptMachineRpcResult<R>(this.machineId, result);
     }
@@ -114,17 +280,125 @@ export class LocalTerminalConnection {
         };
     }
 
-    private send(message: LocalTerminalClientMessage): void {
-        if (this.socket.readyState === WebSocket.OPEN) {
-            this.socket.send(JSON.stringify(message));
+    private send(message: LocalTerminalClientMessage): boolean {
+        if (this.closed || this.channel.readyState !== CHANNEL_OPEN) {
+            return false;
+        }
+        const serialized = JSON.stringify(message);
+        try {
+            if (this.routeKind === 'p2p' && utf8ByteLength(serialized) > TERMINAL_RTC_CHUNK_SIZE) {
+                const parts = splitUtf8Chunks(serialized, TERMINAL_RTC_CHUNK_SIZE);
+                if (parts.length > MAX_CHUNKS_PER_MESSAGE) {
+                    return false;
+                }
+                const id = this.nextChunkId;
+                this.nextChunkId = (this.nextChunkId + 1) >>> 0;
+                for (let index = 0; index < parts.length; index += 1) {
+                    const chunk: TerminalDirectChunkMessage = {
+                        type: 'chunk',
+                        id,
+                        index,
+                        total: parts.length,
+                        data: parts[index],
+                    };
+                    this.channel.send(JSON.stringify(chunk));
+                }
+                return true;
+            }
+            this.channel.send(serialized);
+            return true;
+        } catch {
+            return false;
         }
     }
 
+    private handleRawMessage(raw: unknown): void {
+        if (this.closed) {
+            return;
+        }
+        this.lastActivityAt = Date.now();
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(typeof raw === 'string' ? raw : String(raw));
+        } catch {
+            return;
+        }
+        if (!parsed || typeof parsed !== 'object') {
+            return;
+        }
+        if ((parsed as { type?: unknown }).type === 'chunk') {
+            this.handleChunkMessage(parsed);
+            return;
+        }
+        this.handleMessage(parsed as LocalTerminalServerMessage);
+    }
+
+    private handleChunkMessage(parsed: unknown): void {
+        const result = TerminalDirectChunkMessageSchema.safeParse(parsed);
+        if (!result.success) {
+            return;
+        }
+        const chunk = result.data;
+        if (chunk.index >= chunk.total) {
+            return;
+        }
+
+        let entry = this.chunkBuffers.get(chunk.id);
+        if (!entry || entry.total !== chunk.total) {
+            if (!entry && this.chunkBuffers.size >= DIRECT_TERMINAL_MAX_IN_FLIGHT_CHUNKS) {
+                const oldestId = this.chunkBuffers.keys().next().value;
+                if (oldestId !== undefined) {
+                    this.chunkBuffers.delete(oldestId);
+                }
+            }
+            entry = {
+                total: chunk.total,
+                received: 0,
+                parts: new Array<string | undefined>(chunk.total),
+            };
+            this.chunkBuffers.set(chunk.id, entry);
+        }
+
+        if (entry.parts[chunk.index] === undefined) {
+            entry.parts[chunk.index] = chunk.data;
+            entry.received += 1;
+        }
+
+        if (entry.received !== entry.total) {
+            return;
+        }
+
+        this.chunkBuffers.delete(chunk.id);
+        const assembledRaw = entry.parts.join('');
+
+        let assembled: unknown;
+        try {
+            assembled = JSON.parse(assembledRaw);
+        } catch {
+            return;
+        }
+        if (!assembled || typeof assembled !== 'object') {
+            return;
+        }
+        if ((assembled as { type?: unknown }).type === 'chunk') {
+            return;
+        }
+        this.handleMessage(assembled as LocalTerminalServerMessage);
+    }
+
     private handleMessage(message: LocalTerminalServerMessage): void {
+        if (message.type === 'pong') {
+            this.awaitingPong = false;
+            return;
+        }
         if (message.type === 'frame') {
             for (const handler of [...(this.frameHandlers.get(message.frame.terminalId) ?? [])]) {
                 handler(message.frame);
             }
+            return;
+        }
+        if (message.type !== 'rpc-result') {
             return;
         }
         const call = this.pending.get(message.id);
@@ -145,6 +419,22 @@ export class LocalTerminalConnection {
             return;
         }
         this.closed = true;
+
+        if (this.heartbeatTimer !== null) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
+        this.chunkBuffers.clear();
+
+        this.channel.onmessage = null;
+        this.channel.onclose = null;
+        this.channel.onerror = null;
+        try {
+            this.channel.close();
+        } catch {
+            // Ignore channel close errors during teardown.
+        }
+
         // Sent, and maybe run: the daemon may have acted on these before it went
         // away, so they fail rather than being sent a second time elsewhere.
         for (const call of this.pending.values()) {
@@ -190,7 +480,27 @@ async function openConnection(machineId: string): Promise<LocalTerminalConnectio
 }
 
 const connections = new Map<string, Promise<LocalTerminalConnection | null>>();
+const activeLoopbackConnections = new Map<string, LocalTerminalConnection>();
 const lastFailure = new Map<string, number>();
+
+/**
+ * Synchronously returns the currently open loopback or WebRTC P2P direct
+ * connection for `machineId`, or `null` when none is ready.
+ */
+export function getActiveDirectTerminalConnection(machineId: string): LocalTerminalConnection | null {
+    const loopback = activeLoopbackConnections.get(machineId);
+    if (loopback) {
+        if (!loopback.isClosed) {
+            return loopback;
+        }
+        activeLoopbackConnections.delete(machineId);
+    }
+    const p2p = getActiveWebRtcTerminalConnection(machineId);
+    if (p2p && !p2p.isClosed) {
+        return p2p;
+    }
+    return null;
+}
 
 /**
  * The loopback connection to `machineId`'s daemon, or null when there is none
@@ -219,9 +529,13 @@ export function getLocalTerminalConnection(machineId: string): Promise<LocalTerm
                 lastFailure.set(machineId, Date.now());
                 return null;
             }
+            activeLoopbackConnections.set(machineId, connection);
             connection.onClose(() => {
                 if (connections.get(machineId) === connecting) {
                     connections.delete(machineId);
+                }
+                if (activeLoopbackConnections.get(machineId) === connection) {
+                    activeLoopbackConnections.delete(machineId);
                 }
             });
             return connection;
@@ -231,8 +545,9 @@ export function getLocalTerminalConnection(machineId: string): Promise<LocalTerm
 }
 
 /**
- * A terminal call to a machine, by loopback when the daemon is on this
- * computer and through the server otherwise.
+ * A terminal call to a machine, using an already-open direct channel (loopback
+ * or WebRTC P2P) or Tauri loopback when available, and falling back to the
+ * server otherwise without blocking on a cold WebRTC handshake.
  *
  * Falls back only when the call never left. One cut off on its way may already
  * have run, and sending a `terminal-spawn` twice would start two shells.
@@ -243,10 +558,10 @@ export async function terminalRPC<R, A>(
     params: A,
     timeout = DEFAULT_RPC_TIMEOUT_MS,
 ): Promise<R> {
-    const local = await getLocalTerminalConnection(machineId);
-    if (local) {
+    const direct = getActiveDirectTerminalConnection(machineId) ?? await getLocalTerminalConnection(machineId);
+    if (direct) {
         try {
-            return await local.rpc<R, A>(method, params, timeout);
+            return await direct.rpc<R, A>(method, params, timeout);
         } catch (error) {
             if (!(error instanceof LocalTerminalUnavailableError)) {
                 throw error;

@@ -1882,6 +1882,7 @@ export const zhHant: TranslationStructure = {
         closePanel: '關閉面板',
         openInWindow: '在新視窗中開啟',
         routeLocal: '直連',
+        routeP2p: 'P2P 直連',
     },
 
 

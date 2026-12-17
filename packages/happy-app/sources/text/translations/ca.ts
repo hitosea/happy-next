@@ -1881,6 +1881,7 @@ export const ca: TranslationStructure = {
         closePanel: 'Tanca el plafó',
         openInWindow: 'Obre en una finestra nova',
         routeLocal: 'directe',
+        routeP2p: 'P2P directe',
     },
 
 

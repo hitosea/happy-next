@@ -1896,6 +1896,7 @@ export const en = {
         closePanel: 'Close panel',
         openInWindow: 'Open in new window',
         routeLocal: 'direct',
+        routeP2p: 'P2P Direct',
     },
 
     settingsVoice: {

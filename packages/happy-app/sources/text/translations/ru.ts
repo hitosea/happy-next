@@ -1891,6 +1891,7 @@ export const ru: TranslationStructure = {
         closePanel: 'Закрыть панель',
         openInWindow: 'Открыть в новом окне',
         routeLocal: 'напрямую',
+        routeP2p: 'Прямое P2P',
     },
 
 

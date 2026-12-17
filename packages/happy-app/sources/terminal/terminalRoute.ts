@@ -2,13 +2,14 @@ import { useSyncExternalStore } from 'react';
 
 /**
  * Which way each open terminal currently reaches its daemon: over loopback to
- * a daemon on this computer, or through the server.
+ * a daemon on this computer (`local`), over a WebRTC DataChannel (`p2p`), or
+ * through the server relay (`server`).
  *
  * Kept outside the stream so the tab strip and the panel's list, which do not
  * hold the streams, can say it for every terminal they list. Keyed by
  * `machineId:terminalId`; a terminal with no stream has no entry.
  */
-export type TerminalRoute = 'local' | 'server';
+export type TerminalRoute = 'local' | 'p2p' | 'server';
 
 let routes: ReadonlyMap<string, TerminalRoute> = new Map();
 const listeners = new Set<() => void>();

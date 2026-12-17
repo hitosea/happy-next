@@ -72,6 +72,10 @@ export function startLocalTerminalServer(options: LocalTerminalServerOptions): {
             subscribers.get(message.terminalId)?.delete(socket);
             return;
         }
+        if (message.type === 'ping') {
+            send(socket, { type: 'pong', ts: message.ts });
+            return;
+        }
         // Plaintext params would let the handler skip decryption, and with it the
         // proof that the caller holds the machine key.
         if (!allowedMethods.has(message.method) || typeof message.params !== 'string') {

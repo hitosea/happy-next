@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * Terminal session wire contract, shared by the daemon that owns the PTY and
  * the client that renders it.
@@ -169,7 +171,8 @@ export type LocalTerminalMethod = (typeof LOCAL_TERMINAL_METHODS)[number];
 export type LocalTerminalClientMessage =
     | { type: 'rpc'; id: number; method: LocalTerminalMethod; params: string }
     | { type: 'subscribe'; terminalId: string }
-    | { type: 'unsubscribe'; terminalId: string };
+    | { type: 'unsubscribe'; terminalId: string }
+    | { type: 'ping'; ts: number };
 
 /**
  * What the daemon sends back. `result` is the encrypted answer the server path
@@ -180,4 +183,58 @@ export type LocalTerminalClientMessage =
 export type LocalTerminalServerMessage =
     | { type: 'rpc-result'; id: number; result: string }
     | { type: 'rpc-result'; id: number; error: string }
-    | { type: 'frame'; frame: TerminalFrame };
+    | { type: 'frame'; frame: TerminalFrame }
+    | { type: 'pong'; ts: number };
+
+// ─── WebRTC DataChannel P2P Signaling & Framing ───────────────
+
+export const TERMINAL_RTC_SIGNAL_EVENT = 'terminal-rtc-signal' as const;
+export const TERMINAL_RTC_DATACHANNEL_LABEL = 'terminal' as const;
+export const TERMINAL_RTC_CHUNK_SIZE = 48 * 1024;
+
+export const TerminalRtcSignalPayloadSchema = z.discriminatedUnion('type', [
+    z.object({
+        type: z.literal('offer'),
+        sdp: z.string().min(1),
+    }),
+    z.object({
+        type: z.literal('answer'),
+        sdp: z.string().min(1),
+    }),
+    z.object({
+        type: z.literal('ice'),
+        candidate: z.string(),
+        sdpMid: z.string().nullable().optional(),
+        sdpMLineIndex: z.number().int().nonnegative().nullable().optional(),
+    }),
+    z.object({
+        type: z.literal('close'),
+        reason: z.string().optional(),
+    }),
+]);
+export type TerminalRtcSignalPayload = z.infer<typeof TerminalRtcSignalPayloadSchema>;
+
+/** Signaling envelope sent between client <-> server (carries target `machineId`). */
+export const TerminalRtcClientSignalSchema = z.object({
+    machineId: z.string().trim().min(1),
+    peerId: z.string().trim().min(1).max(128),
+    signal: TerminalRtcSignalPayloadSchema,
+});
+export type TerminalRtcClientSignal = z.infer<typeof TerminalRtcClientSignalSchema>;
+
+/** Signaling envelope exchanged between server <-> machine-scoped daemon (scoped by connection's `machineId`). */
+export const TerminalRtcDaemonSignalSchema = z.object({
+    peerId: z.string().trim().min(1).max(128),
+    signal: TerminalRtcSignalPayloadSchema,
+});
+export type TerminalRtcDaemonSignal = z.infer<typeof TerminalRtcDaemonSignalSchema>;
+
+/** Framing envelope used to split large terminal JSON messages (> 48 KB) over WebRTC DataChannels. */
+export const TerminalDirectChunkMessageSchema = z.object({
+    type: z.literal('chunk'),
+    id: z.number().int().nonnegative(),
+    index: z.number().int().nonnegative(),
+    total: z.number().int().positive().max(256),
+    data: z.string(),
+});
+export type TerminalDirectChunkMessage = z.infer<typeof TerminalDirectChunkMessageSchema>;

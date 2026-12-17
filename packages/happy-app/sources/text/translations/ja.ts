@@ -1883,6 +1883,7 @@ export const ja: TranslationStructure = {
         closePanel: 'パネルを閉じる',
         openInWindow: '新しいウィンドウで開く',
         routeLocal: '直接接続',
+        routeP2p: 'P2P直結',
     },
 
 

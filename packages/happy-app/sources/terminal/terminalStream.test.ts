@@ -52,6 +52,14 @@ vi.mock('./localTerminalConnection', () => ({
     getLocalTerminalConnection: (...args: unknown[]) => getLocalTerminalConnection(...args),
 }));
 
+const getActiveWebRtcTerminalConnection = vi.fn();
+const getWebRtcTerminalConnection = vi.fn();
+
+vi.mock('./webrtcTerminalConnection', () => ({
+    getActiveWebRtcTerminalConnection: (...args: unknown[]) => getActiveWebRtcTerminalConnection(...args),
+    getWebRtcTerminalConnection: (...args: unknown[]) => getWebRtcTerminalConnection(...args),
+}));
+
 vi.mock('@/utils/tauri', () => ({
     isTauriDesktop: () => false,
 }));
@@ -59,11 +67,16 @@ vi.mock('@/utils/tauri', () => ({
 const { TerminalStream } = await import('./terminalStream');
 const { getTerminalRoute, getTerminalRoutes } = await import('./terminalRoute');
 
-/** A loopback connection to the daemon, driven by the test. */
-function fakeLocalConnection() {
+/** A direct (loopback or WebRTC P2P) connection to the daemon, driven by the test. */
+function fakeLocalConnection(routeKind: 'local' | 'p2p' = 'local') {
     let frameHandler: ((frame: TerminalRelayedFrame) => void) | null = null;
     const closeListeners = new Set<() => void>();
+    let closed = false;
     return {
+        routeKind,
+        get isClosed() {
+            return closed;
+        },
         rpc: vi.fn().mockResolvedValue({ ok: true, revision: 1 }),
         subscribe: vi.fn((_terminalId: string, handler: (frame: TerminalRelayedFrame) => void) => {
             frameHandler = handler;
@@ -80,6 +93,7 @@ function fakeLocalConnection() {
             await settle();
         },
         close: () => {
+            closed = true;
             for (const listener of [...closeListeners]) {
                 listener();
             }
@@ -220,6 +234,8 @@ beforeEach(() => {
     // its queue feeds stale bodies to the next one.
     vi.resetAllMocks();
     getLocalTerminalConnection.mockResolvedValue(null);
+    getActiveWebRtcTerminalConnection.mockReturnValue(null);
+    getWebRtcTerminalConnection.mockResolvedValue(null);
     machine.setActive(true);
 });
 
@@ -643,6 +659,107 @@ describe('TerminalStream', () => {
             expect(harness.screen()).toContain('once');
             expect(harness.screen()).not.toContain('onceonce');
             expect(local.rpc).not.toHaveBeenCalledWith('terminal-attach', expect.anything());
+            harness.stream.dispose();
+        });
+    });
+
+    describe('over WebRTC P2P', () => {
+        const currentRoute = () => getTerminalRoute(getTerminalRoutes(), MACHINE_ID, TERMINAL_ID);
+
+        it('attaches immediately over server relay, then hot-upgrades to p2p without re-attaching and unsubscribes server', async () => {
+            let resolveP2p: (conn: ReturnType<typeof fakeLocalConnection> | null) => void = () => {};
+            getWebRtcTerminalConnection.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    resolveP2p = resolve;
+                }),
+            );
+
+            const harness = createHarness();
+            await startAttached(harness);
+
+            // Server attach completes immediately with zero wait for WebRTC
+            expect(currentRoute()).toBe('server');
+            expect(emitWithAck).toHaveBeenCalledWith('terminal-subscribe', {
+                machineId: MACHINE_ID,
+                terminalId: TERMINAL_ID,
+            });
+            expect(machineRPC).toHaveBeenCalledWith(MACHINE_ID, 'terminal-attach', { terminalId: TERMINAL_ID });
+            await harness.emit(frame(1, { type: 'snapshot', ansi: 'initial', rows: 6, cols: 20 }));
+            expect(harness.screen()).toContain('initial');
+
+            emitWithAck.mockClear();
+            machineRPC.mockClear();
+
+            // Background WebRTC P2P handshake completes -> seamless hot-upgrade
+            const p2p = fakeLocalConnection('p2p');
+            resolveP2p(p2p);
+            await harness.settle();
+
+            expect(currentRoute()).toBe('p2p');
+            expect(p2p.subscribe).toHaveBeenCalledWith(TERMINAL_ID, expect.any(Function));
+            expect(emitWithAck).toHaveBeenCalledWith('terminal-unsubscribe', {
+                machineId: MACHINE_ID,
+                terminalId: TERMINAL_ID,
+            });
+            // No re-attach on either path (zero flash)
+            expect(p2p.rpc).not.toHaveBeenCalledWith('terminal-attach', expect.anything());
+            expect(machineRPC).not.toHaveBeenCalledWith(MACHINE_ID, 'terminal-attach', expect.anything());
+
+            // Subsequent frames arrive over P2P with continuous revisions; duplicate server frame is dropped
+            await p2p.push(frame(2, { type: 'output', data: '-p2p' }));
+            await harness.emit(frame(2, { type: 'output', data: '-p2p' }));
+            expect(harness.screen()).toContain('initial-p2p');
+            expect(harness.screen()).not.toContain('-p2p-p2p');
+
+            // Input now routes directly over P2P
+            harness.stream.write('pwd\n');
+            await harness.settle();
+            expect(p2p.rpc).toHaveBeenCalledWith('terminal-input', { terminalId: TERMINAL_ID, data: 'pwd\n' });
+            expect(machineRPC).not.toHaveBeenCalled();
+
+            harness.stream.dispose();
+            expect(currentRoute()).toBeNull();
+        });
+
+        it('falls back to server relay automatically when the P2P connection closes', async () => {
+            const p2p = fakeLocalConnection('p2p');
+            getWebRtcTerminalConnection.mockResolvedValueOnce(p2p);
+
+            const harness = createHarness();
+            await startAttached(harness);
+
+            expect(currentRoute()).toBe('p2p');
+            emitWithAck.mockClear();
+            machineRPC.mockClear();
+
+            // Simulate P2P disconnect (e.g. heartbeat timeout or remote close)
+            p2p.close();
+            await harness.settle();
+
+            expect(currentRoute()).toBe('server');
+            expect(emitWithAck).toHaveBeenCalledWith('terminal-subscribe', {
+                machineId: MACHINE_ID,
+                terminalId: TERMINAL_ID,
+            });
+            expect(machineRPC).toHaveBeenCalledWith(MACHINE_ID, 'terminal-attach', { terminalId: TERMINAL_ID });
+
+            harness.stream.dispose();
+            expect(currentRoute()).toBeNull();
+        });
+
+        it('uses an already-open WebRTC P2P connection directly on attach without server subscription', async () => {
+            const p2p = fakeLocalConnection('p2p');
+            getActiveWebRtcTerminalConnection.mockReturnValue(p2p);
+
+            const harness = createHarness();
+            await startAttached(harness);
+
+            expect(currentRoute()).toBe('p2p');
+            expect(emitWithAck).not.toHaveBeenCalledWith('terminal-subscribe', expect.anything());
+            expect(machineRPC).not.toHaveBeenCalled();
+            expect(p2p.subscribe).toHaveBeenCalledWith(TERMINAL_ID, expect.any(Function));
+            expect(p2p.rpc).toHaveBeenCalledWith('terminal-attach', { terminalId: TERMINAL_ID });
+
             harness.stream.dispose();
         });
     });

@@ -11,7 +11,11 @@ import { apiSocket } from '@/sync/apiSocket';
 import { storage } from '@/sync/storage';
 import { subscribeTerminalFrames } from './terminalFrameRelay';
 import { getLocalTerminalConnection, type LocalTerminalConnection } from './localTerminalConnection';
-import { setTerminalRoute } from './terminalRoute';
+import {
+    getActiveWebRtcTerminalConnection,
+    getWebRtcTerminalConnection,
+} from './webrtcTerminalConnection';
+import { setTerminalRoute, type TerminalRoute } from './terminalRoute';
 import { isTauriDesktop } from '@/utils/tauri';
 import { createNativeHeadlessTerminal, type TerminalViewportState } from './headlessTerminalState';
 import type { TerminalMirror } from './terminalMirror';
@@ -65,6 +69,8 @@ function watchMachineConnection(
 
 /** How often a terminal on the server path checks whether its daemon can be reached directly again. */
 const LOCAL_RETRY_INTERVAL_MS = 10000;
+/** How often a terminal on the server path attempts to upgrade to a WebRTC P2P direct channel. */
+const WEBRTC_RETRY_INTERVAL_MS = 15000;
 
 /** The loopback line a terminal is on, with what to undo when it leaves it. */
 interface LocalRoute {
@@ -114,6 +120,8 @@ export class TerminalStream {
     /** This client's socket is subscribed to the relay for this terminal. */
     private serverSubscribed = false;
     private localRetryTimer: ReturnType<typeof setInterval> | null = null;
+    private webrtcRetryTimer: ReturnType<typeof setInterval> | null = null;
+    private upgradingWebRtc = false;
     private disposed = false;
     private status: TerminalStreamStatus = { attaching: true, error: null, offline: false };
     /**
@@ -202,6 +210,19 @@ export class TerminalStream {
             }, LOCAL_RETRY_INTERVAL_MS);
         }
 
+        // Periodically try to recover/upgrade to a WebRTC P2P direct channel when
+        // running over the server relay (web or cross-machine desktop).
+        this.webrtcRetryTimer = setInterval(() => {
+            if (this.local || this.disposed || this.status.attaching || !this.serverSubscribed) {
+                return;
+            }
+            void this.tryUpgradeToWebRtc();
+        }, WEBRTC_RETRY_INTERVAL_MS);
+        const webrtcTimerWithUnref = this.webrtcRetryTimer as unknown as { unref?: () => void };
+        if (typeof webrtcTimerWithUnref?.unref === 'function') {
+            webrtcTimerWithUnref.unref();
+        }
+
         void this.attach();
     }
 
@@ -271,6 +292,39 @@ export class TerminalStream {
         this.options.onStatus(this.status);
     }
 
+    /**
+     * Attempts a non-blocking WebRTC P2P upgrade in the background while the
+     * terminal is running over the server relay. Once opened, hot-swaps frame
+     * delivery onto P2P and releases the server relay subscription without
+     * re-attaching or resetting the screen.
+     */
+    private async tryUpgradeToWebRtc(): Promise<void> {
+        if (this.disposed || this.local || this.upgradingWebRtc) {
+            return;
+        }
+        this.upgradingWebRtc = true;
+        try {
+            const p2pConn = await getWebRtcTerminalConnection(this.options.machineId);
+            if (
+                !p2pConn ||
+                p2pConn.isClosed ||
+                this.disposed ||
+                this.local ||
+                this.status.attaching ||
+                !this.serverSubscribed
+            ) {
+                return;
+            }
+            this.useLocal(p2pConn);
+            this.releaseServerSubscription();
+            setTerminalRoute(this.options.machineId, this.options.terminalId, 'p2p');
+        } catch {
+            // Stay on the server relay path if P2P upgrade fails.
+        } finally {
+            this.upgradingWebRtc = false;
+        }
+    }
+
     private async attach(): Promise<void> {
         if (this.disposed) {
             return;
@@ -283,9 +337,13 @@ export class TerminalStream {
             if (this.disposed) {
                 return;
             }
-            this.useLocal(local);
-            setTerminalRoute(machineId, terminalId, local ? 'local' : 'server');
-            if (local) {
+            const direct = local ?? getActiveWebRtcTerminalConnection(machineId);
+            this.useLocal(direct);
+            const route: TerminalRoute = direct
+                ? (direct.routeKind === 'p2p' ? 'p2p' : 'local')
+                : 'server';
+            setTerminalRoute(machineId, terminalId, route);
+            if (direct) {
                 this.releaseServerSubscription();
             } else {
                 // Marked before the round trip so a dispose that lands during it
@@ -318,9 +376,19 @@ export class TerminalStream {
 
             await this.rpc<TerminalAttachResponse, { terminalId: string }>('terminal-attach', { terminalId });
 
+            if (this.disposed) {
+                return;
+            }
+
             // Reaching the daemon at all settles the offline question, and the
             // snapshot below is what makes the screen current again.
             this.setStatus({ attaching: false, error: null, offline: false });
+
+            // Zero extra wait on initial attach: if we are on the server relay,
+            // kick off a non-blocking WebRTC P2P hot-upgrade in the background.
+            if (!this.local && !this.disposed) {
+                void this.tryUpgradeToWebRtc();
+            }
         } catch (error) {
             if (this.disposed) {
                 return;
@@ -529,6 +597,10 @@ export class TerminalStream {
         if (this.localRetryTimer) {
             clearInterval(this.localRetryTimer);
             this.localRetryTimer = null;
+        }
+        if (this.webrtcRetryTimer) {
+            clearInterval(this.webrtcRetryTimer);
+            this.webrtcRetryTimer = null;
         }
         this.local?.release();
         this.local = null;

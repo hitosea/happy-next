@@ -23,6 +23,9 @@ import {
     searchMessagesRequestSchema,
     userPromptText,
     type TerminalFrame,
+    TERMINAL_RTC_SIGNAL_EVENT,
+    TerminalRtcDaemonSignalSchema,
+    type TerminalRtcDaemonSignal,
     ScheduledTaskDispatchPayloadSchema,
     ScheduledTaskCancelPayloadSchema,
     type ScheduledTaskDispatchPayload,
@@ -140,6 +143,7 @@ interface ServerToDaemonEvents {
     'rpc-error': (data: { type: string, error: string }) => void;
     auth: (data: { success: boolean, user: string }) => void;
     error: (data: { message: string }) => void;
+    [TERMINAL_RTC_SIGNAL_EVENT]: (data: TerminalRtcDaemonSignal) => void;
 }
 
 interface DaemonToServerEvents {
@@ -188,6 +192,7 @@ interface DaemonToServerEvents {
         error?: string
     }) => void) => void;
     'terminal-frame': (data: TerminalFrame) => void;
+    [TERMINAL_RTC_SIGNAL_EVENT]: (data: TerminalRtcDaemonSignal) => void;
 }
 
 function createQoderSessionCache(build: QoderBuild) {
@@ -249,6 +254,8 @@ type MachineRpcHandlers = {
     cliUpdatePreflight: () => Promise<CliUpdatePreflight>;
     /** Scan local agent logs and push changed hourly usage buckets to the server */
     syncUsageNow?: () => Promise<UsageSyncRunResult>;
+    /** WebRTC DataChannel signaling (`terminal-rtc-signal`) for P2P direct terminal sessions */
+    terminalRtcSignal?: (signal: TerminalRtcDaemonSignal) => void | Promise<void>;
 }
 
 export class ApiMachineClient {
@@ -286,6 +293,9 @@ export class ApiMachineClient {
     private codexArchiveLock = new AsyncLock();
 
     private orchestratorReconcile: (() => Promise<void>) | null = null;
+    private terminalRtcSignalHandler:
+        | ((signal: TerminalRtcDaemonSignal) => void | Promise<void>)
+        | null = null;
 
     constructor(
         private token: string,
@@ -357,8 +367,10 @@ export class ApiMachineClient {
         updateAgentCli,
         syncUsageNow,
         loadAccountKey,
+        terminalRtcSignal,
     }: MachineRpcHandlers) {
         this.orchestratorReconcile = orchestratorReconcile;
+        this.terminalRtcSignalHandler = terminalRtcSignal ?? null;
 
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
@@ -1450,6 +1462,11 @@ export class ApiMachineClient {
             this.stopKeepAlive();
         });
 
+        // WebRTC DataChannel signaling for P2P direct terminal sessions (offer / ICE / close)
+        this.socket.on(TERMINAL_RTC_SIGNAL_EVENT, (rawData: unknown) => {
+            this.handleTerminalRtcSignal(rawData);
+        });
+
         // Single consolidated RPC handler
         this.socket.on('rpc-request', async (data: { method: string, params: string }, callback: (response: string) => void) => {
             logger.debugLargeJson(`[API MACHINE] Received RPC request:`, data);
@@ -1518,6 +1535,29 @@ export class ApiMachineClient {
         };
     }
 
+    /** Validates and dispatches an incoming `terminal-rtc-signal` event from the server. */
+    handleTerminalRtcSignal(rawData: unknown): void {
+        const parsed = TerminalRtcDaemonSignalSchema.safeParse(rawData);
+        if (!parsed.success) {
+            logger.debug('[API MACHINE] Ignoring invalid terminal-rtc-signal payload', parsed.error.message);
+            return;
+        }
+        const handler = this.terminalRtcSignalHandler;
+        if (!handler) {
+            return;
+        }
+        void Promise.resolve(handler(parsed.data)).catch((error) => {
+            logger.debug('[API MACHINE] Failed to handle terminal-rtc-signal', error);
+        });
+    }
+
+    /** Emits an outbound `terminal-rtc-signal` envelope (`answer` / `ice` / `close`) to the server. */
+    sendTerminalRtcSignal(envelope: TerminalRtcDaemonSignal): void {
+        if (!this.socket?.connected) {
+            return;
+        }
+        this.socket.emit(TERMINAL_RTC_SIGNAL_EVENT, envelope);
+    }
     /** Runs an encrypted call that reached the daemon over loopback instead of the server. */
     handleLocalRequest(method: string, params: string): Promise<unknown> {
         return this.rpcHandlerManager.handleRequest({ method: `${this.machine.id}:${method}`, params });
