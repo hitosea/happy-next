@@ -1,12 +1,15 @@
 import * as z from 'zod';
 import {
+    CrossMachinePolicySchema,
+    DEFAULT_CROSS_MACHINE_POLICY,
     ProjectManagedSettingsMapSchema,
+    type CrossMachinePolicy,
     type ProjectManagedSettings,
     type ProjectManagedSettingsMap,
 } from 'happy-wire';
 import { QuickCommandsListSchema, type QuickCommand } from '@/utils/quickCommands';
 
-export type { QuickCommand, ProjectManagedSettings, ProjectManagedSettingsMap };
+export type { QuickCommand, CrossMachinePolicy, ProjectManagedSettings, ProjectManagedSettingsMap };
 
 //
 // Settings Schema
@@ -92,6 +95,8 @@ export const SettingsSchema = z.object({
     quickCommands: QuickCommandsListSchema.describe('User-defined global and repository quick prompt and terminal command templates'),
     // Per-project Happy-managed preferences keyed by <machineId>:<normalizedPath> (E2E encrypted)
     projectSettings: ProjectManagedSettingsMapSchema.describe('Per-project Happy-managed preferences keyed by machineId and normalized path'),
+    // Ordered firewall-style cross-machine authorization policy (mirrored to KV for happy-cli enforcement)
+    crossMachinePolicy: CrossMachinePolicySchema.describe('Ordered cross-machine authorization rules and default fallback action'),
 });
 
 //
@@ -156,6 +161,10 @@ export const settingsDefaults: Settings = {
     idleSubprocessStopEnabled: true,
     quickCommands: [],
     projectSettings: {},
+    crossMachinePolicy: {
+        ...DEFAULT_CROSS_MACHINE_POLICY,
+        rules: [],
+    },
 };
 Object.freeze(settingsDefaults);
 

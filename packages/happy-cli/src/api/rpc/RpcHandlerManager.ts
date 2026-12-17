@@ -39,8 +39,13 @@ const PLAINTEXT_METHODS = new Set([
     'emulator-peer-control',
 ]);
 
+export type RpcInterceptor<TRequest = any, TResponse = any> = (
+    params: TRequest,
+) => Promise<{ handled: true; result: TResponse } | { handled: false }>;
+
 export class RpcHandlerManager {
     private handlers: RpcHandlerMap = new Map();
+    private interceptors = new Map<string, RpcInterceptor[]>();
     private readonly scopePrefix: string;
     private readonly encryptionKey: Uint8Array;
     private readonly encryptionVariant: 'legacy' | 'dataKey';
@@ -76,6 +81,26 @@ export class RpcHandlerManager {
     }
 
     /**
+     * Register a pre-handler interceptor for a specific RPC method.
+     * Interceptors run before the registered handler (and survive handler overrides)
+     * so shared session-level features (like cross-machine bridge approvals) can claim
+     * their own request IDs without interfering with agent-specific handlers.
+     */
+    registerInterceptor<TRequest = any, TResponse = any>(
+        method: string,
+        interceptor: RpcInterceptor<TRequest, TResponse>,
+    ): void {
+        const prefixedMethod = this.getPrefixedMethod(method);
+        const list = this.interceptors.get(prefixedMethod) ?? [];
+        list.push(interceptor);
+        this.interceptors.set(prefixedMethod, list);
+
+        if (this.socket && !this.handlers.has(prefixedMethod)) {
+            this.socket.emit('rpc-register', { method: prefixedMethod });
+        }
+    }
+
+    /**
      * Handle an incoming RPC request
      * @param request - The RPC request data
      * @param callback - The response callback
@@ -85,8 +110,9 @@ export class RpcHandlerManager {
     ): Promise<any> {
         try {
             const handler = this.handlers.get(request.method);
+            const interceptors = this.interceptors.get(request.method);
 
-            if (!handler) {
+            if (!handler && (!interceptors || interceptors.length === 0)) {
                 this.logger('[RPC] [ERROR] Method not found', { method: request.method });
                 const errorResponse = { error: 'Method not found' };
                 const encryptedError = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, errorResponse));
@@ -104,10 +130,31 @@ export class RpcHandlerManager {
                 ? request.params
                 : decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(request.params));
 
-            // Call the handler
-            this.logger('[RPC] Calling handler', { method: request.method });
-            const result = await handler(decryptedParams);
-            this.logger('[RPC] Handler returned', { method: request.method, hasResult: result !== undefined });
+            let result: any;
+            let intercepted = false;
+            if (interceptors && interceptors.length > 0) {
+                for (const interceptor of interceptors) {
+                    const outcome = await interceptor(decryptedParams);
+                    if (outcome.handled) {
+                        result = outcome.result;
+                        intercepted = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!intercepted) {
+                if (!handler) {
+                    this.logger('[RPC] [ERROR] Method not found after interceptors', { method: request.method });
+                    const errorResponse = { error: 'Method not found' };
+                    const encryptedError = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, errorResponse));
+                    return encryptedError;
+                }
+                // Call the handler
+                this.logger('[RPC] Calling handler', { method: request.method });
+                result = await handler(decryptedParams);
+                this.logger('[RPC] Handler returned', { method: request.method, hasResult: result !== undefined });
+            }
             const unprefixedMethod = request.method.startsWith(`${this.scopePrefix}:`)
                 ? request.method.slice(this.scopePrefix.length + 1)
                 : request.method;
@@ -141,7 +188,11 @@ export class RpcHandlerManager {
 
     onSocketConnect(socket: Socket): void {
         this.socket = socket;
-        for (const [prefixedMethod] of this.handlers) {
+        const registered = new Set<string>([
+            ...this.handlers.keys(),
+            ...this.interceptors.keys(),
+        ]);
+        for (const prefixedMethod of registered) {
             socket.emit('rpc-register', { method: prefixedMethod });
         }
     }

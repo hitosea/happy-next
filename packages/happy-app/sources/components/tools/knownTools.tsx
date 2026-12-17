@@ -8,6 +8,8 @@ import { t } from '@/text';
 import { getToolImageDisplayPath } from '@/utils/toolImagePath';
 import { formatCompactDuration } from '@/utils/messageTime';
 import { todoWriteInputSchema, todoWriteResultSchema } from './todoItems';
+import { CROSS_MACHINE_AUTH_TOOL_NAME } from 'happy-wire';
+import { resolveMachineLabel } from '@/components/crossMachine/crossMachineMeta';
 
 // Icon factory functions
 const ICON_TASK = (size: number = 24, color: string = '#000') => <Octicons name="rocket" size={size} color={color} />;
@@ -49,6 +51,22 @@ function formatSleepDuration(durationMs: unknown): string | null {
 }
 
 export const knownTools = {
+    [CROSS_MACHINE_AUTH_TOOL_NAME]: {
+        title: () => t('settingsCrossMachine.approvalTitle'),
+        extractSubtitle: (opts: { metadata: Metadata | null, tool: ToolCall }) => {
+            const input = opts.tool.input as Record<string, any> | undefined;
+            if (!input) return null;
+            const src = resolveMachineLabel(input.sourceMachineId, input.sourceMachineLabel);
+            const targets: string[] = Array.isArray(input.targetMachineIds) ? input.targetMachineIds : [];
+            const dst = targets
+                .map((id) => resolveMachineLabel(id, input.targetMachineLabels?.[id]))
+                .join('、');
+            if (src && dst) return `${src} → ${dst}`;
+            return typeof input.summary === 'string' ? input.summary : null;
+        },
+        icon: (size: number, color: string) => <Ionicons name="shield-checkmark-outline" size={size} color={color} />,
+        isMutable: true,
+    },
     // Codex's interruptible wait. It has no output worth reading, so the row is just the wait itself.
     'Sleep': {
         title: 'Sleep',

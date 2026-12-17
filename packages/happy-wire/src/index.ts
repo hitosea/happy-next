@@ -24,3 +24,4 @@ export * from './accountQuota';
 export * from './sideQuestion';
 export * from './projectSettings';
 export * from './emulator';
+export * from './crossMachinePolicy';

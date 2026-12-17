@@ -31,6 +31,8 @@ import type { ClaudeBackfillItem } from '@/claude/utils/claudeBackfill';
 import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { getCliRuntimeFeatureFlags, type CliRuntimeFeatureFlags } from './accountFeatureFlags';
+import { clearCrossMachinePolicyCache, getCrossMachinePolicy } from './crossMachinePolicy';
+import { PushNotificationClient } from './pushNotifications';
 import {
     applyPeerReadBudget,
     computeNextPeerCallChain,
@@ -58,6 +60,7 @@ import { isDebug } from '@/utils/env';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
     buildModelMode,
+    CROSS_MACHINE_AUTH_TOOL_NAME,
     extractSearchableMessage,
     isSendFileToolName,
     isSessionNotificationsMuted,
@@ -74,6 +77,8 @@ import {
     SUBSESSION_MAX_DEPTH,
     resolveModelSelectionForFlavor,
     type MessageKind,
+    type CrossMachineAuthRequestPayload,
+    type CrossMachinePolicy,
     type MessageLandmark,
     type MessageSearchRole,
     type PendingSteerAck,
@@ -351,6 +356,10 @@ export class ApiSessionClient extends EventEmitter {
     private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
     private lastObservedPermissionMode: string | null = null;
+    private pendingCrossMachineApprovals = new Map<string, {
+        resolve: (outcome: { approved: boolean; decision?: string; reason?: string }) => void;
+    }>();
+    private crossMachinePushClient: PushNotificationClient | null = null;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
     private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 64_000;
 
@@ -411,6 +420,40 @@ export class ApiSessionClient extends EventEmitter {
         });
         this.rpcHandlerManager.registerHandler(SESSION_PEER_CONTROL_RPC, async (params: unknown) => {
             return this.handleSessionPeerControl(params);
+        });
+        this.rpcHandlerManager.registerInterceptor<{
+            id?: string;
+            approved?: boolean;
+            decision?: string;
+            reason?: string;
+            mode?: string;
+            allowTools?: string[];
+        }, void>('permission', async (message) => {
+            const requestId = typeof message?.id === 'string' ? message.id : '';
+            const pending = requestId ? this.pendingCrossMachineApprovals.get(requestId) : undefined;
+            if (!pending) {
+                return { handled: false };
+            }
+            this.pendingCrossMachineApprovals.delete(requestId);
+            const approved = Boolean(message.approved);
+            if (approved && message.decision === 'approved_for_session') {
+                // App persisted a new top allow rule into KV before replying;
+                // flush cache so subsequent cross-machine calls fetch the updated policy immediately.
+                clearCrossMachinePolicyCache();
+            }
+            this.settleCrossMachineApprovalState(requestId, {
+                status: approved ? 'approved' : 'denied',
+                reason: message.reason,
+                mode: message.mode as PermissionMode | undefined,
+                allowedTools: message.allowTools,
+                decision: message.decision as 'approved' | 'approved_for_session' | 'denied' | 'abort' | undefined,
+            });
+            pending.resolve({
+                approved,
+                decision: message.decision,
+                reason: message.reason,
+            });
+            return { handled: true, result: undefined };
         });
 
         // Initialize HTTP outbox sync for reliable message delivery
@@ -2704,6 +2747,112 @@ export class ApiSessionClient extends EventEmitter {
 
     async getRuntimeFeatureFlags(forceRefresh?: boolean): Promise<CliRuntimeFeatureFlags> {
         return getCliRuntimeFeatureFlags(this.token, { forceRefresh });
+    }
+
+    async getCrossMachinePolicy(forceRefresh?: boolean): Promise<CrossMachinePolicy> {
+        return getCrossMachinePolicy(this.token, { forceRefresh });
+    }
+
+    private settleCrossMachineApprovalState(
+        requestId: string,
+        outcome: {
+            status: 'approved' | 'denied' | 'canceled';
+            reason?: string;
+            mode?: PermissionMode;
+            allowedTools?: string[];
+            decision?: 'approved' | 'approved_for_session' | 'denied' | 'abort';
+        },
+    ): void {
+        this.updateAgentState((currentState) => {
+            const request = currentState.requests?.[requestId];
+            if (!request) return currentState;
+            const remaining = { ...currentState.requests };
+            delete remaining[requestId];
+            return {
+                ...currentState,
+                requests: remaining,
+                completedRequests: {
+                    ...currentState.completedRequests,
+                    [requestId]: {
+                        tool: request.tool,
+                        createdAt: request.createdAt,
+                        completedAt: Date.now(),
+                        ...outcome,
+                    },
+                },
+            };
+        });
+    }
+
+    /**
+     * Request interactive user approval in the app for a cross-machine action
+     * (triggered when a cross-machine firewall rule evaluates to `'ask'`).
+     * Works independently of the agent's own permission handler and YOLO mode.
+     */
+    async requestCrossMachineApproval(
+        payload: CrossMachineAuthRequestPayload,
+        opts?: { signal?: AbortSignal },
+    ): Promise<{ approved: boolean; decision?: string; reason?: string }> {
+        if (opts?.signal?.aborted) {
+            return { approved: false, decision: 'canceled', reason: 'aborted' };
+        }
+
+        const requestId = `xmp_${randomUUID()}`;
+        const createdAt = Date.now();
+
+        return new Promise((resolve) => {
+            const onAbort = () => {
+                if (!this.pendingCrossMachineApprovals.delete(requestId)) {
+                    return;
+                }
+                this.settleCrossMachineApprovalState(requestId, {
+                    status: 'canceled',
+                    reason: 'aborted',
+                });
+                resolve({ approved: false, decision: 'canceled', reason: 'aborted' });
+            };
+
+            this.pendingCrossMachineApprovals.set(requestId, {
+                resolve: (outcome) => {
+                    opts?.signal?.removeEventListener('abort', onAbort);
+                    resolve(outcome);
+                },
+            });
+
+            opts?.signal?.addEventListener('abort', onAbort, { once: true });
+
+            this.updateAgentState((currentState) => ({
+                ...currentState,
+                requests: {
+                    ...currentState.requests,
+                    [requestId]: {
+                        tool: CROSS_MACHINE_AUTH_TOOL_NAME,
+                        arguments: payload,
+                        createdAt,
+                    },
+                },
+            }));
+
+            if (!this.isNotificationsMuted() && this.token) {
+                try {
+                    if (!this.crossMachinePushClient) {
+                        this.crossMachinePushClient = new PushNotificationClient(this.token, configuration.serverUrl);
+                    }
+                    this.crossMachinePushClient.sendToAllDevices(
+                        'Cross-Machine Authorization',
+                        payload.summary,
+                        {
+                            sessionId: this.sessionId,
+                            requestId,
+                            tool: CROSS_MACHINE_AUTH_TOOL_NAME,
+                            type: 'permission_request',
+                        },
+                    );
+                } catch {
+                    // Best-effort push notification
+                }
+            }
+        });
     }
 
     // ─── Cross-Session Peer Protocol (`happy session`) ────────────────────
@@ -5089,6 +5238,10 @@ export class ApiSessionClient extends EventEmitter {
         logger.debug('[API] socket.close() called');
         if (this.subsessionTurnActive) {
             this.reportSubsessionOutcome('stopped');
+        }
+        for (const [requestId, pending] of this.pendingCrossMachineApprovals) {
+            this.pendingCrossMachineApprovals.delete(requestId);
+            pending.resolve({ approved: false, decision: 'canceled', reason: 'session_closed' });
         }
         this.releaseHeldText(false);
         // Drain pending outbox through sendSync (serialized — avoids concurrent

@@ -4,8 +4,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { sessionAllow, sessionDeny } from '@/sync/ops';
 import { useUnistyles } from 'react-native-unistyles';
 import { storage, getSession } from '@/sync/storage';
+import { sync } from '@/sync/sync';
+import { waitForCrossMachinePolicyMirror } from '@/sync/crossMachinePolicyKv';
+import { createCrossMachineRuleId } from '@/components/crossMachine/crossMachineMeta';
 import { t } from '@/text';
-import { SHELL_TOOLS, bashAllowPrefixes, shellCommandOf } from 'happy-wire';
+import {
+    CROSS_MACHINE_AGENTS,
+    CROSS_MACHINE_AUTH_TOOL_NAME,
+    CROSS_MACHINE_CAPABILITIES,
+    SHELL_TOOLS,
+    bashAllowPrefixes,
+    shellCommandOf,
+    type CrossMachineAgent,
+    type CrossMachineAuthRequestPayload,
+    type CrossMachineCapability,
+    type CrossMachineRule,
+} from 'happy-wire';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 
@@ -312,6 +326,153 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({ permission, 
             onClose={() => setRuleMenuVisible(false)}
         />
     );
+
+    // Cross-Machine Firewall approval has its own dedicated 3-action footer:
+    // Allow Once / Always Allow (inserts a matching allow rule at the top) / Deny
+    if (toolName === CROSS_MACHINE_AUTH_TOOL_NAME) {
+        const payload = (toolInput ?? {}) as Partial<CrossMachineAuthRequestPayload>;
+        const handleAlwaysAllowRule = async () => {
+            if (permission.status !== 'pending' || loadingButton !== null || loadingForSession) return;
+            setLoadingForSession(true);
+            try {
+                const currentPolicy = storage.getState().settings.crossMachinePolicy;
+                const validAgent = typeof payload.agent === 'string' && (CROSS_MACHINE_AGENTS as readonly string[]).includes(payload.agent)
+                    ? [payload.agent as CrossMachineAgent]
+                    : [];
+                const validCap = typeof payload.capability === 'string' && (CROSS_MACHINE_CAPABILITIES as readonly string[]).includes(payload.capability)
+                    ? [payload.capability as CrossMachineCapability]
+                    : [];
+                const targetIds = Array.isArray(payload.targetMachineIds)
+                    ? payload.targetMachineIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                    : [];
+                const newRule: CrossMachineRule = {
+                    id: createCrossMachineRuleId(),
+                    enabled: true,
+                    sourceMachineIds: payload.sourceMachineId ? [payload.sourceMachineId] : [],
+                    targetMachineIds: targetIds,
+                    agents: validAgent,
+                    capabilities: validCap,
+                    action: 'allow',
+                    note: t('settingsCrossMachine.approvalRuleNote'),
+                };
+                sync.applySettings({
+                    crossMachinePolicy: {
+                        ...currentPolicy,
+                        rules: [newRule, ...currentPolicy.rules],
+                    },
+                });
+                // Wait for the KV mirror write kicked off by `applySettings` to land before notifying CLI
+                await waitForCrossMachinePolicyMirror();
+                await sessionAllow(sessionId, permission.id, undefined, undefined, 'approved_for_session');
+            } catch (error) {
+                console.error('Failed to add allow rule and approve cross-machine permission:', error);
+            } finally {
+                setLoadingForSession(false);
+            }
+        };
+
+        return (
+            <View style={styles.container}>
+                <View style={styles.buttonContainer}>
+                    <TouchableOpacity
+                        style={[
+                            styles.button,
+                            isPending && styles.buttonAllow,
+                            isApprovedViaAllow && styles.buttonSelected,
+                            (isDenied || isApprovedForSession) && styles.buttonInactive,
+                        ]}
+                        onPress={handleApprove}
+                        disabled={!isPending || loadingButton !== null || loadingForSession}
+                        activeOpacity={isPending ? 0.7 : 1}
+                    >
+                        {loadingButton === 'allow' && isPending ? (
+                            <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
+                                <ActivityIndicator size={Platform.OS === 'ios' ? 'small' : (14 as any)} color={styles.loadingIndicatorAllow.color} />
+                            </View>
+                        ) : (
+                            <View style={styles.buttonContent}>
+                                <Text
+                                    style={[
+                                        styles.buttonText,
+                                        isPending && styles.buttonTextAllow,
+                                        isApprovedViaAllow && styles.buttonTextSelected,
+                                    ]}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                >
+                                    {isApprovedViaAllow ? t('settingsCrossMachine.approvalApproved') : t('settingsCrossMachine.approvalAllowOnce')}
+                                </Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[
+                            styles.button,
+                            isPending && styles.buttonForSession,
+                            isApprovedForSession && styles.buttonSelected,
+                            (isDenied || isApprovedViaAllow) && styles.buttonInactive,
+                        ]}
+                        onPress={handleAlwaysAllowRule}
+                        disabled={!isPending || loadingButton !== null || loadingForSession}
+                        activeOpacity={isPending ? 0.7 : 1}
+                    >
+                        {loadingForSession && isPending ? (
+                            <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
+                                <ActivityIndicator size={Platform.OS === 'ios' ? 'small' : (14 as any)} color={styles.loadingIndicatorForSession.color} />
+                            </View>
+                        ) : (
+                            <View style={styles.buttonContent}>
+                                <Text
+                                    style={[
+                                        styles.buttonText,
+                                        isPending && styles.buttonTextForSession,
+                                        isApprovedForSession && styles.buttonTextSelected,
+                                    ]}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                >
+                                    {isApprovedForSession ? t('settingsCrossMachine.approvalAlwaysAllowed') : t('settingsCrossMachine.approvalAlwaysAllow')}
+                                </Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[
+                            styles.button,
+                            isPending && styles.buttonDeny,
+                            isDenied && styles.buttonSelected,
+                            isApproved && styles.buttonInactive,
+                        ]}
+                        onPress={handleDeny}
+                        disabled={!isPending || loadingButton !== null || loadingForSession}
+                        activeOpacity={isPending ? 0.7 : 1}
+                    >
+                        {loadingButton === 'deny' && isPending ? (
+                            <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
+                                <ActivityIndicator size={Platform.OS === 'ios' ? 'small' : (14 as any)} color={styles.loadingIndicatorDeny.color} />
+                            </View>
+                        ) : (
+                            <View style={styles.buttonContent}>
+                                <Text
+                                    style={[
+                                        styles.buttonText,
+                                        isPending && styles.buttonTextDeny,
+                                        isDenied && styles.buttonTextSelected,
+                                    ]}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                >
+                                    {isDenied ? t('settingsCrossMachine.approvalDenied') : t('settingsCrossMachine.approvalDeny')}
+                                </Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
+    }
 
     // Render Codex buttons if this is a Codex session
     if (isCodex) {

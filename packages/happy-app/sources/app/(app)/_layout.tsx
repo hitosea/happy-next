@@ -296,6 +296,27 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="settings/cross-machine-permissions/index"
+                options={{
+                    ...softHeaderOptions,
+                    headerTitle: t('settingsCrossMachine.title'),
+                }}
+            />
+            <Stack.Screen
+                name="settings/cross-machine-permissions/[id]"
+                options={{
+                    ...softHeaderOptions,
+                    headerTitle: t('settingsCrossMachine.sheetEditTitle'),
+                }}
+            />
+            <Stack.Screen
+                name="settings/cross-machine-permissions/test"
+                options={{
+                    ...softHeaderOptions,
+                    headerTitle: t('settingsCrossMachine.testMatchTitle'),
+                }}
+            />
+            <Stack.Screen
                 name="settings/notifications"
                 options={{
                     ...softHeaderOptions,

@@ -38,6 +38,7 @@ import { NormalizedMessage, normalizeRawMessage, RawRecord, RawRecordSchema, Ima
 import { uploadChatImages } from './uploadChatImage';
 import { LocalImage } from '@/components/ImagePreview';
 import { applySettings, Settings, settingsDefaults, settingsParse, SUPPORTED_SCHEMA_VERSION } from './settings';
+import { mirrorCrossMachinePolicyToKv } from './crossMachinePolicyKv';
 import { Profile, profileParse } from './profile';
 import { loadPendingSettings, savePendingSettings, loadSessionLastViewedAt, saveSessionLastViewedAt, loadSessionsCache, saveSessionsCache } from './persistence';
 import { initializeTracking, tracking } from '@/track';
@@ -2031,6 +2032,11 @@ class Sync {
             } else {
                 tracking.optIn();
             }
+        }
+
+        // Mirror cross-machine authorization policy to KV so happy-cli can enforce it
+        if ('crossMachinePolicy' in delta && delta.crossMachinePolicy) {
+            void mirrorCrossMachinePolicyToKv(delta.crossMachinePolicy, this.credentials?.token);
         }
 
         // Invalidate settings sync

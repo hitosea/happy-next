@@ -176,6 +176,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: true
@@ -221,6 +222,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             });
         });
 
@@ -266,6 +268,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             };
             const delta: Partial<Settings> = {};
             expect(applySettings(currentSettings, delta)).toEqual(currentSettings);
@@ -313,6 +316,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             };
             const delta: Partial<Settings> = {
                 wrapLinesInDiffs: false
@@ -365,6 +369,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             };
             expect(applySettings(currentSettings, {})).toEqual(currentSettings);
         });
@@ -426,6 +431,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
             };
             const delta: any = {
                 wrapLinesInDiffs: false,
@@ -497,6 +503,7 @@ describe('settings', () => {
                 idleSubprocessStopEnabled: true,
                 quickCommands: [],
                 projectSettings: {},
+                crossMachinePolicy: { version: 1, defaultAction: 'allow', rules: [] },
                 showThinkingMessages: false,
                 foldTurnProcess: true,
             });

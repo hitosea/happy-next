@@ -29,6 +29,14 @@ import {
     SessionBridgeActionError,
     type SessionBridgeActionHandler,
 } from './sessionBridge';
+import {
+    enforceCrossMachinePolicy,
+    fetchMachineDirectory,
+    loadActiveCrossMachinePolicy,
+    resolveScheduledTaskMachineId,
+    resolveSessionMachineId,
+    resolveSubsessionMachineIds,
+} from './crossMachineGuard';
 import { MAX_PEER_READ_MAX_CHARS } from './sessionPeer';
 
 function describeRequestError(error: unknown): string {
@@ -181,11 +189,39 @@ export function registerPlatformSessionBridgeActions(
 
     const handleExec: SessionBridgeActionHandler = async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(ORCHESTRATOR_EXEC_INPUT_SCHEMA, rawArgs);
-        const machineIds = args.allOnline ? ('all_online' as const) : args.machineIds;
+        let machineIds: 'all_online' | string[] | undefined = args.allOnline ? ('all_online' as const) : args.machineIds;
         if (!machineIds) {
             throw new SessionBridgeActionError('invalid_arguments', 'Pass machineIds, or allOnline: true', { statusCode: 400 });
         }
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                let targetMachineIds: string[];
+                let machineLabels: Record<string, string> | undefined;
+                if (machineIds === 'all_online') {
+                    const dir = await fetchMachineDirectory(client);
+                    targetMachineIds = dir.onlineMachineIds;
+                    machineLabels = dir.machineLabels;
+                    if (targetMachineIds.length > 0) {
+                        // Lock targets to the evaluated snapshot to prevent TOCTOU drift
+                        machineIds = targetMachineIds;
+                    }
+                } else {
+                    targetMachineIds = machineIds;
+                }
+                await enforceCrossMachinePolicy(client, {
+                    capability: 'exec',
+                    actionName: 'exec',
+                    targetMachineIds,
+                    machineLabels,
+                    command: args.command,
+                    summary: args.title
+                        ? `exec: ${args.title}`
+                        : `exec: ${args.command.length > 120 ? `${args.command.slice(0, 120)}…` : args.command}`,
+                    signal,
+                    policy: activePolicy,
+                });
+            }
             const response = await client.orchestratorExec({
                 command: args.command,
                 machineIds,
@@ -220,11 +256,43 @@ export function registerPlatformSessionBridgeActions(
             );
         }
         const resolveMachineId = (machineId: string) => (machineId === 'current' ? currentMachineId! : machineId);
+        const resolvedFromMachineId = resolveMachineId(args.fromMachineId);
+        let resolvedToMachineIds: 'all_online' | string[] = toMachineIds === 'all_online'
+            ? toMachineIds
+            : toMachineIds.map(resolveMachineId);
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                let machineLabels: Record<string, string> | undefined;
+                let expandedToIds: string[];
+                if (resolvedToMachineIds === 'all_online') {
+                    const dir = await fetchMachineDirectory(client);
+                    expandedToIds = dir.onlineMachineIds;
+                    machineLabels = dir.machineLabels;
+                    if (expandedToIds.length > 0) {
+                        resolvedToMachineIds = expandedToIds;
+                    }
+                } else {
+                    expandedToIds = resolvedToMachineIds;
+                }
+                await enforceCrossMachinePolicy(client, {
+                    capability: 'transfer',
+                    actionName: 'transfer',
+                    targetMachineIds: [resolvedFromMachineId, ...expandedToIds],
+                    machineLabels,
+                    fromPath: args.fromPath,
+                    toPath: args.toPath,
+                    summary: args.title
+                        ? `transfer: ${args.title}`
+                        : `transfer: ${args.fromPath} -> ${args.toPath}`,
+                    signal,
+                    policy: activePolicy,
+                });
+            }
             const response = await client.orchestratorTransfer({
-                from: { machineId: resolveMachineId(args.fromMachineId), path: args.fromPath },
+                from: { machineId: resolvedFromMachineId, path: args.fromPath },
                 to: {
-                    machineIds: toMachineIds === 'all_online' ? toMachineIds : toMachineIds.map(resolveMachineId),
+                    machineIds: resolvedToMachineIds,
                     path: args.toPath,
                 },
                 overwrite: args.overwrite,
@@ -300,9 +368,18 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('schedule.create', async (rawArgs, { client }) => {
+    actions.set('schedule.create', async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(SCHEDULED_TASK_CREATE_INPUT_SCHEMA, rawArgs);
         try {
+            if (args.machineId) {
+                await enforceCrossMachinePolicy(client, {
+                    capability: 'schedule',
+                    actionName: 'schedule.create',
+                    targetMachineIds: [args.machineId],
+                    summary: `schedule.create: ${args.title}`,
+                    signal,
+                });
+            }
             const scheduleSpec = buildScheduleSpecFromArgs(args);
             const normalizedAgent = args.agent === 'qodercn' ? 'qoder' : args.agent;
             const normalizedQoderBuild = args.agent === 'qodercn'
@@ -333,9 +410,23 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('schedule.update', async (rawArgs, { client }) => {
+    actions.set('schedule.update', async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(SCHEDULED_TASK_UPDATE_INPUT_SCHEMA, rawArgs);
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineId = await resolveScheduledTaskMachineId(client, args.taskId);
+                if (targetMachineId) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'schedule',
+                        actionName: 'schedule.update',
+                        targetMachineIds: [targetMachineId],
+                        summary: `schedule.update: ${args.title ?? args.taskId}`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
             const scheduleSpec = args.scheduleKind
                 ? buildScheduleSpecFromArgs({
                     scheduleKind: args.scheduleKind,
@@ -370,9 +461,23 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('schedule.delete', async (rawArgs, { client }) => {
+    actions.set('schedule.delete', async (rawArgs, { client, signal }) => {
         const args = parseActionArgs(SCHEDULED_TASK_DELETE_INPUT_SCHEMA, rawArgs);
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineId = await resolveScheduledTaskMachineId(client, args.taskId);
+                if (targetMachineId) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'schedule',
+                        actionName: 'schedule.delete',
+                        targetMachineIds: [targetMachineId],
+                        summary: `schedule.delete: ${args.taskId}`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
             return await client.scheduledTaskDelete(args.taskId);
         } catch (error) {
             wrapActionError('schedule_delete_failed', 'Failed to delete scheduled task', error);
@@ -431,7 +536,7 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('session.send', async (rawArgs, { client }) => {
+    actions.set('session.send', async (rawArgs, { client, signal }) => {
         const args = parseActionArgs({
             sessionId: z.string().min(1),
             message: z.string().min(1).max(32_000),
@@ -439,6 +544,20 @@ export function registerPlatformSessionBridgeActions(
             permissionMode: PermissionModeSchema.optional(),
         }, rawArgs);
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineId = await resolveSessionMachineId(client, args.sessionId);
+                if (targetMachineId) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'session',
+                        actionName: 'session.send',
+                        targetMachineIds: [targetMachineId],
+                        summary: `session.send -> ${args.sessionId}`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
             const result = await client.peerSendToSession(args);
             const { ok: _ok, ...rest } = result;
             return rest;
@@ -447,7 +566,7 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('session.create', async (rawArgs, { client }) => {
+    actions.set('session.create', async (rawArgs, { client, signal }) => {
         const normalizedRaw: Record<string, unknown> = {
             ...rawArgs,
             ...(rawArgs.notificationsMuted === undefined && typeof rawArgs.muted === 'boolean'
@@ -470,6 +589,17 @@ export function registerPlatformSessionBridgeActions(
             notificationsMuted: z.boolean().optional(),
         }, normalizedRaw);
         try {
+            if (args.machineId) {
+                await enforceCrossMachinePolicy(client, {
+                    capability: 'session',
+                    actionName: 'session.create',
+                    targetMachineIds: [args.machineId],
+                    summary: args.title
+                        ? `session.create: ${args.title}`
+                        : `session.create (${args.agent ?? 'default'})`,
+                    signal,
+                });
+            }
             return await client.peerCreateSession(args);
         } catch (error) {
             wrapActionError('session_create_failed', 'Failed to create session', error);
@@ -606,7 +736,7 @@ export function registerPlatformSessionBridgeActions(
         };
     };
 
-    actions.set('subsession.create', async (rawArgs, { client }) => {
+    actions.set('subsession.create', async (rawArgs, { client, signal }) => {
         const rawTasks = Array.isArray((rawArgs as any).tasks)
             ? (rawArgs as any).tasks
             : [rawArgs];
@@ -617,6 +747,20 @@ export function registerPlatformSessionBridgeActions(
             tasks: z.array(subsessionTaskSchema).min(1).max(32),
         }, normalized);
         try {
+            const explicitTargets = args.tasks
+                .map((task) => task.machineId)
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+            if (explicitTargets.length > 0) {
+                await enforceCrossMachinePolicy(client, {
+                    capability: 'session',
+                    actionName: 'subsession.create',
+                    targetMachineIds: explicitTargets,
+                    summary: args.tasks.length === 1 && args.tasks[0].title
+                        ? `subsession.create: ${args.tasks[0].title}`
+                        : `subsession.create (${args.tasks.length} task${args.tasks.length > 1 ? 's' : ''})`,
+                    signal,
+                });
+            }
             return await client.subsessionCreate(args.tasks);
         } catch (error) {
             wrapActionError('subsession_create_failed', 'Failed to create subsession', error);
@@ -655,7 +799,7 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    actions.set('subsession.send', async (rawArgs, { client }) => {
+    actions.set('subsession.send', async (rawArgs, { client, signal }) => {
         const args = parseActionArgs({
             subsessionId: z.string().min(1),
             message: z.string().min(1).max(65_536),
@@ -663,6 +807,20 @@ export function registerPlatformSessionBridgeActions(
             permissionMode: subsessionPermissionModeSchema,
         }, rawArgs);
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineIds = await resolveSubsessionMachineIds(client, [args.subsessionId]);
+                if (targetMachineIds.length > 0) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'session',
+                        actionName: 'subsession.send',
+                        targetMachineIds,
+                        summary: `subsession.send -> ${args.subsessionId}`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
             const result = await client.subsessionSend(args);
             const { ok: _ok, depth: _depth, maxDepth: _maxDepth, ...rest } = result;
             return rest;
@@ -671,7 +829,7 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
-    const handleSubsessionControl = (action: 'stop' | 'archive'): SessionBridgeActionHandler => async (rawArgs, { client }) => {
+    const handleSubsessionControl = (action: 'stop' | 'archive'): SessionBridgeActionHandler => async (rawArgs, { client, signal }) => {
         const args = parseActionArgs({
             subsessionId: z.string().min(1).optional(),
             subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
@@ -689,6 +847,22 @@ export function registerPlatformSessionBridgeActions(
             );
         }
         try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineIds = await resolveSubsessionMachineIds(client, explicitIds, args.batchId);
+                if (targetMachineIds.length > 0) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'session',
+                        actionName: `subsession.${action}`,
+                        targetMachineIds,
+                        summary: args.batchId
+                            ? `subsession.${action} (batch ${args.batchId})`
+                            : `subsession.${action} (${explicitIds.length})`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
             if (!args.batchId && explicitIds.length === 1) {
                 const res = await client.subsessionControl(explicitIds[0], action);
                 const { ok: _ok, ...rest } = res;

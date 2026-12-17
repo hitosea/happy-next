@@ -20,6 +20,8 @@ import { GeminiEditView, extractEditContent } from './GeminiEditView';
 import { GeminiEditViewFull } from './GeminiEditViewFull';
 import { GeminiExecuteView, extractExecuteInfo } from './GeminiExecuteView';
 import { ViewImageViewFull } from './ViewImageViewFull';
+import { CrossMachineAuthView } from './CrossMachineAuthView';
+import { CROSS_MACHINE_AUTH_TOOL_NAME } from 'happy-wire';
 import { getToolImagePath } from '@/utils/toolImagePath';
 
 export type ToolViewProps = {
@@ -66,6 +68,7 @@ export const toolViewRegistry: Record<string, ToolViewComponent> = {
     // Gemini tools (lowercase)
     edit: AcpEditView,
     execute: GeminiExecuteView,
+    [CROSS_MACHINE_AUTH_TOOL_NAME]: CrossMachineAuthView,
 };
 
 export const toolFullViewRegistry: Record<string, ToolViewComponent> = {
