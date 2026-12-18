@@ -1332,13 +1332,27 @@ export class ApiSessionClient extends EventEmitter {
         timeoutSec?: number;
         enabled?: boolean;
     }): Promise<Record<string, unknown>> {
-        const machineId = input.machineId ?? this.metadata?.machineId;
+        const machineId = input.machineId?.trim() || this.metadata?.machineId;
         if (!machineId) {
-            throw new Error('Cannot determine target machineId; please provide machineId explicitly.');
+            const err = new Error('Cannot determine target machineId; please provide --machine explicitly.') as Error & { code?: string };
+            err.code = 'invalid_arguments';
+            throw err;
         }
-        const directory = input.directory ?? this.metadata?.path;
+        const isSameMachine = !this.metadata?.machineId || machineId === this.metadata.machineId;
+        if (!isSameMachine && input.reuseCurrentSession) {
+            const err = new Error('Cannot use --reuse-current-session when targeting another machine.') as Error & { code?: string };
+            err.code = 'invalid_arguments';
+            throw err;
+        }
+        const explicitDirectory = input.directory?.trim();
+        const directory = explicitDirectory || (isSameMachine ? this.metadata?.path : undefined);
         if (!directory) {
-            throw new Error('Cannot determine working directory; please provide directory explicitly.');
+            const message = isSameMachine
+                ? 'Cannot determine working directory; please provide --directory explicitly.'
+                : 'Pass --directory <dir> explicitly when creating a scheduled task on another machine.';
+            const err = new Error(message) as Error & { code?: string };
+            err.code = 'invalid_arguments';
+            throw err;
         }
 
         const defaults = this.resolveDefaultScheduledAgent();

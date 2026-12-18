@@ -448,7 +448,7 @@ export function formatEmulatorHelp(subcommand?: string): string {
 ${chalk.bold('happy emulator')} - Control Android & iOS emulators on this machine or a remote Happy machine
 
 ${chalk.bold('Usage:')}
-  happy emulator [-m|--machine <id|name>] <command> [args] [options]
+  happy emulator [--machine <id>] <command> [args] [options]
 
 ${chalk.bold('Lifecycle Commands:')}
   status                            Show attached emulator sessions and backend readiness
@@ -483,7 +483,7 @@ ${chalk.bold('iOS Physical Device Setup (macOS):')}
   setup-wda                         Clone, sign, and build WebDriverAgent for physical iPhone/iPad control
 
 ${chalk.bold('Global & Common Options:')}
-  -m, --machine <id|name>           Target machine by ID, display name, or hostname (default: local)
+  --machine <id>                    Target machine ID from \`happy context\` (default: current machine)
   -d, --device <id>                 Target a specific device serial, AVD name, or UDID
   -p, --platform <android|ios>      Filter or disambiguate platform
   --json                            Output machine-readable JSON
@@ -491,61 +491,61 @@ ${chalk.bold('Global & Common Options:')}
 
 ${chalk.bold('Examples:')}
   happy emulator devices
-  happy emulator --machine "Mac mini" devices
-  happy emulator -m "Mac mini" start --platform ios --quality smooth
-  happy emulator -m "Mac mini" screenshot --output ./screen.png
-  happy emulator -m "Mac mini" tap 0.5 0.5
+  happy emulator --machine <machineId> devices
+  happy emulator --machine <machineId> start --platform ios --quality smooth
+  happy emulator --machine <machineId> screenshot --output ./screen.png
+  happy emulator --machine <machineId> tap 0.5 0.5
   happy emulator app launch com.example.app
   happy emulator open-url "myapp://profile"
 `.trim();
 }
 
 const SUBCOMMAND_HELP: Readonly<Record<string, string>> = {
-  status: `Usage: happy emulator [-m <machine>] status [--device <id>] [--platform android|ios] [--json]`,
-  devices: `Usage: happy emulator [-m <machine>] devices [--platform android|ios] [--no-offline] [--refresh] [--json]`,
-  start: `Usage: happy emulator [-m <machine>] start [device] [--platform android|ios] [--quality smooth|standard|hd|hd60|native] [--orientation portrait|landscape] [--headless] [--cold-boot] [--focus] [--no-boot] [--timeout <ms>] [--json]`,
-  attach: `Usage: happy emulator [-m <machine>] attach [device] [--platform android|ios] [--quality smooth|standard|hd|hd60|native] [--orientation portrait|landscape] [--headless] [--cold-boot] [--focus] [--no-boot] [--timeout <ms>] [--json]`,
-  stop: `Usage: happy emulator [-m <machine>] stop [device] [--device <id>] [--keep-stream] [--json]`,
-  detach: `Usage: happy emulator [-m <machine>] detach [device] [--device <id>] [--keep-stream] [--json]`,
-  shutdown: `Usage: happy emulator [-m <machine>] shutdown [device] [--force] [--managed-only] [--json]`,
-  quality: `Usage: happy emulator [-m <machine>] quality <smooth|standard|hd|hd60|native> [--device <id>] [--json]`,
-  screenshot: `Usage: happy emulator [-m <machine>] screenshot [--output <path>] [--format png|jpeg|webp] [--quality <1-100>] [--max-size <px>] [--device <id>] [--json]`,
-  tap: `Usage: happy emulator [-m <machine>] tap <x> <y> [--device <id>] [--json]`,
-  'double-tap': `Usage: happy emulator [-m <machine>] double-tap <x> <y> [--interval <ms>] [--device <id>] [--json]`,
-  'long-press': `Usage: happy emulator [-m <machine>] long-press <x> <y> [--duration <ms>] [--device <id>] [--json]`,
-  swipe: `Usage: happy emulator [-m <machine>] swipe <fromX> <fromY> <toX> <toY> [--duration <ms>] [--device <id>] [--json]`,
-  gesture: `Usage: happy emulator [-m <machine>] gesture '<json>' [--device <id>] [--json]\nExample: happy emulator gesture '[{"type":"begin","x":0.5,"y":0.8},{"type":"move","x":0.5,"y":0.5},{"type":"end","x":0.5,"y":0.2}]'`,
-  type: `Usage: happy emulator [-m <machine>] type <text> [--paste] [--submit] [--clear] [--device <id>] [--json]`,
-  button: `Usage: happy emulator [-m <machine>] button <${EMULATOR_BUTTONS.join('|')}> [--long-press] [--device <id>] [--json]`,
-  rotate: `Usage: happy emulator [-m <machine>] rotate <portrait|landscape> [--angle 0|90|180|270] [--device <id>] [--json]`,
-  ax: `Usage: happy emulator [-m <machine>] ax [--format tree|flat|raw] [--max-depth <n>] [--interactive-only] [--device <id>] [--json]`,
+  status: `Usage: happy emulator [--machine <id>] status [--device <id>] [--platform android|ios] [--json]`,
+  devices: `Usage: happy emulator [--machine <id>] devices [--platform android|ios] [--no-offline] [--refresh] [--json]`,
+  start: `Usage: happy emulator [--machine <id>] start [device] [--platform android|ios] [--quality smooth|standard|hd|hd60|native] [--orientation portrait|landscape] [--headless] [--cold-boot] [--focus] [--no-boot] [--timeout <ms>] [--json]`,
+  attach: `Usage: happy emulator [--machine <id>] attach [device] [--platform android|ios] [--quality smooth|standard|hd|hd60|native] [--orientation portrait|landscape] [--headless] [--cold-boot] [--focus] [--no-boot] [--timeout <ms>] [--json]`,
+  stop: `Usage: happy emulator [--machine <id>] stop [device] [--device <id>] [--keep-stream] [--json]`,
+  detach: `Usage: happy emulator [--machine <id>] detach [device] [--device <id>] [--keep-stream] [--json]`,
+  shutdown: `Usage: happy emulator [--machine <id>] shutdown [device] [--force] [--managed-only] [--json]`,
+  quality: `Usage: happy emulator [--machine <id>] quality <smooth|standard|hd|hd60|native> [--device <id>] [--json]`,
+  screenshot: `Usage: happy emulator [--machine <id>] screenshot [--output <path>] [--format png|jpeg|webp] [--quality <1-100>] [--max-size <px>] [--device <id>] [--json]`,
+  tap: `Usage: happy emulator [--machine <id>] tap <x> <y> [--device <id>] [--json]`,
+  'double-tap': `Usage: happy emulator [--machine <id>] double-tap <x> <y> [--interval <ms>] [--device <id>] [--json]`,
+  'long-press': `Usage: happy emulator [--machine <id>] long-press <x> <y> [--duration <ms>] [--device <id>] [--json]`,
+  swipe: `Usage: happy emulator [--machine <id>] swipe <fromX> <fromY> <toX> <toY> [--duration <ms>] [--device <id>] [--json]`,
+  gesture: `Usage: happy emulator [--machine <id>] gesture '<json>' [--device <id>] [--json]\nExample: happy emulator gesture '[{"type":"begin","x":0.5,"y":0.8},{"type":"move","x":0.5,"y":0.5},{"type":"end","x":0.5,"y":0.2}]'`,
+  type: `Usage: happy emulator [--machine <id>] type <text> [--paste] [--submit] [--clear] [--device <id>] [--json]`,
+  button: `Usage: happy emulator [--machine <id>] button <${EMULATOR_BUTTONS.join('|')}> [--long-press] [--device <id>] [--json]`,
+  rotate: `Usage: happy emulator [--machine <id>] rotate <portrait|landscape> [--angle 0|90|180|270] [--device <id>] [--json]`,
+  ax: `Usage: happy emulator [--machine <id>] ax [--format tree|flat|raw] [--max-depth <n>] [--interactive-only] [--device <id>] [--json]`,
   app: [
     'Usage:',
-    '  happy emulator [-m <machine>] app install <path> [--no-reinstall] [--grant-permissions]',
-    '  happy emulator [-m <machine>] app launch <appId> [--activity <name>] [--clear-state] [--arg <v>...] [--env <K=V>...]',
-    '  happy emulator [-m <machine>] app terminate <appId>',
-    '  happy emulator [-m <machine>] app uninstall <appId> [--keep-data]',
-    '  happy emulator [-m <machine>] app list [--include-system]',
+    '  happy emulator [--machine <id>] app install <path> [--no-reinstall] [--grant-permissions]',
+    '  happy emulator [--machine <id>] app launch <appId> [--activity <name>] [--clear-state] [--arg <v>...] [--env <K=V>...]',
+    '  happy emulator [--machine <id>] app terminate <appId>',
+    '  happy emulator [--machine <id>] app uninstall <appId> [--keep-data]',
+    '  happy emulator [--machine <id>] app list [--include-system]',
   ].join('\n'),
   permissions: [
     'Usage:',
-    '  happy emulator [-m <machine>] permissions grant <appId> <permission>',
-    '  happy emulator [-m <machine>] permissions revoke <appId> <permission>',
-    '  happy emulator [-m <machine>] permissions reset [appId] [permission]',
+    '  happy emulator [--machine <id>] permissions grant <appId> <permission>',
+    '  happy emulator [--machine <id>] permissions revoke <appId> <permission>',
+    '  happy emulator [--machine <id>] permissions reset [appId] [permission]',
   ].join('\n'),
-  'open-url': `Usage: happy emulator [-m <machine>] open-url <url> [--app <appId>] [--device <id>] [--json]`,
+  'open-url': `Usage: happy emulator [--machine <id>] open-url <url> [--app <appId>] [--device <id>] [--json]`,
   clipboard: [
     'Usage:',
-    '  happy emulator [-m <machine>] clipboard get [--device <id>] [--json]',
-    '  happy emulator [-m <machine>] clipboard set <text> [--device <id>] [--json]',
+    '  happy emulator [--machine <id>] clipboard get [--device <id>] [--json]',
+    '  happy emulator [--machine <id>] clipboard set <text> [--device <id>] [--json]',
   ].join('\n'),
-  logs: `Usage: happy emulator [-m <machine>] logs [--lines <n>] [--since <ms>] [--level verbose|debug|info|warn|error|fatal] [--app <appId>] [--filter <spec>...] [--clear] [--device <id>] [--json]`,
+  logs: `Usage: happy emulator [--machine <id>] logs [--lines <n>] [--since <ms>] [--level verbose|debug|info|warn|error|fatal] [--app <appId>] [--filter <spec>...] [--clear] [--device <id>] [--json]`,
   crashes: [
     'Usage:',
-    '  happy emulator [-m <machine>] crashes [list] [--limit <n>] [--process <name>] [--device <id>] [--json]',
-    '  happy emulator [-m <machine>] crashes get <crashId> [--max-bytes <n>] [--device <id>] [--json]',
+    '  happy emulator [--machine <id>] crashes [list] [--limit <n>] [--process <name>] [--device <id>] [--json]',
+    '  happy emulator [--machine <id>] crashes get <crashId> [--max-bytes <n>] [--device <id>] [--json]',
   ].join('\n'),
-  exec: `Usage: happy emulator [-m <machine>] exec <command...> [--timeout <ms>] [--device <id>] [--json]`,
+  exec: `Usage: happy emulator [--machine <id>] exec <command...> [--timeout <ms>] [--device <id>] [--json]`,
   'setup-wda': [
     'Usage: happy emulator setup-wda [--team-id <id>] [--bundle-id <id>] [--device <udid>] [--wda-dir <path>] [--repo <url>] [--update] [--json]',
     '',

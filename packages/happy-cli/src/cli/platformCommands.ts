@@ -19,6 +19,10 @@ import {
     type ParsedPlatformArgs,
 } from './cliIO';
 
+const MACHINE_ID_DEFAULT_CURRENT_HELP = 'Target machine ID from `happy context` (default: current machine)';
+const MACHINE_ID_FILTER_HELP = 'Filter by machine ID from `happy context`';
+const MACHINE_ID_FILTER_NOTE = 'Pass `--machine <id>` (from `happy context`) to filter by machine.';
+
 const STATUS_HELP = `Usage: happy status [--json | --human | --pretty]
 
 Inspect Happy session bridge connectivity (when run inside an agent session)
@@ -48,7 +52,8 @@ Run \`happy session <subcommand> --help\` for detailed options.`;
 const SESSION_SUBCOMMAND_HELP: Record<string, string> = {
     list: `Usage: happy session list [--active-only] [--peers-only] [--machine <id>] [--limit <n>] [--include-self] [--pretty]
 
-List non-private sessions on this account across all machines (callable online peers first).`,
+List non-private sessions on this account across all machines (callable online peers first).
+${MACHINE_ID_FILTER_NOTE}`,
     read: `Usage: happy session read <sessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages] [--pretty]
    or: happy session read --session-id <sessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages]
 
@@ -79,7 +84,7 @@ Safety guards:
 
 Spawn a new native session on the target machine (defaults to current machine & directory, or remote $HOME on other machines).
 Options:
-  --machine <id>               Target machine ID (defaults to current session machine)
+  --machine <id>               ${MACHINE_ID_DEFAULT_CURRENT_HELP}
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)
   --create-dir                 Create the target directory automatically if it does not exist
   --use-worktree               Create an isolated Git worktree branch for the new session
@@ -144,7 +149,7 @@ Single-subsession options:
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn; inherited from parent when --agent is omitted)
   --model <mode>               Optional model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode; omit unless specified)
   --permission-mode <mode>     Optional: default | yolo (or omit to inherit binary tier from parent: default/plan/read-only -> default, others -> yolo). "yolo" auto-maps to the target agent's highest mode (claude: bypassPermissions, codex: full-auto, others: yolo); other values are rejected.
-  --machine <id>               Target machine ID (defaults to current session machine)
+  --machine <id>               ${MACHINE_ID_DEFAULT_CURRENT_HELP}
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)
   --create-dir                 Create the target directory automatically if it does not exist
   --use-worktree               Create an isolated Git worktree branch for this subsession
@@ -205,10 +210,11 @@ const CONTEXT_HELP = `Usage: happy context [--machine <id>] [--pretty]
 Discover current session environment, online machines, installed AI providers,
 available model/effort modes, and valid permission modes.
 
-Shared discovery command for \`happy session\`, \`happy schedule\`, \`happy exec\`, and \`happy transfer\`.
+Shared discovery command for \`happy subsession\`, \`happy session\`, \`happy schedule\`, \`happy exec\`, \`happy transfer\`, and \`happy emulator\`.
+Machine readiness fields: \`shellReady\` (for \`happy exec\` / \`happy transfer\`), \`dispatchReady\` (for \`happy session create\` / \`happy subsession create\`), \`online\` (for \`happy emulator\`). \`happy schedule create\` also works for offline machines.
 
 Options:
-  --machine <id>  Optional machine ID filter
+  --machine <id>  ${MACHINE_ID_FILTER_HELP}
   --pretty        Pretty-print JSON output
   -h, --help      Show this help`;
 
@@ -219,8 +225,8 @@ Run a shell command directly on one, several, or all online machines.
 
 Options:
   --command <cmd>           Shell command to run (required unless passed in JSON; alias: --cmd)
-  --machine <id>            Target machine ID (repeatable, or comma-separated)
-  --all-online              Run on every online machine
+  --machine <id>            Target machine ID from \`happy context\` (repeatable, or comma-separated)
+  --all-online              Run on every online shell-ready machine
   --cwd <dir>               Working directory on target machines
   --title <title>           Optional display title
   --wait-ms <ms>            Wait up to ms for completion (default 30000)
@@ -234,16 +240,16 @@ const TRANSFER_HELP = `Usage: happy transfer --from-machine <id|current> --from-
 Copy a file or directory (up to 2 GiB) between machines ("current" = this machine).
 
 Options:
-  --from-machine <id>       Source machine ID or "current"
-  --from-path <path>        Source path on source machine
-  --to-machine <id>         Target machine ID or "current" (repeatable, or comma-separated)
-  --all-online              Send to every online machine except source
-  --to-path <path>          Destination path on target machine(s)
-  --overwrite               Overwrite existing destination
-  --title <title>           Optional display title
-  --wait-ms <ms>            Wait up to ms for completion (default 30000)
-  --timeout-ms <ms>         Optional hard timeout
-  --pretty                  Pretty-print JSON output`;
+  --from-machine <id|current>  Source machine ID from \`happy context\`, or "current"
+  --from-path <path>           Source path on source machine
+  --to-machine <id|current>    Target machine ID from \`happy context\`, or "current" (repeatable, or comma-separated)
+  --all-online                 Send to every online shell-ready machine except source
+  --to-path <path>             Destination path on target machine(s)
+  --overwrite                  Overwrite existing destination
+  --title <title>              Optional display title
+  --wait-ms <ms>               Wait up to ms for completion (default 30000)
+  --timeout-ms <ms>            Optional hard timeout
+  --pretty                     Pretty-print JSON output`;
 
 const RUN_HELP = `Usage: happy run <subcommand> [options]
 
@@ -289,7 +295,8 @@ Run \`happy schedule <subcommand> --help\` for detailed flags and JSON payload e
 const SCHEDULE_SUBCOMMAND_HELP: Record<string, string> = {
     list: `Usage: happy schedule list [--machine <id>] [--include-disabled[=true|false]] [--pretty]
 
-List scheduled tasks (includes disabled tasks by default; pass --include-disabled=false to show only enabled tasks).`,
+List scheduled tasks (includes disabled tasks by default; pass --include-disabled=false to show only enabled tasks).
+${MACHINE_ID_FILTER_NOTE}`,
     create: `Usage: happy schedule create (--input '<json>' | --input - | --input-file <path>)
    or: happy schedule create --title <t> --prompt <p> --schedule-kind <daily|weekly|monthly|interval|cron|once> [options]
 
@@ -306,14 +313,14 @@ Options:
   --cron <expr>                For cron (standard 5-field)
   --run-at <iso8601>           For once (ISO-8601 timestamp)
   --timezone <iana>            IANA timezone (e.g. Asia/Shanghai)
-  --machine <id>               Target machine ID
-  --directory <dir>            Working directory
+  --machine <id>               ${MACHINE_ID_DEFAULT_CURRENT_HELP}
+  --directory <dir>            Working directory (default: current directory on same machine; required on another machine)
   --agent <provider>           claude | codex | gemini | antigravity | deepseek | qoder | qodercn
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn)
   --model-mode <mode>          Model mode (e.g. "opus:high" or "default")
   --permission-mode <mode>     Permission mode
   --session-mode <mode>        new | new_archive | reuse
-  --reuse-current-session      Bind to and reuse the current chat session
+  --reuse-current-session      Bind to and reuse the current chat session (current machine only)
   --use-worktree               Run each execution in an isolated Git worktree
   --offline-policy <policy>    catch_up | skip
   --overlap-policy <policy>    skip | queue

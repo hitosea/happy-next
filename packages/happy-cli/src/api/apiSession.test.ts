@@ -1273,6 +1273,49 @@ describe('ApiSessionClient scheduledTaskCreate and scheduledTaskUpdate modelMode
         expect(updated.modelMode).toBe('claude-opus-4-6:medium');
         expect(updated.permissionMode).toBe('auto');
     });
+
+    it('requires explicit directory when creating a scheduled task on another machine', async () => {
+        const postSpy = vi.spyOn(axios, 'post').mockImplementation(async (_url: string, body: any) => ({
+            data: { task: { id: body.id, enabled: true, scheduleSpec: body.scheduleSpec, timezone: body.timezone, machineId: body.machineId, sessionMode: body.sessionMode, reuseSessionId: body.reuseSessionId } },
+        }));
+
+        const client = createClient();
+
+        await expect(client.scheduledTaskCreate({
+            title: 'Remote check',
+            prompt: 'Run check',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+            machineId: 'machine-remote',
+        })).rejects.toMatchObject({
+            code: 'invalid_arguments',
+            message: expect.stringContaining('--directory'),
+        });
+        expect(postSpy).not.toHaveBeenCalled();
+
+        const created = await client.scheduledTaskCreate({
+            title: 'Remote check',
+            prompt: 'Run check',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+            machineId: 'machine-remote',
+            directory: '/Users/dev/project',
+        });
+        expect(created.machineId).toBe('machine-remote');
+        expect(created.directory).toBe('/Users/dev/project');
+        expect(postSpy).toHaveBeenCalledTimes(1);
+
+        await expect(client.scheduledTaskCreate({
+            title: 'Remote reuse',
+            prompt: 'Run check',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+            machineId: 'machine-remote',
+            directory: '/Users/dev/project',
+            reuseCurrentSession: true,
+        })).rejects.toMatchObject({
+            code: 'invalid_arguments',
+            message: expect.stringContaining('--reuse-current-session'),
+        });
+        expect(postSpy).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('ApiSessionClient subsessionControl', () => {

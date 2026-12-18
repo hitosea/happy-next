@@ -24,6 +24,7 @@ export const PLATFORM_CLI_INSTRUCTION = trimIdent(`
   - First-class delegated subsessions: \`happy subsession --help\` (spawn one or more parallel real child sessions under this session; wait for \`<subsession-callback>\` instead of polling)
   - Cross-session peer collaboration: \`happy session --help\` (list/read/send/create independent peer sessions)
   - Multi-machine shell & file ops: \`happy exec --help\`, \`happy transfer --help\`, and \`happy run --help\` (read/list/cancel async exec/transfer runs)
+  - Mobile emulators & devices: \`happy emulator --help\` (control local or remote Android/iOS emulators)
   - Scheduled tasks & diagnostics: \`happy schedule --help\`, \`happy status\`
 
   Run \`happy <command> --help\` before using unfamiliar flags, and pass complex JSON payloads via \`--input -\` (stdin) or \`--input-file <path>\`.

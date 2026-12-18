@@ -27,8 +27,9 @@ describe('happy emulator CLI', () => {
     expect(helpText).toContain('happy emulator');
     expect(helpText).toContain('screenshot');
     expect(helpText).toContain('smooth | standard | hd | hd60 | native');
-    expect(helpText).toContain('-m, --machine');
-    expect(helpText).toContain('happy emulator --machine "Mac mini" devices');
+    expect(helpText).toContain('--machine <id>');
+    expect(helpText).toContain('happy context');
+    expect(helpText).toContain('happy emulator --machine <machineId> devices');
     expect(helpText).not.toContain('--project <path>');
 
     out.length = 0;
