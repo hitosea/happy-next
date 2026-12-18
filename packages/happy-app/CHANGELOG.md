@@ -1,5 +1,20 @@
 # Changelog
 
+## Version 51 - 2026-12-18
+
+Happy Next v2.39.0 brings a multi-machine mobile device workbench for Android emulators, iOS Simulators and physical iOS devices with direct P2P/LAN streaming, ordered cross-machine authorization rules with in-app approval, per-project agent and session settings, per-session Do Not Disturb, and WebRTC direct terminal streaming.
+
+- Mobile device workbench: attach Android AVDs, iOS Simulators and USB iOS devices from any online Mac or Linux machine in an independent panel — tap/drag/scroll/type input, Home/Back/Recents, rotate and screenshot with copy or save, an activity log, device lifecycle controls, five stream quality tiers (Smooth/Standard/HD/Ultra/Native), and a JPEG fallback when H.264/WebCodecs is unavailable
+- Direct streaming: device and terminal streams try LAN direct or WebRTC P2P first and fall back to the encrypted cloud relay automatically, with a route badge (LAN Direct / P2P Direct / Cloud Relay)
+- CLI: the new `happy emulator` command drives emulators and physical devices locally or remotely (`--machine`) — status, devices, start, attach, stop, shutdown, quality, screenshot, input, rotate, app, permissions, open-url, clipboard, logs, crashes and exec; `happy session mute` and `happy subsession mute` toggle notification Do Not Disturb
+- Cross-machine authorization: ordered firewall-style rules by source/target machine, agent and capability (exec, transfer, session, schedule) with allow/ask/deny actions, a default action, and interactive in-app approval for "ask" requests; managed in Settings → Cross-machine permissions
+- Project settings: a per-project hub for agent-native files on the host (Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills) and end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) auto-applied to new sessions, reachable from the session list, session info, new session and Settings
+- Projects: custom project display names synced across devices, with unified project naming
+- Notifications: per-session Do Not Disturb mutes push and desktop notifications; newly created subsessions default to muted
+- Subsessions and scheduled tasks: deeper nesting folds into "+more" counts, expanded branches persist locally, the session context menu can mark subsessions read or archive subsessions, and scheduled task viewed state syncs across devices
+- Fixes and polish: iOS header buttons no longer scroll lists to top; bottom-sheet inputs no longer duplicate under the IME; the desktop badge count ignores archived or offline permission requests and refreshes shared read state; the desktop updater reads `currentVersion` from diagnostics; mobile all-machines project sorting matches machine order; unified 12pt spacing below headers and cleaner project settings and settings layout; Usage settings no longer duplicate live account quotas
+- CLI: Happy CLI v0.31.0
+
 ## Version 50 - 2026-12-14
 
 Happy Next v2.38.0 brings client slash commands and a Quick Commands library, upgrades Voice to Doubao 3.0 with 244 voices and a unified floating audio dock, elevates orchestrator child runs into first-class subsessions with a unified `happy` platform CLI, and adds session avatars, fullscreen markdown tables and message stashing.

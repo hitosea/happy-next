@@ -46,6 +46,10 @@ happy daemon uninstall   # Same as disable
 
 When using the macOS or Windows desktop app on the same machine as the daemon, terminal tabs connect directly to the local daemon for zero-latency typing and continue working even when the server is unreachable.
 
+Terminals on any machine also try a **LAN direct** or **WebRTC DataChannel P2P** connection to the daemon's host first and fall back to the encrypted server relay when a direct path is unavailable.
+
+The daemon also hosts the [Mobile Device Workbench](/app/emulator) backends — Android emulators, iOS Simulators and USB iOS devices — for both the app and `happy emulator`.
+
 ## How it works
 
 The daemon:

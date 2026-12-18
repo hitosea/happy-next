@@ -1,0 +1,68 @@
+---
+title: "Mobile Device Workbench"
+description: "Control Android emulators, iOS Simulators and physical iOS devices from the app or the happy emulator CLI."
+---
+
+The Mobile Device Workbench lets you view and interact with Android emulators, iOS Simulators and USB-connected iOS devices on any online machine from the web or desktop app. The panel is independent of sessions and projects — it stays connected as you navigate around the app.
+
+## Opening the panel
+
+Open **Mobile Devices** from the sidebar (desktop/web). Pick a machine, then a device, and attach it. The panel shows a live stream of the device screen:
+
+- **Input** — click or tap, drag, scroll, type text, and use the Home / Back / Recents buttons directly on the device screen
+- **Device controls** — rotate the screen, capture a screenshot (copy or save), and inspect the activity log
+- **Lifecycle** — attach, detach, or power off the device
+- **Stream quality** — choose from **Smooth**, **Standard**, **HD**, **Ultra** (60fps) and **Native**; when H.264/WebCodecs is unavailable the panel falls back to a JPEG preview, and the previous frame stays visible while changing quality
+
+## Direct streaming
+
+Device streams (and terminal streams) try a **LAN direct** connection or **WebRTC P2P** first, and automatically fall back to the end-to-end-encrypted **cloud relay** when a direct path is not available. A route badge on the stream shows the active path: **LAN Direct**, **P2P Direct** or **Cloud Relay**.
+
+## Supported devices and requirements
+
+| Device | Host requirement |
+|--------|-----------------|
+| Android AVD | Android SDK with `adb` and `emulator` on macOS or Linux |
+| iOS Simulator | macOS with Xcode Command Line Tools (`simctl`) |
+| iOS physical device (USB) | macOS with Xcode Command Line Tools; device unlocked with Developer Mode enabled and "Trust This Computer" confirmed |
+
+For a physical iOS device, sign and install WebDriverAgent once on the Mac:
+
+```bash
+happy emulator setup-wda
+```
+
+The panel shows the exact hint when Developer Mode is off, the device is locked, `ffmpeg` is missing (iOS quality tiers are disabled without it), or the remote machine is offline.
+
+## CLI — `happy emulator`
+
+`happy emulator` controls emulators and physical devices on the local machine or on a remote machine with `--machine`:
+
+```bash
+happy emulator status
+happy emulator devices --machine <name>
+happy emulator start --device <id>
+happy emulator screenshot --out screen.png
+happy emulator tap 540 960
+happy emulator type "hello"
+```
+
+| Command | Purpose |
+|---------|---------|
+| `status` / `devices` | Show emulator service status and list available devices |
+| `start` / `attach` / `stop` / `detach` / `shutdown` | Boot, attach to, detach from, or power off a device |
+| `quality <tier>` | Set stream quality (`smooth`, `standard`, `hd`, `hd60`, `native`) |
+| `screenshot` | Capture the device screen |
+| `tap`, `double-tap`, `long-press`, `swipe`, `gesture`, `type`, `button`, `rotate` | Forward input and device buttons |
+| `ax` | Inspect the accessibility tree |
+| `app install/launch/terminate/uninstall/list` | Manage apps on the device |
+| `permissions`, `open-url`, `clipboard` | Inspect permissions, open URLs, read/write the clipboard |
+| `logs`, `crashes` | Read device logs and crash reports |
+| `exec` | Run a device command |
+| `setup-wda` | Sign and install WebDriverAgent for physical iOS devices |
+
+Run `happy emulator <command> --help` for the full option list of any subcommand.
+
+## Cross-machine authorization
+
+When cross-machine authorization rules are configured, cross-machine `exec`, `transfer`, `session` and `schedule` actions can be allowed, asked or denied according to ordered rules. An "ask" verdict raises an interactive approval request in the app. Rules are managed in **Settings → Cross-machine permissions**.

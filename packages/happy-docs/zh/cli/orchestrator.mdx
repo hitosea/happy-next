@@ -132,8 +132,19 @@ Task 2 和 Task 3 在 Task 1 完成后并行运行。Task 4 等待两者都完�
 - **`happy exec`** — 直接在单台或所有在线机器上执行 Shell 命令（不调用 AI 模型），返回退出码、标准输出与标准错误
 - **`happy transfer`** — 在机器之间复制文件或目录（最大 2 GiB），全程端到端加密传输并校验 SHA-256
 - **`happy schedule` / `happy context`** — 管理定时任务并查询在线机器、已安装 Agent 与可用模型
+- **`happy emulator`** — 在本地或远程机器（`--machine`）列出、启动、连接并操控 Android 模拟器、iOS 模拟器和 USB iOS 设备，支持输入、截图、旋转、应用生命周期、日志、崩溃记录与 `exec`；详见[移动设备工作台](/zh/app/emulator)
+- **`happy session mute` / `happy subsession mute`** — 开关单个会话的通知免打扰；新建子会话默认静音
 
 所有任务标题、提示词、命令、工作目录与目标路由均经过**端到端加密**——服务端无法查看内容，且只会派发给能够解密该载荷的 CLI 机器。
+
+## 跨机授权
+
+跨机操作（`happy exec`、`happy transfer`、`happy session`、`happy schedule`）会根据用户的有序授权策略进行检查，策略端到端加密保存并同步到每台机器：
+
+- 每条规则可匹配源机器、目标机器、Agent 和/或能力（`exec`、`transfer`、`session`、`schedule`）；留空表示匹配任意，规则按顺序评估、首条命中生效
+- 规则动作可选**允许**、**询问**或**拒绝**，没有规则命中时使用可配置的默认动作
+- **询问**判定会在应用内弹出交互式审批请求（`CrossMachineAuth`），由用户允许或拒绝
+- 规则在 **设置 → 跨机权限** 中管理
 
 ## 监控
 

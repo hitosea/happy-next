@@ -1,0 +1,68 @@
+---
+title: "移动设备工作台"
+description: "在应用中或通过 happy emulator CLI 操控 Android 模拟器、iOS 模拟器和 iOS 真机。"
+---
+
+移动设备工作台让你可以在网页或桌面端查看并操控任意在线机器上的 Android 模拟器、iOS 模拟器和 USB 连接的 iOS 真机。设备面板独立于会话和项目——在应用中切换页面时仍保持连接。
+
+## 打开面板
+
+在桌面端/网页端从侧边栏打开 **移动设备**。选择一台机器，再选择设备并连接即可看到实时屏幕画面：
+
+- **输入** — 直接在设备画面上点击、拖动、滚动、输入文字，以及使用 Home / 返回 / 多任务按钮
+- **设备控制** — 旋转屏幕、截图（可复制或保存），以及查看活动日志
+- **生命周期** — 连接、断开或关机
+- **串流画质** — 可选 **流畅**、**标准**、**高清**、**超清**（60fps）和 **原生**；不可用 H.264/WebCodecs 时回退为 JPEG 预览，切换画质期间保留上一帧画面
+
+## 直连串流
+
+设备串流（以及终端串流）会优先尝试**局域网直连**或 **WebRTC P2P**，直连不可用时自动回落到端到端加密的**云端中继**。画面上的路由徽标会显示当前路径：**局域网直连**、**P2P 直连**或**云端中继**。
+
+## 支持的设备与环境要求
+
+| 设备 | 宿主环境要求 |
+|------|-------------|
+| Android AVD | macOS 或 Linux 上安装 Android SDK（含 `adb` 和 `emulator`） |
+| iOS 模拟器 | macOS 并安装 Xcode Command Line Tools（`simctl`） |
+| iOS 真机（USB） | macOS 并安装 Xcode Command Line Tools；设备解锁、开启开发者模式并确认「信任此电脑」 |
+
+iOS 真机需要先在 Mac 上一次性地签名并安装 WebDriverAgent：
+
+```bash
+happy emulator setup-wda
+```
+
+当开发者模式未开启、设备已锁定、缺少 `ffmpeg`（没有它 iOS 画质档位不可用）或远程机器离线时，面板会给出对应的提示。
+
+## CLI —— `happy emulator`
+
+`happy emulator` 可在本机或通过 `--machine` 在远程机器上操控模拟器和真机：
+
+```bash
+happy emulator status
+happy emulator devices --machine <name>
+happy emulator start --device <id>
+happy emulator screenshot --out screen.png
+happy emulator tap 540 960
+happy emulator type "hello"
+```
+
+| 命令 | 用途 |
+|------|------|
+| `status` / `devices` | 查看模拟器服务状态和可用设备列表 |
+| `start` / `attach` / `stop` / `detach` / `shutdown` | 启动、连接、断开或关闭设备 |
+| `quality <tier>` | 设置串流画质（`smooth`、`standard`、`hd`、`hd60`、`native`） |
+| `screenshot` | 截取设备屏幕 |
+| `tap`、`double-tap`、`long-press`、`swipe`、`gesture`、`type`、`button`、`rotate` | 转发输入和设备按键 |
+| `ax` | 查看无障碍树 |
+| `app install/launch/terminate/uninstall/list` | 管理设备上的应用 |
+| `permissions`、`open-url`、`clipboard` | 查看权限、打开链接、读写剪贴板 |
+| `logs`、`crashes` | 读取设备日志和崩溃报告 |
+| `exec` | 在设备上执行命令 |
+| `setup-wda` | 为 iOS 真机签名并安装 WebDriverAgent |
+
+运行 `happy emulator <命令> --help` 可查看任意子命令的完整参数。
+
+## 跨机授权
+
+配置跨机授权规则后，跨机的 `exec`、`transfer`、`session` 和 `schedule` 操作会按有序规则被允许、询问或拒绝。「询问」判定会在应用内弹出交互式审批请求。规则在 **设置 → 跨机权限** 中管理。

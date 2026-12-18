@@ -114,6 +114,13 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Terminals on this computer are reached directly through the local daemon rather than the server, so typing is immediate and an open terminal keeps working while the server is down, falling back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - The macOS title bar is a compact toolbar
 
+### Mobile Device Workbench
+- Control Android emulators (AVDs), iOS Simulators and USB-connected iOS devices from any online Mac or Linux machine in an independent device panel that stays connected across sessions and projects
+- Direct input forwarding — tap, drag, scroll, text input, Home/Back/Recents — plus rotate, screenshot capture with copy/save, an activity log, and device lifecycle controls (attach, detach, power off)
+- Five stream quality tiers (Smooth, Standard, HD, Ultra 60fps and Native), with a JPEG fallback when H.264/WebCodecs is unavailable and automatic recovery while switching quality
+- LAN direct and WebRTC P2P streaming tried first with automatic fallback to the end-to-end-encrypted cloud relay, shown by a route badge (LAN Direct / P2P Direct / Cloud Relay)
+- `happy emulator` drives emulators and physical devices locally or on a remote machine (`--machine`) — status, devices, start/attach/stop/shutdown, quality, screenshot, tap/swipe/type/button, rotate, app install/launch/terminate/uninstall/list, permissions, open-url, clipboard, logs, crashes and exec
+
 ### Apple Watch
 - Allow, allow for this session, deny, stop or reply straight from a permission notification on iPhone or the watch
 - A watch app lists your sessions in the app's order with their avatars and pinned ones first, opens a session on its latest messages with earlier ones a tap away, and replies by dictation or a quick reply; stopping a task asks first
@@ -136,7 +143,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Search runs by title and filter them by status, agent and machine, each run showing its agent's icon
 - Text on the orchestrator pages can be selected and copied on web and desktop
 - Opened from a conversation, the run filter lists only the machines and executor kinds its runs used
-- Delegated child tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, powered by the unified `happy` platform CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`)
+- Delegated child tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, powered by the unified `happy` platform CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`, `happy emulator`)
+- Cross-machine authorization rules: ordered firewall-style rules match source/target machine, agent and capability (exec, transfer, session, schedule) with allow, ask or deny actions plus a default action; "ask" raises an interactive approval request in the app, and rules are managed in Settings → Cross-machine permissions
 
 ### Pending Message Queue
 - Messages sent while the CLI is busy are queued server-side and auto-dispatched
@@ -157,6 +165,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - From a session: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
 - Runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode (including `new_archive` to auto-archive each run's session), and the model with its reasoning effort and context window
+- Viewed state (unseen run indicators) syncs across devices
 
 ### Multi-Agent Support
 - Every supported agent is a first-class citizen with session resume, duplicate/fork, and history
@@ -426,6 +435,10 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - Language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 - Chat images fit the conversation width at their true proportions — no cropping, no stretching — and a very thin or small image keeps a comfortable tap target
+- Per-session Do Not Disturb: toggle notification mute from session info or the session context menu to silence push and desktop notifications for that session; new subsessions default to muted
+- Subsessions folding and actions: deeper nested subsessions collapse into "+more" counts, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
+- Project settings: a per-project hub (from the session list, session info, new session screen or Settings) edits agent-native host files — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — and E2E-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
+- Custom project display names synced across devices, with unified project naming everywhere
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -481,6 +494,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.27.0 adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
 - Happy CLI v0.28.0 adds the session MCP tools selector to new sessions — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 - Happy CLI v0.29.0 queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
+- Happy CLI v0.31.0 adds the `happy emulator` command for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control (input, screenshot, rotate, app lifecycle, logs, crashes, exec), `happy session mute` / `happy subsession mute` for notification Do Not Disturb, cross-machine authorization rule enforcement with interactive approval, and WebRTC DataChannel P2P direct terminal streaming
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing
@@ -490,6 +504,11 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Performance: payload trimming for mobile, lazy-load diffs, rendering optimization, incremental session catch-up on open
 - Web and desktop keep large caches in IndexedDB, and a write that would exceed the browser's storage quota evicts expendable caches instead of breaking the app
 - Android no longer hangs at startup from oversized update logs, and the web text shimmer no longer stalls in WebKit
+- iOS: header-right buttons no longer scroll lists back to the top
+- Bottom-sheet inputs keep their state inside the sheet, so text is no longer duplicated under the IME
+- Desktop badge count ignores archived or offline permission requests, and shared session read state refreshes reliably
+- Desktop software updater reads the current version from diagnostics
+- Mobile "all machines" project sorting matches the desktop machine order
 
 ### UI & Polish
 - Native platform-feel mobile UX: iOS / Android use the platform-native bottom tab bar and native header on home, chat, and inbox screens
@@ -521,6 +540,8 @@ Full changelog: [docs/changes-from-happy.md](docs/changes-from-happy.md)
 - Every date and time picker uses one circular wheel on iOS
 - Bottom tab badges come in multiple colors, Sessions shows a status dot, and VoiceOver reads badge counts
 - The sidebar machine rail uses circular tiles with a floating footer, and a crowded input status row truncates instead of overlapping
+- Unified 12pt top content spacing below headers, a polished project sidebar and settings view, and a cleaner project settings layout
+- Settings → Usage no longer duplicates live account quotas (quota remains available via `/usage` in chat)
 
 ## 📦 Project Components
 

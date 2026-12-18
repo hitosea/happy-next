@@ -133,8 +133,19 @@ Delegated tasks run as first-class child subsessions displayed in a collapsible 
 - **`happy exec`** — Run shell commands directly on one or all online machines (no AI model invoked) and collect exit code, stdout, and stderr
 - **`happy transfer`** — Copy files or directories (up to 2 GiB) between machines with end-to-end encryption and SHA-256 verification
 - **`happy schedule` / `happy context`** — Manage scheduled tasks and inspect online machines, installed providers, and available models
+- **`happy emulator`** — List, start, attach and control Android emulators, iOS Simulators and USB iOS devices on the local or a remote machine (`--machine`), including input, screenshots, rotation, app lifecycle, logs, crashes and `exec`; see [Mobile Device Workbench](/app/emulator)
+- **`happy session mute` / `happy subsession mute`** — Toggle per-session notification Do Not Disturb; newly created subsessions default to muted
 
 All task titles, prompts, commands, working directories, and target routing are **end-to-end encrypted** — the server cannot read them and only dispatches to machines whose CLI can decrypt the payload.
+
+## Cross-machine authorization
+
+Cross-machine actions (`happy exec`, `happy transfer`, `happy session`, `happy schedule`) are checked against the user's ordered authorization policy, which is stored end-to-end encrypted and synced to every machine:
+
+- Each rule matches a source machine, target machine, agent and/or capability (`exec`, `transfer`, `session`, `schedule`); empty fields match anything, and rules are evaluated in order with the first match winning
+- Rules choose **allow**, **ask** or **deny**, with a configurable default action when no rule matches
+- An **ask** verdict raises an interactive approval request in the app (`CrossMachineAuth`), where the user can allow or deny the action
+- Rules are managed in **Settings → Cross-machine permissions**
 
 ## Monitoring
 

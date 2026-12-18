@@ -86,6 +86,10 @@ export default {
         title: '端到端加密与自托管',
         description: 'TweetNaCl 零知识加密，密钥仅存于你的设备。开源免费，一行 Docker Compose 命令即可私有化部署。',
       },
+      {
+        title: '移动设备工作台',
+        description: '在应用中远程操控任意机器上的 Android 模拟器、iOS 模拟器与 iOS 真机——P2P/局域网直连串流、直接输入、截图，并配备 happy emulator CLI 与跨机审批规则。',
+      },
     ],
   },
   multiAgent: {

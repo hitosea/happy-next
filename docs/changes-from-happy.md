@@ -51,6 +51,18 @@ Happy Next now ships as a native-feeling desktop client instead of requiring a b
 - **Terminal windows**: a terminal opens in a window of its own with a tab bar, titled by the directory the shell is in
 - **Direct local terminals**: terminals on this computer are reached directly through the local daemon rather than the server — typing is immediate, an open terminal keeps working while the server is down, and it falls back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - **Compact macOS title bar**: the macOS title bar is a compact toolbar
+- **Direct terminal P2P**: terminals try a WebRTC DataChannel P2P / LAN direct connection to the daemon's machine before falling back to the encrypted server relay
+
+## Mobile Device Workbench
+
+A multi-machine panel for controlling mobile devices from the web or desktop app.
+
+- **Any device, any machine**: attach Android emulators (AVDs), iOS Simulators and USB-connected iOS devices from any online Mac or Linux machine in an independent panel that stays connected across sessions and projects
+- **Direct input**: tap, drag, scroll, text input and Home/Back/Recents forward straight to the device
+- **Device controls**: rotate, capture screenshots with copy/save, an activity log, and attach / detach / power off lifecycle
+- **Stream quality tiers**: Smooth, Standard, HD, Ultra 60fps and Native, with a JPEG fallback when H.264/WebCodecs is unavailable and the previous frame kept while quality switches
+- **Direct streaming**: LAN direct and WebRTC P2P are tried first and fall back automatically to the end-to-end-encrypted cloud relay, shown by a route badge (LAN Direct / P2P Direct / Cloud Relay)
+- **Requirements hints**: clear guidance when Android SDK/adb is missing, when a remote host is offline, or when iOS physical devices need Developer Mode and WebDriverAgent setup (`happy emulator setup-wda`)
 
 ## Apple Watch
 
@@ -89,7 +101,8 @@ A multi-agent orchestration system that lets you define task dependency graphs a
 - **Selectable text**: text on the orchestrator pages can be selected and copied on web and desktop
 - **Conversation run filter**: opened from a conversation, the run filter lists only the machines and executor kinds its runs used
 - **Run timeline**: runs, tasks and attempts hang off one continuous rail with status dots — filled for running and done, rings for queued and cancelled — instead of separate cards
-- **First-class subsessions & unified `happy` CLI**: delegated tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, driven by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`)
+- **First-class subsessions & unified `happy` CLI**: delegated tasks run as first-class subsessions in a collapsible session tree with optional parent auto-report, cascade archiving, and offline read/resume, driven by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`, `happy emulator`)
+- **Cross-machine authorization rules**: ordered firewall-style rules match source/target machine, agent and capability (exec, transfer, session, schedule) with allow, ask or deny actions and a configurable default action; an "ask" verdict raises an interactive approval request in the app, and rules are managed in Settings → Cross-machine permissions
 
 ## Pending Message Queue
 
@@ -124,6 +137,7 @@ Agent tasks that run on a schedule on your own machines.
 - **DooTask context**: tasks can carry DooTask context and pause automatically
 - **In-chat tools**: agents create and manage scheduled tasks with `scheduled_task_*` tools
 - **Inactivity timeout**: runs time out after a period of inactivity (60 minutes by default); the detail page shows the offline policy, the session mode (including `new_archive` to auto-archive each run's session), and the model with its reasoning effort and context window
+- **Viewed state across devices**: a task's unseen-run indicator is synced through the server so opening a task on one device clears it on all of them
 
 ## Multi-Agent Support
 
@@ -504,6 +518,10 @@ Extensive improvements to the chat and session management experience.
 - **Unified Update all**: "Update all" on the machine page includes Happy CLI, queueing it behind agent CLI updates before restarting the daemon
 - **Consistent device language detection**: language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 - **Chat images keep their proportions**: shared, agent-sent and markdown images are sized to the conversation column at their true aspect ratio, so nothing is cropped or stretched, and a very thin or small image keeps a comfortable tap target
+- **Per-session Do Not Disturb**: mute push and desktop notifications per session from session info or the session context menu; newly created subsessions default to muted, and `happy session mute` / `happy subsession mute` control the same setting from the CLI
+- **Subsession folding and actions**: deeper nested subsessions fold into "+more" counts, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
+- **Project settings**: a per-project hub reachable from the session list, session info, new session screen and Settings edits agent-native files on the host — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — plus end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
+- **Custom project display names**: rename any project with the name synced across devices, with unified project naming across the app
 
 ## CLI Improvements
 
@@ -584,6 +602,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.27.0**: adds mid-turn steering for Antigravity and DeepSeek, discovers local skills for DeepSeek Harness sessions, keeps ACP JSON-RPC errors instead of collapsing them into a startup failure, and runs scheduled tasks in one bound session under the task's notification policy
 - **Happy CLI v0.28.0**: adds the session MCP tools selector — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 - **Happy CLI v0.29.0**: queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
+- **Happy CLI v0.31.0**: adds `happy emulator` for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control — status, devices, start/attach/stop/shutdown, quality, screenshot, tap/double-tap/long-press/swipe/gesture/type/button, rotate, app install/launch/terminate/uninstall/list, permissions, open-url, clipboard, logs, crashes and exec — adds `happy session mute` and `happy subsession mute`, enforces cross-machine authorization rules with interactive approval, and streams terminals over WebRTC DataChannel P2P when available
 
 ## Server
 
@@ -599,6 +618,9 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Session spawning endpoint**: HTTP endpoint for external session creation
 - **Last message time**: the server tracks each session's last message time for sorting and the command palette
 - **Session resource marks**: GET/POST `/v3/sessions/:id/resource-marks` tags the rows holding images, files, HTML previews and failed tool results with a `resource` landmark, and keeps each session's read range (`resourceMarksFromSeq` / `resourceMarksToSeq`) so the app reads the end-to-end-encrypted history only once
+- **Device stream relay**: machine-scoped Socket.IO relay for end-to-end-encrypted emulator/device video frames and input, viewer demand signaling, and WebRTC DataChannel signaling forwarding
+- **Terminal WebRTC signaling**: the terminal stream handler forwards WebRTC signaling so terminals can connect P2P and fall back to the relay
+- **Scheduled task viewed state**: the scheduled task API stores and broadcasts viewed state so the unseen-run indicator stays in sync across devices
 
 ## UI & Polish
 
@@ -636,10 +658,19 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **iOS wheel pickers**: every date and time picker uses one circular wheel on iOS
 - **Tab badges**: bottom tab badges come in multiple colors, Sessions shows a status dot, and VoiceOver reads badge counts
 - **Machine rail**: the sidebar machine rail uses circular tiles with a floating footer, and a crowded input status row truncates instead of overlapping
+- **Unified spacing**: top content spacing below headers is unified at 12pt across screens, the session list search field sits 12pt above the bottom edge, and the project sidebar and settings view are polished
+- **Project settings layout**: unified project settings navigation with a cleaner hub/detail layout on mobile and dual-pane desktop, and a unified SVG edit icon
+- **Usage settings**: the live account quotas section is removed from Settings → Usage (quota stays available via `/usage` in chat)
 
 ## Bug Fixes & Stability
 
 Over 255 bug fixes landed. The following are grouped by area.
+
+- **iOS header buttons**: header-right buttons no longer scroll lists back to the top
+- **Bottom-sheet input duplication**: input state stays inside the bottom sheet so text is no longer duplicated under the IME
+- **Desktop badge count**: archived or offline permission requests no longer count toward the desktop badge, and shared session read state refreshes reliably
+- **Desktop updater**: the software updater reads `currentVersion` from diagnostics instead of a stale source
+- **Mobile project sorting**: the all-machines project order on mobile now follows the desktop machine order
 
 ### Message Sending
 - Fix stale text state causing double-tap send and ghost resend (use ref-based text snapshot)

@@ -86,6 +86,10 @@ export default {
         title: 'E2EE & Self-Hostable',
         description: 'TweetNaCl zero-knowledge encryption keeps your keys on your devices. Deploy your own stack with one Docker Compose command.',
       },
+      {
+        title: 'Mobile Device Workbench',
+        description: 'Drive Android emulators, iOS Simulators and USB iOS devices on any machine from the app — P2P/LAN direct streaming, input, screenshots, plus the happy emulator CLI and cross-machine approval rules.',
+      },
     ],
   },
   multiAgent: {

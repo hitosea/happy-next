@@ -48,7 +48,8 @@
                   "cli/orchestrator",
                   "cli/preview-html",
                   "app/artifacts",
-                  "app/workspaces"
+                  "app/workspaces",
+                  "app/emulator"
                 ]
               },
               {
@@ -139,7 +140,8 @@
                   "zh/cli/orchestrator",
                   "zh/cli/preview-html",
                   "zh/app/artifacts",
-                  "zh/app/workspaces"
+                  "zh/app/workspaces",
+                  "zh/app/emulator"
                 ]
               },
               {
