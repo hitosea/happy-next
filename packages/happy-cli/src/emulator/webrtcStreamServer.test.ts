@@ -34,6 +34,7 @@ interface TestWebRtcClient {
   send: (payload: unknown) => void;
   sendRaw: (raw: string | Buffer) => void;
   nextMessage: (timeoutMs?: number) => Promise<EmulatorDirectStreamServerMessage>;
+  closeDataChannel: () => void;
   close: () => Promise<void>;
 }
 
@@ -192,13 +193,17 @@ async function connectLoopbackPeer(
       waiters.push(onMsg);
     });
 
-  const close = async (): Promise<void> => {
-    clearInterval(pollTimer);
+  const closeDataChannel = (): void => {
     try {
       dc.close();
     } catch {
       // Ignore close errors.
     }
+  };
+
+  const close = async (): Promise<void> => {
+    clearInterval(pollTimer);
+    closeDataChannel();
     try {
       await pc.close();
     } catch {
@@ -216,6 +221,7 @@ async function connectLoopbackPeer(
     send: (payload: unknown) => dc.send(JSON.stringify(payload)),
     sendRaw: (raw: string | Buffer) => dc.send(raw),
     nextMessage,
+    closeDataChannel,
     close,
   };
 }
@@ -479,20 +485,23 @@ describe('EmulatorWebRtcStreamServer', () => {
     await resubAck;
     expect(server.getSubscriberCount('ios-sim-1')).toBe(1);
 
-    await client.close();
+    // Close only the DataChannel first so its close notification can reach the server before the
+    // PeerConnection is torn down; tearing down the PC immediately races with the SCTP reset and
+    // leaves the server waiting for an ICE timeout instead of cleaning up promptly.
+    client.closeDataChannel();
     await vi.waitFor(
       () => {
         expect(server.getSubscriberCount('ios-sim-1')).toBe(0);
         expect(server.getPeerCount()).toBe(0);
       },
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     );
     expect(demandEvents[demandEvents.length - 1]).toEqual({
       deviceId: 'ios-sim-1',
       count: 0,
       requestKeyFrame: false,
     });
-  }, 15_000);
+  }, 20_000);
 
   it('drops MJPEG and H.264 P-frames under backpressure while preserving state and H.264 config/keyFrame packets', async () => {
     const emittedSignals: EmulatorRtcDaemonSignal[] = [];

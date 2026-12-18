@@ -601,7 +601,8 @@ describe('EmulatorStreamBridge', () => {
   });
 
   it('drops stale H.264 P-frames under backpressure while never dropping SPS/PPS config packets', async () => {
-    vi.useFakeTimers();
+    // Fake only the timers this bridge uses so unrelated scheduling primitives stay real under CI load.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     let backpressured = false;
     const { android, manager, bridge, emitted } = setup({
       isBackpressured: () => backpressured,
@@ -666,7 +667,7 @@ describe('EmulatorStreamBridge', () => {
     expect(emitted).toHaveLength(2);
     expect(emitted[0].packet).toMatchObject({ t: 'frame', keyFrame: true });
     expect(emitted[1].packet).toMatchObject({ t: 'frame', keyFrame: false, config: false });
-  });
+  }, 20_000);
 
   it('dispatches fast one-way input events to Android and iOS backends', async () => {
     const { android, ios, manager, bridge } = setup();

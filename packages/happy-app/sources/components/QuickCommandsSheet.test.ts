@@ -56,6 +56,7 @@ vi.mock('@/components/AppBottomSheet', () => ({
     }),
 }));
 vi.mock('@/components/glassSheet', () => ({ sheetFill: (color: string) => color, sheetSafeAreaBottom: () => 0 }));
+vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 vi.mock('@/constants/Typography', () => ({ Typography: { default: () => ({}) } }));
 vi.mock('@/components/Switch', () => ({ Switch: 'Switch' }));
 vi.mock('@/modal', () => ({ Modal: { confirm: (...args: unknown[]) => mocks.confirm(...args) } }));

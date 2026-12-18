@@ -32,6 +32,7 @@ vi.mock('@/components/haptics', () => ({ hapticsLight: vi.fn() }));
 vi.mock('@/sync/storage', () => ({ useSessionPendingMessages: () => [] }));
 vi.mock('@/text', () => ({ t: (key: string) => key }));
 vi.mock('./glassSheet', () => ({ sheetFill: (color: string) => color, sheetSafeAreaBottom: () => 0 }));
+vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 
 import { PendingMessageDetailSheet } from './PendingMessageDetailSheet';
 
