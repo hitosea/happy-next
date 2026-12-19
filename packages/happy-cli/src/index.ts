@@ -9,32 +9,11 @@
 
 import chalk from 'chalk'
 import { isDebug } from '@/utils/env'
-import { runClaude, StartOptions } from '@/claude/runClaude'
 import { logger } from './ui/logger'
-import { readCredentials, readSettings } from './persistence'
-import { authAndSetupMachineIfNeeded } from './ui/auth'
 import packageJson from '../package.json'
-import { z } from 'zod'
-import { startDaemon } from './daemon/run'
-import { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached, startDaemonDetachedAndAwaitReady, stopDaemon } from './daemon/controlClient'
-import { getLatestDaemonLog } from './ui/logger'
-import { killRunawayHappyProcesses } from './daemon/doctor'
-import { install } from './daemon/install'
-import { uninstall } from './daemon/uninstall'
-import { ApiClient } from './api/api'
-import { runDoctorCommand } from './ui/doctor'
-import { listDaemonSessions, stopDaemonSession } from './daemon/controlClient'
-import { handleAuthCommand } from './commands/auth'
-import { handleUpdateCommand } from './commands/update'
-import { claudeCliPath } from './claude/claudeLocal'
+import type { StartOptions } from '@/claude/runClaude'
 import { execFileSync } from 'node:child_process'
 import { PUBLIC_DAEMON_SUBCOMMANDS, resolveCliInvocation, suggestClosestCommand } from './cli/commandRouting'
-import { CODEX_CLI_HELP, CodexCliSelectionCancelledError, CodexCliUsageError, parseCodexCliInvocation, resolveCodexResumeFile } from './codex/cli'
-
-import { resolveCodexResumeDirectory } from './codex/resumeDirectory'
-import { resolveAntigravityCommand } from './antigravity/constants'
-import { resolveDeepSeekCommand } from './deepseek/constants'
-import { resolveQoderCommand } from './qoder/constants'
 
 // Give the process a distinctive title so it does not show up as a generic
 // `node ... dist/index.mjs ...` in `ps`/`pkill`. Otherwise tooling and AI agents that
@@ -56,7 +35,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   }
 
   if (invocation.kind === 'version') {
-    printVersions()
+    await printVersions()
     process.exit(0)
   }
 
@@ -131,6 +110,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   } else if (subcommand === 'doctor') {
     // Check for clean subcommand
     if (args[1] === 'clean') {
+      const { killRunawayHappyProcesses } = await import('./daemon/doctor')
       const result = await killRunawayHappyProcesses()
       console.log(`Cleaned up ${result.killed} runaway processes`)
       if (result.errors.length > 0) {
@@ -138,11 +118,13 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       }
       process.exit(0)
     }
+    const { runDoctorCommand } = await import('./ui/doctor')
     await runDoctorCommand();
     return;
   } else if (subcommand === 'auth') {
     // Handle auth subcommands
     try {
+      const { handleAuthCommand } = await import('./commands/auth')
       await handleAuthCommand(args.slice(1));
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -154,6 +136,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     return;
   } else if (subcommand === 'login') {
     try {
+      const { handleAuthCommand } = await import('./commands/auth')
       await handleAuthCommand(['login', ...args.slice(1)]);
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -165,8 +148,25 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     return;
   } else if (subcommand === 'codex') {
     // Handle codex command
+    const {
+      CODEX_CLI_HELP,
+      CodexCliSelectionCancelledError,
+      CodexCliUsageError,
+      parseCodexCliInvocation,
+      resolveCodexResumeFile,
+    } = await import('./codex/cli');
     try {
-      const { runCodex } = await import('@/codex/runCodex');
+      const [
+        { runCodex },
+        { resolveCodexResumeDirectory },
+        { authAndSetupMachineIfNeeded },
+        { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      ] = await Promise.all([
+        import('@/codex/runCodex'),
+        import('./codex/resumeDirectory'),
+        import('./ui/auth'),
+        import('./daemon/controlClient'),
+      ]);
 
       const codexInvocation = parseCodexCliInvocation(args.slice(1));
       if (codexInvocation.kind === 'help') {
@@ -371,7 +371,15 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     
     // Handle gemini command (ACP-based agent)
     try {
-      const { runGemini } = await import('@/gemini/runGemini');
+      const [
+        { runGemini },
+        { authAndSetupMachineIfNeeded },
+        { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      ] = await Promise.all([
+        import('@/gemini/runGemini'),
+        import('./ui/auth'),
+        import('./daemon/controlClient'),
+      ]);
       
       // Parse startedBy argument
       let startedBy: 'daemon' | 'terminal' | undefined = undefined;
@@ -406,7 +414,15 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   } else if (subcommand === 'qoder' || subcommand === 'qodercn') {
     // Handle qoder / qodercn command (Qoder CLI over ACP)
     try {
-      const { runQoder } = await import('@/qoder/runQoder');
+      const [
+        { runQoder },
+        { authAndSetupMachineIfNeeded },
+        { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      ] = await Promise.all([
+        import('@/qoder/runQoder'),
+        import('./ui/auth'),
+        import('./daemon/controlClient'),
+      ]);
 
       const startedByIndex = args.indexOf('--started-by');
       const startedBy = startedByIndex > 0 ? args[startedByIndex + 1] as 'daemon' | 'terminal' : undefined;
@@ -433,7 +449,15 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   } else if (subcommand === 'antigravity') {
     // Handle antigravity command (Antigravity CLI over ACP)
     try {
-      const { runAntigravity } = await import('@/antigravity/runAntigravity');
+      const [
+        { runAntigravity },
+        { authAndSetupMachineIfNeeded },
+        { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      ] = await Promise.all([
+        import('@/antigravity/runAntigravity'),
+        import('./ui/auth'),
+        import('./daemon/controlClient'),
+      ]);
 
       const startedByIndex = args.indexOf('--started-by');
       const startedBy = startedByIndex > 0 ? args[startedByIndex + 1] as 'daemon' | 'terminal' : undefined;
@@ -459,7 +483,15 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
   } else if (subcommand === 'deepseek') {
     // Handle deepseek command (DeepSeek Harness CLI over ACP)
     try {
-      const { runDeepSeek } = await import('@/deepseek/runDeepSeek');
+      const [
+        { runDeepSeek },
+        { authAndSetupMachineIfNeeded },
+        { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      ] = await Promise.all([
+        import('@/deepseek/runDeepSeek'),
+        import('./ui/auth'),
+        import('./daemon/controlClient'),
+      ]);
 
       const startedByIndex = args.indexOf('--started-by');
       const startedBy = startedByIndex > 0 ? args[startedByIndex + 1] as 'daemon' | 'terminal' : undefined;
@@ -484,6 +516,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     return;
   } else if (subcommand === 'update') {
     try {
+      const { handleUpdateCommand } = await import('./commands/update');
       await handleUpdateCommand();
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -495,6 +528,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     return;
   } else if (subcommand === 'logout') {
     try {
+      const { handleAuthCommand } = await import('./commands/auth');
       await handleAuthCommand(['logout', ...args.slice(1)]);
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -522,6 +556,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
 
     if (daemonSubcommand === 'list') {
       try {
+        const { listDaemonSessions } = await import('./daemon/controlClient')
         const sessions = await listDaemonSessions()
 
         if (sessions.length === 0) {
@@ -543,6 +578,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       }
 
       try {
+        const { stopDaemonSession } = await import('./daemon/controlClient')
         const success = await stopDaemonSession(sessionId)
         console.log(success ? 'Session stopped' : 'Failed to stop session')
       } catch (error) {
@@ -551,26 +587,32 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       return
 
     } else if (daemonSubcommand === 'start') {
+      const { startDaemonDetachedAndAwaitReady } = await import('./daemon/controlClient')
       const started = await startDaemonDetachedAndAwaitReady(packageJson.version);
       console.log(started ? 'Daemon started successfully' : 'Failed to start daemon');
       process.exit(started ? 0 : 1);
     } else if (daemonSubcommand === 'start-sync') {
+      const { startDaemon } = await import('./daemon/run')
       await startDaemon()
       process.exit(0)
     } else if (daemonSubcommand === 'stop') {
+      const { stopDaemon } = await import('./daemon/controlClient')
       await stopDaemon()
       process.exit(0)
     } else if (daemonSubcommand === 'restart') {
+      const { stopDaemon, startDaemonDetachedAndAwaitReady } = await import('./daemon/controlClient')
       await stopDaemon()
       const started = await startDaemonDetachedAndAwaitReady(packageJson.version);
       console.log(started ? 'Daemon restarted successfully' : 'Failed to restart daemon');
       process.exit(started ? 0 : 1)
     } else if (daemonSubcommand === 'status') {
       // Show daemon-specific doctor output
+      const { runDoctorCommand } = await import('./ui/doctor')
       await runDoctorCommand('daemon')
       process.exit(0)
     } else if (daemonSubcommand === 'logs') {
       // Simply print the path to the latest daemon log file
+      const { getLatestDaemonLog } = await import('./ui/logger')
       const latest = await getLatestDaemonLog()
       if (!latest) {
         console.log('No daemon logs found')
@@ -580,6 +622,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       process.exit(0)
     } else if (daemonSubcommand === 'enable' || daemonSubcommand === 'install') {
       try {
+        const { install } = await import('./daemon/install')
         await install()
       } catch (error) {
         console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -588,6 +631,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       process.exit(0)
     } else if (daemonSubcommand === 'disable' || daemonSubcommand === 'uninstall') {
       try {
+        const { uninstall } = await import('./daemon/uninstall')
         await uninstall()
       } catch (error) {
         console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -649,7 +693,12 @@ ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('happy doctor c
         // Also pass through to claude (will show after our version)
         unknownArgs.push(arg)
       } else if (arg === '--happy-starting-mode') {
-        options.startingMode = z.enum(['local', 'remote']).parse(argsToParse[++i])
+        const mode = argsToParse[++i]
+        if (mode !== 'local' && mode !== 'remote') {
+          console.error(chalk.red(`Invalid --happy-starting-mode value: ${mode}. Must be 'local' or 'remote'`))
+          process.exit(1)
+        }
+        options.startingMode = mode
       } else if (arg === '--yolo') {
         // Shortcut for --dangerously-skip-permissions
         unknownArgs.push('--dangerously-skip-permissions')
@@ -704,6 +753,7 @@ ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('happy doctor c
     }
 
     // Resolve Chrome mode: explicit flag > settings > false
+    const { readSettings } = await import('./persistence')
     const settings = await readSettings()
     const chromeEnabled = chromeOverride ?? settings.chromeMode ?? false
     if (chromeEnabled) {
@@ -745,6 +795,7 @@ ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
       // Run claude --help and display its output
       // Use execFileSync directly with claude CLI for runtime-agnostic compatibility
       try {
+        const { claudeCliPath } = await import('./claude/claudeLocal')
         const claudeHelp = execFileSync(claudeCliPath, ['--help'], { encoding: 'utf8' })
         console.log(claudeHelp)
       } catch (e) {
@@ -756,11 +807,20 @@ ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
 
     // Show version
     if (showVersion) {
-      printVersions({ claudeOnly: true })
+      await printVersions({ claudeOnly: true })
       process.exit(0)
     }
 
     // Normal flow - auth and machine setup
+    const [
+      { authAndSetupMachineIfNeeded },
+      { isDaemonRunningCurrentlyInstalledHappyVersion, startDaemonDetached },
+      { runClaude },
+    ] = await Promise.all([
+      import('./ui/auth'),
+      import('./daemon/controlClient'),
+      import('@/claude/runClaude'),
+    ]);
     const {
       credentials
     } = await authAndSetupMachineIfNeeded();
@@ -846,22 +906,34 @@ ${chalk.bold('Examples:')}
 /**
  * Print Happy Next and installed agent CLI versions
  */
-function printVersions(opts?: { claudeOnly?: boolean }): void {
+async function printVersions(opts?: { claudeOnly?: boolean }): Promise<void> {
   const versions: { name: string; version: string }[] = [
     { name: 'Happy Next', version: packageJson.version },
   ]
 
-  const checks = opts?.claudeOnly
-    ? [{ name: 'Claude', cmd: 'claude', args: ['--version'] }]
-    : [
-        { name: 'Claude', cmd: 'claude', args: ['--version'] },
-        { name: 'Codex', cmd: 'codex', args: ['--version'] },
-        { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
-        { name: 'Antigravity', cmd: resolveAntigravityCommand(), args: ['--version'] },
-        { name: 'DeepSeek', cmd: resolveDeepSeekCommand(), args: ['--version'] },
-        { name: 'Qoder', cmd: resolveQoderCommand(process.env, 'intl'), args: ['--version'] },
-        { name: 'Qoder CN', cmd: resolveQoderCommand(process.env, 'cn'), args: ['--version'] },
-      ]
+  let checks: { name: string; cmd: string; args: string[] }[];
+  if (opts?.claudeOnly) {
+    checks = [{ name: 'Claude', cmd: 'claude', args: ['--version'] }]
+  } else {
+    const [
+      { resolveAntigravityCommand },
+      { resolveDeepSeekCommand },
+      { resolveQoderCommand },
+    ] = await Promise.all([
+      import('./antigravity/constants'),
+      import('./deepseek/constants'),
+      import('./qoder/constants'),
+    ]);
+    checks = [
+      { name: 'Claude', cmd: 'claude', args: ['--version'] },
+      { name: 'Codex', cmd: 'codex', args: ['--version'] },
+      { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
+      { name: 'Antigravity', cmd: resolveAntigravityCommand(), args: ['--version'] },
+      { name: 'DeepSeek', cmd: resolveDeepSeekCommand(), args: ['--version'] },
+      { name: 'Qoder', cmd: resolveQoderCommand(process.env, 'intl'), args: ['--version'] },
+      { name: 'Qoder CN', cmd: resolveQoderCommand(process.env, 'cn'), args: ['--version'] },
+    ];
+  }
 
   for (const { name, cmd, args: vArgs } of checks) {
     try {
@@ -929,6 +1001,7 @@ ${chalk.bold('Examples:')}
   }
 
   // Load credentials
+  const { readCredentials } = await import('./persistence')
   let credentials = await readCredentials()
   if (!credentials) {
     console.error(chalk.red('Error: Not authenticated. Please run "happy auth login" first.'))
@@ -939,6 +1012,7 @@ ${chalk.bold('Examples:')}
 
   try {
     // Create API client and send push notification
+    const { ApiClient } = await import('./api/api')
     const api = await ApiClient.create(credentials);
 
     // Use custom title or default to "Happy"
