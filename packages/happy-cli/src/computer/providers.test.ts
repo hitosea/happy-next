@@ -265,7 +265,7 @@ describe('native bridge provider', () => {
     expect(action.snapshot.screenshot).toBeUndefined();
     expect(action.snapshot.screenshotStatus).toEqual({
       state: 'skipped',
-      reason: 'no_screenshot_flag',
+      reason: 'not_requested',
     });
 
     await expect(provider.action('error_case', { app: 'Safari' })).rejects.toMatchObject({

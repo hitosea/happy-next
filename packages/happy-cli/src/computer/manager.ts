@@ -12,6 +12,8 @@ import { platform as osPlatform, tmpdir as osTmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { configuration } from '@/configuration';
 import {
+  COMPUTER_BATCH_DEFAULT_TIMEOUT_MS,
+  COMPUTER_BATCH_MAX_TIMEOUT_MS,
   COMPUTER_CONTROL_ACTIONS,
   COMPUTER_WAIT_DEFAULT_TIMEOUT_MS,
   COMPUTER_WAIT_MAX_TIMEOUT_MS,
@@ -20,6 +22,11 @@ import {
   type ComputerActionMetadata,
   type ComputerActionResult,
   type ComputerAppInfo,
+  type ComputerBatchRequest,
+  type ComputerBatchResponse,
+  type ComputerBatchStep,
+  type ComputerBatchStepResult,
+  type ComputerBatchStopReason,
   type ComputerCapabilities,
   type ComputerControlError,
   type ComputerControlRequest,
@@ -389,11 +396,16 @@ export class ComputerManager {
     return resolved;
   }
 
+  /**
+   * Snapshots and actions skip the screenshot unless the caller opts in: the accessibility tree
+   * (plus its diff) is what agents act on, and an unrequested capture costs encode time,
+   * cross-machine bandwidth and, in JSON output, context tokens.
+   */
   private sanitizeScreenshotOptions(
     screenshot: Partial<ComputerScreenshotOptions> | undefined,
-  ): Partial<ComputerScreenshotOptions> | undefined {
+  ): Partial<ComputerScreenshotOptions> {
     if (!screenshot) {
-      return undefined;
+      return { include: false, format: 'png', includeData: false };
     }
     const copy = { ...screenshot };
     if (typeof copy.savePath === 'string') {
@@ -448,6 +460,8 @@ export class ComputerManager {
         return { action: 'wait', data: await this.wait(request.params) };
       case 'screenshot':
         return { action: 'screenshot', data: await this.screenshot(request.params) };
+      case 'batch':
+        return { action: 'batch', data: await this.batch(request.params) };
     }
   }
 
@@ -862,7 +876,7 @@ export class ComputerManager {
 
     if (!include) {
       screenshot = undefined;
-      status = { state: 'skipped', reason: 'no_screenshot_flag' };
+      status = { state: 'skipped', reason: 'not_requested' };
     } else if (screenshot) {
       const normalizedFormat = screenshot.format ?? format;
       let next: ComputerScreenshot = {
@@ -925,7 +939,7 @@ export class ComputerManager {
         state: 'failed',
         code: 'screenshot_failed',
         message:
-          'Screenshot capture returned no image. Grant Screen Recording permission or pass --no-screenshot to inspect accessibility state only.',
+          'Screenshot capture returned no image. Grant Screen Recording permission, or drop --screenshot to inspect accessibility state only.',
       };
     }
 
@@ -990,7 +1004,7 @@ export class ComputerManager {
     snapshot = await this.prepareSnapshotScreenshot(
       snapshot,
       options.screenshotOptions,
-      options.defaultScreenshotInclude ?? true,
+      options.defaultScreenshotInclude ?? false,
     );
     return { snapshot };
   }
@@ -1012,7 +1026,7 @@ export class ComputerManager {
         {
           diff: true,
           screenshotOptions,
-          defaultScreenshotInclude: true,
+          defaultScreenshotInclude: false,
           applyFilters: true,
         },
       );
@@ -1098,6 +1112,7 @@ export class ComputerManager {
       checkApp?: string;
       restoreWindow?: boolean;
       screenshotOptions?: Partial<ComputerScreenshotOptions>;
+      skipLock?: boolean;
     },
   ): Promise<ComputerActionResult> {
     const appSelector =
@@ -1119,11 +1134,7 @@ export class ComputerManager {
     params = safeParams;
     const provider = await this.getProvider();
     const startedAt = this.now();
-    const lockKeys = this.appLockKeys(
-      appSelector || (typeof params.windowId === 'string' ? `window:${params.windowId}` : 'desktop'),
-      options.restoreWindow === true || params.restoreWindow === true,
-    );
-    return await this.withActionLocks(lockKeys, async () => {
+    const run = async (): Promise<ComputerActionResult> => {
       const raw = await provider.action(method, { ...params });
       const started = startedAt;
       const durationMs = Math.max(0, this.now() - started);
@@ -1135,7 +1146,7 @@ export class ComputerManager {
       const snapshotResult = await this.buildSnapshotResult(provider, rawSnapshot, params, {
         diff: false,
         screenshotOptions,
-        defaultScreenshotInclude: true,
+        defaultScreenshotInclude: false,
         applyFilters: false,
       });
       let action = rawRecord.action as ComputerActionMetadata | undefined;
@@ -1158,7 +1169,15 @@ export class ComputerManager {
         normalizedAction.delivery = 'foreground';
       }
       return { snapshot: snapshotResult.snapshot, action: normalizedAction };
-    });
+    };
+    if (options.skipLock) {
+      return await run();
+    }
+    const lockKeys = this.appLockKeys(
+      appSelector || (typeof params.windowId === 'string' ? `window:${params.windowId}` : 'desktop'),
+      options.restoreWindow === true || params.restoreWindow === true,
+    );
+    return await this.withActionLocks(lockKeys, run);
   }
 
   async click(params: Record<string, unknown>): Promise<ComputerActionResult> {
@@ -1382,6 +1401,240 @@ export class ComputerManager {
       }
       await this.sleepFn(Math.min(this.waitPollIntervalMs, Math.max(1, remaining)));
     }
+  }
+
+  // ─── Batch ───────────────────────────────────────────────────
+
+  private async executeBatchStepUnlocked(
+    step: ComputerBatchStep,
+    remainingMs: number,
+  ): Promise<{ snapshot?: ComputerSnapshot; action?: ComputerActionMetadata }> {
+    const noShot: ComputerScreenshotOptions = { include: false, format: 'png', includeData: false };
+    const params = step.params as Record<string, unknown>;
+    const sharedOptions = {
+      checkApp: typeof params.app === 'string' ? params.app : undefined,
+      restoreWindow: params.restoreWindow === true,
+      screenshotOptions: noShot,
+      skipLock: true,
+    };
+
+    switch (step.action) {
+      case 'click':
+        return await this.performProviderAction('click', params, sharedOptions);
+      case 'perform-secondary-action':
+        return await this.performProviderAction('performSecondaryAction', params, {
+          ...sharedOptions,
+          restoreWindow: false,
+        });
+      case 'set-value':
+        return await this.performProviderAction('setValue', params, {
+          ...sharedOptions,
+          restoreWindow: false,
+        });
+      case 'type-text':
+        return await this.performProviderAction('typeText', params, sharedOptions);
+      case 'press-key': {
+        const key = typeof params.key === 'string' ? params.key : '';
+        assertComputerKeyComboAllowed(
+          {
+            allowSystemShortcut: params.allowSystemShortcut === true,
+            platform: this.hostPlatform,
+          },
+          key,
+          this.hostPlatform,
+        );
+        return await this.performProviderAction('pressKey', params, sharedOptions);
+      }
+      case 'hotkey': {
+        const keys = Array.isArray(params.keys)
+          ? params.keys.filter((key): key is string => typeof key === 'string')
+          : typeof params.key === 'string'
+            ? [params.key]
+            : [];
+        assertComputerKeyComboAllowed(
+          {
+            allowSystemShortcut: params.allowSystemShortcut === true,
+            platform: this.hostPlatform,
+          },
+          keys,
+          this.hostPlatform,
+        );
+        return await this.performProviderAction('hotkey', params, sharedOptions);
+      }
+      case 'paste-text':
+        return await this.performProviderAction('pasteText', params, sharedOptions);
+      case 'scroll':
+        return await this.performProviderAction('scroll', params, sharedOptions);
+      case 'drag':
+        return await this.performProviderAction('drag', params, sharedOptions);
+      case 'wait': {
+        const stepTimeout = Math.min(
+          COMPUTER_WAIT_MAX_TIMEOUT_MS,
+          Math.max(1, step.params.timeoutMs ?? COMPUTER_WAIT_DEFAULT_TIMEOUT_MS),
+        );
+        const clampedTimeout = Math.max(1, Math.min(stepTimeout, remainingMs));
+        const res = await this.wait({
+          ...step.params,
+          timeoutMs: clampedTimeout,
+          screenshot: noShot,
+        });
+        return { snapshot: res.snapshot };
+      }
+    }
+  }
+
+  async batch(params: ComputerBatchRequest): Promise<ComputerBatchResponse> {
+    const targetApp = params.app.trim();
+    const targetAppLower = targetApp.toLowerCase();
+    await this.assertAppAllowed(targetApp);
+
+    for (let i = 0; i < params.steps.length; i += 1) {
+      const stepApp = (params.steps[i]!.params as { app?: string }).app?.trim();
+      if (stepApp && stepApp.toLowerCase() !== targetAppLower) {
+        throw new ComputerManagerError(
+          'invalid_argument',
+          `Batch step ${i + 1} targets "${stepApp}", which does not match batch app "${targetApp}".`,
+        );
+      }
+    }
+
+    const stopOnUnverified = params.stopOnUnverified !== false;
+    const timeoutMs = Math.min(
+      COMPUTER_BATCH_MAX_TIMEOUT_MS,
+      Math.max(1, params.timeoutMs ?? COMPUTER_BATCH_DEFAULT_TIMEOUT_MS),
+    );
+    const finalScreenshotOptions = this.sanitizeScreenshotOptions(params.screenshot);
+    const anyRestoreWindow = params.steps.some(
+      (step) => (step.params as { restoreWindow?: boolean }).restoreWindow === true,
+    );
+    const batchStartedAt = this.now();
+    const lockKeys = this.appLockKeys(targetApp, anyRestoreWindow);
+    const UNVERIFIED_STOP_REASONS = new Set([
+      'suspected_noop',
+      'text_mismatch',
+      'focus_not_text_field',
+      'scroll_direction_mismatch',
+    ]);
+
+    return await this.withActionLocks(lockKeys, async () => {
+      const results: ComputerBatchStepResult[] = [];
+      let completedSteps = 0;
+      let stoppedAt: number | undefined;
+      let stoppedReason: ComputerBatchStopReason | undefined;
+      let lastSnapshot: ComputerSnapshot | undefined;
+
+      for (let i = 0; i < params.steps.length; i += 1) {
+        const step = params.steps[i]!;
+        const elapsed = Math.max(0, this.now() - batchStartedAt);
+        const remainingMs = timeoutMs - elapsed;
+        if (remainingMs <= 0) {
+          stoppedAt = i;
+          stoppedReason = 'timeout';
+          results.push({
+            index: i,
+            action: step.action,
+            ok: false,
+            durationMs: 0,
+            errorCode: 'action_timeout',
+            error: `Batch timed out after ${timeoutMs}ms before step ${i + 1}.`,
+            stoppedReason: 'timeout',
+          });
+          break;
+        }
+
+        const stepStartedAt = this.now();
+        try {
+          const outcome = await this.executeBatchStepUnlocked(step, remainingMs);
+          const stepDurationMs = Math.max(0, this.now() - stepStartedAt);
+          if (outcome.snapshot) {
+            lastSnapshot = outcome.snapshot;
+          }
+          const verification = outcome.action?.verification;
+          const shouldStopUnverified =
+            stopOnUnverified &&
+            verification?.state === 'unverified' &&
+            UNVERIFIED_STOP_REASONS.has(verification.reason);
+
+          completedSteps += 1;
+          results.push({
+            index: i,
+            action: step.action,
+            ok: !shouldStopUnverified,
+            durationMs: stepDurationMs,
+            ...(outcome.action?.delivery ? { delivery: outcome.action.delivery } : {}),
+            ...(outcome.action?.path ? { path: outcome.action.path } : {}),
+            ...(verification ? { verification } : {}),
+            ...(shouldStopUnverified ? { stoppedReason: 'unverified' as const } : {}),
+          });
+
+          if (shouldStopUnverified) {
+            stoppedAt = i;
+            stoppedReason = 'unverified';
+            break;
+          }
+        } catch (error) {
+          const stepDurationMs = Math.max(0, this.now() - stepStartedAt);
+          const mapped = toComputerControlError(error);
+          stoppedAt = i;
+          stoppedReason = mapped.code === 'action_timeout' || mapped.code === 'wait_timeout' ? 'timeout' : 'error';
+          results.push({
+            index: i,
+            action: step.action,
+            ok: false,
+            durationMs: stepDurationMs,
+            errorCode: mapped.code,
+            error: mapped.error,
+            stoppedReason,
+          });
+          break;
+        }
+      }
+
+      const provider = await this.getProvider();
+      let finalSnapshot: ComputerSnapshot | undefined;
+      if (finalScreenshotOptions?.include === true) {
+        const snapParams: Record<string, unknown> = {
+          app: targetApp,
+          ...(params.windowId ? { windowId: params.windowId } : {}),
+          ...(params.windowIndex !== undefined ? { windowIndex: params.windowIndex } : {}),
+          screenshot: finalScreenshotOptions,
+        };
+        const raw = await provider.snapshot(snapParams);
+        finalSnapshot = (
+          await this.buildSnapshotResult(provider, raw, snapParams, {
+            diff: true,
+            screenshotOptions: finalScreenshotOptions,
+            defaultScreenshotInclude: false,
+            applyFilters: false,
+          })
+        ).snapshot;
+      } else if (lastSnapshot) {
+        const diffParams: Record<string, unknown> = {
+          app: targetApp,
+          ...(params.windowId ? { windowId: params.windowId } : {}),
+          ...(params.windowIndex !== undefined ? { windowIndex: params.windowIndex } : {}),
+        };
+        finalSnapshot = (
+          await this.buildSnapshotResult(provider, lastSnapshot, diffParams, {
+            diff: true,
+            screenshotOptions: finalScreenshotOptions,
+            defaultScreenshotInclude: false,
+            applyFilters: false,
+          })
+        ).snapshot;
+      }
+
+      return {
+        ok: stoppedReason === undefined,
+        completedSteps,
+        totalSteps: params.steps.length,
+        ...(stoppedAt !== undefined ? { stoppedAt } : {}),
+        ...(stoppedReason !== undefined ? { stoppedReason } : {}),
+        durationMs: Math.max(0, this.now() - batchStartedAt),
+        steps: results,
+        ...(finalSnapshot ? { snapshot: finalSnapshot } : {}),
+      };
+    });
   }
 
   // ─── Screenshot ──────────────────────────────────────────────

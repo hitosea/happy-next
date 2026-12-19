@@ -12,6 +12,7 @@ import {
   buildComputerControlRequest,
   formatComputerHelp,
   handleComputerCommand,
+  splitBatchStepLine,
   type ComputerCommandDeps,
 } from './computer';
 
@@ -92,7 +93,8 @@ describe('happy computer CLI', () => {
         '--value-stdin',
         '--restore-window',
         '--allow-system-shortcut',
-        '--no-screenshot',
+        '--screenshot',
+        '--include-data',
         '--full-tree',
         '--query <text>',
       ]) {
@@ -301,14 +303,29 @@ describe('happy computer CLI', () => {
           maxDepth: 12,
         },
       });
+      // --screenshot opts in: small JPEG written to a temp file, no inline base64.
+      const optedIn = buildComputerControlRequest('state', ['Safari', '--screenshot'], cwd).request;
+      expect(optedIn).toMatchObject({
+        action: 'get-app-state',
+        params: {
+          app: 'Safari',
+          fullTree: false,
+          screenshot: { include: true, format: 'jpeg', includeData: false, maxEdge: 1280 },
+        },
+      });
+      const optedInPath =
+        optedIn.action === 'get-app-state' ? optedIn.params.screenshot?.savePath ?? '' : '';
+      expect(optedInPath.startsWith(join(tmpdir(), 'happy-computer'))).toBe(true);
+      expect(optedInPath.endsWith('.jpg')).toBe(true);
+      // --include-data keeps base64 inline and writes no file.
       expect(
-        buildComputerControlRequest('state', ['Safari', '--no-screenshot'], cwd).request,
+        buildComputerControlRequest('state', ['Safari', '--screenshot', '--include-data'], cwd).request,
       ).toEqual({
         action: 'get-app-state',
         params: {
           app: 'Safari',
           fullTree: false,
-          screenshot: { include: false, format: 'png', includeData: true },
+          screenshot: { include: true, format: 'jpeg', includeData: true, maxEdge: 1280 },
         },
       });
       expect(
@@ -327,7 +344,7 @@ describe('happy computer CLI', () => {
             screenshot: {
               include: true,
               format: 'jpeg',
-              includeData: true,
+              includeData: false,
               scale: 2,
               maxEdge: 1024,
               savePath: resolve(cwd, './state.jpg'),
@@ -348,7 +365,7 @@ describe('happy computer CLI', () => {
         params: {
           app: 'Safari',
           fullTree: false,
-          screenshot: { include: true, format: 'png', includeData: true },
+          screenshot: { include: true, format: 'png', includeData: true, maxEdge: 1280 },
         },
       });
     });
@@ -367,7 +384,7 @@ describe('happy computer CLI', () => {
       expect(
         buildComputerControlRequest(
           'click',
-          ['Safari', '240', '180', '--button', 'right', '--count', '2', '--modifier', 'Cmd', '--modifiers', 'Shift+Alt', '--restore-window', '--no-screenshot'],
+          ['Safari', '240', '180', '--button', 'right', '--count', '2', '--modifier', 'Cmd', '--modifiers', 'Shift+Alt', '--restore-window', '--screenshot', '--include-data'],
           cwd,
         ).request,
       ).toEqual({
@@ -380,7 +397,7 @@ describe('happy computer CLI', () => {
           clickCount: 2,
           modifiers: ['Cmd', 'Shift', 'Alt'],
           restoreWindow: true,
-          screenshot: { include: false, format: 'png', includeData: true },
+          screenshot: { include: true, format: 'jpeg', includeData: true, maxEdge: 1280 },
         },
       });
       expect(
@@ -430,7 +447,7 @@ describe('happy computer CLI', () => {
       expect(
         buildComputerControlRequest(
           'perform-secondary-action',
-          ['Safari', '--element', '4', '--action', 'AXShowMenu', '--no-screenshot'],
+          ['Safari', '--element', '4', '--action', 'AXShowMenu'],
           cwd,
         ).request,
       ).toEqual({
@@ -439,7 +456,6 @@ describe('happy computer CLI', () => {
           app: 'Safari',
           elementIndex: 4,
           action: 'AXShowMenu',
-          screenshot: { include: false, format: 'png', includeData: true },
         },
       });
 
@@ -720,7 +736,7 @@ describe('happy computer CLI', () => {
       expect(
         buildComputerControlRequest(
           'wait',
-          ['Safari', '--window-title', 'Done', '--timeout-ms', '5000', '--no-screenshot'],
+          ['Safari', '--window-title', 'Done', '--timeout-ms', '5000'],
           cwd,
         ).request,
       ).toEqual({
@@ -729,7 +745,6 @@ describe('happy computer CLI', () => {
           app: 'Safari',
           windowTitle: 'Done',
           timeoutMs: 5_000,
-          screenshot: { include: false, format: 'png', includeData: true },
         },
       });
 
@@ -762,19 +777,25 @@ describe('happy computer CLI', () => {
             scale: 1.5,
             maxEdge: 1440,
             savePath: resolve(cwd, './shots/safari.jpg'),
-            includeData: true,
+            includeData: false,
           },
         },
       });
+      // Without --output the screenshot still goes to a temp file, never inline base64.
+      const autoSaved = buildComputerControlRequest('screenshot', ['Safari'], cwd).request;
+      expect(autoSaved).toMatchObject({
+        action: 'screenshot',
+        params: { app: 'Safari', format: 'png', includeData: false },
+      });
       expect(
-        buildComputerControlRequest('screenshot', ['Safari', '--no-data'], cwd).request,
+        autoSaved.action === 'screenshot' &&
+          autoSaved.params.savePath?.startsWith(join(tmpdir(), 'happy-computer')),
+      ).toBe(true);
+      expect(
+        buildComputerControlRequest('screenshot', ['Safari', '--include-data'], cwd).request,
       ).toEqual({
         action: 'screenshot',
-        params: {
-          app: 'Safari',
-          format: 'png',
-          includeData: false,
-        },
+        params: { app: 'Safari', format: 'png', includeData: true },
       });
     });
 
@@ -815,7 +836,7 @@ describe('happy computer CLI', () => {
         ['list-apps', ['--query', 'Safari', '--include-system']],
         ['list-windows', ['Safari', '--no-minimized']],
         ['launch', ['Safari', '--activate']],
-        ['state', ['Safari', '--full-tree', '--query', 'Login', '--max-elements', '100', '--max-depth', '8', '--no-screenshot']],
+        ['state', ['Safari', '--full-tree', '--query', 'Login', '--max-elements', '100', '--max-depth', '8', '--screenshot']],
         ['click', ['Safari', '--element', '3', '--modifier', 'Cmd', '--restore-window']],
         ['click', ['Safari', '10', '20', '--button', 'middle', '--count', '2']],
         ['secondary-action', ['Safari', '3', 'AXPress']],
@@ -828,8 +849,8 @@ describe('happy computer CLI', () => {
         ['scroll', ['Safari', '--element', '3', '--direction', 'up']],
         ['drag', ['Safari', '1', '2', '3', '4', '--duration', '250']],
         ['drag', ['Safari', '--from-element', '1', '--to-element', '2']],
-        ['wait', ['Safari', '--text', 'Done', '--timeout', '5000', '--no-screenshot']],
-        ['screenshot', ['Safari', '--format', 'jpeg', '--scale', '1.5', '--max-edge', '1024', '--output', './shot.jpg', '--no-data']],
+        ['wait', ['Safari', '--text', 'Done', '--timeout', '5000']],
+        ['screenshot', ['Safari', '--format', 'jpeg', '--scale', '1.5', '--max-edge', '1024', '--output', './shot.jpg']],
       ];
       for (const [subcommand, args] of cases) {
         const built = buildComputerControlRequest(subcommand, args, cwd);
@@ -1098,9 +1119,32 @@ describe('happy computer CLI', () => {
       expect(shot.out).toContain('Saved PNG screenshot (1280x720, 2048 bytes) to /tmp/out.png');
     });
 
+    it('hints at --screenshot only when an action without a screenshot looks like a no-op', async () => {
+      const respond = (reason: 'suspected_noop' | 'synthetic_input') =>
+        vi.fn(async () =>
+          snapshotResponse('click', {}, {
+            path: 'accessibility',
+            delivery: 'background',
+            verification: { state: 'unverified', reason },
+          }),
+        );
+      const run = async (callControl: ComputerCommandDeps['callControl']) => {
+        const out: string[] = [];
+        await handleComputerCommand(['click', 'Safari', '--element', '1'], {
+          callControl,
+          cwd: () => cwd,
+          stdout: (l) => out.push(l),
+          stderr: () => {},
+        });
+        return out.join('\n');
+      };
+      expect(await run(respond('suspected_noop'))).toContain('--screenshot to check visually');
+      expect(await run(respond('synthetic_input'))).not.toContain('Hint:');
+    });
+
     it('renders skipped/failed snapshot screenshot status and empty listings', async () => {
       const responses: ComputerControlResponse[] = [
-        snapshotResponse('get-app-state', { screenshotStatus: { state: 'skipped', reason: 'no_screenshot_flag' } }),
+        snapshotResponse('get-app-state', { screenshotStatus: { state: 'skipped', reason: 'not_requested' } }),
         snapshotResponse('get-app-state', {
           screenshotStatus: { state: 'failed', code: 'screenshot_failed', message: 'no permission' },
         }),
@@ -1144,7 +1188,7 @@ describe('happy computer CLI', () => {
         return { code, out: out.join('\n') };
       };
 
-      expect((await run(['state', 'Safari'])).out).toContain('Screenshot: skipped (no_screenshot_flag)');
+      expect((await run(['state', 'Safari'])).out).not.toContain('Screenshot:');
       expect((await run(['state', 'Safari'])).out).toContain(
         'Screenshot: failed [screenshot_failed]: no permission',
       );
@@ -1362,7 +1406,8 @@ describe('happy computer CLI', () => {
         params: {
           app: 'Safari',
           fullTree: false,
-          screenshot: { include: true, format: 'png', includeData: true },
+          // A .png save path picks PNG over the JPEG default.
+          screenshot: { include: true, format: 'png', includeData: true, maxEdge: 1280 },
         },
       });
       expect(await readFile(stateOut)).toEqual(fakePng);
@@ -1447,6 +1492,116 @@ describe('happy computer CLI', () => {
       expect(await handleComputerCommand(['--help'], { stdout: (l) => helpOut.push(l) })).toBe(0);
       expect(helpOut.join('\n')).toContain('Setup & Permissions:');
       expect(helpOut.join('\n')).toContain('permissions');
+      expect(helpOut.join('\n')).toContain('batch <app> <steps...>');
+    });
+
+    it('builds, formats, and validates batch commands', async () => {
+      expect(splitBatchStepLine(`type "hello world" --element 4`)).toEqual([
+        'type',
+        'hello world',
+        '--element',
+        '4',
+      ]);
+
+      const built = buildComputerControlRequest(
+        'batch',
+        [
+          'Safari',
+          '--window-id',
+          'win-1',
+          'click --element 12',
+          'type "hello world"',
+          'key Return',
+          'wait --text Results',
+        ],
+        cwd,
+      );
+      expect(ComputerControlRequestSchema.safeParse(built.request).success).toBe(true);
+      expect(built.request).toMatchObject({
+        action: 'batch',
+        params: {
+          app: 'Safari',
+          windowId: 'win-1',
+          stopOnUnverified: true,
+          steps: [
+            { action: 'click', params: { app: 'Safari', windowId: 'win-1', elementIndex: 12 } },
+            { action: 'type-text', params: { app: 'Safari', windowId: 'win-1', text: 'hello world' } },
+            { action: 'press-key', params: { app: 'Safari', windowId: 'win-1', key: 'Return' } },
+            { action: 'wait', params: { app: 'Safari', windowId: 'win-1', text: 'Results' } },
+          ],
+        },
+      });
+
+      const fromJson = buildComputerControlRequest(
+        'batch',
+        [
+          'Safari',
+          '--continue-on-unverified',
+          '--input',
+          JSON.stringify([{ action: 'click', params: { elementIndex: 3 } }]),
+        ],
+        cwd,
+      );
+      expect(fromJson.request).toMatchObject({
+        action: 'batch',
+        params: {
+          app: 'Safari',
+          stopOnUnverified: false,
+          steps: [{ action: 'click', params: { app: 'Safari', elementIndex: 3 } }],
+        },
+      });
+
+      // Disallow nested batch / state / per-step --screenshot
+      expect(() => buildComputerControlRequest('batch', ['Safari', 'state'], cwd)).toThrow(/not supported inside batch/);
+      expect(() =>
+        buildComputerControlRequest('batch', ['Safari', 'click --element 1 --screenshot'], cwd),
+      ).toThrow(/on the batch command itself/);
+
+      // Stopped on suspected_noop returns exit code 1 and prints the --screenshot hint
+      const out: string[] = [];
+      const code = await handleComputerCommand(['batch', 'Safari', 'click --element 1'], {
+        callControl: vi.fn(async () =>
+          parseResponse({
+            ok: true,
+            result: {
+              action: 'batch',
+              data: {
+                ok: false,
+                completedSteps: 1,
+                totalSteps: 1,
+                stoppedAt: 0,
+                stoppedReason: 'unverified',
+                durationMs: 42,
+                steps: [
+                  {
+                    index: 0,
+                    action: 'click',
+                    ok: false,
+                    durationMs: 42,
+                    path: 'accessibility',
+                    verification: { state: 'unverified', reason: 'suspected_noop' },
+                    stoppedReason: 'unverified',
+                  },
+                ],
+                snapshot: {
+                  id: 'snap-b',
+                  app: { name: 'Safari', pid: 4321 },
+                  window: { id: 'win-1', index: 0, title: 'Example', width: 1280, height: 720 },
+                  treeText: 'No change in the accessibility tree.',
+                  elementCount: 1,
+                },
+              },
+            },
+          }),
+        ),
+        cwd: () => cwd,
+        stdout: (l) => out.push(l),
+        stderr: () => {},
+      });
+      expect(code).toBe(1);
+      const text = out.join('\n');
+      expect(text).toContain('Batch: stopped at step 1/1 (unverified, 42ms)');
+      expect(text).toContain('--screenshot to check visually');
     });
   });
 });

@@ -1,13 +1,20 @@
 import chalk from 'chalk';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, resolve as resolvePath } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join as joinPath, resolve as resolvePath } from 'node:path';
 import {
+  COMPUTER_BATCH_DEFAULT_TIMEOUT_MS,
+  COMPUTER_BATCH_MAX_STEPS,
+  COMPUTER_BATCH_MAX_TIMEOUT_MS,
   COMPUTER_MOUSE_BUTTONS,
   COMPUTER_SCREENSHOT_FORMATS,
   COMPUTER_SCROLL_DIRECTIONS,
   COMPUTER_WAIT_DEFAULT_TIMEOUT_MS,
   COMPUTER_WAIT_MAX_TIMEOUT_MS,
+  ComputerBatchStepSchema,
   type ComputerAppInfo,
+  type ComputerBatchStep,
   type ComputerControlRequest,
   type ComputerControlResponse,
   type ComputerDeliveryMode,
@@ -106,6 +113,8 @@ const VALUE_FLAGS = new Set([
   'query',
   'permission',
   'locale',
+  'input',
+  'input-file',
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -114,7 +123,8 @@ const BOOLEAN_FLAGS = new Set([
   'h',
   'restore-window',
   'allow-system-shortcut',
-  'no-screenshot',
+  'screenshot',
+  'include-data',
   'full-tree',
   'text-stdin',
   'value-stdin',
@@ -122,7 +132,7 @@ const BOOLEAN_FLAGS = new Set([
   'no-minimized',
   'activate',
   'foreground',
-  'no-data',
+  'continue-on-unverified',
 ]);
 
 const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
@@ -161,6 +171,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
   drag: 'drag',
   wait: 'wait',
   screenshot: 'screenshot',
+  batch: 'batch',
 };
 
 function parseFlags(args: readonly string[]): ParsedFlags {
@@ -509,54 +520,82 @@ function parsePointArgs(
   };
 }
 
+/** Agent-readable default for opted-in action/state screenshots: small JPEG on disk, not inline base64. */
+export const COMPUTER_ACTION_SCREENSHOT_DEFAULT_FORMAT: ComputerScreenshotFormat = 'jpeg';
+export const COMPUTER_ACTION_SCREENSHOT_DEFAULT_MAX_EDGE = 1280;
+
+export function defaultComputerScreenshotPath(format: ComputerScreenshotFormat): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const ext = format === 'jpeg' ? 'jpg' : 'png';
+  return joinPath(tmpdir(), 'happy-computer', `shot-${stamp}-${randomBytes(3).toString('hex')}.${ext}`);
+}
+
+/**
+ * Screenshot options for state/actions. Omitted (the daemon then skips the capture) unless
+ * `--screenshot` or a screenshot-specific option is given; when on, the image is written to a
+ * file and only its path is printed, unless `--include-data` asks for inline base64.
+ */
 function buildActionScreenshotOptions(
   parsed: ParsedFlags,
   cwd: string,
   remoteMachine: boolean,
 ): { screenshot?: ComputerScreenshotOptions; localSavePath?: string } {
-  if (hasFlag(parsed, 'no-screenshot')) {
-    return { screenshot: { include: false, format: 'png', includeData: true } };
-  }
-
   const rawFormat = getLastValue(parsed, 'screenshot-format', 'format');
   const rawScale = getLastValue(parsed, 'scale');
   const rawMaxEdge = getLastValue(parsed, 'max-edge', 'max-size');
   const rawSavePath = getLastValue(parsed, 'save-path', 'output', 'o');
-  if (
-    rawFormat === undefined &&
-    rawScale === undefined &&
-    rawMaxEdge === undefined &&
-    rawSavePath === undefined
-  ) {
+  const includeData = hasFlag(parsed, 'include-data');
+  const optedIn =
+    hasFlag(parsed, 'screenshot') ||
+    includeData ||
+    rawFormat !== undefined ||
+    rawScale !== undefined ||
+    rawMaxEdge !== undefined ||
+    rawSavePath !== undefined;
+  if (!optedIn) {
     return {};
   }
 
-  const format = parseScreenshotFormat(rawFormat);
+  const format =
+    rawFormat !== undefined
+      ? parseScreenshotFormat(rawFormat)
+      : rawSavePath !== undefined && /\.png$/i.test(rawSavePath.trim())
+        ? 'png'
+        : COMPUTER_ACTION_SCREENSHOT_DEFAULT_FORMAT;
   const scale = rawScale !== undefined ? parsePositiveNumberArg(rawScale, 'scale') : undefined;
   const maxEdge =
-    rawMaxEdge !== undefined ? parsePositiveIntArg(rawMaxEdge, 'max-edge') : undefined;
-  const savePath = rawSavePath !== undefined ? resolvePath(cwd, rawSavePath) : undefined;
+    rawMaxEdge !== undefined
+      ? parsePositiveIntArg(rawMaxEdge, 'max-edge')
+      : scale === undefined
+        ? COMPUTER_ACTION_SCREENSHOT_DEFAULT_MAX_EDGE
+        : undefined;
+  if (rawSavePath !== undefined && rawSavePath.trim() === '') {
+    throw new ComputerCliUsageError('Screenshot save path must not be empty.');
+  }
+  const savePath =
+    rawSavePath !== undefined
+      ? resolvePath(cwd, rawSavePath)
+      : includeData
+        ? undefined
+        : defaultComputerScreenshotPath(format);
+  const sizing = {
+    ...(scale !== undefined ? { scale } : {}),
+    ...(maxEdge !== undefined ? { maxEdge } : {}),
+  };
 
   if (remoteMachine && savePath) {
+    // The remote daemon cannot write here; fetch the bytes and save them locally.
     return {
-      screenshot: {
-        include: true,
-        format,
-        includeData: true,
-        ...(scale !== undefined ? { scale } : {}),
-        ...(maxEdge !== undefined ? { maxEdge } : {}),
-      },
+      screenshot: { include: true, format, includeData: true, ...sizing },
       localSavePath: savePath,
     };
   }
-
   return {
     screenshot: {
       include: true,
       format,
-      includeData: true,
-      ...(scale !== undefined ? { scale } : {}),
-      ...(maxEdge !== undefined ? { maxEdge } : {}),
+      includeData,
+      ...sizing,
       ...(savePath ? { savePath } : {}),
     },
   };
@@ -625,7 +664,7 @@ ${chalk.bold('Discovery Commands:')}
 
 ${chalk.bold('Observation Commands:')}
   state <app>                       Print the accessibility tree snapshot (--full-tree, --query, --max-elements, --max-depth)
-  screenshot <app>                  Capture a screenshot (--format png|jpeg, --output <path>)
+  screenshot <app>                  Capture a screenshot to a file (--format png|jpeg, --output <path>)
 
 ${chalk.bold('Input Commands:')}
   click <app> (--element <n> | <x> <y>)
@@ -642,6 +681,7 @@ ${chalk.bold('Input Commands:')}
   drag <app> (--from-element <n> --to-element <n> | fromX fromY toX toY)
                                     Drag between elements or coordinates (--duration)
   wait <app>                        Wait for --text, --enabled, or --window-title (--timeout <ms>)
+  batch <app> <steps...>            Run multiple steps in one locked round-trip (--input/--input-file)
 
 ${chalk.bold('Setup & Permissions:')}
   permissions                       Open the Happy Next Computer Use permissions window (--permission accessibility|screenshots, --locale <lang>)
@@ -652,13 +692,21 @@ ${chalk.bold('Global & Common Options:')}
   --window-index <n>                Target a window by index from list-windows
   --restore-window                  Bring the window forward before acting
   --allow-system-shortcut           Allow system-level shortcuts for key/hotkey
-  --no-screenshot                   Skip the post-action screenshot
+  --screenshot                      Also capture a screenshot after state/actions (off by default; saved
+                                    as a JPEG file, max edge 1280, and only the path is printed)
+  --include-data                    Return screenshot bytes as inline base64 instead of a file (large)
   --full-tree                       Request the full accessibility tree for state
   --query <text>                    Filter state/list-apps results by text
   --text-stdin                      Read text from stdin for type/paste
   --value-stdin                     Read value from stdin for set-value (a single trailing newline is stripped)
   --json                            Output machine-readable JSON
   -h, --help                        Show help for computer or a specific subcommand
+
+${chalk.bold('Tips for agents:')}
+  State and actions return the accessibility tree (actions return only what changed); act on
+  element indexes from it. For multi-step flows on one app, prefer \`batch\` to save round-trips.
+  Add --screenshot only when you need pixels, e.g. after an action reports
+  "unverified (suspected_noop)" or for canvas/web content the tree does not describe.
 
 ${chalk.bold('Examples:')}
   happy computer list-apps
@@ -668,6 +716,8 @@ ${chalk.bold('Examples:')}
   happy computer click Safari 240 180 --button right --count 2
   happy computer hotkey Safari Cmd+Shift+P
   happy computer wait Safari --text "Upload complete" --timeout 30000
+  happy computer batch Safari "click --element 12" "type hello" "key Return" "wait --text Results"
+  happy computer click Safari --element 12 --screenshot
   happy computer screenshot Safari --output shot.png
 `.trim();
 }
@@ -679,18 +729,19 @@ const SUBCOMMAND_HELP: Readonly<Record<string, string>> = {
   'list-apps': `Usage: happy computer [--machine <id>] list-apps [--query <text>] [--include-system] [--json]`,
   'list-windows': `Usage: happy computer [--machine <id>] list-windows <app> [--app <app>] [--no-minimized] [--json]`,
   launch: `Usage: happy computer [--machine <id>] launch <app> [--activate|--foreground] [--json]`,
-  state: `Usage: happy computer [--machine <id>] state <app> [--window-id <id>] [--window-index <n>] [--full-tree] [--query <text>] [--max-elements <n>] [--max-depth <n>] [--no-screenshot] [--screenshot-format png|jpeg] [--scale <n>] [--max-edge <n>] [--save-path <path>] [--json]`,
-  click: `Usage: happy computer [--machine <id>] click <app> (--element <n> | <x> <y>) [--button left|right|middle] [--count <1-3>] [--modifier <key>...] [--restore-window] [--no-screenshot] [--json]`,
-  'secondary-action': `Usage: happy computer [--machine <id>] secondary-action <app> <elementIndex> <action> [--action <action>] [--no-screenshot] [--json]`,
-  'set-value': `Usage: happy computer [--machine <id>] set-value <app> <element> <value> [--value <value>] [--value-stdin] [--no-screenshot] [--json]`,
-  type: `Usage: happy computer [--machine <id>] type <app> <text> [--text <text>] [--text-stdin] [--element <n>] [--restore-window] [--no-screenshot] [--json]`,
-  key: `Usage: happy computer [--machine <id>] key <app> <key> [--restore-window] [--allow-system-shortcut] [--no-screenshot] [--json]`,
-  hotkey: `Usage: happy computer [--machine <id>] hotkey <app> <keys...> [--keys <keys>] [--restore-window] [--allow-system-shortcut] [--no-screenshot] [--json]`,
-  paste: `Usage: happy computer [--machine <id>] paste <app> <text> [--text <text>] [--text-stdin] [--restore-window] [--no-screenshot] [--json]`,
-  scroll: `Usage: happy computer [--machine <id>] scroll <app> (--element <n> | <x> <y>) <up|down|left|right> [--pages <n>] [--restore-window] [--no-screenshot] [--json]`,
-  drag: `Usage: happy computer [--machine <id>] drag <app> (--from-element <n> --to-element <n> | <fromX> <fromY> <toX> <toY>) [--from-x <n>] [--from-y <n>] [--to-x <n>] [--to-y <n>] [--duration <ms>] [--restore-window] [--no-screenshot] [--json]`,
-  wait: `Usage: happy computer [--machine <id>] wait <app> [--text <text>] [--enabled <text>] [--window-title <text>] [--timeout <ms>] [--no-screenshot] [--json]`,
-  screenshot: `Usage: happy computer [--machine <id>] screenshot <app> [--format png|jpeg] [--scale <n>] [--max-edge <n>] [--output <path>] [--no-data] [--json]`,
+  state: `Usage: happy computer [--machine <id>] state <app> [--window-id <id>] [--window-index <n>] [--full-tree] [--query <text>] [--max-elements <n>] [--max-depth <n>] [--screenshot] [--screenshot-format png|jpeg] [--scale <n>] [--max-edge <n>] [--save-path <path>] [--json]`,
+  click: `Usage: happy computer [--machine <id>] click <app> (--element <n> | <x> <y>) [--button left|right|middle] [--count <1-3>] [--modifier <key>...] [--restore-window] [--screenshot] [--json]`,
+  'secondary-action': `Usage: happy computer [--machine <id>] secondary-action <app> <elementIndex> <action> [--action <action>] [--screenshot] [--json]`,
+  'set-value': `Usage: happy computer [--machine <id>] set-value <app> <element> <value> [--value <value>] [--value-stdin] [--screenshot] [--json]`,
+  type: `Usage: happy computer [--machine <id>] type <app> <text> [--text <text>] [--text-stdin] [--element <n>] [--restore-window] [--screenshot] [--json]`,
+  key: `Usage: happy computer [--machine <id>] key <app> <key> [--restore-window] [--allow-system-shortcut] [--screenshot] [--json]`,
+  hotkey: `Usage: happy computer [--machine <id>] hotkey <app> <keys...> [--keys <keys>] [--restore-window] [--allow-system-shortcut] [--screenshot] [--json]`,
+  paste: `Usage: happy computer [--machine <id>] paste <app> <text> [--text <text>] [--text-stdin] [--restore-window] [--screenshot] [--json]`,
+  scroll: `Usage: happy computer [--machine <id>] scroll <app> (--element <n> | <x> <y>) <up|down|left|right> [--pages <n>] [--restore-window] [--screenshot] [--json]`,
+  drag: `Usage: happy computer [--machine <id>] drag <app> (--from-element <n> --to-element <n> | <fromX> <fromY> <toX> <toY>) [--from-x <n>] [--from-y <n>] [--to-x <n>] [--to-y <n>] [--duration <ms>] [--restore-window] [--screenshot] [--json]`,
+  wait: `Usage: happy computer [--machine <id>] wait <app> [--text <text>] [--enabled <text>] [--window-title <text>] [--timeout <ms>] [--screenshot] [--json]`,
+  screenshot: `Usage: happy computer [--machine <id>] screenshot <app> [--format png|jpeg] [--scale <n>] [--max-edge <n>] [--output <path>] [--include-data] [--json]`,
+  batch: `Usage: happy computer [--machine <id>] batch <app> <step...> [--input <json|->] [--input-file <path>] [--continue-on-unverified] [--timeout <ms>] [--window-id <id>] [--window-index <n>] [--screenshot] [--json]`,
 };
 
 function buildComputerControlRequestFromParsed(
@@ -1221,8 +1272,13 @@ function buildComputerControlRequestFromParsed(
       if (outputRaw !== undefined && outputRaw.trim() === '') {
         throw new ComputerCliUsageError('Output path must not be empty.');
       }
-      const savePath = outputRaw !== undefined ? resolvePath(cwd, outputRaw) : undefined;
-      const includeData = !hasFlag(parsed, 'no-data');
+      const savePath =
+        outputRaw !== undefined
+          ? resolvePath(cwd, outputRaw)
+          : hasFlag(parsed, 'include-data')
+            ? undefined
+            : defaultComputerScreenshotPath(format);
+      const includeData = !savePath || remoteMachine;
       const request: ComputerControlRequest = {
         action: 'screenshot',
         params: {
@@ -1240,11 +1296,245 @@ function buildComputerControlRequestFromParsed(
       });
     }
 
+    case 'batch': {
+      const { app, rest } = resolveAppAndRest(parsed);
+      const windowTarget = getWindowTarget(parsed);
+      const rawInput = getLastValue(parsed, 'input');
+      const rawInputFile = getLastValue(parsed, 'input-file');
+      if (rawInput !== undefined && rawInputFile !== undefined) {
+        throw new ComputerCliUsageError('Specify either --input or --input-file, not both.');
+      }
+      const timeoutRaw = getLastValue(parsed, 'timeout', 'timeout-ms');
+      const timeoutMs =
+        timeoutRaw !== undefined
+          ? parsePositiveIntArg(timeoutRaw, 'timeout')
+          : COMPUTER_BATCH_DEFAULT_TIMEOUT_MS;
+      if (timeoutMs > COMPUTER_BATCH_MAX_TIMEOUT_MS) {
+        throw new ComputerCliUsageError(
+          `batch timeout must be <= ${COMPUTER_BATCH_MAX_TIMEOUT_MS}ms.`,
+        );
+      }
+      let steps: ComputerBatchStep[];
+      if (rawInput !== undefined || rawInputFile !== undefined) {
+        if (rest.length > 0) {
+          throw new ComputerCliUsageError(
+            'Do not mix positional step arguments with --input / --input-file.',
+          );
+        }
+        const jsonPayload = rawInput === '-' ? stdinText : rawInput ?? stdinText;
+        if (jsonPayload === undefined) {
+          throw new ComputerCliUsageError('Missing batch JSON input.');
+        }
+        steps = parseBatchStepsFromJson(jsonPayload, app, windowTarget);
+      } else {
+        if (rest.length === 0) {
+          throw new ComputerCliUsageError(
+            'batch requires at least one step string or --input / --input-file.',
+          );
+        }
+        if (rest.length > COMPUTER_BATCH_MAX_STEPS) {
+          throw new ComputerCliUsageError(
+            `Batch accepts at most ${COMPUTER_BATCH_MAX_STEPS} steps (got ${rest.length}).`,
+          );
+        }
+        steps = rest.map((line, idx) => parseBatchStepLine(line, idx, app, windowTarget, cwd));
+      }
+      const shot = buildActionScreenshotOptions(parsed, cwd, remoteMachine);
+      const request: ComputerControlRequest = {
+        action: 'batch',
+        params: {
+          app,
+          ...windowTarget,
+          steps,
+          stopOnUnverified: !hasFlag(parsed, 'continue-on-unverified'),
+          timeoutMs,
+          ...(shot.screenshot ? { screenshot: shot.screenshot } : {}),
+        },
+      };
+      return wrap(request, { localSavePath: shot.localSavePath });
+    }
+
     default:
       throw new ComputerCliUsageError(
         `Unknown computer command "${subcommand}". Run "happy computer --help" to see available commands.`,
       );
   }
+}
+
+const BATCH_ALLOWED_ACTIONS = new Set<ComputerBatchStep['action']>([
+  'click',
+  'perform-secondary-action',
+  'set-value',
+  'type-text',
+  'press-key',
+  'hotkey',
+  'paste-text',
+  'scroll',
+  'drag',
+  'wait',
+]);
+
+/** Quote-aware tokenizer for `happy computer batch` step strings (e.g. `"type 'hello world'"`). */
+export function splitBatchStepLine(line: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < line.length) {
+        current += line[i + 1]!;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < line.length) {
+      current += line[i + 1]!;
+      inToken = true;
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = '';
+        inToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    inToken = true;
+  }
+  if (quote) {
+    throw new ComputerCliUsageError(`Unclosed quote in batch step: ${line}`);
+  }
+  if (inToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function parseBatchStepLine(
+  line: string,
+  stepIndex: number,
+  app: string,
+  windowTarget: { windowId?: string; windowIndex?: number },
+  cwd: string,
+): ComputerBatchStep {
+  const tokens = splitBatchStepLine(line.trim());
+  if (tokens.length === 0) {
+    throw new ComputerCliUsageError(`Batch step ${stepIndex + 1} is empty.`);
+  }
+  const subToken = tokens[0]!;
+  const normalized = SUBCOMMAND_ALIASES[subToken];
+  if (!normalized) {
+    throw new ComputerCliUsageError(
+      `Batch step ${stepIndex + 1}: unknown action "${subToken}".`,
+    );
+  }
+  const stepParsed = parseFlags(tokens.slice(1));
+  if (hasFlag(stepParsed, 'screenshot') || hasFlag(stepParsed, 'include-data')) {
+    throw new ComputerCliUsageError(
+      `Batch step ${stepIndex + 1}: pass --screenshot on the batch command itself, not on individual steps.`,
+    );
+  }
+  if (!stepParsed.values.has('app')) {
+    stepParsed.values.set('app', [app]);
+  }
+  if (windowTarget.windowId !== undefined && !stepParsed.values.has('window-id')) {
+    stepParsed.values.set('window-id', [windowTarget.windowId]);
+  }
+  if (windowTarget.windowIndex !== undefined && !stepParsed.values.has('window-index')) {
+    stepParsed.values.set('window-index', [String(windowTarget.windowIndex)]);
+  }
+  const built = buildComputerControlRequestFromParsed(normalized, stepParsed, cwd, undefined);
+  if (!BATCH_ALLOWED_ACTIONS.has(built.request.action as ComputerBatchStep['action'])) {
+    throw new ComputerCliUsageError(
+      `Batch step ${stepIndex + 1}: action "${built.request.action}" is not supported inside batch.`,
+    );
+  }
+  const validated = ComputerBatchStepSchema.safeParse({
+    action: built.request.action,
+    params: built.request.params,
+  });
+  if (!validated.success) {
+    throw new ComputerCliUsageError(
+      `Batch step ${stepIndex + 1}: ${validated.error.issues.map((i) => i.message).join('; ')}`,
+    );
+  }
+  return validated.data;
+}
+
+function parseBatchStepsFromJson(
+  rawJson: string,
+  app: string,
+  windowTarget: { windowId?: string; windowIndex?: number },
+): ComputerBatchStep[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (error) {
+    throw new ComputerCliUsageError(
+      `Invalid JSON for batch steps: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { steps?: unknown }).steps)
+      ? (parsed as { steps: unknown[] }).steps
+      : null;
+  if (!list) {
+    throw new ComputerCliUsageError(
+      'Batch JSON input must be an array of steps or an object with a "steps" array.',
+    );
+  }
+  if (list.length === 0) {
+    throw new ComputerCliUsageError('Batch requires at least 1 step.');
+  }
+  if (list.length > COMPUTER_BATCH_MAX_STEPS) {
+    throw new ComputerCliUsageError(
+      `Batch accepts at most ${COMPUTER_BATCH_MAX_STEPS} steps (got ${list.length}).`,
+    );
+  }
+  return list.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new ComputerCliUsageError(`Batch step ${idx + 1} must be an object with action and params.`);
+    }
+    const raw = entry as { action?: unknown; params?: unknown };
+    const rawParams =
+      raw.params && typeof raw.params === 'object'
+        ? { ...(raw.params as Record<string, unknown>) }
+        : {};
+    if (typeof rawParams.app !== 'string' || !rawParams.app.trim()) {
+      rawParams.app = app;
+    }
+    if (windowTarget.windowId !== undefined && rawParams.windowId === undefined) {
+      rawParams.windowId = windowTarget.windowId;
+    }
+    if (windowTarget.windowIndex !== undefined && rawParams.windowIndex === undefined) {
+      rawParams.windowIndex = windowTarget.windowIndex;
+    }
+    const validated = ComputerBatchStepSchema.safeParse({
+      action: raw.action,
+      params: rawParams,
+    });
+    if (!validated.success) {
+      throw new ComputerCliUsageError(
+        `Batch step ${idx + 1}: ${validated.error.issues.map((i) => `${i.path.join('.') || 'step'}: ${i.message}`).join('; ')}`,
+      );
+    }
+    return validated.data;
+  });
 }
 
 export function buildComputerControlRequest(
@@ -1280,9 +1570,7 @@ function formatSnapshotScreenshotLine(snapshot: ComputerSnapshot): string | unde
     return `Screenshot: ${parts.join(', ')}`;
   }
   if (snapshot.screenshotStatus) {
-    if (snapshot.screenshotStatus.state === 'skipped') {
-      return `Screenshot: skipped (${snapshot.screenshotStatus.reason})`;
-    }
+    // Skipping is the default (not requested), so it gets no line.
     if (snapshot.screenshotStatus.state === 'failed') {
       return `Screenshot: failed [${snapshot.screenshotStatus.code}]: ${snapshot.screenshotStatus.message}`;
     }
@@ -1453,6 +1741,13 @@ function printHumanResult(
       }
       stdout(`OK: ${result.action}${details.length > 0 ? ` (${details.join(', ')})` : ''}`);
       printSnapshot(result.data.snapshot, stdout);
+      if (
+        action?.verification?.state === 'unverified' &&
+        action.verification.reason === 'suspected_noop' &&
+        !result.data.snapshot.screenshot
+      ) {
+        stdout('Hint: the UI did not appear to change; rerun state with --screenshot to check visually.');
+      }
       return;
     }
 
@@ -1475,6 +1770,50 @@ function printHumanResult(
       return;
     }
 
+    case 'batch': {
+      const batch = result.data;
+      if (batch.ok) {
+        stdout(`Batch: OK (${batch.completedSteps}/${batch.totalSteps} steps, ${batch.durationMs}ms)`);
+      } else {
+        const stopStep = batch.stoppedAt !== undefined ? batch.stoppedAt + 1 : batch.completedSteps;
+        stdout(
+          `Batch: stopped at step ${stopStep}/${batch.totalSteps} (${batch.stoppedReason ?? 'error'}, ${batch.durationMs}ms)`,
+        );
+      }
+      for (const step of batch.steps) {
+        const details: string[] = [];
+        if (step.path) details.push(step.path);
+        details.push(`${step.durationMs}ms`);
+        if (step.verification) {
+          details.push(
+            step.verification.state === 'verified'
+              ? 'verified'
+              : `unverified (${step.verification.reason})`,
+          );
+        }
+        if (step.errorCode) details.push(`error=${step.errorCode}`);
+        stdout(`  ${step.index + 1}. ${step.ok ? 'OK' : 'STOP'} ${step.action} (${details.join(', ')})`);
+        if (step.error) {
+          stdout(`     ${step.error}`);
+        }
+      }
+      if (batch.snapshot) {
+        printSnapshot(batch.snapshot, stdout);
+      }
+      const stoppedStep =
+        batch.stoppedAt !== undefined
+          ? batch.steps.find((s) => s.index === batch.stoppedAt)
+          : undefined;
+      if (
+        stoppedStep?.verification?.state === 'unverified' &&
+        stoppedStep.verification.reason === 'suspected_noop' &&
+        !batch.snapshot?.screenshot
+      ) {
+        stdout('Hint: the UI did not appear to change; rerun state with --screenshot to check visually.');
+      }
+      return;
+    }
+
     case 'screenshot': {
       const { format, width, height, byteLength, path } = result.data;
       const size = byteLength !== undefined ? `, ${byteLength} bytes` : '';
@@ -1484,7 +1823,7 @@ function printHumanResult(
         );
       } else {
         stdout(
-          `Captured ${format.toUpperCase()} screenshot (${width}x${height}${size}). Pass --output <path> to save or --json for base64 data.`,
+          `Captured ${format.toUpperCase()} screenshot (${width}x${height}${size}); base64 data is only shown with --json.`,
         );
       }
       return;
@@ -1695,7 +2034,21 @@ export async function handleComputerCommand(
 
   const wantsJson = hasFlag(parsed, 'json');
   let stdinText: string | undefined;
-  if (hasFlag(parsed, 'text-stdin') || hasFlag(parsed, 'value-stdin')) {
+  const inputFile = getLastValue(parsed, 'input-file');
+  const inputFlag = getLastValue(parsed, 'input');
+  if (inputFile !== undefined && normalizedSubcommand === 'batch') {
+    try {
+      stdinText = await readFile(resolvePath(cwd, inputFile), 'utf8');
+    } catch (error) {
+      const message = `Failed to read --input-file "${inputFile}": ${error instanceof Error ? error.message : String(error)}`;
+      if (wantsJson) {
+        stdout(JSON.stringify({ ok: false, code: 'invalid_argument', error: message }, null, 2));
+      } else {
+        stderr(chalk.red(`Error: ${message}`));
+      }
+      return 2;
+    }
+  } else if (hasFlag(parsed, 'text-stdin') || hasFlag(parsed, 'value-stdin') || (normalizedSubcommand === 'batch' && inputFlag === '-')) {
     try {
       stdinText = await readStdin();
     } catch (error) {
@@ -1731,7 +2084,8 @@ export async function handleComputerCommand(
 
   if (built.json) {
     stdout(JSON.stringify(response, null, 2));
-    return response.ok ? 0 : 1;
+    if (!response.ok) return 1;
+    return response.result.action === 'batch' && !response.result.data.ok ? 1 : 0;
   }
 
   if (!response.ok) {
@@ -1740,5 +2094,5 @@ export async function handleComputerCommand(
   }
 
   printHumanResult(response, stdout);
-  return 0;
+  return response.result.action === 'batch' && !response.result.data.ok ? 1 : 0;
 }

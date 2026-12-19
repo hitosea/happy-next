@@ -452,7 +452,7 @@ export const ComputerScreenshotStatusSchema = z.discriminatedUnion('state', [
   }),
   z.object({
     state: z.literal('skipped'),
-    reason: z.literal('no_screenshot_flag'),
+    reason: z.literal('not_requested'),
   }),
   z.object({
     state: z.literal('failed'),
@@ -1024,6 +1024,70 @@ export const ComputerPermissionsResponseSchema = z.object({
 });
 export type ComputerPermissionsResponse = z.infer<typeof ComputerPermissionsResponseSchema>;
 
+// 19. batch
+export const COMPUTER_BATCH_MAX_STEPS = 20;
+export const COMPUTER_BATCH_DEFAULT_TIMEOUT_MS = 60_000;
+export const COMPUTER_BATCH_MAX_TIMEOUT_MS = 120_000;
+
+export const ComputerBatchStopReasonSchema = z.enum(['error', 'unverified', 'timeout']);
+export type ComputerBatchStopReason = z.infer<typeof ComputerBatchStopReasonSchema>;
+
+export const ComputerBatchStepSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('click'), params: ComputerClickRequestSchema }),
+  z.object({
+    action: z.literal('perform-secondary-action'),
+    params: ComputerPerformSecondaryActionRequestSchema,
+  }),
+  z.object({ action: z.literal('set-value'), params: ComputerSetValueRequestSchema }),
+  z.object({ action: z.literal('type-text'), params: ComputerTypeTextRequestSchema }),
+  z.object({ action: z.literal('press-key'), params: ComputerPressKeyRequestSchema }),
+  z.object({ action: z.literal('hotkey'), params: ComputerHotkeyRequestSchema }),
+  z.object({ action: z.literal('paste-text'), params: ComputerPasteTextRequestSchema }),
+  z.object({ action: z.literal('scroll'), params: ComputerScrollRequestSchema }),
+  z.object({ action: z.literal('drag'), params: ComputerDragRequestSchema }),
+  z.object({ action: z.literal('wait'), params: ComputerWaitRequestSchema }),
+]);
+export type ComputerBatchStep = z.infer<typeof ComputerBatchStepSchema>;
+
+export const ComputerBatchRequestSchema = ComputerWindowTargetSchema.extend({
+  steps: z.array(ComputerBatchStepSchema).min(1).max(COMPUTER_BATCH_MAX_STEPS),
+  stopOnUnverified: z.boolean().default(true),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(1)
+    .max(COMPUTER_BATCH_MAX_TIMEOUT_MS)
+    .default(COMPUTER_BATCH_DEFAULT_TIMEOUT_MS),
+  screenshot: ComputerScreenshotOptionsSchema.optional(),
+});
+export type ComputerBatchRequest = z.infer<typeof ComputerBatchRequestSchema>;
+
+export const ComputerBatchStepResultSchema = z.object({
+  index: z.number().int().nonnegative(),
+  action: z.string(),
+  ok: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+  delivery: ComputerActionDeliverySchema.optional(),
+  path: z.enum(['accessibility', 'synthetic', 'clipboard']).optional(),
+  verification: ComputerActionVerificationSchema.optional(),
+  errorCode: ComputerErrorCodeSchema.optional(),
+  error: z.string().optional(),
+  stoppedReason: ComputerBatchStopReasonSchema.optional(),
+});
+export type ComputerBatchStepResult = z.infer<typeof ComputerBatchStepResultSchema>;
+
+export const ComputerBatchResponseSchema = z.object({
+  ok: z.boolean(),
+  completedSteps: z.number().int().nonnegative(),
+  totalSteps: z.number().int().positive(),
+  stoppedAt: z.number().int().nonnegative().optional(),
+  stoppedReason: ComputerBatchStopReasonSchema.optional(),
+  durationMs: z.number().int().nonnegative(),
+  steps: z.array(ComputerBatchStepResultSchema),
+  snapshot: ComputerSnapshotSchema.optional(),
+});
+export type ComputerBatchResponse = z.infer<typeof ComputerBatchResponseSchema>;
+
 // ─── Unified Control RPC Envelope ─────────────────────────────
 
 export const COMPUTER_RPC_METHOD = 'computer-control' as const;
@@ -1049,6 +1113,7 @@ export const COMPUTER_CONTROL_ACTIONS = [
   'drag',
   'wait',
   'screenshot',
+  'batch',
 ] as const;
 export const ComputerControlActionSchema = z.enum(COMPUTER_CONTROL_ACTIONS);
 export type ComputerControlAction = z.infer<typeof ComputerControlActionSchema>;
@@ -1087,6 +1152,7 @@ export const ComputerControlRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('drag'), params: ComputerDragRequestSchema }),
   z.object({ action: z.literal('wait'), params: ComputerWaitRequestSchema }),
   z.object({ action: z.literal('screenshot'), params: ComputerScreenshotRequestSchema }),
+  z.object({ action: z.literal('batch'), params: ComputerBatchRequestSchema }),
 ]);
 export type ComputerControlRequest = z.infer<typeof ComputerControlRequestSchema>;
 
@@ -1112,6 +1178,7 @@ export const ComputerControlResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('drag'), data: ComputerDragResponseSchema }),
   z.object({ action: z.literal('wait'), data: ComputerWaitResponseSchema }),
   z.object({ action: z.literal('screenshot'), data: ComputerScreenshotResponseSchema }),
+  z.object({ action: z.literal('batch'), data: ComputerBatchResponseSchema }),
 ]);
 export type ComputerControlResult = z.infer<typeof ComputerControlResultSchema>;
 

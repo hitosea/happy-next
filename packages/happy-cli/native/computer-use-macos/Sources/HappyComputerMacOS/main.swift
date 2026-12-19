@@ -3432,7 +3432,7 @@ private func renderScreenshotStatus(_ status: ScreenshotStatus, snapshot: Snapsh
     case .captured:
         return ["state": "captured", "metadata": metadata]
     case .skipped:
-        return ["state": "skipped", "reason": "no_screenshot_flag"]
+        return ["state": "skipped", "reason": "not_requested"]
     case let .failed(message):
         return ["state": "failed", "code": "screenshot_failed", "message": message, "metadata": metadata]
     }

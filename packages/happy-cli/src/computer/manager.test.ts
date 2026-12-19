@@ -274,7 +274,12 @@ describe('ComputerManager', () => {
     expect(firstSnapshot.treeText).toContain('SecureTextField "Password" value="[redacted]"');
     expect(firstSnapshot.treeText).not.toContain('hunter2');
     expect(firstSnapshot.treeDiff).toBeUndefined();
-    expect(firstSnapshot.screenshotStatus?.state).toBe('captured');
+    // Snapshots skip the screenshot unless asked, and tell the provider not to capture one.
+    expect(firstSnapshot.screenshot).toBeUndefined();
+    expect(firstSnapshot.screenshotStatus).toEqual({ state: 'skipped', reason: 'not_requested' });
+    expect(provider.snapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ screenshot: expect.objectContaining({ include: false }) }),
+    );
 
     // Same tree again -> diff with "no change" message and zero counts.
     const second = await manager.handleControlRequest({
@@ -333,7 +338,7 @@ describe('ComputerManager', () => {
       expect(full.result.data.snapshot.screenshot).toBeUndefined();
       expect(full.result.data.snapshot.screenshotStatus).toEqual({
         state: 'skipped',
-        reason: 'no_screenshot_flag',
+        reason: 'not_requested',
       });
     }
 
@@ -413,9 +418,25 @@ describe('ComputerManager', () => {
         durationMs: 7,
         verification: { state: 'unverified', reason: 'synthetic_input' },
       });
-      expect(clicked.result.data.snapshot.screenshot).toBeDefined();
+      expect(clicked.result.data.snapshot.screenshot).toBeUndefined();
     }
-    expect(provider.action).toHaveBeenCalledWith('click', expect.objectContaining({ app: 'Safari', elementIndex: 1 }));
+    expect(provider.action).toHaveBeenCalledWith(
+      'click',
+      expect.objectContaining({
+        app: 'Safari',
+        elementIndex: 1,
+        screenshot: expect.objectContaining({ include: false }),
+      }),
+    );
+
+    const clickedWithShot = await manager.handleControlRequest({
+      action: 'click',
+      params: { app: 'Safari', elementIndex: 1, screenshot: { include: true, format: 'png', includeData: true } },
+    });
+    if (clickedWithShot.ok && clickedWithShot.result.action === 'click') {
+      expect(clickedWithShot.result.data.snapshot.screenshot).toBeDefined();
+      expect(clickedWithShot.result.data.snapshot.screenshotStatus?.state).toBe('captured');
+    }
 
     const set = await manager.handleControlRequest({
       action: 'set-value',
@@ -426,7 +447,7 @@ describe('ComputerManager', () => {
       expect(set.result.data.action?.verification).toEqual({ state: 'verified', property: 'value' });
       expect(set.result.data.snapshot.screenshotStatus).toEqual({
         state: 'skipped',
-        reason: 'no_screenshot_flag',
+        reason: 'not_requested',
       });
     }
 
@@ -916,5 +937,126 @@ describe('ComputerManager', () => {
         supported: true,
       });
     }
+  });
+
+  it('executes batch steps sequentially, skips intermediate screenshots, enforces guardrails, and stops on suspected_noop', async () => {
+    const provider = new MockProvider();
+    const { manager } = createHarness(provider);
+
+    // Seed baseline before the batch
+    const initial = await manager.handleControlRequest({
+      action: 'get-app-state',
+      params: { app: 'Safari', fullTree: false },
+    });
+    expect(initial.ok).toBe(true);
+
+    const res = await manager.handleControlRequest({
+      action: 'batch',
+      params: {
+        app: 'Safari',
+        steps: [
+          { action: 'click', params: { app: 'Safari', elementIndex: 1, mouseButton: 'left', clickCount: 1, restoreWindow: false } },
+          { action: 'type-text', params: { app: 'Safari', text: 'hello', restoreWindow: false } },
+          { action: 'press-key', params: { app: 'Safari', key: 'Return', restoreWindow: false, allowSystemShortcut: false } },
+        ],
+      },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok || res.result.action !== 'batch') return;
+    expect(res.result.data.ok).toBe(true);
+    expect(res.result.data.completedSteps).toBe(3);
+    expect(res.result.data.totalSteps).toBe(3);
+    expect(res.result.data.steps.map((s) => s.action)).toEqual(['click', 'type-text', 'press-key']);
+    // Every intermediate step skips screenshots
+    for (const call of provider.action.mock.calls) {
+      expect((call[1] as { screenshot?: { include?: boolean } }).screenshot?.include).toBe(false);
+    }
+    expect(res.result.data.snapshot?.treeDiff).toBeDefined();
+
+    // Blocked system shortcut stops the batch immediately at that step
+    const blocked = await manager.handleControlRequest({
+      action: 'batch',
+      params: {
+        app: 'Safari',
+        steps: [
+          { action: 'click', params: { app: 'Safari', elementIndex: 1, mouseButton: 'left', clickCount: 1, restoreWindow: false } },
+          { action: 'hotkey', params: { app: 'Safari', keys: ['CmdOrCtrl', 'Q'], restoreWindow: false, allowSystemShortcut: false } },
+          { action: 'type-text', params: { app: 'Safari', text: 'never', restoreWindow: false } },
+        ],
+      },
+    });
+    expect(blocked.ok).toBe(true);
+    if (blocked.ok && blocked.result.action === 'batch') {
+      expect(blocked.result.data.ok).toBe(false);
+      expect(blocked.result.data.stoppedAt).toBe(1);
+      expect(blocked.result.data.stoppedReason).toBe('error');
+      expect(blocked.result.data.steps[1]?.errorCode).toBe('system_shortcut_blocked');
+      expect(blocked.result.data.steps).toHaveLength(2);
+    }
+
+    // suspected_noop stops when stopOnUnverified=true, continues when false
+    provider.action.mockImplementationOnce(async () => ({
+      snapshot: makeSnapshot({ id: 'snap-noop' }),
+      action: {
+        path: 'accessibility',
+        delivery: 'background',
+        verification: { state: 'unverified', reason: 'suspected_noop' },
+      },
+    }));
+    const stoppedNoop = await manager.handleControlRequest({
+      action: 'batch',
+      params: {
+        app: 'Safari',
+        stopOnUnverified: true,
+        steps: [
+          { action: 'click', params: { app: 'Safari', elementIndex: 1, mouseButton: 'left', clickCount: 1, restoreWindow: false } },
+          { action: 'type-text', params: { app: 'Safari', text: 'after-noop', restoreWindow: false } },
+        ],
+      },
+    });
+    expect(stoppedNoop.ok).toBe(true);
+    if (stoppedNoop.ok && stoppedNoop.result.action === 'batch') {
+      expect(stoppedNoop.result.data.ok).toBe(false);
+      expect(stoppedNoop.result.data.stoppedAt).toBe(0);
+      expect(stoppedNoop.result.data.stoppedReason).toBe('unverified');
+      expect(stoppedNoop.result.data.steps).toHaveLength(1);
+    }
+
+    provider.action.mockImplementationOnce(async () => ({
+      snapshot: makeSnapshot({ id: 'snap-noop-2' }),
+      action: {
+        path: 'accessibility',
+        delivery: 'background',
+        verification: { state: 'unverified', reason: 'suspected_noop' },
+      },
+    }));
+    const continuedNoop = await manager.handleControlRequest({
+      action: 'batch',
+      params: {
+        app: 'Safari',
+        stopOnUnverified: false,
+        steps: [
+          { action: 'click', params: { app: 'Safari', elementIndex: 1, mouseButton: 'left', clickCount: 1, restoreWindow: false } },
+          { action: 'type-text', params: { app: 'Safari', text: 'after-noop', restoreWindow: false } },
+        ],
+      },
+    });
+    expect(continuedNoop.ok).toBe(true);
+    if (continuedNoop.ok && continuedNoop.result.action === 'batch') {
+      expect(continuedNoop.result.data.ok).toBe(true);
+      expect(continuedNoop.result.data.completedSteps).toBe(2);
+    }
+
+    // Mismatched step app is rejected up front
+    const mismatch = await manager.handleControlRequest({
+      action: 'batch',
+      params: {
+        app: 'Safari',
+        steps: [
+          { action: 'click', params: { app: 'Finder', elementIndex: 1, mouseButton: 'left', clickCount: 1, restoreWindow: false } },
+        ],
+      },
+    });
+    expect(mismatch).toMatchObject({ ok: false, code: 'invalid_argument' });
   });
 });

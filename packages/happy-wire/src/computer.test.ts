@@ -104,8 +104,9 @@ describe('computer wire contract', () => {
       'drag',
       'wait',
       'screenshot',
+      'batch',
     ]);
-    expect(COMPUTER_CONTROL_ACTIONS).toHaveLength(18);
+    expect(COMPUTER_CONTROL_ACTIONS).toHaveLength(19);
     expect(COMPUTER_RPC_METHOD).toBe('computer-control');
     expect(COMPUTER_PEER_RPC_METHOD).toBe('computer-peer-control');
     expect(COMPUTER_PEER_PURPOSE).toBe('computer-peer-control');

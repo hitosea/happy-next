@@ -461,7 +461,7 @@ export function normalizeNativeSnapshot(
   let screenshotStatus = normalizeScreenshotStatus(raw.screenshotStatus);
   if (!wantsScreenshot) {
     screenshot = undefined;
-    screenshotStatus = { state: 'skipped', reason: 'no_screenshot_flag' };
+    screenshotStatus = { state: 'skipped', reason: 'not_requested' };
   } else if (screenshot) {
     const existingEngine =
       screenshotStatus?.state === 'captured' ? screenshotStatus.metadata?.engine : undefined;
@@ -544,8 +544,8 @@ export function normalizeNativeSnapshot(
 
 function normalizeScreenshotStatus(raw: unknown): ComputerSnapshot['screenshotStatus'] {
   if (!isRecord(raw)) return undefined;
-  if (raw.state === 'skipped' && raw.reason === 'no_screenshot_flag') {
-    return { state: 'skipped', reason: 'no_screenshot_flag' };
+  if (raw.state === 'skipped' && raw.reason === 'not_requested') {
+    return { state: 'skipped', reason: 'not_requested' };
   }
   if (raw.state === 'captured') {
     const metadata = isRecord(raw.metadata)
@@ -1158,7 +1158,7 @@ export abstract class NativeBridgeProvider implements ComputerProvider {
         ...result,
         snapshot: {
           ...rest,
-          screenshotStatus: { state: 'skipped', reason: 'no_screenshot_flag' },
+          screenshotStatus: { state: 'skipped', reason: 'not_requested' },
         },
       };
     }

@@ -210,6 +210,8 @@ function defaultRemoteComputerTimeoutMs(request: ComputerControlRequest): number
     switch (request.action) {
         case 'wait':
             return Math.min(130_000, Math.max(10_000, (request.params.timeoutMs ?? 10_000) + 5_000));
+        case 'batch':
+            return Math.min(130_000, Math.max(15_000, (request.params.timeoutMs ?? 60_000) + 10_000));
         case 'screenshot':
             return 60_000;
         case 'get-app-state':
