@@ -330,7 +330,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Codex in-progress plan steps remain visible while a session is running
 - CLI hot-upgrade support mid-session
 - Path picker with directory autocomplete via remote machine listing (web + mobile)
-- Session header unified across iOS / Android / web with left-aligned title, new-session button on the header right, and a header title in the session info screen
+- Session header unified across iOS / Android / web with left-aligned title, machine name shown before the project name in the subtitle, new-session button on the header right, and a header title in the session info screen
+- Shared audio and video files play inline (audio) or fullscreen (video) across native and web, with unified card styles, live save progress, and bidirectional cache reuse between preview and save
 - Desktop project headers include a direct new-session action
 - Consistent back-button and header-action alignment across session and machine screens
 - Long user messages (>20k characters) collapse to a preview with a Show More toggle; text selection inside messages on web is fixed

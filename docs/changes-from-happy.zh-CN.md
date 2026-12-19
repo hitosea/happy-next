@@ -613,6 +613,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **Happy CLI v0.28.0**：加入会话 MCP 工具选择器——DooTask 使用专用 `dtp_` 个人访问令牌、GitHub MCP、33 个精选模板，以及自定义 HTTP 或 STDIO server 随会话注入
 - **Happy CLI v0.29.0**：在「全部更新」中将 Happy CLI 排在 Agent CLI 之后更新、支持会话所有者经机器守护进程只读查看工作区外文件、在 DeepSeek 工具调用结束时立即清理挂起的权限请求，并泛化多 Agent 文案
 - **Happy CLI v0.31.0**：新增 `happy emulator`，可在本地或远程机器（`--machine`）操控 Android 模拟器、iOS 模拟器和 USB iOS 设备——状态、设备列表、启动/连接/停止/关机、画质、截图、点击/双击/长按/滑动/手势/输入/按键、旋转、应用安装/启动/终止/卸载/列表、权限、打开链接、剪贴板、日志、崩溃记录和 exec；新增 `happy session mute` / `happy subsession mute`；执行跨机授权规则并支持交互式审批；可用时通过 WebRTC DataChannel P2P 串流终端
+- **Happy CLI v0.32.1**：通过 `happy-wire` 扩展共享文件的常见音视频 MIME 识别，配合原生与 Web 端实现可靠的音视频播放体验
 
 ## 服务端
 

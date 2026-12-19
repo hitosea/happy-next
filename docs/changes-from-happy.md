@@ -613,6 +613,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.28.0**: adds the session MCP tools selector — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 - **Happy CLI v0.29.0**: queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
 - **Happy CLI v0.31.0**: adds `happy emulator` for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control — status, devices, start/attach/stop/shutdown, quality, screenshot, tap/double-tap/long-press/swipe/gesture/type/button, rotate, app install/launch/terminate/uninstall/list, permissions, open-url, clipboard, logs, crashes and exec — adds `happy session mute` and `happy subsession mute`, enforces cross-machine authorization rules with interactive approval, and streams terminals over WebRTC DataChannel P2P when available
+- **Happy CLI v0.32.1**: expands shared file MIME detection across common audio and video formats (via `happy-wire`) so shared media plays reliably in the app and web client
 
 ## Server
 

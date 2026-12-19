@@ -2,13 +2,16 @@
 
 ## Version 52 - 2026-12-19
 
-Happy Next v2.40.0 introduces cross-machine remote desktop control (`happy computer`) inside a unified Remote Devices workbench, brings native and FFmpeg H.264 streaming with WebRTC/LAN direct transport, adds locked multi-step `batch` execution with default-off screenshots, and speeds up CLI startup via lazy module loading.
+Happy Next v2.40.1 adds inline audio and fullscreen video playback for shared files, unifies shared file cards with save progress and bidirectional cache reuse, and shows the machine name before the project name in the session header subtitle. It also includes cross-machine remote desktop control (`happy computer`), H.264 streaming, locked multi-step `batch` execution, and faster CLI startup introduced in v2.40.0.
 
+- Shared media playback: audio files play inline and video files open in a fullscreen player across native and web, with shared MIME and extension detection across CLI and app
+- Shared files UX & caching: unified shared file card styles, live save progress, and bidirectional cache reuse between preview and save
+- Session header: shows the machine name before the project name in the session header subtitle for clearer multi-machine context
 - Remote desktop & unified workbench: renamed the panel to Remote Devices, combining mobile devices, remote desktop (macOS / Windows / Linux) and remote terminal in one panel with full-display mouse and keyboard interaction, hover cursor tracking, physical keyboard mapping, and macOS permission guidance
 - Real-time desktop streaming: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS and FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows and Linux, plus JPEG fallback
 - CLI (`happy computer` & startup speed): new `happy computer` command (`doctor`, `capabilities`, `list-apps`, `list-windows`, `launch`, `state`, `screenshot`, `click`, `secondary-action`, `set-value`, `type`, `key`, `hotkey`, `paste`, `scroll`, `drag`, `wait`, `batch`, `permissions`) — screenshots are skipped by default and opted-in `--screenshot` saves to disk; `batch` runs up to 20 steps under one lock; lazy module loading speeds up CLI startup
 - Workbench UX refinements: platform-aware empty states, non-jittering refresh button, scrollable machine tabs, and cleaner copy
-- CLI: Happy CLI v0.32.0
+- CLI: Happy CLI v0.32.1
 
 ## Version 51 - 2026-12-18
 
