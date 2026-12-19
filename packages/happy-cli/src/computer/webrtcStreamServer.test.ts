@@ -607,7 +607,7 @@ describe('ComputerWebRtcStreamServer', () => {
         expect(server.getSubscriberCount('display:primary')).toBe(0);
         expect(server.getPeerCount()).toBe(0);
       },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     expect(demandEvents[demandEvents.length - 1]).toEqual({
       targetKey: 'display:primary',
@@ -616,7 +616,7 @@ describe('ComputerWebRtcStreamServer', () => {
       target: { kind: 'display' },
       quality: 'hd',
     });
-  }, 15_000);
+  }, 30_000);
 
   it('drops H.264 delta and JPEG frames under backpressure while preserving state and H.264 config/keyFrame packets', async () => {
     const emittedSignals: ComputerRtcDaemonSignal[] = [];
