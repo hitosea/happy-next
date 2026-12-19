@@ -51,6 +51,11 @@ export function peekSharedFileMediaUri(sessionId: string, file: Pick<SharedFile,
     return peekCachedSharedFile(sharedFileMediaCacheKey(sessionId, file));
 }
 
+/** Reads the local URI of a cached audio/video shared file (including IndexedDB on web). */
+export function readSharedFileMediaUri(sessionId: string, file: Pick<SharedFile, 'path' | 'version'>): Promise<string | null> {
+    return readCachedSharedFile(sharedFileMediaCacheKey(sessionId, file));
+}
+
 /**
  * Fetch a shared audio/video file into the device cache and return its local URI. Chunks stream to
  * disk (or an IndexedDB-backed Blob on web), so large recordings never sit whole in memory during

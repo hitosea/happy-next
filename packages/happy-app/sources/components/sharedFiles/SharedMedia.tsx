@@ -10,7 +10,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import type { SharedFile } from 'happy-wire';
+import type { DownloadProgress } from '@/components/FilePreview/downloadFile';
 import { Typography } from '@/constants/Typography';
+import { FileIcon } from '@/components/FileIcon';
 import { formatFileSize } from '@/components/FileAttachments';
 import { t } from '@/text';
 import { formatMediaTime } from '@/utils/mediaTime';
@@ -27,8 +29,45 @@ const SEEK_HEIGHT = 22;
 const AUDIO_ACCENT = '#7C3AED';
 const VIDEO_ACCENT = '#D33682';
 
-function SaveButton({ save, name }: { save: SaveState; name: string }) {
+function progressPercent(progress: DownloadProgress | null): number | null {
+    return progress?.total && progress.total > 0
+        ? Math.min(100, Math.floor((progress.received / progress.total) * 100))
+        : null;
+}
+
+function ProgressLine({ label, percent }: { label: string; percent: number | null }) {
     const { theme } = useUnistyles();
+    return (
+        <>
+            <Text style={[styles.subtitle, styles.loadingText]} numberOfLines={1}>
+                {percent === null ? label : `${label} ${percent}%`}
+            </Text>
+            <View style={[styles.loadingTrack, { backgroundColor: theme.colors.textSecondary + '33' }]}>
+                <View
+                    style={[
+                        styles.loadingFill,
+                        {
+                            width: `${percent ?? 0}%`,
+                            backgroundColor: theme.colors.textLink,
+                        },
+                    ]}
+                />
+            </View>
+        </>
+    );
+}
+
+function SaveButton({
+    save,
+    name,
+    showCompactPercent = false,
+}: {
+    save: SaveState;
+    name: string;
+    showCompactPercent?: boolean;
+}) {
+    const { theme } = useUnistyles();
+    const percent = showCompactPercent ? progressPercent(save.progress) : null;
     return (
         <Pressable
             onPress={() => save.start()}
@@ -39,7 +78,11 @@ function SaveButton({ save, name }: { save: SaveState; name: string }) {
             style={styles.saveButton}
         >
             {save.downloading ? (
-                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                percent !== null ? (
+                    <Text style={styles.savePercent}>{percent}%</Text>
+                ) : (
+                    <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                )
             ) : (
                 <Ionicons name="download-outline" size={19} color={theme.colors.textSecondary} />
             )}
@@ -154,6 +197,7 @@ function MediaShell(props: {
     name: string;
     children: React.ReactNode;
     save: SaveState;
+    showCompactSavePercent?: boolean;
 }) {
     return (
         <View style={props.variant === 'row' ? styles.row : styles.card}>
@@ -179,7 +223,11 @@ function MediaShell(props: {
                     <View style={styles.secondary}>{props.children}</View>
                 </View>
             </Pressable>
-            <SaveButton save={props.save} name={props.name} />
+            <SaveButton
+                save={props.save}
+                name={props.name}
+                showCompactPercent={props.showCompactSavePercent}
+            />
         </View>
     );
 }
@@ -213,11 +261,10 @@ export const SharedAudioCard = React.memo(function SharedAudioCard(props: {
     const audio = useSharedAudioPlayer(props.sessionId, props.file);
     const save = useSharedFileSave(props.sessionId, props.file);
 
-    const loadingPercent =
-        audio.progress?.total && audio.progress.total > 0
-            ? Math.min(100, Math.floor((audio.progress.received / audio.progress.total) * 100))
-            : null;
+    const loadingPercent = progressPercent(audio.progress);
+    const savePercent = progressPercent(save.progress);
     const active = audio.playing || audio.paused;
+    const secondaryBusy = Boolean(audio.error || audio.loading || active);
 
     let leading: React.ReactNode;
     if (audio.loading) {
@@ -259,26 +306,7 @@ export const SharedAudioCard = React.memo(function SharedAudioCard(props: {
             </Text>
         );
     } else if (audio.loading) {
-        content = (
-            <>
-                <Text style={[styles.subtitle, styles.loadingText]} numberOfLines={1}>
-                    {loadingPercent === null
-                        ? t('sharedFiles.loading')
-                        : `${t('sharedFiles.loading')} ${loadingPercent}%`}
-                </Text>
-                <View style={[styles.loadingTrack, { backgroundColor: theme.colors.textSecondary + '33' }]}>
-                    <View
-                        style={[
-                            styles.loadingFill,
-                            {
-                                width: `${loadingPercent ?? 0}%`,
-                                backgroundColor: theme.colors.textLink,
-                            },
-                        ]}
-                    />
-                </View>
-            </>
-        );
+        content = <ProgressLine label={t('sharedFiles.loading')} percent={loadingPercent} />;
     } else if (active && audio.duration > 0) {
         content = (
             <View style={styles.playerRow}>
@@ -293,6 +321,8 @@ export const SharedAudioCard = React.memo(function SharedAudioCard(props: {
                 {formatMediaTime(audio.currentTime)}
             </Text>
         );
+    } else if (save.downloading && save.progress) {
+        content = <ProgressLine label={t('common.save')} percent={savePercent} />;
     } else {
         content = (
             <Text style={styles.subtitle} numberOfLines={1}>
@@ -316,6 +346,7 @@ export const SharedAudioCard = React.memo(function SharedAudioCard(props: {
             leading={leading}
             name={props.file.name}
             save={save}
+            showCompactSavePercent={secondaryBusy}
         >
             {content}
         </MediaShell>
@@ -333,6 +364,7 @@ export const SharedVideoCard = React.memo(function SharedVideoCard(props: {
     const router = useRouter();
     const variant = props.variant ?? 'card';
     const save = useSharedFileSave(props.sessionId, props.file);
+    const savePercent = progressPercent(save.progress);
     const open = React.useCallback(() => {
         router.push(
             `/session/${props.sessionId}/media?file=${encodeURIComponent(encodeSharedFileParam(props.file))}`,
@@ -353,10 +385,74 @@ export const SharedVideoCard = React.memo(function SharedVideoCard(props: {
             name={props.file.name}
             save={save}
         >
-            <Text style={styles.subtitle} numberOfLines={1}>
-                {idleMeta(props.file, 'video', props.subtitle)}
-            </Text>
+            {save.downloading && save.progress ? (
+                <ProgressLine label={t('common.save')} percent={savePercent} />
+            ) : (
+                <Text style={styles.subtitle} numberOfLines={1}>
+                    {idleMeta(props.file, 'video', props.subtitle)}
+                </Text>
+            )}
         </MediaShell>
+    );
+});
+
+/** A regular shared file: shares the exact card/row geometry and progress bar of audio/video cards. */
+export const SharedFileCard = React.memo(function SharedFileCard(props: {
+    sessionId: string;
+    file: SharedFile;
+    subtitle?: string;
+    variant?: SharedMediaVariant;
+    onLongPress?: () => void;
+}) {
+    const { theme } = useUnistyles();
+    const variant = props.variant ?? 'card';
+    const save = useSharedFileSave(props.sessionId, props.file);
+    const savePercent = progressPercent(save.progress);
+    const meta = props.subtitle
+        ? `${formatFileSize(props.file.size)} · ${props.subtitle}`
+        : formatFileSize(props.file.size);
+    return (
+        <Pressable
+            onPress={() => save.start()}
+            onLongPress={props.onLongPress}
+            disabled={save.downloading}
+            accessibilityRole="button"
+            accessibilityLabel={t('sharedFiles.save', { name: props.file.name })}
+            style={({ pressed }) => [
+                variant === 'row' ? styles.row : styles.card,
+                pressed && styles.mainPressed,
+            ]}
+        >
+            <View style={[styles.main, variant === 'row' && styles.mainRow]}>
+                <View style={[styles.badge, { backgroundColor: theme.colors.textSecondary + '1F' }]}>
+                    <FileIcon fileName={props.file.name} size={22} attachment />
+                </View>
+                <View style={styles.text}>
+                    <Text
+                        style={variant === 'row' ? styles.nameRow : styles.nameCard}
+                        numberOfLines={1}
+                    >
+                        {props.file.name}
+                    </Text>
+                    <View style={styles.secondary}>
+                        {save.downloading && save.progress ? (
+                            <ProgressLine label={t('common.save')} percent={savePercent} />
+                        ) : (
+                            <Text style={styles.subtitle} numberOfLines={1}>
+                                {meta}
+                            </Text>
+                        )}
+                    </View>
+                </View>
+            </View>
+            <View style={styles.saveButton}>
+                {save.downloading ? (
+                    <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                ) : (
+                    <Ionicons name="download-outline" size={19} color={theme.colors.textSecondary} />
+                )}
+            </View>
+        </Pressable>
     );
 });
 
@@ -483,10 +579,17 @@ const styles = StyleSheet.create((theme) => ({
         borderRadius: 1.5,
     },
     saveButton: {
-        width: 32,
+        minWidth: 32,
         height: 32,
         marginRight: -6,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    savePercent: {
+        ...Typography.default('semiBold'),
+        fontSize: 11,
+        lineHeight: 14,
+        color: theme.colors.textSecondary,
+        fontVariant: ['tabular-nums'],
     },
 }));

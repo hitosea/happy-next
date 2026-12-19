@@ -1,21 +1,16 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Pressable, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { getMediaFileInfo, showsAsImage, type SharedFile } from 'happy-wire';
-import { Typography } from '@/constants/Typography';
-import { FileIcon } from '@/components/FileIcon';
-import { formatFileSize } from '@/components/FileAttachments';
 import { ImageViewer } from '@/components/ImageViewer';
-import { downloadFile } from '@/components/FilePreview/downloadFile';
-import { useDownloadAndShare } from '@/components/FilePreview/useFileDownload';
 import { useSharedImage } from '@/hooks/useSharedImage';
-import { sharedFileRpc } from '@/sync/sharedFiles';
 import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
-import { t } from '@/text';
 import { calculateChatImageSize, chatImageHitSlop, resolveChatImageMaxWidth } from './chatImageSize';
-import { SharedAudioCard, SharedVideoCard } from './SharedMedia';
+import { SharedAudioCard, SharedFileCard, SharedVideoCard } from './SharedMedia';
+
+export { SharedFileCard };
 
 /**
  * A shared image in the chat. Its box takes the image's exact fitted dimensions before anything loads,
@@ -72,33 +67,6 @@ export const SharedImage = React.memo(function SharedImage(props: { sessionId: s
     );
 });
 
-/** A shared file the user can save or open in another app; a tap downloads it and opens the share sheet. */
-export const SharedFileCard = React.memo(function SharedFileCard(props: { sessionId: string; file: SharedFile }) {
-    const { theme } = useUnistyles();
-    const { sessionId, file } = props;
-    const download = React.useCallback((signal: AbortSignal, sink: Parameters<typeof downloadFile>[3], onProgress: Parameters<typeof downloadFile>[4]) =>
-        downloadFile({ sessionId, path: file.path, variant: 'original' as const }, sharedFileRpc(sessionId), signal, sink, onProgress),
-    [sessionId, file.path]);
-    const { start, progress } = useDownloadAndShare(`${sessionId}\0${file.path}\0${file.version}`, download);
-    const subtitle = progress
-        ? progress.total ? `${Math.floor((progress.received / progress.total) * 100)}%` : t('files.preview.loading')
-        : formatFileSize(file.size);
-    return (
-        <Pressable style={styles.card} onPress={start} disabled={!!progress} accessibilityRole="button" accessibilityLabel={t('sharedFiles.save', { name: file.name })}>
-            <View style={styles.cardIcon}>
-                <FileIcon fileName={file.name} size={28} attachment />
-            </View>
-            <View style={styles.cardText}>
-                <Text style={styles.cardName} numberOfLines={1}>{file.name}</Text>
-                <Text style={styles.cardSubtitle} numberOfLines={1}>{subtitle}</Text>
-            </View>
-            {progress
-                ? <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                : <Ionicons name="download-outline" size={18} color={theme.colors.textSecondary} />}
-        </Pressable>
-    );
-});
-
 /** The files one `send_file` call handed over: pictures first, then the rest as cards. */
 export const SharedFileList = React.memo(function SharedFileList(props: { sessionId: string; files: SharedFile[]; messageId?: string }) {
     const gallery = useSessionImageGallery();
@@ -144,34 +112,5 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: theme.colors.surfaceHighest,
-    },
-    card: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        minWidth: 200,
-        maxWidth: 320,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 8,
-        backgroundColor: theme.colors.surfaceHighest,
-    },
-    cardIcon: {
-        width: 24,
-        alignItems: 'center',
-    },
-    cardText: {
-        flex: 1,
-        minWidth: 0,
-    },
-    cardName: {
-        ...Typography.default('semiBold'),
-        fontSize: 13,
-        color: theme.colors.text,
-    },
-    cardSubtitle: {
-        ...Typography.default(),
-        fontSize: 12,
-        color: theme.colors.textSecondary,
     },
 }));

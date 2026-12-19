@@ -6,23 +6,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { getMediaFileInfo, type SharedFile } from 'happy-wire';
+import { getMediaFileInfo } from 'happy-wire';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
 import { FileIcon } from '@/components/FileIcon';
 import { formatFileSize } from '@/components/FileAttachments';
 import { ImageViewer } from '@/components/ImageViewer';
-import { downloadFile, downloadFileName } from '@/components/FilePreview/downloadFile';
-import { useDownloadAndShare } from '@/components/FilePreview/useFileDownload';
+import { downloadFileName } from '@/components/FilePreview/downloadFile';
 import { setPreviewHtml } from '@/components/tools/previewHtmlStore';
 import { Modal } from '@/modal';
 import { hapticsLight } from '@/components/haptics';
 import { peekCachedSharedFile } from '@/sync/sharedFileCache';
 import { useSharedImage } from '@/hooks/useSharedImage';
 import { useSessionResources } from '@/hooks/useSessionResources';
-import { SharedAudioCard, SharedVideoCard } from '@/components/sharedFiles/SharedMedia';
+import { SharedAudioCard, SharedFileCard, SharedVideoCard } from '@/components/sharedFiles/SharedMedia';
 import { useSession } from '@/sync/storage';
-import { loadSharedImage, sharedFileCacheKey, sharedFileRpc, type SharedFileRef } from '@/sync/sharedFiles';
+import { loadSharedImage, sharedFileCacheKey, type SharedFileRef } from '@/sync/sharedFiles';
 import { requestSessionMessageJump } from '@/sync/sessionMessageJump';
 import type { SessionResource, SessionResourceKind } from '@/sync/sessionResources';
 import { SESSION_RESOURCE_KINDS as TABS, sessionResourceKindLabel as tabLabel } from '@/components/sessionResourceLabels';
@@ -125,30 +124,6 @@ function ReadPath(props: { sessionId: string; path: string }) {
     const homeDir = useSession(props.sessionId)?.metadata?.homeDir;
     return <Text style={styles.readPath} numberOfLines={2}>{formatPathRelativeToHome(props.path, homeDir)}</Text>;
 }
-
-const SharedFileRow = React.memo(function SharedFileRow(props: { sessionId: string; file: SharedFile; subtitle: string; onLongPress: () => void }) {
-    const { theme } = useUnistyles();
-    const { sessionId, file } = props;
-    const download = React.useCallback((signal: AbortSignal, sink: Parameters<typeof downloadFile>[3], onProgress: Parameters<typeof downloadFile>[4]) =>
-        downloadFile({ sessionId, path: file.path, variant: 'original' as const }, sharedFileRpc(sessionId), signal, sink, onProgress),
-    [sessionId, file.path]);
-    const { start, progress } = useDownloadAndShare(`${sessionId}\0${file.path}\0${file.version}`, download);
-    const subtitle = progress
-        ? progress.total ? `${Math.floor((progress.received / progress.total) * 100)}%` : t('files.preview.loading')
-        : `${formatFileSize(file.size)} · ${props.subtitle}`;
-    return (
-        <Pressable style={styles.row} onPress={start} onLongPress={props.onLongPress} disabled={!!progress} accessibilityRole="button" accessibilityLabel={t('sharedFiles.save', { name: file.name })}>
-            <View style={styles.rowIcon}><FileIcon fileName={file.name} size={28} attachment /></View>
-            <View style={styles.rowText}>
-                <Text style={styles.rowTitle} numberOfLines={1}>{file.name}</Text>
-                <Text style={styles.rowSubtitle} numberOfLines={1}>{subtitle}</Text>
-            </View>
-            {progress
-                ? <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                : <Ionicons name="download-outline" size={18} color={theme.colors.textSecondary} />}
-        </Pressable>
-    );
-});
 
 function encodeFilePath(path: string): string {
     return btoa(new TextEncoder().encode(path).reduce((s, b) => s + String.fromCharCode(b), ''));
@@ -303,7 +278,15 @@ const SessionResourcesScreen = React.memo(function SessionResourcesScreen() {
                     />
                 );
             }
-            return <SharedFileRow sessionId={sessionId} file={file} subtitle={timeText(item.createdAt)} onLongPress={() => locateFromList(item)} />;
+            return (
+                <SharedFileCard
+                    variant="row"
+                    sessionId={sessionId}
+                    file={file}
+                    subtitle={timeText(item.createdAt)}
+                    onLongPress={() => locateFromList(item)}
+                />
+            );
         }
         if (item.kind === 'file' && item.source.type === 'attachment') {
             const { attachment } = item.source;
