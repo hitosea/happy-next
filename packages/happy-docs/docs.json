@@ -49,7 +49,8 @@
                   "cli/preview-html",
                   "app/artifacts",
                   "app/workspaces",
-                  "app/emulator"
+                  "app/emulator",
+                  "app/computer"
                 ]
               },
               {
@@ -141,7 +142,8 @@
                   "zh/cli/preview-html",
                   "zh/app/artifacts",
                   "zh/app/workspaces",
-                  "zh/app/emulator"
+                  "zh/app/emulator",
+                  "zh/app/computer"
                 ]
               },
               {

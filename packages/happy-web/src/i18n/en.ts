@@ -90,6 +90,10 @@ export default {
         title: 'Mobile Device Workbench',
         description: 'Drive Android emulators, iOS Simulators and USB iOS devices on any machine from the app — P2P/LAN direct streaming, input, screenshots, plus the happy emulator CLI and cross-machine approval rules.',
       },
+      {
+        title: 'Remote Desktop (Computer Use)',
+        description: 'Control macOS, Windows and Linux desktops in the unified Remote Devices workbench with H.264/WebRTC direct streaming, full mouse & keyboard input, and the happy computer CLI with batch execution.',
+      },
     ],
   },
   multiAgent: {

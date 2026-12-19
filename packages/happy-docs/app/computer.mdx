@@ -1,0 +1,40 @@
+---
+title: "Remote Desktop (Computer Use)"
+description: "Control macOS, Windows, and Linux desktops from the unified Remote Devices workbench or the happy computer CLI."
+---
+
+Happy Next lets you view and interact with macOS, Windows, and Linux desktops on any online machine inside the unified **Remote Devices** workbench, or automate desktop apps programmatically with `happy computer`.
+
+## Remote Devices workbench
+
+Open **Remote Devices** from the sidebar (desktop/web) to switch between mobile devices, remote desktop, and remote terminal on any online machine:
+
+- **Full desktop interaction** — click, drag, scroll, hover cursor tracking, and physical keyboard mapping across the display
+- **Real-time streaming** — tries **LAN direct** WebSocket or **WebRTC P2P** (with dynamic ICE server sync) first and falls back to the end-to-end-encrypted **cloud relay**
+- **Video encoding** — uses native H.264 on macOS and FFmpeg H.264 (with hardware encoder probing and a missing-ffmpeg notice) on Windows and Linux, with JPEG fallback when H.264/WebCodecs is unavailable
+- **Permissions guidance** — macOS surfaces guided setup prompts for Accessibility and Screen Recording permissions
+
+## CLI — `happy computer`
+
+`happy computer` controls desktop apps locally or on a remote machine with `--machine`:
+
+```bash
+happy computer doctor
+happy computer list-apps --machine <id>
+happy computer state "Google Chrome"
+happy computer click "Google Chrome" --element 12
+happy computer batch "Google Chrome" "click --element 12" "type hello"
+```
+
+Screenshots are **skipped by default** to keep agent loops fast and token-efficient. Pass `--screenshot` to capture a JPEG (max edge 1280) saved to disk and print only the file path (or add `--include-data` for inline base64).
+
+| Command | Purpose |
+|---------|---------|
+| `doctor` / `capabilities` | Diagnose permissions, helper binary, and platform capabilities |
+| `list-apps` / `list-windows` / `launch` | Discover and launch desktop apps and windows |
+| `state` / `screenshot` | Inspect the accessibility tree or capture a screenshot to disk |
+| `click`, `secondary-action`, `set-value`, `type`, `key`, `hotkey`, `paste`, `scroll`, `drag`, `wait` | Interact with elements or coordinates and wait for UI state |
+| `batch` | Run up to 20 steps under a single lock with one net accessibility diff |
+| `permissions` | Open the permission guidance window on macOS |
+
+Run `happy computer <command> --help` for the full option list of any subcommand.

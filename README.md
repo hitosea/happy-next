@@ -114,7 +114,11 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Terminals on this computer are reached directly through the local daemon rather than the server, so typing is immediate and an open terminal keeps working while the server is down, falling back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - The macOS title bar is a compact toolbar
 
-### Mobile Device Workbench
+### Remote Devices Workbench (Desktop & Mobile)
+- Unified **Remote Devices** panel combining remote desktop control (macOS, Windows, Linux), mobile devices (Android AVDs, iOS Simulators, USB iOS devices), and remote terminal in one place
+- Real-time desktop streaming via cloud relay, LAN direct WebSocket, or WebRTC P2P (with dynamic ICE server sync), using native H.264 on macOS, FFmpeg H.264 on Windows/Linux, and JPEG fallback
+- Full-display mouse and keyboard interaction with hover cursor tracking, physical keyboard mapping, and macOS permission guidance
+- New `happy computer` CLI for local or remote (`--machine`) desktop automation with accessibility tree snapshots, default-off screenshots (opt in with `--screenshot`), and locked multi-step `batch` execution
 - Control Android emulators (AVDs), iOS Simulators and USB-connected iOS devices from any online Mac or Linux machine in an independent device panel that stays connected across sessions and projects
 - Direct input forwarding — tap, drag, scroll, text input, Home/Back/Recents — plus rotate, screenshot capture with copy/save, an activity log, and device lifecycle controls (attach, detach, power off)
 - Five stream quality tiers (Smooth, Standard, HD, Ultra 60fps and Native), with a JPEG fallback when H.264/WebCodecs is unavailable and automatic recovery while switching quality

@@ -1,5 +1,15 @@
 # Changelog
 
+## Version 52 - 2026-12-19
+
+Happy Next v2.40.0 introduces cross-machine remote desktop control (`happy computer`) inside a unified Remote Devices workbench, brings native and FFmpeg H.264 streaming with WebRTC/LAN direct transport, adds locked multi-step `batch` execution with default-off screenshots, and speeds up CLI startup via lazy module loading.
+
+- Remote desktop & unified workbench: renamed the panel to Remote Devices, combining mobile devices, remote desktop (macOS / Windows / Linux) and remote terminal in one panel with full-display mouse and keyboard interaction, hover cursor tracking, physical keyboard mapping, and macOS permission guidance
+- Real-time desktop streaming: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS and FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows and Linux, plus JPEG fallback
+- CLI (`happy computer` & startup speed): new `happy computer` command (`doctor`, `capabilities`, `list-apps`, `list-windows`, `launch`, `state`, `screenshot`, `click`, `secondary-action`, `set-value`, `type`, `key`, `hotkey`, `paste`, `scroll`, `drag`, `wait`, `batch`, `permissions`) — screenshots are skipped by default and opted-in `--screenshot` saves to disk; `batch` runs up to 20 steps under one lock; lazy module loading speeds up CLI startup
+- Workbench UX refinements: platform-aware empty states, non-jittering refresh button, scrollable machine tabs, and cleaner copy
+- CLI: Happy CLI v0.32.0
+
 ## Version 51 - 2026-12-18
 
 Happy Next v2.39.0 brings a multi-machine mobile device workbench for Android emulators, iOS Simulators and physical iOS devices with direct P2P/LAN streaming, ordered cross-machine authorization rules with in-app approval, per-project agent and session settings, per-session Do Not Disturb, and WebRTC direct terminal streaming.

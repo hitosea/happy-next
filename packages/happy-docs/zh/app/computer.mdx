@@ -1,0 +1,40 @@
+---
+title: "远程桌面（Computer Use）"
+description: "在统一的远程设备工作台中或通过 happy computer CLI 操控 macOS、Windows 和 Linux 桌面。"
+---
+
+你可以在统一的**远程设备**工作台中查看并操控任意在线机器上的 macOS、Windows 和 Linux 桌面，也可以通过 `happy computer` CLI 让 AI Agent 自动化操控桌面应用。
+
+## 远程设备工作台
+
+在桌面端/网页端从侧边栏打开 **远程设备**，即可在同一面板中切换移动设备、远程桌面和远程终端：
+
+- **完整桌面交互** — 支持全屏点击、拖动、滚动、悬停光标追踪与物理键位映射
+- **实时串流** — 优先尝试**局域网直连** WebSocket 或 **WebRTC P2P**（支持动态 ICE 服务器同步），不可用时自动回落到端到端加密的**云端中继**
+- **视频编码** — macOS 使用原生 H.264，Windows / Linux 使用 FFmpeg H.264（支持硬件编码探测与缺 ffmpeg 提示），不可用 H.264/WebCodecs 时回退为 JPEG
+- **权限引导** — macOS 下提供辅助功能与录屏权限引导窗口
+
+## CLI —— `happy computer`
+
+`happy computer` 可在本机或通过 `--machine` 在远程机器上操控桌面应用：
+
+```bash
+happy computer doctor
+happy computer list-apps --machine <id>
+happy computer state "Google Chrome"
+happy computer click "Google Chrome" --element 12
+happy computer batch "Google Chrome" "click --element 12" "type hello"
+```
+
+默认情况下**不截图**，以降低延迟和 Token 消耗。显式传入 `--screenshot` 可将最大边长 1280 的 JPEG 截图保存到磁盘并仅输出路径（需要内联 base64 时可加 `--include-data`）。
+
+| 命令 | 用途 |
+|------|------|
+| `doctor` / `capabilities` | 诊断权限、辅助进程与平台能力 |
+| `list-apps` / `list-windows` / `launch` | 列出应用和窗口、启动应用 |
+| `state` / `screenshot` | 查看无障碍树快照或截图保存到磁盘 |
+| `click`、`secondary-action`、`set-value`、`type`、`key`、`hotkey`、`paste`、`scroll`、`drag`、`wait` | 元素/坐标交互与 UI 状态等待 |
+| `batch` | 在单次锁内连续执行最多 20 步操作，并返回净无障碍树 diff |
+| `permissions` | 打开 macOS 权限引导窗口 |
+
+运行 `happy computer <command> --help` 查看各子命令完整参数。

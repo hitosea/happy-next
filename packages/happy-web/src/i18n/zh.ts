@@ -90,6 +90,10 @@ export default {
         title: '移动设备工作台',
         description: '在应用中远程操控任意机器上的 Android 模拟器、iOS 模拟器与 iOS 真机——P2P/局域网直连串流、直接输入、截图，并配备 happy emulator CLI 与跨机审批规则。',
       },
+      {
+        title: '远程桌面（Computer Use）',
+        description: '在统一的远程设备工作台中操控 macOS、Windows 与 Linux 桌面，支持 H.264/WebRTC 直连串流、完整键鼠交互，以及支持单锁多步 batch 执行的 happy computer CLI。',
+      },
     ],
   },
   multiAgent: {

@@ -9,6 +9,7 @@ This document summarizes what changed in Happy Next compared to the original Hap
 | Area | What changed |
 |---|---|
 | Desktop apps | Direct-download macOS 12+ Universal and Windows x64/ARM64 clients with native windows, tray residency, notifications, shortcuts, diagnostics, and signed automatic updates |
+| Remote desktop | Cross-machine remote desktop control (macOS / Windows / Linux) in the unified Remote Devices workbench with H.264/WebRTC streaming and the `happy computer` CLI |
 | Apple Watch | Permission notifications you can act on, a watch app with your sessions, messages and dictated or quick replies, and a complication counting the sessions that need you |
 | Orchestrator | Multi-agent DAG task scheduling with per-task model, working directory, real-time monitoring, execution history, and linked run navigation |
 | Pending queue | Server-side message queue with auto-dispatch, queue panel UI, send-now, plus edit and pause/draft of queued messages |
@@ -52,6 +53,15 @@ Happy Next now ships as a native-feeling desktop client instead of requiring a b
 - **Direct local terminals**: terminals on this computer are reached directly through the local daemon rather than the server — typing is immediate, an open terminal keeps working while the server is down, and it falls back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - **Compact macOS title bar**: the macOS title bar is a compact toolbar
 - **Direct terminal P2P**: terminals try a WebRTC DataChannel P2P / LAN direct connection to the daemon's machine before falling back to the encrypted server relay
+
+## Remote Desktop (Computer Use)
+
+Control macOS, Windows, and Linux desktops from any online machine inside the unified **Remote Devices** workbench.
+
+- **Unified workbench**: combines remote desktop, mobile devices and remote terminal in one panel with platform-aware empty states and scrollable machine tabs
+- **Real-time streaming**: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS, FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows/Linux, and JPEG fallback
+- **Full desktop interaction**: full-display mouse and keyboard control, hover cursor tracking, physical keyboard mapping, and macOS Accessibility / Screen Recording permission guidance
+- **Agent CLI (`happy computer`)**: inspect accessibility trees (`state`), drive apps locally or remotely (`--machine`), skip screenshots by default (opt in with `--screenshot` saved to disk), and execute up to 20 steps under one lock via `batch`
 
 ## Mobile Device Workbench
 
