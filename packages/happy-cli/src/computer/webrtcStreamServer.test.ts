@@ -218,7 +218,31 @@ async function connectLoopbackPeer(
   const close = async (): Promise<void> => {
     clearInterval(pollTimer);
     try {
-      dc.close();
+      if (dc.readyState !== 'closed') {
+        const closedPromise = new Promise<void>((resolve) => {
+          let settled = false;
+          let sub: { unSubscribe: () => void } | undefined;
+          const finish = () => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            sub?.unSubscribe();
+            resolve();
+          };
+          const timer = setTimeout(finish, 2_000);
+          sub = dc.stateChanged.subscribe((state) => {
+            if (state === 'closed') {
+              finish();
+            }
+          });
+        });
+        dc.close();
+        await closedPromise;
+        // Let werift flush the SCTP close frame before tearing down the DTLS/UDP socket.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
     } catch {
       // Ignore close errors.
     }
