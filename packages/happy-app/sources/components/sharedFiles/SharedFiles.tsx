@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type Lay
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { showsAsImage, type SharedFile } from 'happy-wire';
+import { getMediaFileInfo, showsAsImage, type SharedFile } from 'happy-wire';
 import { Typography } from '@/constants/Typography';
 import { FileIcon } from '@/components/FileIcon';
 import { formatFileSize } from '@/components/FileAttachments';
@@ -15,6 +15,7 @@ import { sharedFileRpc } from '@/sync/sharedFiles';
 import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
 import { t } from '@/text';
 import { calculateChatImageSize, chatImageHitSlop, resolveChatImageMaxWidth } from './chatImageSize';
+import { SharedAudioCard, SharedVideoCard } from './SharedMedia';
 
 /**
  * A shared image in the chat. Its box takes the image's exact fitted dimensions before anything loads,
@@ -103,18 +104,28 @@ export const SharedFileList = React.memo(function SharedFileList(props: { sessio
     const gallery = useSessionImageGallery();
     return (
         <View style={styles.list}>
-            {props.files.map((file, index) => showsAsImage(file)
-                ? (
-                    <SharedImage
-                        key={file.path}
-                        sessionId={props.sessionId}
-                        file={file}
-                        onPress={gallery && props.messageId
-                            ? () => gallery.open({ kind: 'send', messageId: props.messageId!, index, file })
-                            : undefined}
-                    />
-                )
-                : <SharedFileCard key={file.path} sessionId={props.sessionId} file={file} />)}
+            {props.files.map((file, index) => {
+                if (showsAsImage(file)) {
+                    return (
+                        <SharedImage
+                            key={file.path}
+                            sessionId={props.sessionId}
+                            file={file}
+                            onPress={gallery && props.messageId
+                                ? () => gallery.open({ kind: 'send', messageId: props.messageId!, index, file })
+                                : undefined}
+                        />
+                    );
+                }
+                const media = getMediaFileInfo(file.name, file.mimeType);
+                if (media?.kind === 'audio') {
+                    return <SharedAudioCard key={file.path} sessionId={props.sessionId} file={file} />;
+                }
+                if (media?.kind === 'video') {
+                    return <SharedVideoCard key={file.path} sessionId={props.sessionId} file={file} />;
+                }
+                return <SharedFileCard key={file.path} sessionId={props.sessionId} file={file} />;
+            })}
         </View>
     );
 });

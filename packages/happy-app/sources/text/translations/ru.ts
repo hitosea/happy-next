@@ -1749,6 +1749,13 @@ export const ru: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Сохранить ${name}`,
+        play: ({ name }: { name: string }) => `Воспроизвести ${name}`,
+        pause: ({ name }: { name: string }) => `Приостановить ${name}`,
+        audio: 'Аудио',
+        video: 'Видео',
+        loading: 'Загрузка…',
+        playbackFailed: 'Не удалось воспроизвести файл',
+        loadFailed: 'Не удалось загрузить файл. Проверьте соединение и повторите попытку.',
     },
     sessionResources: {
         none: "Пока ничего нет",

@@ -1749,6 +1749,13 @@ export const pl: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Zapisz ${name}`,
+        play: ({ name }: { name: string }) => `Odtwórz ${name}`,
+        pause: ({ name }: { name: string }) => `Wstrzymaj ${name}`,
+        audio: 'Audio',
+        video: 'Wideo',
+        loading: 'Ładowanie…',
+        playbackFailed: 'Nie można odtworzyć tego pliku',
+        loadFailed: 'Nie udało się wczytać pliku. Sprawdź połączenie i spróbuj ponownie.',
     },
     sessionResources: {
         none: "Na razie brak",

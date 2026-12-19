@@ -1741,6 +1741,13 @@ export const ja: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `${name} を保存`,
+        play: ({ name }: { name: string }) => `${name} を再生`,
+        pause: ({ name }: { name: string }) => `${name} を一時停止`,
+        audio: '音声',
+        video: '動画',
+        loading: '読み込み中…',
+        playbackFailed: 'このファイルを再生できません',
+        loadFailed: 'ファイルを読み込めませんでした。接続を確認して再試行してください。',
     },
     sessionResources: {
         none: "まだありません",

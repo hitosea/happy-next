@@ -9,6 +9,7 @@ export * from './fileDownload';
 export * from './fileUpload';
 export * from './toolImagePreview';
 export * from './sharedFile';
+export * from './mediaFile';
 export * from './bashPermission';
 export * from './terminal';
 export * from './messageSearch';

@@ -1755,6 +1755,13 @@ export const en: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Save ${name}`,
+        play: ({ name }: { name: string }) => `Play ${name}`,
+        pause: ({ name }: { name: string }) => `Pause ${name}`,
+        audio: 'Audio',
+        video: 'Video',
+        loading: 'Loading…',
+        playbackFailed: 'Unable to play this file',
+        loadFailed: 'Failed to load this file. Check the connection and try again.',
     },
     sessionResources: {
         none: "Nothing yet",

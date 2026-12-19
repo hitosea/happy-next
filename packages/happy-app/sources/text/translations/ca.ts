@@ -1739,6 +1739,13 @@ export const ca: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Desa ${name}`,
+        play: ({ name }: { name: string }) => `Reprodueix ${name}`,
+        pause: ({ name }: { name: string }) => `Pausa ${name}`,
+        audio: 'Àudio',
+        video: 'Vídeo',
+        loading: 'Carregant…',
+        playbackFailed: 'No es pot reproduir aquest fitxer',
+        loadFailed: "No s'ha pogut carregar el fitxer. Comprova la connexió i torna-ho a provar.",
     },
     sessionResources: {
         none: "Encara res",

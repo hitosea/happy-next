@@ -1741,6 +1741,13 @@ export const zhHans: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `保存 ${name}`,
+        play: ({ name }: { name: string }) => `播放 ${name}`,
+        pause: ({ name }: { name: string }) => `暂停 ${name}`,
+        audio: '音频',
+        video: '视频',
+        loading: '加载中…',
+        playbackFailed: '无法播放此文件',
+        loadFailed: '文件加载失败，请检查连接后重试。',
     },
     sessionResources: {
         none: "暂无资源",

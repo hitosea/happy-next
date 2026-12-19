@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import type { SharedFile } from 'happy-wire';
+import { getMediaFileInfo, type SharedFile } from 'happy-wire';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
 import { FileIcon } from '@/components/FileIcon';
@@ -20,6 +20,7 @@ import { hapticsLight } from '@/components/haptics';
 import { peekCachedSharedFile } from '@/sync/sharedFileCache';
 import { useSharedImage } from '@/hooks/useSharedImage';
 import { useSessionResources } from '@/hooks/useSessionResources';
+import { SharedAudioCard, SharedVideoCard } from '@/components/sharedFiles/SharedMedia';
 import { useSession } from '@/sync/storage';
 import { loadSharedImage, sharedFileCacheKey, sharedFileRpc, type SharedFileRef } from '@/sync/sharedFiles';
 import { requestSessionMessageJump } from '@/sync/sessionMessageJump';
@@ -216,7 +217,6 @@ const SessionResourcesScreen = React.memo(function SessionResourcesScreen() {
     const router = useRouter();
     const { id } = useLocalSearchParams<{ id: string }>();
     const sessionId = id!;
-    const session = useSession(sessionId);
     const { resources, loading, partial } = useSessionResources(sessionId);
     const { width: windowWidth } = useWindowDimensions();
     const width = Math.min(windowWidth, layout.maxWidth);
@@ -279,7 +279,31 @@ const SessionResourcesScreen = React.memo(function SessionResourcesScreen() {
         }
         const { item } = row;
         if (item.kind === 'file' && item.source.type === 'shared') {
-            return <SharedFileRow sessionId={sessionId} file={item.source.file} subtitle={timeText(item.createdAt)} onLongPress={() => locateFromList(item)} />;
+            const { file } = item.source;
+            const media = getMediaFileInfo(file.name, file.mimeType);
+            if (media?.kind === 'audio') {
+                return (
+                    <SharedAudioCard
+                        variant="row"
+                        sessionId={sessionId}
+                        file={file}
+                        subtitle={timeText(item.createdAt)}
+                        onLongPress={() => locateFromList(item)}
+                    />
+                );
+            }
+            if (media?.kind === 'video') {
+                return (
+                    <SharedVideoCard
+                        variant="row"
+                        sessionId={sessionId}
+                        file={file}
+                        subtitle={timeText(item.createdAt)}
+                        onLongPress={() => locateFromList(item)}
+                    />
+                );
+            }
+            return <SharedFileRow sessionId={sessionId} file={file} subtitle={timeText(item.createdAt)} onLongPress={() => locateFromList(item)} />;
         }
         if (item.kind === 'file' && item.source.type === 'attachment') {
             const { attachment } = item.source;

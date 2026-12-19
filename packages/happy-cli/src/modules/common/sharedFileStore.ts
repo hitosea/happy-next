@@ -13,7 +13,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, f
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { extractMarkdownLocalImages, getFilePreviewType, getSendFilePaths, type SharedFile, type SharedImage } from 'happy-wire';
+import { extractMarkdownLocalImages, getFilePreviewType, getMediaFileInfo, getSendFilePaths, type SharedFile, type SharedImage } from 'happy-wire';
 import { configuration } from '@/configuration';
 import { logger } from '@/ui/logger';
 import { IMAGE_INFO_HEAD_BYTES, readImageInfo } from './imageInfo';
@@ -45,7 +45,6 @@ const extensionMimeTypes: Record<string, string> = {
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav',
 };
 
 /**
@@ -74,11 +73,13 @@ export function grantSharedFile(
         const grant: SharedFileGrant = { path, realPath, dev: info.dev, ino: info.ino };
         writeFileSync(grantPath(sessionId, path), JSON.stringify(grant), { mode: 0o600 });
         const extension = basename(path).split('.').pop()?.toLowerCase() ?? '';
+        const preview = getFilePreviewType(path);
+        const media = getMediaFileInfo(path);
         return {
             path,
             name: basename(path),
             size: info.size,
-            mimeType: image?.mimeType ?? getFilePreviewType(path)?.mimeType ?? extensionMimeTypes[extension],
+            mimeType: image?.mimeType ?? preview?.mimeType ?? media?.mimeType ?? extensionMimeTypes[extension],
             ...(image ? { image: { width: image.width, height: image.height }, thumbnail: thumbnailsSupported() } : {}),
             version: createHash('sha256').update(`${realPath}:${info.ino}:${info.size}:${info.mtimeMs}`).digest('hex').slice(0, 16),
         };

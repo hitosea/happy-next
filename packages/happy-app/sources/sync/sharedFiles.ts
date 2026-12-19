@@ -1,9 +1,9 @@
-import type { FilePreviewChunkResponse, OpenFileDownloadResponse, OpenFilePreviewResponse, OpenSharedFileRequest, SharedFileVariant } from 'happy-wire';
+import { getMediaFileInfo, type FilePreviewChunkResponse, type OpenFileDownloadResponse, type OpenFilePreviewResponse, type OpenSharedFileRequest, type SharedFile, type SharedFileVariant } from 'happy-wire';
 import { apiSocket } from './apiSocket';
 import { storage } from './storage';
 import { loadFilePreview } from '@/components/FilePreview/loadFilePreview';
-import type { DownloadRpc } from '@/components/FilePreview/downloadFile';
-import { cacheSharedFile, readCachedSharedFile } from './sharedFileCache';
+import { downloadFile, type DownloadProgress, type DownloadRpc } from '@/components/FilePreview/downloadFile';
+import { cacheSharedFile, createSharedFileCacheWriter, peekCachedSharedFile, readCachedSharedFile } from './sharedFileCache';
 
 /**
  * Files an agent shared, fetched from the session's machine. The daemon is asked first, so a file
@@ -40,6 +40,50 @@ export type SharedFileRef = { path: string; version: string } | { callId: string
 
 export function sharedFileCacheKey(sessionId: string, ref: SharedFileRef, variant: SharedFileVariant) {
     return JSON.stringify('callId' in ref ? [sessionId, 'call', ref.callId, variant] : [sessionId, ref.path, ref.version, variant]);
+}
+
+export function sharedFileMediaCacheKey(sessionId: string, file: Pick<SharedFile, 'path' | 'version'>) {
+    return sharedFileCacheKey(sessionId, { path: file.path, version: file.version }, 'original');
+}
+
+/** The local URI of a cached audio/video shared file, without waiting; null when not downloaded yet. */
+export function peekSharedFileMediaUri(sessionId: string, file: Pick<SharedFile, 'path' | 'version'>): string | null {
+    return peekCachedSharedFile(sharedFileMediaCacheKey(sessionId, file));
+}
+
+/**
+ * Fetch a shared audio/video file into the device cache and return its local URI. Chunks stream to
+ * disk (or an IndexedDB-backed Blob on web), so large recordings never sit whole in memory during
+ * transfer, and a later play reuses the cached copy without touching the network.
+ */
+export async function loadSharedFileMedia(
+    sessionId: string,
+    file: SharedFile,
+    signal: AbortSignal,
+    onProgress: (progress: DownloadProgress) => void,
+): Promise<string> {
+    const key = sharedFileMediaCacheKey(sessionId, file);
+    const cached = await readCachedSharedFile(key);
+    if (cached) return cached;
+    const media = getMediaFileInfo(file.name, file.mimeType);
+    const mimeType = media?.mimeType ?? file.mimeType ?? '';
+    const writer = createSharedFileCacheWriter(key, file.name, mimeType);
+    try {
+        await downloadFile(
+            { sessionId, path: file.path, variant: 'original' as const },
+            sharedFileRpc(sessionId),
+            signal,
+            {
+                start: (metadata) => writer.start({ path: metadata.path, mimeType: mimeType || metadata.mimeType }),
+                write: (data) => writer.write(data),
+            },
+            onProgress,
+        );
+        return await writer.commit();
+    } catch (error) {
+        writer.abort();
+        throw error;
+    }
 }
 
 // The chat list asks for every visible image at once; a few transfers at a time keep the socket

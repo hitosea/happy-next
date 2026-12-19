@@ -1740,6 +1740,13 @@ export const zhHant: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `儲存 ${name}`,
+        play: ({ name }: { name: string }) => `播放 ${name}`,
+        pause: ({ name }: { name: string }) => `暫停 ${name}`,
+        audio: '音訊',
+        video: '影片',
+        loading: '載入中…',
+        playbackFailed: '無法播放此檔案',
+        loadFailed: '檔案載入失敗，請檢查連線後重試。',
     },
     sessionResources: {
         none: "暫無資源",

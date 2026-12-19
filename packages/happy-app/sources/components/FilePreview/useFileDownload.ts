@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { OpenFileDownloadRequest } from 'happy-wire';
 import { Modal } from '@/modal';
@@ -15,6 +15,7 @@ import {
 } from '@/sync/ops';
 import { downloadFile, downloadFileName, type DownloadMetadata, type DownloadProgress, type DownloadSink } from './downloadFile';
 import { FilePreviewLoadError, type LoadedFilePreview } from './loadFilePreview';
+import { openFileWriteSink, type FileWriteSink } from '@/utils/fileWriteSink';
 
 export function useFileDownload(
     sessionId: string,
@@ -65,9 +66,9 @@ export function useDownloadAndShare(
         const controller = new AbortController();
         active.current = controller;
         setProgress({ received: 0, total: null });
-        let file: File | undefined;
+        let fileSink: FileWriteSink | null = null;
+        const getFileSink = (): FileWriteSink | null => fileSink;
         let directory: Directory | undefined;
-        let handle: ReturnType<File['open']> | undefined;
         const parts: Uint8Array<ArrayBuffer>[] = [];
         try {
             if (Platform.OS !== 'web' && !(await Sharing.isAvailableAsync()))
@@ -76,15 +77,15 @@ export function useDownloadAndShare(
                 start: (metadata: { path: string }) => {
                     if (Platform.OS !== 'web') {
                         const temporary = new Directory(Paths.cache, `download-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-                        temporary.create();
                         directory = temporary;
-                        file = new File(directory, downloadFileName(metadata.path));
-                        file.create({ overwrite: false });
-                        handle = file.open();
+                        fileSink = openFileWriteSink(directory, downloadFileName(metadata.path), {
+                            createDirectory: true,
+                        });
                     }
                 },
                 write: (bytes: Uint8Array<ArrayBuffer>) => {
-                    if (handle) handle.writeBytes(bytes);
+                    const sink = getFileSink();
+                    if (sink) sink.write(bytes);
                     else parts.push(bytes);
                 },
             };
@@ -101,8 +102,8 @@ export function useDownloadAndShare(
                     if (!controller.signal.aborted) setProgress(value);
                 });
             }
-            handle?.close();
-            handle = undefined;
+            const activeFileSink = getFileSink();
+            activeFileSink?.close();
             if (controller.signal.aborted) return;
             if (Platform.OS === 'web') {
                 const url = URL.createObjectURL(new Blob(parts, { type: metadata.mimeType }));
@@ -116,8 +117,8 @@ export function useDownloadAndShare(
                     anchor.remove();
                     setTimeout(() => URL.revokeObjectURL(url), 1000);
                 }
-            } else if (file) {
-                await Sharing.shareAsync(file.uri, {
+            } else if (activeFileSink) {
+                await Sharing.shareAsync(activeFileSink.uri, {
                     mimeType: metadata.mimeType,
                     dialogTitle: downloadFileName(metadata.path),
                 });
@@ -129,7 +130,7 @@ export function useDownloadAndShare(
                     : error instanceof FilePreviewLoadError && error.code === 'denied'
                         ? t('files.preview.denied') : t('files.preview.downloadFailed'));
         } finally {
-            try { handle?.close(); } catch { /* Cleanup must not mask the transfer error. */ }
+            getFileSink()?.close();
             try { if (directory?.exists) directory.delete(); } catch { /* Temporary cache is safe to remove later. */ }
             if (active.current === controller) {
                 active.current = null;

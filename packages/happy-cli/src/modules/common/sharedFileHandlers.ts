@@ -18,6 +18,7 @@ import {
     SHARED_IMAGE_INLINE_LIMIT,
     filePreviewChunkRequestSchema,
     getFilePreviewType,
+    getMediaFileInfo,
     openSharedFileRequestSchema,
     type FilePreviewChunkResponse,
     type FilePreviewFailure,
@@ -89,10 +90,11 @@ export function createSharedFileHandlers(ownSessionId?: string) {
                 const limit = imageMime ? FILE_PREVIEW_BINARY_LIMIT : FILE_DOWNLOAD_LIMIT;
                 if (info.size > limit) throw new SharedFileError('too_large', `File exceeds ${limit / 1024 / 1024} MiB`);
                 const preview = getFilePreviewType(grant.path);
+                const media = getMediaFileInfo(grant.path);
                 return {
                     data: await readWhole(handle, info.size, info.mtimeMs),
                     kind: imageMime ? 'image' as const : preview?.kind ?? 'file' as const,
-                    mimeType: imageMime ?? preview?.mimeType ?? 'application/octet-stream',
+                    mimeType: imageMime ?? preview?.mimeType ?? media?.mimeType ?? 'application/octet-stream',
                 };
             }
             if (!imageMime) throw new SharedFileError('denied', 'not_an_image');

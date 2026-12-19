@@ -205,6 +205,15 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="session/[id]/media"
+                options={{
+                    headerShown: false,
+                    animation: 'fade',
+                    presentation: 'transparentModal',
+                    contentStyle: { backgroundColor: 'transparent' },
+                }}
+            />
+            <Stack.Screen
                 name="session/[id]/browser"
                 options={{
                     ...softHeaderOptions,

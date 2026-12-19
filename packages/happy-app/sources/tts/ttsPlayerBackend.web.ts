@@ -1,4 +1,5 @@
 import { prepareSpeechStream } from '@/sync/apiHappyVoice';
+import { createPrimedAudioElement } from '@/utils/webAudioUnlock';
 import { playResumableStream, type SourceEvents, type StreamSource } from './resumableStream';
 import type { PlaybackCallbacks, PlaybackHandle } from './types';
 
@@ -7,18 +8,12 @@ import type { PlaybackCallbacks, PlaybackHandle } from './types';
 // activation, and queue auto-advance happens outside any gesture — a fresh
 // element per item (the pre-queue approach) would go silent after item one.
 
-// ~1ms of silence, used to prime the element inside the tap gesture: Safari
-// needs a play() that actually starts to mark the element user-activated
-// (src-less play() just rejects).
-const SILENT_WAV = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
-
 let audioEl: HTMLAudioElement | null = null;
 
 /** Create + unlock the shared element; must run synchronously inside a tap. */
 export function primeForGesture() {
     if (audioEl) return;
-    audioEl = new Audio(SILENT_WAV);
-    audioEl.play().catch(() => { /* priming is best-effort */ });
+    audioEl = createPrimedAudioElement();
 }
 
 /** Point the shared element at one stream source; resumes reuse the element. */

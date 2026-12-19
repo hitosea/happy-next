@@ -70,3 +70,45 @@ export async function cacheSharedFile(key: string, data: Uint8Array, mimeType: s
         .catch(() => {});
     return urlFor(key, blob);
 }
+
+type SharedFileCacheWriter = {
+    start: (metadata: { path: string; mimeType: string }) => void;
+    write: (data: Uint8Array<ArrayBuffer>) => void;
+    commit: () => Promise<string>;
+    abort: () => void;
+};
+
+/** Accumulates the file's chunks as a Blob, then keeps it in IndexedDB for the next visit. */
+export function createSharedFileCacheWriter(key: string, _name: string, mimeType: string): SharedFileCacheWriter {
+    let parts: Uint8Array<ArrayBuffer>[] = [];
+    let resolvedMime = mimeType;
+    let started = false;
+    let aborted = false;
+    return {
+        start(metadata) {
+            parts = [];
+            resolvedMime = mimeType || metadata.mimeType;
+            started = true;
+            aborted = false;
+        },
+        write(data) {
+            if (aborted || !started) return;
+            parts.push(data);
+        },
+        async commit() {
+            if (aborted || !started) throw new Error('Cache writer closed');
+            const blob = new Blob(parts as Uint8Array<ArrayBuffer>[], { type: resolvedMime });
+            parts = [];
+            started = false;
+            await run('readwrite', (store) => store.put({ key, blob, size: blob.size, usedAt: Date.now() } satisfies Entry))
+                .then(evict)
+                .catch(() => {});
+            return urlFor(key, blob);
+        },
+        abort() {
+            aborted = true;
+            started = false;
+            parts = [];
+        },
+    };
+}

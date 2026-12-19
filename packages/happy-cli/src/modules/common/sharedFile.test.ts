@@ -83,6 +83,18 @@ describe('shared file grants', () => {
         const input = shareSendFileInput('s1', workspace, { files: [{ path: 'report.pdf' }, { path: '/nope/x.zip' }] }) as { _files: unknown[] };
         expect(input._files).toEqual([expect.objectContaining({ name: 'report.pdf', size: 8, mimeType: 'application/pdf' })]);
     });
+
+    it('describes audio and video media with playable MIME types', async () => {
+        await writeFile(join(workspace, 'voice.m4a'), 'fake-audio');
+        await writeFile(join(workspace, 'clip.mp4'), 'fake-video');
+        const input = shareSendFileInput('s1', workspace, {
+            files: [{ path: 'voice.m4a' }, { path: 'clip.mp4' }],
+        }) as { _files: unknown[] };
+        expect(input._files).toEqual([
+            expect.objectContaining({ name: 'voice.m4a', mimeType: 'audio/mp4' }),
+            expect.objectContaining({ name: 'clip.mp4', mimeType: 'video/mp4' }),
+        ]);
+    });
 });
 
 describe('shared file RPC', () => {
@@ -132,6 +144,16 @@ describe('shared file RPC', () => {
 
         expect(await fetchAll(handlers, { sessionId: 's1', path: small, variant: 'thumbnail' })).toMatchObject({ success: true, mimeType: 'image/png' });
         expect(await handlers.open({ sessionId: 's1', path: large, variant: 'thumbnail' })).toMatchObject({ success: false, code: 'too_large' });
+    });
+
+    it('serves an audio file with its media MIME type and bytes', async () => {
+        const path = join(workspace, 'sample.m4a');
+        const data = Buffer.from('fake-m4a-bytes');
+        await writeFile(path, data);
+        grantSharedFile('s1', workspace, path);
+        const opened = await fetchAll(createSharedFileHandlers(), { sessionId: 's1', path, variant: 'original' });
+        expect(opened).toMatchObject({ success: true, kind: 'file', mimeType: 'audio/mp4' });
+        expect((opened as { data: Buffer }).data.equals(data)).toBe(true);
     });
 });
 

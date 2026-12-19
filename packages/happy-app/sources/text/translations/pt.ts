@@ -1739,6 +1739,13 @@ export const pt: TranslationStructure = {
 
     sharedFiles: {
         save: ({ name }: { name: string }) => `Salvar ${name}`,
+        play: ({ name }: { name: string }) => `Reproduzir ${name}`,
+        pause: ({ name }: { name: string }) => `Pausar ${name}`,
+        audio: 'Áudio',
+        video: 'Vídeo',
+        loading: 'Carregando…',
+        playbackFailed: 'Não foi possível reproduzir este arquivo',
+        loadFailed: 'Falha ao carregar o arquivo. Verifique a conexão e tente novamente.',
     },
     sessionResources: {
         none: "Nada ainda",
