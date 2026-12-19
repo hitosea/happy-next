@@ -27,12 +27,12 @@ describe('remote machine CLI --help consistency', () => {
 
     it('documents all remote-capable commands and readiness fields in `happy context --help`', async () => {
         const help = await capturePlatformHelp('context', ['--help']);
-        for (const cmd of ['happy subsession', 'happy session', 'happy schedule', 'happy exec', 'happy transfer', 'happy emulator']) {
+        for (const cmd of ['happy subsession', 'happy session', 'happy schedule', 'happy exec', 'happy transfer', 'happy emulator', 'happy computer']) {
             expect(help).toContain(cmd);
         }
         expect(help).toContain('`shellReady`');
         expect(help).toContain('`dispatchReady`');
-        expect(help).toContain('`online` (for `happy emulator`)');
+        expect(help).toContain('`online` (for `happy emulator` / `happy computer`)');
         expect(help).toContain('`happy schedule create` also works for offline machines');
         expect(help).toContain('Filter by machine ID from `happy context`');
     });
