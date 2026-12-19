@@ -14,6 +14,7 @@ import { machineUpdateHandler } from "./socket/machineUpdateHandler";
 import { accessKeyHandler } from "./socket/accessKeyHandler";
 import { terminalStreamHandler } from "./socket/terminalStreamHandler";
 import { emulatorStreamHandler } from "./socket/emulatorStreamHandler";
+import { computerStreamHandler } from "./socket/computerStreamHandler";
 import { cleanupUserRpcSocket, getOrCreateUserRpcListeners } from "./socket/rpcRegistry";
 
 export function startSocket(app: Fastify) {
@@ -196,6 +197,7 @@ export function startSocket(app: Fastify) {
         accessKeyHandler(userId, socket);
         terminalStreamHandler(userId, socket, connection);
         emulatorStreamHandler(userId, socket, connection);
+        computerStreamHandler(userId, socket, connection);
 
         // Ready
         log({ module: 'websocket' }, `User connected: ${userId}`);

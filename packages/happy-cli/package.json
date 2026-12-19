@@ -62,12 +62,13 @@
     "bin",
     "scripts",
     "tools",
+    "native",
     "package.json"
   ],
   "scripts": {
     "why do we need to build before running tests / dev?": "We need the binary to be built so we run daemon commands which directly run the binary - we don't want them to go out of sync or have custom spawn logic depending how we started happy",
     "typecheck": "tsc --noEmit",
-    "build": "shx rm -rf dist && npx tsc --noEmit && pkgroll",
+    "build": "shx rm -rf dist && npx tsc --noEmit && pkgroll && node -e \"const fs=require('fs'); if(fs.existsSync('native')) fs.cpSync('native','dist/native',{recursive:true});\"",
     "test": "$npm_execpath run build && vitest run",
     "test:integration": "$npm_execpath run build && vitest run --config vitest.integration.config.ts",
     "start": "$npm_execpath run build && node ./bin/happy.mjs",

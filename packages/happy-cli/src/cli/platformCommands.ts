@@ -210,8 +210,8 @@ const CONTEXT_HELP = `Usage: happy context [--machine <id>] [--pretty]
 Discover current session environment, online machines, installed AI providers,
 available model/effort modes, and valid permission modes.
 
-Shared discovery command for \`happy subsession\`, \`happy session\`, \`happy schedule\`, \`happy exec\`, \`happy transfer\`, and \`happy emulator\`.
-Machine readiness fields: \`shellReady\` (for \`happy exec\` / \`happy transfer\`), \`dispatchReady\` (for \`happy session create\` / \`happy subsession create\`), \`online\` (for \`happy emulator\`). \`happy schedule create\` also works for offline machines.
+Shared discovery command for \`happy subsession\`, \`happy session\`, \`happy schedule\`, \`happy exec\`, \`happy transfer\`, \`happy emulator\`, and \`happy computer\`.
+Machine readiness fields: \`shellReady\` (for \`happy exec\` / \`happy transfer\`), \`dispatchReady\` (for \`happy session create\` / \`happy subsession create\`), \`online\` (for \`happy emulator\` / \`happy computer\`). \`happy schedule create\` also works for offline machines.
 
 Options:
   --machine <id>  ${MACHINE_ID_FILTER_HELP}

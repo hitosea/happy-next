@@ -193,6 +193,16 @@ export type EmulatorPlatformAvailability = z.infer<typeof EmulatorPlatformAvaila
 export const EmulatorHostPlatformSchema = z.enum(['darwin', 'linux', 'win32', 'unknown']);
 export type EmulatorHostPlatform = z.infer<typeof EmulatorHostPlatformSchema>;
 
+export const EmulatorIceServerSchema = z.union([
+  z.string().trim().min(1),
+  z.object({
+    urls: z.union([z.string().trim().min(1), z.array(z.string().trim().min(1)).min(1)]),
+    username: z.string().optional(),
+    credential: z.string().optional(),
+  }),
+]);
+export type EmulatorIceServer = z.infer<typeof EmulatorIceServerSchema>;
+
 export const EmulatorDirectStreamEndpointSchema = z.object({
   /** Candidate direct WebSocket URLs (loopback + LAN IPv4), e.g. `ws://192.168.1.10:54321/emulator`. */
   urls: z.array(z.string().trim().min(1)).default([]),
@@ -202,6 +212,8 @@ export const EmulatorDirectStreamEndpointSchema = z.object({
   version: z.number().int().positive().default(1),
   /** Whether the daemon supports WebRTC DataChannel P2P direct streaming (enables HTTPS cross-machine LAN & WAN P2P). */
   webrtc: z.boolean().optional(),
+  /** Optional ICE servers (STUN/TURN) advertised by the daemon for P2P NAT traversal. */
+  iceServers: z.array(EmulatorIceServerSchema).optional(),
 });
 export type EmulatorDirectStreamEndpoint = z.infer<typeof EmulatorDirectStreamEndpointSchema>;
 

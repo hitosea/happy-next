@@ -125,3 +125,64 @@ describe('localSettings emulator workbench state', () => {
         expect(parsed.emulatorActiveDeviceByMachine).toEqual({});
     });
 });
+
+describe('localSettings computer workbench state', () => {
+    it('defaults to closed panel, no remembered machine/target, empty quality/foreground maps', () => {
+        expect(localSettingsDefaults.computerPanelOpen).toBe(false);
+        expect(localSettingsDefaults.computerSelectedMachineId).toBeNull();
+        expect(localSettingsDefaults.computerQualityByMachine).toEqual({});
+        expect(localSettingsDefaults.computerTargetByMachine).toEqual({});
+        expect(localSettingsDefaults.computerForegroundByMachine).toEqual({});
+
+        const parsed = localSettingsParse({});
+        expect(parsed.computerPanelOpen).toBe(false);
+        expect(parsed.computerSelectedMachineId).toBeNull();
+        expect(parsed.computerQualityByMachine).toEqual({});
+        expect(parsed.computerTargetByMachine).toEqual({});
+        expect(parsed.computerForegroundByMachine).toEqual({});
+    });
+
+    it('preserves panel width, selected machine, targets, quality, and foreground mode across persistence parsing', () => {
+        const parsed = localSettingsParse({
+            computerPanelOpen: true,
+            computerSelectedMachineId: 'machine_b',
+            computerQualityByMachine: {
+                machine_a: 'smooth',
+                machine_b: 'hd60',
+            },
+            computerTargetByMachine: {
+                machine_a: { kind: 'display' },
+                machine_b: {
+                    kind: 'window',
+                    app: 'com.apple.Safari',
+                    windowId: 'win-9',
+                    windowIndex: 1,
+                },
+            },
+            computerForegroundByMachine: {
+                machine_a: false,
+                machine_b: true,
+            },
+        });
+
+        expect(parsed.computerPanelOpen).toBe(true);
+        expect(parsed.computerSelectedMachineId).toBe('machine_b');
+        expect(parsed.computerQualityByMachine).toEqual({
+            machine_a: 'smooth',
+            machine_b: 'hd60',
+        });
+        expect(parsed.computerTargetByMachine).toEqual({
+            machine_a: { kind: 'display' },
+            machine_b: {
+                kind: 'window',
+                app: 'com.apple.Safari',
+                windowId: 'win-9',
+                windowIndex: 1,
+            },
+        });
+        expect(parsed.computerForegroundByMachine).toEqual({
+            machine_a: false,
+            machine_b: true,
+        });
+    });
+});

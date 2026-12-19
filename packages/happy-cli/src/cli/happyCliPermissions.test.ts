@@ -46,6 +46,15 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'happy emulator -m "Mac mini" status',
             'happy emulator --machine=m1 ax --format flat',
             'happy emulator -m m1 logs --lines 50',
+            'happy computer --help',
+            'happy computer help',
+            'happy computer -m "Mac mini" doctor',
+            'happy computer --machine=m1 capabilities --json',
+            'happy computer list-apps --query Safari',
+            'happy computer list-windows Safari',
+            'happy computer state Safari --full-tree',
+            'happy computer get-app-state Safari',
+            'happy computer screenshot Safari',
             '/usr/local/bin/happy status --json',
             'happy-next status --json',
         ];
@@ -89,6 +98,15 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'happy emulator -m "Mac mini" tap 0.5 0.5',
             'happy emulator --machine "Mac mini" start --platform ios',
             'happy emulator -m "Mac mini" logs --clear',
+            'happy computer screenshot Safari --output shot.png',
+            'happy computer screenshot Safari -o shot.png',
+            'happy computer screenshot Safari --save-path shot.png',
+            'happy computer state Safari --save-path shot.png',
+            'happy computer launch Safari',
+            'happy computer -m "Mac mini" click Safari --element 12',
+            'happy computer type Safari "hello"',
+            'happy computer permissions',
+            'happy computer setup-permissions --locale zh-Hans',
             'happy daemon stop',
             'happy auth logout',
             'happy login',
@@ -116,6 +134,9 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
             'HAPPY_SESSION_BRIDGE_TOKEN=fake happy session list',
             'happy status --output /tmp/leak.json',
             'happy session list --out=/tmp/leak.json',
+            'happy computer unknown-subcmd',
+            'happy computer -m',
+            'happy computer doctor --eval foo',
             'happy status "unterminated',
         ];
         for (const cmd of unsafe) {
@@ -149,5 +170,13 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
         expect(isAutoApprovedHappyCliToolCall('Write', {
             command: 'happy status',
         })).toBe(false);
+    });
+
+    it('classifies happy computer screenshot with and without output flags accurately', () => {
+        expect(classifyHappyCliCommand('happy computer screenshot Safari').kind).toBe('read-only');
+        expect(classifyHappyCliCommand('happy computer screenshot Safari --output shot.png').kind).toBe('write');
+        expect(classifyHappyCliCommand('happy computer screenshot Safari -o shot.png').kind).toBe('write');
+        expect(classifyHappyCliCommand('happy computer screenshot Safari --save-path shot.png').kind).toBe('write');
+        expect(classifyHappyCliCommand('happy computer permissions').kind).toBe('write');
     });
 });

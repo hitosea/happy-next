@@ -24,6 +24,7 @@ import {
     clearEmulatorSessionError,
     completeEmulatorQualitySwitch,
     copyEmulatorScreenshot,
+    DESKTOP_DEVICE_ID,
     detachEmulatorDevice,
     dismissEmulatorNotice,
     dismissEmulatorScreenshot,
@@ -31,6 +32,7 @@ import {
     EMULATOR_PANEL_DEFAULT_WIDTH,
     emulatorSessionKey,
     inferMachinePlatform,
+    isDesktopDeviceId,
     machineDisplayName,
     recordEmulatorLog,
     refreshMachineDevices,
@@ -39,6 +41,7 @@ import {
     selectEmulatorMachine,
     setEmulatorPanelOpen,
     setEmulatorQuality,
+    setMachineActiveDevice,
     shutdownEmulatorDevice,
     triggerEmulatorButton,
     typeEmulatorText,
@@ -72,9 +75,34 @@ import {
     ActivityLogIcon,
     ClosePanelIcon,
     EmulatorPhoneIcon,
+    FullscreenPanelIcon,
     RefreshDevicesIcon,
+    RemoteDevicesIcon,
     RotateOrientationIcon,
+    TerminalDeviceIcon,
 } from './EmulatorIcons';
+import { useOpenTerminal } from '@/hooks/useOpenTerminal';
+import { ComputerMonitorIcon } from '@/computer/ComputerIcons';
+import { ComputerDeviceView, type ComputerDeviceStatus } from '@/computer/ComputerDeviceView';
+import {
+    COMPUTER_PANEL_DEFAULT_WIDTH,
+    removeComputerSession,
+    selectComputerMachine,
+    useComputerRuntime,
+} from '@/computer/computerPanelState';
+import { summarizeComputerDoctor } from '@/computer/computerTypes';
+import { useComputerPanelAvailable } from '@/computer/useComputerPanelAvailable';
+
+function machinePlatformLabel(platform: 'darwin' | 'linux' | 'win32'): string {
+    switch (platform) {
+        case 'darwin':
+            return 'macOS';
+        case 'win32':
+            return 'Windows';
+        default:
+            return 'Linux';
+    }
+}
 
 function holdCursor(cursor: 'col-resize'): void {
     if (typeof document === 'undefined') return;
@@ -249,6 +277,8 @@ const MachineSegmentedTabs = memo(({
     const scrollRef = useRef<ScrollView>(null);
     const viewportRef = useRef<View>(null);
     const scrollStateRef = useRef({ scrollX: 0, containerW: 0, contentW: 0 });
+    const itemNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+    const didMountScrollRef = useRef(false);
     const [fade, setFade] = useState({ left: false, right: false });
 
     const useEqualFlex = options.length <= 2;
@@ -264,22 +294,45 @@ const MachineSegmentedTabs = memo(({
         setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
     }, []);
 
+    // Only scroll the active tab into view on initial mount or when selectedId changes.
+    useEffect(() => {
+        if (Platform.OS !== 'web' || useEqualFlex) return undefined;
+        const isFirst = !didMountScrollRef.current;
+        didMountScrollRef.current = true;
+        const raf = requestAnimationFrame(() => {
+            const tabEl = itemNodesRef.current.get(selectedId);
+            if (tabEl && typeof tabEl.scrollIntoView === 'function') {
+                tabEl.scrollIntoView({
+                    block: 'nearest',
+                    inline: 'nearest',
+                    behavior: isFirst ? 'auto' : 'smooth',
+                });
+            }
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [selectedId, useEqualFlex]);
+
     useEffect(() => {
         if (Platform.OS !== 'web' || useEqualFlex) return undefined;
         const node = viewportRef.current as unknown as HTMLElement | null;
         if (!node || typeof node.addEventListener !== 'function') return undefined;
 
         const onWheel = (event: WheelEvent) => {
-            const { scrollX, containerW, contentW } = scrollStateRef.current;
-            if (contentW <= containerW + 2) return;
-            const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-            if (!delta) return;
-            const maxScroll = Math.max(0, contentW - containerW);
-            const nextX = Math.max(0, Math.min(maxScroll, scrollX + delta));
-            if (nextX !== scrollX) {
+            // Let native horizontal trackpad / shift-wheel scrolling run untouched.
+            if (Math.abs(event.deltaX) >= Math.abs(event.deltaY) || !event.deltaY) {
+                return;
+            }
+            const scrollEl = (
+                scrollRef.current as unknown as { getScrollableNode?: () => HTMLElement | null } | null
+            )?.getScrollableNode?.();
+            if (!scrollEl || scrollEl.scrollWidth <= scrollEl.clientWidth + 2) return;
+            const prevLeft = scrollEl.scrollLeft;
+            const maxScroll = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+            const nextLeft = Math.max(0, Math.min(maxScroll, prevLeft + event.deltaY));
+            if (nextLeft !== prevLeft) {
                 event.preventDefault();
-                scrollRef.current?.scrollTo({ x: nextX, animated: false });
-                syncFade(nextX, containerW, contentW);
+                scrollEl.scrollLeft = nextLeft;
+                syncFade(nextLeft, scrollEl.clientWidth, scrollEl.scrollWidth);
             }
         };
 
@@ -309,7 +362,22 @@ const MachineSegmentedTabs = memo(({
         return (
             <Pressable
                 key={item.id}
-                ref={setWebTooltip(item.name)}
+                ref={(node: any) => {
+                    if (Platform.OS === 'web') {
+                        if (node && typeof node === 'object') {
+                            const el = node as HTMLElement;
+                            if (el.style) {
+                                // Leave peek room (~44px, past the 22-26px edge fade) so adjacent tabs stay visible on scrollIntoView.
+                                el.style.scrollMarginLeft = '44px';
+                                el.style.scrollMarginRight = '44px';
+                            }
+                            itemNodesRef.current.set(item.id, el);
+                        } else {
+                            itemNodesRef.current.delete(item.id);
+                        }
+                    }
+                    setWebTooltip(item.name)?.(node);
+                }}
                 accessibilityLabel={item.name}
                 onPress={() => onSelect(item)}
                 style={({ hovered }: any) => [
@@ -417,8 +485,7 @@ function renderAvailabilityHints(
     if (
         machinePlatform === 'darwin' ||
         iosStatus.available ||
-        iosStatus.physicalAvailable ||
-        availability.ios.reason
+        iosStatus.physicalAvailable
     ) {
         rows.push({
             key: 'ios',
@@ -465,6 +532,8 @@ function renderAvailabilityHints(
 export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; containerWidth: number }) => {
     const { theme } = useUnistyles();
     const headerHeight = useHeaderHeight();
+    const computerAvailable = useComputerPanelAvailable();
+    const { openMachine: openMachineTerminal } = useOpenTerminal();
     const machines = useAllMachines();
     const machineMap = useMemo(() => {
         const map: Record<string, (typeof machines)[number]> = {};
@@ -483,6 +552,9 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     const latestScreenshot = useEmulatorRuntime((s) => s.latestScreenshot);
     const capturingScreenshot = useEmulatorRuntime((s) => s.capturingScreenshot);
     const actionNotice = useEmulatorRuntime((s) => s.actionNotice);
+
+    const computerSessionsByTarget = useComputerRuntime((s) => s.sessionsByTarget);
+    const computerDoctorByMachine = useComputerRuntime((s) => s.doctorByMachine);
 
     const selectedMachineId = useLocalSetting('emulatorSelectedMachineId');
     const qualityByMachine = useLocalSetting('emulatorQualityByMachine');
@@ -515,9 +587,12 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     );
 
     const activeDeviceId = activeMachine ? activeDeviceByMachine[activeMachine.id] ?? null : null;
+    const isDesktopSelected = Boolean(
+        computerAvailable && activeMachine && isMachineOnline && isDesktopDeviceId(activeDeviceId),
+    );
     const activeDevice = useMemo(
-        () => devices.find((d) => d.id === activeDeviceId) ?? null,
-        [devices, activeDeviceId],
+        () => (isDesktopSelected ? null : devices.find((d) => d.id === activeDeviceId) ?? null),
+        [devices, activeDeviceId, isDesktopSelected],
     );
     const activeSessionKey = activeMachine && activeDevice
         ? emulatorSessionKey(activeMachine.id, activeDevice.id)
@@ -545,6 +620,108 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     const [streamStats, setStreamStats] = useState<EmulatorStreamStats | null>(null);
     const [streamRoute, setStreamRoute] = useState<EmulatorStreamRoute | null>(null);
     const [streamRouteDetail, setStreamRouteDetail] = useState<EmulatorStreamRouteDetail | null>(null);
+    const [desktopRefreshSignal, setDesktopRefreshSignal] = useState(0);
+    const [desktopStatus, setDesktopStatus] = useState<ComputerDeviceStatus>({
+        connected: false,
+        switchingQuality: false,
+        route: null,
+        routeDetail: null,
+        healthColor: theme.colors.status.disconnected,
+    });
+    const panelRef = useRef<any>(null);
+    const [panelLayoutWidth, setPanelLayoutWidth] = useState(0);
+    const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+    const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
+    const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
+
+    const exitFullscreenIfActive = useCallback(() => {
+        setIsFallbackFullscreen(false);
+        if (typeof document === 'undefined') return;
+        const doc = document as Document & {
+            webkitFullscreenElement?: Element | null;
+            webkitExitFullscreen?: () => Promise<void> | void;
+        };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+            try {
+                if (typeof doc.exitFullscreen === 'function') {
+                    void doc.exitFullscreen();
+                } else if (typeof doc.webkitExitFullscreen === 'function') {
+                    void doc.webkitExitFullscreen();
+                }
+            } catch {
+                // Ignore browser fullscreen exit failures.
+            }
+        }
+    }, []);
+
+    const handleToggleFullscreen = useCallback(() => {
+        setOpenPopover('none');
+        if (isFullscreen) {
+            exitFullscreenIfActive();
+            return;
+        }
+        if (typeof document === 'undefined') {
+            setIsFallbackFullscreen(true);
+            return;
+        }
+        const node = panelRef.current as (HTMLElement & {
+            webkitRequestFullscreen?: () => Promise<void> | void;
+        }) | null;
+        if (node) {
+            try {
+                const req =
+                    typeof node.requestFullscreen === 'function'
+                        ? node.requestFullscreen()
+                        : typeof node.webkitRequestFullscreen === 'function'
+                            ? node.webkitRequestFullscreen()
+                            : null;
+                if (req && typeof (req as Promise<void>).catch === 'function') {
+                    void (req as Promise<void>).catch(() => {
+                        setIsFallbackFullscreen(true);
+                    });
+                    return;
+                }
+                if (req !== null) {
+                    return;
+                }
+            } catch {
+                // Fall back to full-window overlay below.
+            }
+        }
+        setIsFallbackFullscreen(true);
+    }, [exitFullscreenIfActive, isFullscreen]);
+
+    useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const syncFullscreen = () => {
+            const doc = document as Document & { webkitFullscreenElement?: Element | null };
+            const activeEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+            setIsNativeFullscreen(Boolean(activeEl && panelRef.current && activeEl === panelRef.current));
+        };
+        document.addEventListener('fullscreenchange', syncFullscreen);
+        document.addEventListener('webkitfullscreenchange', syncFullscreen as EventListener);
+        return () => {
+            document.removeEventListener('fullscreenchange', syncFullscreen);
+            document.removeEventListener('webkitfullscreenchange', syncFullscreen as EventListener);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!isFallbackFullscreen || typeof window === 'undefined') return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setIsFallbackFullscreen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isFallbackFullscreen]);
+
+    useEffect(() => {
+        if (!open) {
+            exitFullscreenIfActive();
+        }
+    }, [open, exitFullscreenIfActive]);
 
     // Clear stale stream stats whenever active machine/device changes or disconnects.
     useEffect(() => {
@@ -569,13 +746,16 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     // Dismiss floating popovers when leaving the active-device stage so popovers never
     // overlap the full-panel device list.
     useEffect(() => {
-        if (!activeDevice || !activeSession) {
+        if (!isDesktopSelected && (!activeDevice || !activeSession)) {
             setOpenPopover('none');
         }
-    }, [activeDevice?.id, activeSession?.deviceId]);
+    }, [isDesktopSelected, activeDevice?.id, activeSession?.deviceId]);
 
+    const defaultPanelWidth = isDesktopSelected
+        ? COMPUTER_PANEL_DEFAULT_WIDTH
+        : EMULATOR_PANEL_DEFAULT_WIDTH;
     const width = clampEmulatorPanelWidth(
-        dragWidth ?? storedWidth ?? EMULATOR_PANEL_DEFAULT_WIDTH,
+        dragWidth ?? storedWidth ?? defaultPanelWidth,
         containerWidth,
     );
 
@@ -683,6 +863,42 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
         [activeMachine, activeDevice],
     );
 
+    const desktopListState = useMemo<'connected' | 'connecting' | 'needs-permission' | 'online'>(() => {
+        if (!activeMachine) return 'online';
+        const machineSessions = Object.values(computerSessionsByTarget).filter(
+            (s) => s.machineId === activeMachine.id,
+        );
+        if (
+            machineSessions.some(
+                (s) => s.status === 'connected' || s.status === 'switching-quality',
+            )
+        ) {
+            return 'connected';
+        }
+        if (machineSessions.some((s) => s.status === 'connecting')) {
+            return 'connecting';
+        }
+        const doctor = computerDoctorByMachine[activeMachine.id];
+        if (doctor && summarizeComputerDoctor(doctor).hasPermissionIssues) {
+            return 'needs-permission';
+        }
+        return 'online';
+    }, [activeMachine, computerSessionsByTarget, computerDoctorByMachine]);
+
+    const handleSelectDesktop = useCallback(() => {
+        if (!activeMachine || !isMachineOnline) return;
+        selectComputerMachine(activeMachine.id);
+        setMachineActiveDevice(activeMachine.id, DESKTOP_DEVICE_ID);
+        setOpenPopover('none');
+    }, [activeMachine, isMachineOnline]);
+
+    const handleOpenMachineTerminal = useCallback(() => {
+        if (!activeMachine || !isMachineOnline) return;
+        exitFullscreenIfActive();
+        setOpenPopover('none');
+        openMachineTerminal(activeMachine.id);
+    }, [activeMachine, isMachineOnline, exitFullscreenIfActive, openMachineTerminal]);
+
     if (!open) {
         return null;
     }
@@ -690,7 +906,9 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     const isConnected =
         Boolean(activeMachine && activeDevice && activeSession) &&
         (activeSession?.status === 'connected' || activeSession?.status === 'switching-quality');
-    const compactDock = width < 345;
+    const canFullscreen = isDesktopSelected || isConnected;
+    const effectivePanelWidth = isFullscreen && panelLayoutWidth > 0 ? panelLayoutWidth : width;
+    const compactDock = effectivePanelWidth < 345;
 
     // Unified 6-color visual rule shared by the header status dot and quality telemetry:
     // gray = disconnected (applied on header dot), red = offline/error (non-latency),
@@ -746,6 +964,279 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                     />
                 )}
             </View>
+        );
+    };
+
+    const renderDesktopIcon = (size: 'md' | 'sm') => {
+        const dim = size === 'md' ? 30 : 26;
+        return (
+            <View
+                style={{
+                    width: dim,
+                    height: dim,
+                    borderRadius: 8,
+                    backgroundColor: theme.colors.groupped.background,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                <ComputerMonitorIcon
+                    size={size === 'md' ? 17 : 15}
+                    color={theme.colors.text}
+                    strokeWidth={1.6}
+                />
+            </View>
+        );
+    };
+
+    const renderTerminalIcon = (size: 'md' | 'sm') => {
+        const dim = size === 'md' ? 30 : 26;
+        return (
+            <View
+                style={{
+                    width: dim,
+                    height: dim,
+                    borderRadius: 8,
+                    backgroundColor: theme.colors.groupped.background,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                <TerminalDeviceIcon
+                    size={size === 'md' ? 17 : 15}
+                    color={theme.colors.text}
+                    strokeWidth={1.6}
+                />
+            </View>
+        );
+    };
+
+    const renderTerminalCardRow = (index: number) => {
+        const terminalName = t('emulatorPanel.terminalDeviceName');
+        const subtitle = t('sessionScope.openTerminal');
+        const rowTooltip = activeMachine
+            ? `${subtitle} · ${machineDisplayName(activeMachine)}`
+            : subtitle;
+        return (
+            <Pressable
+                key="__terminal__"
+                ref={setWebTooltip(rowTooltip)}
+                accessibilityLabel={rowTooltip}
+                onPress={handleOpenMachineTerminal}
+                style={({ hovered, pressed }: any) => [
+                    styles.cardRow,
+                    (hovered || pressed) && { backgroundColor: theme.colors.sessionList.rowHover },
+                ]}
+            >
+                {index > 0 ? (
+                    <View
+                        pointerEvents="none"
+                        style={[styles.cardInsetDivider, { backgroundColor: theme.colors.divider }]}
+                    />
+                ) : null}
+
+                {renderTerminalIcon('md')}
+
+                <View style={styles.rowBody}>
+                    <Text numberOfLines={1} style={[styles.cardRowTitle, { color: theme.colors.text }]}>
+                        {terminalName}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.cardRowSub, { color: theme.colors.textSecondary }]}>
+                        {subtitle}
+                    </Text>
+                </View>
+
+                <View style={styles.rowRight}>
+                    <StatusDot color={theme.colors.status.connected} size={6} />
+                    <Text style={[styles.rowDetailText, { color: theme.colors.textSecondary }]}>
+                        {t('emulatorPanel.stateBooted')}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={14} color={theme.colors.groupped.chevron} />
+                </View>
+            </Pressable>
+        );
+    };
+
+    const renderTerminalMenuRow = () => {
+        const terminalName = t('emulatorPanel.terminalDeviceName');
+        const subtitle = t('sessionScope.openTerminal');
+        const rowTooltip = activeMachine
+            ? `${subtitle} · ${machineDisplayName(activeMachine)}`
+            : subtitle;
+        return (
+            <Pressable
+                key="__terminal__"
+                ref={setWebTooltip(rowTooltip)}
+                accessibilityLabel={rowTooltip}
+                onPress={handleOpenMachineTerminal}
+                style={({ hovered, pressed }: any) => [
+                    styles.menuRow,
+                    (hovered || pressed) && {
+                        backgroundColor: theme.colors.floatingOverlay.pressed,
+                    },
+                ]}
+            >
+                {renderTerminalIcon('sm')}
+                <View style={styles.rowBody}>
+                    <Text numberOfLines={1} style={[styles.menuRowTitle, { color: theme.colors.text }]}>
+                        {terminalName}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.menuRowSub, { color: theme.colors.textSecondary }]}>
+                        {subtitle}
+                    </Text>
+                </View>
+                <View style={styles.rowRight}>
+                    <StatusDot color={theme.colors.success} size={6} />
+                </View>
+            </Pressable>
+        );
+    };
+
+    const renderDesktopCardRow = () => {
+        const platformLabel = machinePlatformLabel(activeMachinePlatform);
+        const isDesktopConn = desktopListState === 'connected';
+        const isDesktopConnecting = desktopListState === 'connecting';
+        const isDesktopNeedsPerm = desktopListState === 'needs-permission';
+        const statusDotColor = isDesktopConn
+            ? theme.colors.textLink
+            : isDesktopConnecting || isDesktopNeedsPerm
+                ? '#FF9500'
+                : theme.colors.status.connected;
+        const statusTextColor = isDesktopConn
+            ? theme.colors.textLink
+            : isDesktopConnecting || isDesktopNeedsPerm
+                ? '#FF9500'
+                : theme.colors.textSecondary;
+        const statusLabel = isDesktopConn
+            ? t('emulatorPanel.stateConnected')
+            : isDesktopConnecting
+                ? t('emulatorPanel.stateConnecting')
+                : isDesktopNeedsPerm
+                    ? t('computerPanel.doctorMissing')
+                    : t('emulatorPanel.stateBooted');
+        const desktopName = t('emulatorPanel.desktopDeviceName');
+        const rowTooltip = `${desktopName} · ${platformLabel}`;
+        return (
+            <Pressable
+                key={DESKTOP_DEVICE_ID}
+                ref={setWebTooltip(rowTooltip)}
+                accessibilityLabel={rowTooltip}
+                onPress={handleSelectDesktop}
+                style={({ hovered, pressed }: any) => [
+                    styles.cardRow,
+                    (hovered || pressed) && { backgroundColor: theme.colors.sessionList.rowHover },
+                ]}
+            >
+                {renderDesktopIcon('md')}
+
+                <View style={styles.rowBody}>
+                    <Text numberOfLines={1} style={[styles.cardRowTitle, { color: theme.colors.text }]}>
+                        {desktopName}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.cardRowSub, { color: theme.colors.textSecondary }]}>
+                        {platformLabel}
+                    </Text>
+                </View>
+
+                <View style={styles.rowRight}>
+                    <StatusDot color={statusDotColor} size={6} />
+                    <Text
+                        style={[
+                            styles.rowDetailText,
+                            isDesktopConn && styles.rowDetailTextConnected,
+                            (isDesktopConnecting || isDesktopNeedsPerm) && styles.rowDetailTextConnecting,
+                            { color: statusTextColor },
+                        ]}
+                    >
+                        {statusLabel}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={14} color={theme.colors.groupped.chevron} />
+                </View>
+            </Pressable>
+        );
+    };
+
+    const renderDesktopMenuRow = () => {
+        const platformLabel = machinePlatformLabel(activeMachinePlatform);
+        const isDesktopConn = desktopListState === 'connected';
+        const isDesktopConnecting = desktopListState === 'connecting';
+        const isDesktopNeedsPerm = desktopListState === 'needs-permission';
+        const statusDotColor = isDesktopConn
+            ? theme.colors.textLink
+            : isDesktopConnecting || isDesktopNeedsPerm
+                ? '#FF9500'
+                : theme.colors.status.connected;
+        const statusTextColor = isDesktopConn
+            ? theme.colors.textLink
+            : isDesktopConnecting || isDesktopNeedsPerm
+                ? '#FF9500'
+                : theme.colors.textSecondary;
+        const statusLabel = isDesktopConn
+            ? t('emulatorPanel.stateConnected')
+            : isDesktopConnecting
+                ? t('emulatorPanel.stateConnecting')
+                : isDesktopNeedsPerm
+                    ? t('computerPanel.doctorMissing')
+                    : t('emulatorPanel.stateBooted');
+        const desktopName = t('emulatorPanel.desktopDeviceName');
+        const rowTooltip = `${desktopName} · ${platformLabel}`;
+        return (
+            <Pressable
+                key={DESKTOP_DEVICE_ID}
+                ref={setWebTooltip(rowTooltip)}
+                accessibilityLabel={rowTooltip}
+                onPress={handleSelectDesktop}
+                style={({ hovered, pressed }: any) => [
+                    styles.menuRow,
+                    isDesktopSelected && { backgroundColor: theme.colors.floatingOverlay.selected },
+                    !isDesktopSelected && (hovered || pressed) && {
+                        backgroundColor: theme.colors.floatingOverlay.pressed,
+                    },
+                ]}
+            >
+                {renderDesktopIcon('sm')}
+                <View style={styles.rowBody}>
+                    <Text numberOfLines={1} style={[styles.menuRowTitle, { color: theme.colors.text }]}>
+                        {desktopName}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.menuRowSub, { color: theme.colors.textSecondary }]}>
+                        {platformLabel}
+                    </Text>
+                </View>
+                <View style={styles.rowRight}>
+                    {isDesktopSelected ? (
+                        <Ionicons name="checkmark" size={15} color={theme.colors.textLink} />
+                    ) : isDesktopConn ? (
+                        <>
+                            <StatusDot color={theme.colors.textLink} size={6} />
+                            <Text
+                                style={[
+                                    styles.menuRowDetailText,
+                                    styles.rowDetailTextConnected,
+                                    { color: theme.colors.textLink },
+                                ]}
+                            >
+                                {t('emulatorPanel.stateConnected')}
+                            </Text>
+                        </>
+                    ) : isDesktopConnecting || isDesktopNeedsPerm ? (
+                        <>
+                            <StatusDot color={statusDotColor} size={6} />
+                            <Text
+                                style={[
+                                    styles.menuRowDetailText,
+                                    styles.rowDetailTextConnecting,
+                                    { color: statusTextColor },
+                                ]}
+                            >
+                                {statusLabel}
+                            </Text>
+                        </>
+                    ) : (
+                        <StatusDot color={theme.colors.success} size={6} />
+                    )}
+                </View>
+            </Pressable>
         );
     };
 
@@ -1021,41 +1512,63 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
 
     return (
         <View
+            ref={panelRef}
+            onLayout={(e) => setPanelLayoutWidth(e.nativeEvent.layout.width)}
             style={[
                 styles.panel,
+                isFullscreen
+                    ? {
+                        width: '100%',
+                        height: '100%',
+                        borderLeftWidth: 0,
+                        ...(isFallbackFullscreen && Platform.OS === 'web'
+                            ? ({
+                                position: 'fixed',
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                zIndex: 1000,
+                            } as any)
+                            : {}),
+                    }
+                    : {
+                        width,
+                        borderLeftColor: theme.colors.divider,
+                    },
                 {
-                    width,
                     backgroundColor: theme.colors.groupped.background,
-                    borderLeftColor: theme.colors.divider,
                 },
             ]}
         >
-            {/* Left Edge Resize Handle */}
-            <View
-                {...resizeResponder.panHandlers}
-                {...(Platform.OS === 'web'
-                    ? ({
-                        onMouseEnter: () => setHoverResize(true),
-                        onMouseLeave: () => setHoverResize(false),
-                    } as any)
-                    : {})}
-                style={[
-                    styles.resizeHandle,
-                    Platform.OS === 'web' ? ({ cursor: 'col-resize' } as any) : null,
-                ]}
-            >
-                {(hoverResize || dragWidth !== null) ? (
-                    <View
-                        style={[
-                            styles.resizeLine,
-                            {
-                                backgroundColor: theme.colors.textLink,
-                                opacity: dragWidth !== null ? 0.8 : 0.4,
-                            },
-                        ]}
-                    />
-                ) : null}
-            </View>
+            {/* Left Edge Resize Handle (hidden while fullscreen) */}
+            {!isFullscreen ? (
+                <View
+                    {...resizeResponder.panHandlers}
+                    {...(Platform.OS === 'web'
+                        ? ({
+                            onMouseEnter: () => setHoverResize(true),
+                            onMouseLeave: () => setHoverResize(false),
+                        } as any)
+                        : {})}
+                    style={[
+                        styles.resizeHandle,
+                        Platform.OS === 'web' ? ({ cursor: 'col-resize' } as any) : null,
+                    ]}
+                >
+                    {(hoverResize || dragWidth !== null) ? (
+                        <View
+                            style={[
+                                styles.resizeLine,
+                                {
+                                    backgroundColor: theme.colors.textLink,
+                                    opacity: dragWidth !== null ? 0.8 : 0.4,
+                                },
+                            ]}
+                        />
+                    ) : null}
+                </View>
+            ) : null}
 
             {/* Plan A Header — Clean Single-Line Apple Native Bar */}
             <View
@@ -1068,7 +1581,33 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                     },
                 ]}
             >
-                {activeMachine && activeDevice && activeSession ? (
+                {isDesktopSelected && activeMachine ? (
+                    <Pressable
+                        ref={setWebTooltip(`${t('emulatorPanel.desktopDeviceName')} · ${machineDisplayName(activeMachine)}`)}
+                        accessibilityLabel={`${t('emulatorPanel.desktopDeviceName')} · ${machineDisplayName(activeMachine)}`}
+                        accessibilityRole="button"
+                        onPress={() => togglePopover('device')}
+                        style={({ hovered, pressed }: any) => [
+                            styles.headerTitleBtn,
+                            (hovered || pressed || openPopover === 'device') && {
+                                backgroundColor: theme.colors.sessionList.rowHover,
+                            },
+                        ]}
+                    >
+                        <StatusDot
+                            color={desktopStatus.connected ? desktopStatus.healthColor : theme.colors.status.disconnected}
+                            size={6}
+                            style={styles.headerNoShrink}
+                        />
+                        <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.colors.header.tint }]}>
+                            {t('emulatorPanel.desktopDeviceName')}
+                            <Text style={[styles.headerMachineInline, { color: theme.colors.textSecondary }]}>
+                                {` · ${machineDisplayName(activeMachine)}`}
+                            </Text>
+                        </Text>
+                        <Ionicons name="chevron-down" size={13} color={theme.colors.textSecondary} style={styles.headerNoShrink} />
+                    </Pressable>
+                ) : activeMachine && activeDevice && activeSession ? (
                     <Pressable
                         ref={setWebTooltip(`${activeDevice.name} · ${machineDisplayName(activeMachine)}`)}
                         accessibilityLabel={`${activeDevice.name} · ${machineDisplayName(activeMachine)}`}
@@ -1096,7 +1635,7 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                     </Pressable>
                 ) : (
                     <View style={styles.headerStaticTitle}>
-                        <EmulatorPhoneIcon size={17} color={theme.colors.header.tint} strokeWidth={1.6} />
+                        <RemoteDevicesIcon size={17} color={theme.colors.header.tint} strokeWidth={1.6} />
                         <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.colors.header.tint }]}>
                             {t('emulatorPanel.togglePanel')}
                         </Text>
@@ -1104,7 +1643,20 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                 )}
 
                 <View style={styles.headerRightGroup}>
-                    {isConnected && activeMachine && activeDevice ? (
+                    {isDesktopSelected && activeMachine ? (
+                        <Pressable
+                            ref={setWebTooltip(t('computerPanel.refresh'))}
+                            accessibilityLabel={t('computerPanel.refresh')}
+                            accessibilityRole="button"
+                            onPress={() => setDesktopRefreshSignal((v) => v + 1)}
+                            style={({ hovered, pressed }: any) => [
+                                styles.headerIconBtn,
+                                (hovered || pressed) && { backgroundColor: theme.colors.sessionList.rowHover },
+                            ]}
+                        >
+                            <RefreshDevicesIcon size={16} color={theme.colors.textSecondary} />
+                        </Pressable>
+                    ) : isConnected && activeMachine && activeDevice ? (
                         <>
                             <Pressable
                                 ref={setWebTooltip(t('emulatorPanel.rotate'))}
@@ -1172,11 +1724,48 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                         </Pressable>
                     ) : null}
 
+                    {canFullscreen ? (
+                        <Pressable
+                            ref={setWebTooltip(
+                                isFullscreen
+                                    ? t('emulatorPanel.exitFullscreen')
+                                    : t('emulatorPanel.fullscreen'),
+                            )}
+                            accessibilityLabel={
+                                isFullscreen
+                                    ? t('emulatorPanel.exitFullscreen')
+                                    : t('emulatorPanel.fullscreen')
+                            }
+                            accessibilityRole="button"
+                            onPress={handleToggleFullscreen}
+                            style={({ hovered, pressed }: any) => [
+                                styles.headerIconBtn,
+                                isFullscreen && {
+                                    backgroundColor: theme.dark
+                                        ? 'rgba(10, 132, 255, 0.16)'
+                                        : 'rgba(0, 122, 255, 0.10)',
+                                },
+                                (hovered || pressed) && !isFullscreen && {
+                                    backgroundColor: theme.colors.sessionList.rowHover,
+                                },
+                            ]}
+                        >
+                            <FullscreenPanelIcon
+                                active={isFullscreen}
+                                size={16}
+                                color={isFullscreen ? theme.colors.textLink : theme.colors.textSecondary}
+                            />
+                        </Pressable>
+                    ) : null}
+
                     <Pressable
                         ref={setWebTooltip(t('terminalSession.closePanel'))}
                         accessibilityLabel={t('terminalSession.closePanel')}
                         accessibilityRole="button"
-                        onPress={() => setEmulatorPanelOpen(false)}
+                        onPress={() => {
+                            exitFullscreenIfActive();
+                            setEmulatorPanelOpen(false);
+                        }}
                         style={({ hovered, pressed }: any) => [
                             styles.headerIconBtn,
                             (hovered || pressed) && { backgroundColor: theme.colors.sessionList.rowHover },
@@ -1218,31 +1807,104 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                                         {t('emulatorPanel.machineOfflineTitle')}
                                     </Text>
                                 </View>
-                            ) : isLoadingDevices && devices.length === 0 ? (
-                                <View style={styles.popoverEmptyBox}>
-                                    <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                                </View>
-                            ) : statusGroups.length === 0 ? (
-                                <View style={styles.popoverEmptyBox}>
-                                    <Text style={[styles.menuRowSub, { color: theme.colors.textSecondary }]}>
-                                        {devicesError || t('emulatorPanel.noDevicesTitle')}
-                                    </Text>
-                                </View>
                             ) : (
                                 <View style={{ gap: 8 }}>
-                                    {statusGroups.map((group) => (
-                                        <View key={group.key} style={{ gap: 2 }}>
-                                            <Text style={[styles.popoverSectionTitle, { color: theme.colors.textSecondary }]}>
-                                                {group.title}
-                                            </Text>
-                                            {group.items.map((dev) => renderMenuDeviceRow(dev))}
-                                        </View>
-                                    ))}
+                                    {(() => {
+                                        const hasBootedGroup = statusGroups.some((g) => g.key === 'booted');
+                                        const builtInCount = (computerAvailable ? 1 : 0) + 1;
+                                        if (isLoadingDevices && devices.length === 0) {
+                                            return (
+                                                <>
+                                                    <View style={{ gap: 2 }}>
+                                                        <Text style={[styles.popoverSectionTitle, { color: theme.colors.textSecondary }]}>
+                                                            {`${t('emulatorPanel.stateBooted')} · ${builtInCount}`}
+                                                        </Text>
+                                                        {computerAvailable ? renderDesktopMenuRow() : null}
+                                                        {renderTerminalMenuRow()}
+                                                    </View>
+                                                    <View style={styles.popoverEmptyBox}>
+                                                        <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                                                    </View>
+                                                </>
+                                            );
+                                        }
+                                        return (
+                                            <>
+                                                {!hasBootedGroup ? (
+                                                    <View style={{ gap: 2 }}>
+                                                        <Text style={[styles.popoverSectionTitle, { color: theme.colors.textSecondary }]}>
+                                                            {`${t('emulatorPanel.stateBooted')} · ${builtInCount}`}
+                                                        </Text>
+                                                        {computerAvailable ? renderDesktopMenuRow() : null}
+                                                        {renderTerminalMenuRow()}
+                                                    </View>
+                                                ) : null}
+                                                {statusGroups.map((group) => {
+                                                    const includeBuiltIns = group.key === 'booted';
+                                                    const title = includeBuiltIns
+                                                        ? `${t('emulatorPanel.stateBooted')} · ${group.items.length + builtInCount}`
+                                                        : group.title;
+                                                    return (
+                                                        <View key={group.key} style={{ gap: 2 }}>
+                                                            <Text style={[styles.popoverSectionTitle, { color: theme.colors.textSecondary }]}>
+                                                                {title}
+                                                            </Text>
+                                                            {includeBuiltIns && computerAvailable ? renderDesktopMenuRow() : null}
+                                                            {includeBuiltIns ? renderTerminalMenuRow() : null}
+                                                            {group.items.map((dev) => renderMenuDeviceRow(dev))}
+                                                        </View>
+                                                    );
+                                                })}
+                                            </>
+                                        );
+                                    })()}
                                 </View>
                             )}
                         </ScrollView>
 
-                        {activeDevice ? (
+                        {isDesktopSelected ? (
+                            <View
+                                style={[
+                                    styles.popoverFooter,
+                                    { borderTopColor: theme.colors.divider },
+                                ]}
+                            >
+                                <Pressable
+                                    ref={setWebTooltip(t('emulatorPanel.refreshDevices'))}
+                                    accessibilityLabel={t('emulatorPanel.refreshDevices')}
+                                    onPress={() => {
+                                        handleRefreshDevices();
+                                        setDesktopRefreshSignal((v) => v + 1);
+                                    }}
+                                    style={({ hovered }: any) => [
+                                        styles.popoverFooterBtn,
+                                        { marginRight: 'auto' },
+                                        hovered && { backgroundColor: theme.colors.sessionList.rowHover },
+                                    ]}
+                                >
+                                    <Text style={[styles.popoverFooterText, { color: theme.colors.textSecondary }]}>
+                                        {t('emulatorPanel.refreshDevices')}
+                                    </Text>
+                                </Pressable>
+                                <Pressable
+                                    ref={setWebTooltip(t('emulatorPanel.detach'))}
+                                    accessibilityLabel={t('emulatorPanel.detach')}
+                                    onPress={() => {
+                                        removeComputerSession(activeMachine.id);
+                                        setMachineActiveDevice(activeMachine.id, null);
+                                        setOpenPopover('none');
+                                    }}
+                                    style={({ hovered }: any) => [
+                                        styles.popoverFooterBtn,
+                                        hovered && { backgroundColor: theme.colors.sessionList.rowHover },
+                                    ]}
+                                >
+                                    <Text style={[styles.popoverFooterText, { color: theme.colors.textSecondary }]}>
+                                        {t('emulatorPanel.detach')}
+                                    </Text>
+                                </Pressable>
+                            </View>
+                        ) : activeDevice ? (
                             <View
                                 style={[
                                     styles.popoverFooter,
@@ -1488,6 +2150,17 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                             {t('emulatorPanel.noMachinesHint')}
                         </Text>
                     </View>
+                ) : isDesktopSelected && activeMachine ? (
+                    <ComputerDeviceView
+                        machine={activeMachine}
+                        panelWidth={effectivePanelWidth}
+                        refreshSignal={desktopRefreshSignal}
+                        onStatusChange={setDesktopStatus}
+                        onDisconnect={() => {
+                            exitFullscreenIfActive();
+                            setMachineActiveDevice(activeMachine.id, null);
+                        }}
+                    />
                 ) : !activeDevice || !activeSession ? (
                     /* Plan A: iOS Segmented Machine Switcher + Status-Grouped Rounded Inset Cards */
                     <ScrollView contentContainerStyle={styles.listStageContent} showsVerticalScrollIndicator={false}>
@@ -1511,101 +2184,176 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                                     {t('emulatorPanel.machineOfflineHint')}
                                 </Text>
                             </View>
-                        ) : isLoadingDevices && devices.length === 0 ? (
-                            <View style={styles.inlineLoadingBox}>
-                                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                                <Text style={[styles.loadingSub, { color: theme.colors.textSecondary }]}>
-                                    {t('emulatorPanel.loadingDevices')}
-                                </Text>
-                            </View>
-                        ) : devicesError && devices.length === 0 ? (
-                            <View
-                                style={[
-                                    styles.emptyCard,
-                                    {
-                                        backgroundColor: theme.colors.surface,
-                                        shadowColor: theme.colors.shadow.color,
-                                    },
-                                ]}
-                            >
-                                <Ionicons name="alert-circle-outline" size={22} color="#FF9500" />
-                                <Text style={[styles.loadingSub, { color: theme.colors.text }]}>
-                                    {devicesError}
-                                </Text>
-                                <Pressable
-                                    ref={setWebTooltip(t('emulatorPanel.retry'))}
-                                    accessibilityLabel={t('emulatorPanel.retry')}
-                                    onPress={handleRefreshDevices}
-                                    style={[
-                                        styles.primarySmallBtn,
-                                        { backgroundColor: theme.colors.button.primary.background, marginTop: 4 },
-                                    ]}
-                                >
-                                    <Text style={[styles.actionBtnText, { color: theme.colors.button.primary.tint }]}>
-                                        {t('emulatorPanel.retry')}
-                                    </Text>
-                                </Pressable>
-                            </View>
-                        ) : statusGroups.length === 0 ? (
-                            <View
-                                style={[
-                                    styles.emptyCard,
-                                    {
-                                        backgroundColor: theme.colors.surface,
-                                        shadowColor: theme.colors.shadow.color,
-                                    },
-                                ]}
-                            >
-                                <EmulatorPhoneIcon size={22} color={theme.colors.textSecondary} strokeWidth={1.5} />
-                                <Text style={[styles.loadingTitle, { color: theme.colors.text }]}>
-                                    {t('emulatorPanel.noDevicesTitle')}
-                                </Text>
-                                <Text style={[styles.loadingSub, { color: theme.colors.textSecondary }]}>
-                                    {t('emulatorPanel.noDevicesHint')}
-                                </Text>
-                                {renderAvailabilityHints(availability, activeMachinePlatform, devices, {
-                                    text: theme.colors.text,
-                                    secondary: theme.colors.textSecondary,
-                                    divider: theme.colors.divider,
-                                    success: theme.colors.status.connected,
-                                    disconnected: theme.colors.status.disconnected,
-                                })}
-                                <Pressable
-                                    ref={setWebTooltip(t('emulatorPanel.refreshDevices'))}
-                                    accessibilityLabel={t('emulatorPanel.refreshDevices')}
-                                    onPress={handleRefreshDevices}
-                                    style={({ hovered }: any) => [
-                                        styles.secondarySmallBtn,
-                                        {
-                                            borderColor: theme.colors.divider,
-                                            backgroundColor: hovered ? theme.colors.sessionList.rowHover : 'transparent',
-                                        },
-                                    ]}
-                                >
-                                    <Text style={[styles.actionBtnText, { color: theme.colors.text }]}>
-                                        {t('emulatorPanel.refreshDevices')}
-                                    </Text>
-                                </Pressable>
-                            </View>
                         ) : (
-                            statusGroups.map((group) => (
-                                <View key={group.key} style={styles.cardSection}>
-                                    <Text style={[styles.cardSectionTitle, { color: theme.colors.textSecondary }]}>
-                                        {group.title}
-                                    </Text>
+                            <>
+                                {!statusGroups.some((g) => g.key === 'booted') ? (
+                                    <View style={styles.cardSection}>
+                                        <Text style={[styles.cardSectionTitle, { color: theme.colors.textSecondary }]}>
+                                            {`${t('emulatorPanel.stateBooted')} · ${(computerAvailable ? 1 : 0) + 1}`}
+                                        </Text>
+                                        <View
+                                            style={[
+                                                styles.cardContainer,
+                                                {
+                                                    backgroundColor: theme.colors.surface,
+                                                    shadowColor: theme.colors.shadow.color,
+                                                },
+                                            ]}
+                                        >
+                                            {computerAvailable ? renderDesktopCardRow() : null}
+                                            {renderTerminalCardRow(computerAvailable ? 1 : 0)}
+                                        </View>
+                                    </View>
+                                ) : null}
+
+                                {isLoadingDevices && devices.length === 0 && !availability ? (
                                     <View
                                         style={[
-                                            styles.cardContainer,
+                                            styles.emptyCard,
                                             {
                                                 backgroundColor: theme.colors.surface,
                                                 shadowColor: theme.colors.shadow.color,
                                             },
                                         ]}
                                     >
-                                        {group.items.map((dev, idx) => renderCardDeviceRow(dev, idx))}
+                                        <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                                        <Text style={[styles.loadingSub, { color: theme.colors.textSecondary }]}>
+                                            {t('emulatorPanel.loadingDevices')}
+                                        </Text>
                                     </View>
-                                </View>
-                            ))
+                                ) : devicesError && devices.length === 0 ? (
+                                    <View
+                                        style={[
+                                            styles.emptyCard,
+                                            {
+                                                backgroundColor: theme.colors.surface,
+                                                shadowColor: theme.colors.shadow.color,
+                                            },
+                                        ]}
+                                    >
+                                        <Ionicons name="alert-circle-outline" size={22} color="#FF9500" />
+                                        <Text style={[styles.loadingSub, { color: theme.colors.text }]}>
+                                            {devicesError}
+                                        </Text>
+                                        <Pressable
+                                            ref={setWebTooltip(t('emulatorPanel.retry'))}
+                                            accessibilityLabel={t('emulatorPanel.retry')}
+                                            onPress={handleRefreshDevices}
+                                            style={[
+                                                styles.primarySmallBtn,
+                                                { backgroundColor: theme.colors.button.primary.background, marginTop: 4 },
+                                            ]}
+                                        >
+                                            <Text style={[styles.actionBtnText, { color: theme.colors.button.primary.tint }]}>
+                                                {t('emulatorPanel.retry')}
+                                            </Text>
+                                        </Pressable>
+                                    </View>
+                                ) : statusGroups.length === 0 ? (
+                                    <View
+                                        style={[
+                                            styles.emptyCard,
+                                            {
+                                                backgroundColor: theme.colors.surface,
+                                                shadowColor: theme.colors.shadow.color,
+                                            },
+                                        ]}
+                                    >
+                                        <EmulatorPhoneIcon size={22} color={theme.colors.textSecondary} strokeWidth={1.5} />
+                                        <Text style={[styles.loadingTitle, { color: theme.colors.text }]}>
+                                            {t('emulatorPanel.noDevicesTitle')}
+                                        </Text>
+                                        <Text style={[styles.loadingSub, { color: theme.colors.textSecondary }]}>
+                                            {activeMachinePlatform === 'darwin'
+                                                ? t('emulatorPanel.noDevicesHint')
+                                                : t('emulatorPanel.noDevicesHintNonMac')}
+                                        </Text>
+                                        {renderAvailabilityHints(availability, activeMachinePlatform, devices, {
+                                            text: theme.colors.text,
+                                            secondary: theme.colors.textSecondary,
+                                            divider: theme.colors.divider,
+                                            success: theme.colors.status.connected,
+                                            disconnected: theme.colors.status.disconnected,
+                                        })}
+                                        <Pressable
+                                            ref={setWebTooltip(t('emulatorPanel.refreshDevices'))}
+                                            accessibilityLabel={t('emulatorPanel.refreshDevices')}
+                                            onPress={handleRefreshDevices}
+                                            disabled={isLoadingDevices}
+                                            style={({ hovered }: any) => [
+                                                styles.secondarySmallBtn,
+                                                {
+                                                    borderColor: theme.colors.divider,
+                                                    opacity: isLoadingDevices ? 0.65 : 1,
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    gap: 5,
+                                                    backgroundColor:
+                                                        !isLoadingDevices && hovered
+                                                            ? theme.colors.sessionList.rowHover
+                                                            : 'transparent',
+                                                },
+                                            ]}
+                                        >
+                                            <View
+                                                style={{
+                                                    width: 13,
+                                                    height: 13,
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                }}
+                                            >
+                                                {isLoadingDevices ? (
+                                                    <ActivityIndicator
+                                                        size={12}
+                                                        color={theme.colors.textSecondary}
+                                                    />
+                                                ) : (
+                                                    <Ionicons
+                                                        name="refresh-outline"
+                                                        size={13}
+                                                        color={theme.colors.textSecondary}
+                                                        style={{ lineHeight: 13 }}
+                                                    />
+                                                )}
+                                            </View>
+                                            <Text style={[styles.actionBtnText, { color: theme.colors.text, lineHeight: 16 }]}>
+                                                {t('emulatorPanel.refreshDevices')}
+                                            </Text>
+                                        </Pressable>
+                                    </View>
+                                ) : (
+                                    statusGroups.map((group) => {
+                                        const includeBuiltIns = group.key === 'booted';
+                                        const builtInCount = (computerAvailable ? 1 : 0) + 1;
+                                        const sectionTitle = includeBuiltIns
+                                            ? `${t('emulatorPanel.stateBooted')} · ${group.items.length + builtInCount}`
+                                            : group.title;
+                                        return (
+                                            <View key={group.key} style={styles.cardSection}>
+                                                <Text style={[styles.cardSectionTitle, { color: theme.colors.textSecondary }]}>
+                                                    {sectionTitle}
+                                                </Text>
+                                                <View
+                                                    style={[
+                                                        styles.cardContainer,
+                                                        {
+                                                            backgroundColor: theme.colors.surface,
+                                                            shadowColor: theme.colors.shadow.color,
+                                                        },
+                                                    ]}
+                                                >
+                                                    {includeBuiltIns && computerAvailable ? renderDesktopCardRow() : null}
+                                                    {includeBuiltIns ? renderTerminalCardRow(computerAvailable ? 1 : 0) : null}
+                                                    {group.items.map((dev, idx) =>
+                                                        renderCardDeviceRow(dev, includeBuiltIns ? idx + builtInCount : idx),
+                                                    )}
+                                                </View>
+                                            </View>
+                                        );
+                                    })
+                                )}
+                            </>
                         )}
 
                         <Text style={[styles.cardFooterNote, { color: theme.colors.textSecondary }]}>
@@ -2120,6 +2868,11 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                                 },
                             ]}
                         >
+                            <StatusDot
+                                color={isConnected ? healthColor : theme.colors.status.disconnected}
+                                size={6}
+                                style={styles.dockQualityDot}
+                            />
                             <Text numberOfLines={1} style={[styles.dockQualityText, compactDock && styles.dockQualityTextCompact, { color: theme.colors.text }]}>
                                 {qualityTitle(effectiveQuality)}
                             </Text>
@@ -2251,7 +3004,7 @@ const styles = StyleSheet.create({
     popoverQuality: {
         alignSelf: 'center',
         maxWidth: '94%',
-        bottom: 66,
+        bottom: 64,
     },
     popoverEmptyBox: {
         paddingVertical: 18,
@@ -2424,9 +3177,11 @@ const styles = StyleSheet.create({
     },
     emptyCard: {
         borderRadius: 13,
+        minHeight: 196,
         paddingHorizontal: 16,
         paddingVertical: 20,
         alignItems: 'center',
+        justifyContent: 'center',
         gap: 8,
         shadowOffset: { width: 0, height: 0.5 },
         shadowOpacity: 0.04,
@@ -2802,7 +3557,7 @@ const styles = StyleSheet.create({
     },
     dockQualityPill: {
         height: 28,
-        paddingHorizontal: 9,
+        paddingHorizontal: 8,
         borderRadius: 999,
         flexDirection: 'row',
         alignItems: 'center',
@@ -2810,6 +3565,9 @@ const styles = StyleSheet.create({
         marginRight: 2,
         flexShrink: 1,
         minWidth: 0,
+    },
+    dockQualityDot: {
+        marginHorizontal: 2,
     },
     dockQualityPillCompact: {
         height: 26,

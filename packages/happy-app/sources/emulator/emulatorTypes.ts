@@ -533,6 +533,12 @@ export interface EmulatorActionLog {
     detail?: string;
 }
 
+export const DESKTOP_DEVICE_ID = '__desktop__' as const;
+
+export function isDesktopDeviceId(deviceId: string | null | undefined): boolean {
+    return deviceId === DESKTOP_DEVICE_ID;
+}
+
 export interface EmulatorScreenshotPreview {
     id: string;
     deviceId: string;

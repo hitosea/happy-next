@@ -15,7 +15,7 @@ import { useMouseReorder } from '@/hooks/useMouseReorder';
 import { MACHINE_AVATAR_COLORS, MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
 import { useSetting } from '@/sync/storage';
 import { getMachineInitials, type SessionListSelection, type SessionMachineGroup, type SessionScopeDot as Dot } from './sessionListScope';
-import { EmulatorPhoneIcon } from '@/emulator/EmulatorIcons';
+import { RemoteDevicesIcon } from '@/emulator/EmulatorIcons';
 
 export const MACHINE_RAIL_BUTTON_SIZE = 34;
 const BUTTON_SIZE = MACHINE_RAIL_BUTTON_SIZE;
@@ -389,7 +389,7 @@ export const MachineRail = React.memo(({
                         plain
                         onPress={onToggleEmulatorPanel}
                     >
-                        <EmulatorPhoneIcon size={20} color={toolIconColor(emulatorPanelOpen)} />
+                        <RemoteDevicesIcon size={20} color={toolIconColor(emulatorPanelOpen)} />
                     </RailButton>
                 )}
                 <RailButton

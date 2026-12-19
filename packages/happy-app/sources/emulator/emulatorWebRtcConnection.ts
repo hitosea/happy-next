@@ -28,9 +28,35 @@ const MAX_PENDING_REMOTE_ICE = 128;
 const MAX_CHUNKS_PER_MESSAGE = 256;
 
 export const WEBRTC_ICE_SERVERS: ReadonlyArray<{ urls: string }> = [
+    { urls: 'stun:stun.miwifi.com:3478' },
+    { urls: 'stun:stun.chat.bilibili.com:3478' },
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
 ];
+
+type RtcIceServerConfig = { urls: string | string[]; username?: string; credential?: string };
+
+function resolveEndpointIceServers(
+    raw: ReadonlyArray<string | RtcIceServerConfig> | undefined,
+): RtcIceServerConfig[] | null {
+    if (!Array.isArray(raw) || raw.length === 0) {
+        return null;
+    }
+    const normalized: RtcIceServerConfig[] = [];
+    for (const entry of raw) {
+        if (typeof entry === 'string') {
+            const trimmed = entry.trim();
+            if (trimmed) normalized.push({ urls: trimmed });
+        } else if (entry && entry.urls) {
+            normalized.push({
+                urls: entry.urls,
+                ...(entry.username ? { username: entry.username } : {}),
+                ...(entry.credential ? { credential: entry.credential } : {}),
+            });
+        }
+    }
+    return normalized.length > 0 ? normalized : null;
+}
 
 export interface RtcDataChannelLike {
     readonly label?: string;
@@ -68,7 +94,7 @@ export interface RtcPeerConnectionLike {
 }
 
 export type RtcPeerConnectionConstructor = new (configuration?: {
-    iceServers?: Array<{ urls: string | string[] }>;
+    iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
 }) => RtcPeerConnectionLike;
 
 export interface EmulatorRtcSignalTransport {
@@ -80,7 +106,7 @@ export interface ConnectWebRtcEmulatorOptions {
     timeoutMs?: number;
     cooldownMs?: number;
     heartbeatIntervalMs?: number;
-    iceServers?: Array<{ urls: string | string[] }>;
+    iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
     RTCPeerConnectionImpl?: RtcPeerConnectionConstructor;
     signalTransport?: EmulatorRtcSignalTransport;
     peerId?: string;
@@ -748,7 +774,9 @@ export function connectWebRtcEmulatorTransport(
     const cooldownMs = options?.cooldownMs ?? WEBRTC_CONNECT_COOLDOWN_MS;
     const heartbeatIntervalMs = options?.heartbeatIntervalMs ?? WEBRTC_HEARTBEAT_INTERVAL_MS;
     const iceServers =
-        options?.iceServers ?? WEBRTC_ICE_SERVERS.map((server) => ({ urls: server.urls }));
+        options?.iceServers ??
+        resolveEndpointIceServers(endpoint.iceServers) ??
+        WEBRTC_ICE_SERVERS.map((server) => ({ urls: server.urls }));
     const peerId = options?.peerId ?? generatePeerId();
 
     const sendSignal = (signal: EmulatorRtcSignalPayload): void => {

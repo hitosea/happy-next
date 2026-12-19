@@ -12,6 +12,46 @@ const ROUND = {
 } as const;
 
 /**
+ * Custom 24x24 stacked monitor + smartphone icon representing remote devices
+ * (desktop computers & mobile devices), matching MachineRail's 1.5px round-stroke family.
+ */
+export const RemoteDevicesIcon = ({ size = 20, color, strokeWidth = 1.5 }: IconProps) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        {/* Monitor frame (open at bottom-right to leave clean room for the phone) */}
+        <Path
+            d="M12 15.25H4.75A2 2 0 0 1 2.75 13.25V6A2 2 0 0 1 4.75 4H17.25A2 2 0 0 1 19.25 6V8"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+        {/* Monitor stand */}
+        <Path
+            d="M9.75 15.25v3.5M7 18.75h5"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+        {/* Stacked smartphone in bottom-right */}
+        <Rect
+            x={14.5}
+            y={10.25}
+            width={6.75}
+            height={10.5}
+            rx={1.75}
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+        <Path
+            d="M17 18.25h1.75"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+    </Svg>
+);
+
+/**
  * Custom 24x24 smartphone icon matching MachineRail's 1.5px round-stroke family
  * (AlarmIcon, TerminalIcon, SettingsIcon).
  */
@@ -153,6 +193,54 @@ export const ClosePanelIcon = ({ size = 17, color, strokeWidth = 1.6 }: IconProp
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
         <Path
             d="M6.5 6.5l11 11M17.5 6.5l-11 11"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+    </Svg>
+);
+
+/**
+ * Custom 24x24 minimalist fullscreen toggle icon matching the header icon set.
+ */
+export const FullscreenPanelIcon = ({
+    size = 16,
+    color,
+    strokeWidth = 1.6,
+    active = false,
+}: IconProps & { active?: boolean }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        {active ? (
+            <>
+                <Path d="M9 4.75V7.5A1.5 1.5 0 0 1 7.5 9H4.75" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M15 4.75V7.5A1.5 1.5 0 0 0 16.5 9h2.75" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M4.75 15H7.5A1.5 1.5 0 0 1 9 16.5v2.75" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M19.25 15H16.5A1.5 1.5 0 0 0 15 16.5v2.75" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+            </>
+        ) : (
+            <>
+                <Path d="M4.75 9V6.25A1.5 1.5 0 0 1 6.25 4.75H9" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M15 4.75h2.75A1.5 1.5 0 0 1 19.25 6.25V9" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M19.25 15v2.75a1.5 1.5 0 0 1-1.5 1.5H15" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+                <Path d="M9 19.25H6.25a1.5 1.5 0 0 1-1.5-1.5V15" stroke={color} strokeWidth={strokeWidth} {...ROUND} />
+            </>
+        )}
+    </Svg>
+);
+
+/**
+ * Custom 24x24 terminal window icon matching MachineRail's TerminalIcon.
+ */
+export const TerminalDeviceIcon = ({ size = 17, color, strokeWidth = 1.6 }: IconProps) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+            d="M5.25 20.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            {...ROUND}
+        />
+        <Path
+            d="M6.75 8.25l3 2.25-3 2.25M11.25 12.75h3"
             stroke={color}
             strokeWidth={strokeWidth}
             {...ROUND}

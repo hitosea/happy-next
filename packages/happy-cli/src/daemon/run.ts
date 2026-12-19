@@ -47,7 +47,13 @@ import { syncBuiltinCommands } from '@/commands/builtinCommands';
 import { syncOrchestratorAssets } from '@/orchestrator/skillSync';
 import { UsageSyncer } from '@/usage/syncer';
 import { APPEND_SYSTEM_PROMPT_ENV } from '@/agent/acp/sessionInstructions';
-import type { EmulatorDirectStreamEndpoint } from 'happy-wire';
+import type {
+  EmulatorDirectStreamEndpoint,
+  ComputerDirectStreamEndpoint,
+  ComputerStreamDemand,
+  ComputerStreamInputEvent,
+  ComputerRtcDaemonSignal,
+} from 'happy-wire';
 import { EmulatorManager } from '@/emulator/manager';
 import { EmulatorStreamBridge } from '@/emulator/streamBridge';
 import {
@@ -59,8 +65,25 @@ import {
   EmulatorWebRtcStreamServer,
   isEmulatorWebRtcStreamDisabled,
 } from '@/emulator/webrtcStreamServer';
+import type { ComputerManager } from '@/computer/manager';
+import type { ComputerStreamBridge } from '@/computer/streamBridge';
+import type {
+  ComputerDirectStreamServer,
+  ComputerStreamDemandCoordinator,
+} from '@/computer/directStreamServer';
+import type { ComputerWebRtcStreamServer } from '@/computer/webrtcStreamServer';
 
 const ORCHESTRATOR_RECONCILE_DEADLINE_MS = 5 * 60_000;
+
+type ComputerModules = {
+  ComputerManager: typeof import('@/computer/manager').ComputerManager;
+  ComputerStreamBridge: typeof import('@/computer/streamBridge').ComputerStreamBridge;
+  ComputerDirectStreamServer: typeof import('@/computer/directStreamServer').ComputerDirectStreamServer;
+  ComputerStreamDemandCoordinator: typeof import('@/computer/directStreamServer').ComputerStreamDemandCoordinator;
+  isComputerDirectStreamDisabled: typeof import('@/computer/directStreamServer').isComputerDirectStreamDisabled;
+  ComputerWebRtcStreamServer: typeof import('@/computer/webrtcStreamServer').ComputerWebRtcStreamServer;
+  isComputerWebRtcStreamDisabled: typeof import('@/computer/webrtcStreamServer').isComputerWebRtcStreamDisabled;
+};
 
 // Prepare initial metadata
 export const initialMachineMetadata: MachineMetadata = {
@@ -800,11 +823,44 @@ export async function startDaemon(): Promise<void> {
     let emulatorWebRtcStreamServer: EmulatorWebRtcStreamServer | null = null;
     let emulatorDirectStreamToken: string | null = null;
     let apiMachine: ReturnType<ApiClient['machineSyncClient']> | null = null;
+    let machineClientForComputer: ReturnType<ApiClient['machineSyncClient']> | null = null;
+
+    // Desktop computer control/streaming modules are loaded lazily on demand so a
+    // headless Linux daemon never imports macOS/Windows provider code at startup.
+    let computerManager: ComputerManager | null = null;
+    let computerStreamBridge: ComputerStreamBridge | null = null;
+    let computerDirectStreamServer: ComputerDirectStreamServer | null = null;
+    let computerWebRtcStreamServer: ComputerWebRtcStreamServer | null = null;
+    let computerDemandCoordinator: ComputerStreamDemandCoordinator | null = null;
+    let computerDirectStreamToken = randomBytes(32).toString('hex');
+    let computerModules: ComputerModules | null = null;
+    let computerModulesPromise: Promise<ComputerModules> | null = null;
+    let computerDirectServerStartPromise: Promise<void> | null = null;
+    let computerRelayDemandQueue: Promise<void> = Promise.resolve();
+
     const getDirectStreamEndpoint = (): EmulatorDirectStreamEndpoint | undefined => {
       const wsEndpoint = emulatorDirectStreamServer?.getEndpoint();
       const webrtcEnabled = Boolean(emulatorWebRtcStreamServer?.isEnabled());
+      const advertisedIceServers = webrtcEnabled
+        ? emulatorWebRtcStreamServer
+            ?.getIceServers()
+            .filter((entry) => Boolean(entry.urls))
+            .map((entry) => ({
+              urls: entry.urls,
+              ...(entry.username ? { username: entry.username } : {}),
+              ...(entry.credential ? { credential: entry.credential } : {}),
+            }))
+        : undefined;
       if (wsEndpoint) {
-        return webrtcEnabled ? { ...wsEndpoint, webrtc: true } : wsEndpoint;
+        return webrtcEnabled
+          ? {
+              ...wsEndpoint,
+              webrtc: true,
+              ...(advertisedIceServers && advertisedIceServers.length > 0
+                ? { iceServers: advertisedIceServers }
+                : {}),
+            }
+          : wsEndpoint;
       }
       if (webrtcEnabled && emulatorDirectStreamToken) {
         return {
@@ -812,6 +868,9 @@ export async function startDaemon(): Promise<void> {
           token: emulatorDirectStreamToken,
           version: 1,
           webrtc: true,
+          ...(advertisedIceServers && advertisedIceServers.length > 0
+            ? { iceServers: advertisedIceServers }
+            : {}),
         };
       }
       return undefined;
@@ -826,8 +885,277 @@ export async function startDaemon(): Promise<void> {
     const handleEmulatorControl = (request: unknown) =>
       getEmulatorManager().handleControlRequest(request);
 
+    const loadComputerModules = async (): Promise<ComputerModules> => {
+      if (computerModules) {
+        return computerModules;
+      }
+      if (!computerModulesPromise) {
+        computerModulesPromise = Promise.all([
+          import('@/computer/manager'),
+          import('@/computer/streamBridge'),
+          import('@/computer/directStreamServer'),
+          import('@/computer/webrtcStreamServer'),
+        ])
+          .then(([managerMod, bridgeMod, directMod, webrtcMod]) => {
+            const modules: ComputerModules = {
+              ComputerManager: managerMod.ComputerManager,
+              ComputerStreamBridge: bridgeMod.ComputerStreamBridge,
+              ComputerDirectStreamServer: directMod.ComputerDirectStreamServer,
+              ComputerStreamDemandCoordinator: directMod.ComputerStreamDemandCoordinator,
+              isComputerDirectStreamDisabled: directMod.isComputerDirectStreamDisabled,
+              ComputerWebRtcStreamServer: webrtcMod.ComputerWebRtcStreamServer,
+              isComputerWebRtcStreamDisabled: webrtcMod.isComputerWebRtcStreamDisabled,
+            };
+            computerModules = modules;
+            return modules;
+          })
+          .finally(() => {
+            computerModulesPromise = null;
+          });
+      }
+      return await computerModulesPromise;
+    };
+
+    const getComputerDirectStreamEndpoint = (): ComputerDirectStreamEndpoint | undefined => {
+      if (!computerDirectStreamServer && !computerDirectServerStartPromise) {
+        void startComputerDirectStreamServer().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to start computer direct stream server lazily', error);
+        });
+      }
+      const wsEndpoint = computerDirectStreamServer?.getEndpoint();
+      const webrtcEnabled = Boolean(computerWebRtcStreamServer?.isEnabled());
+      const advertisedIceServers = webrtcEnabled
+        ? computerWebRtcStreamServer
+            ?.getIceServers()
+            .filter((entry) => Boolean(entry.urls))
+            .map((entry) => ({
+              urls: entry.urls,
+              ...(entry.username ? { username: entry.username } : {}),
+              ...(entry.credential ? { credential: entry.credential } : {}),
+            }))
+        : undefined;
+      if (wsEndpoint) {
+        return webrtcEnabled
+          ? {
+              ...wsEndpoint,
+              webrtc: true,
+              ...(advertisedIceServers && advertisedIceServers.length > 0
+                ? { iceServers: advertisedIceServers }
+                : {}),
+            }
+          : wsEndpoint;
+      }
+      if (webrtcEnabled && computerDirectStreamToken) {
+        return {
+          urls: [],
+          token: computerDirectStreamToken,
+          version: 1,
+          webrtc: true,
+          ...(advertisedIceServers && advertisedIceServers.length > 0
+            ? { iceServers: advertisedIceServers }
+            : {}),
+        };
+      }
+      return undefined;
+    };
+
+    const getComputerStreamBridge = (): ComputerStreamBridge => {
+      if (computerStreamBridge) {
+        return computerStreamBridge;
+      }
+      if (!computerModules || !computerManager || !computerDemandCoordinator) {
+        throw new Error('Computer runtime has not been initialized');
+      }
+      computerStreamBridge = new computerModules.ComputerStreamBridge({
+        manager: computerManager,
+        sendPacket: (outbound) => {
+          if (!machineClientForComputer || !computerDemandCoordinator) {
+            return;
+          }
+          const counts = computerDemandCoordinator.getCounts(outbound.targetKey);
+          const hasDirectTransport = Boolean(
+            computerDirectStreamServer || computerWebRtcStreamServer,
+          );
+          machineClientForComputer.sendComputerPacket(outbound, {
+            sendToRelay: counts.relayCount > 0,
+            onEncryptedFrame:
+              counts.directCount > 0 && hasDirectTransport
+                ? (relayedFrame) => {
+                    computerDirectStreamServer?.broadcastFrame(relayedFrame);
+                    computerWebRtcStreamServer?.broadcastFrame(relayedFrame);
+                  }
+                : undefined,
+          });
+        },
+        isBackpressured: (targetKey) => {
+          if (!machineClientForComputer || !computerDemandCoordinator) {
+            return false;
+          }
+          const hasRelay = targetKey
+            ? computerDemandCoordinator.getRelayCount(targetKey) > 0
+            : computerDemandCoordinator.hasAnyRelayDemand();
+          return hasRelay && machineClientForComputer.isComputerStreamBackpressured();
+        },
+        onError: (context, error) => {
+          logger.debug(`[DAEMON RUN] Computer stream error (${context})`, error);
+        },
+      });
+      return computerStreamBridge;
+    };
+
+    const reportMergedComputerDirectDemand = (
+      targetKey: string,
+      requestKeyFrame: boolean,
+      target?: Parameters<ComputerStreamDemandCoordinator['updateDirectDemand']>[3],
+      quality?: Parameters<ComputerStreamDemandCoordinator['updateDirectDemand']>[4],
+    ): void => {
+      if (!computerDemandCoordinator) {
+        return;
+      }
+      const wsCount = computerDirectStreamServer?.getDirectSubscriberCount(targetKey) ?? 0;
+      const webrtcCount = computerWebRtcStreamServer?.getSubscriberCount(targetKey) ?? 0;
+      computerDemandCoordinator.updateDirectDemand(
+        targetKey,
+        wsCount + webrtcCount,
+        requestKeyFrame,
+        target,
+        quality,
+      );
+    };
+
+    const ensureComputerRuntime = async (): Promise<void> => {
+      if (computerManager && computerModules && computerDemandCoordinator) {
+        return;
+      }
+      const modules = await loadComputerModules();
+      if (computerManager && computerDemandCoordinator) {
+        computerModules = modules;
+        return;
+      }
+      computerModules = modules;
+      computerDemandCoordinator = new modules.ComputerStreamDemandCoordinator({
+        onMergedDemand: (demand) => {
+          if (demand.viewerCount === 0 && !computerStreamBridge) {
+            return;
+          }
+          getComputerStreamBridge().handleDemand(demand);
+        },
+      });
+      computerManager = new modules.ComputerManager({
+        machineId,
+        getDirectStreamEndpoint: getComputerDirectStreamEndpoint,
+      });
+      if (!modules.isComputerWebRtcStreamDisabled()) {
+        computerWebRtcStreamServer = new modules.ComputerWebRtcStreamServer({
+          expectedToken: computerDirectStreamToken,
+          onDirectDemandChange: (targetKey, _count, requestKeyFrame, target, quality) => {
+            reportMergedComputerDirectDemand(targetKey, requestKeyFrame, target, quality);
+          },
+          onEncryptedInput: ({ targetKey, payload }) => {
+            machineClientForComputer?.handleComputerInput({ targetKey, payload });
+          },
+          onSendSignal: (envelope) => {
+            machineClientForComputer?.sendComputerRtcSignal(envelope);
+          },
+        });
+        logger.debug('[DAEMON RUN] Computer WebRTC DataChannel stream server enabled');
+      }
+    };
+
+    const startComputerDirectStreamServer = async (): Promise<void> => {
+      if (computerDirectStreamServer) {
+        return;
+      }
+      if (computerDirectServerStartPromise) {
+        return await computerDirectServerStartPromise;
+      }
+      const task = (async () => {
+        await ensureComputerRuntime();
+        const modules = computerModules;
+        if (!modules || modules.isComputerDirectStreamDisabled()) {
+          return;
+        }
+        if (computerDirectStreamServer) {
+          return;
+        }
+        const directServer = new modules.ComputerDirectStreamServer({
+          token: computerDirectStreamToken,
+          onDirectDemandChange: (targetKey, _count, requestKeyFrame, target, quality) => {
+            reportMergedComputerDirectDemand(targetKey, requestKeyFrame, target, quality);
+          },
+          onEncryptedInput: ({ targetKey, payload }) => {
+            machineClientForComputer?.handleComputerInput({ targetKey, payload });
+          },
+        });
+        computerDirectStreamToken = directServer.getToken();
+        try {
+          const endpoint = await directServer.start();
+          if (endpoint) {
+            computerDirectStreamServer = directServer;
+            logger.debug(
+              `[DAEMON RUN] Computer direct stream server listening (${endpoint.urls.join(', ')})`,
+            );
+          }
+        } catch (error) {
+          logger.warn(
+            '[DAEMON RUN] Failed to start computer direct stream server; continuing without direct WebSocket',
+            error,
+          );
+        }
+      })();
+      const wrapped = task.then(
+        () => {
+          computerDirectServerStartPromise = null;
+        },
+        (error) => {
+          computerDirectServerStartPromise = null;
+          throw error;
+        },
+      );
+      computerDirectServerStartPromise = wrapped;
+      return await wrapped;
+    };
+
+    const handleComputerControl = async (
+      request: unknown,
+      options?: { source?: 'local' | 'peer' },
+    ) => {
+      await ensureComputerRuntime();
+      await startComputerDirectStreamServer();
+      return await computerManager!.handleControlRequest(request, options);
+    };
+
+    const handleComputerStreamDemand = async (demand: ComputerStreamDemand): Promise<void> => {
+      const run = computerRelayDemandQueue.then(async () => {
+        await ensureComputerRuntime();
+        if (demand.viewerCount > 0) {
+          await startComputerDirectStreamServer();
+        }
+        computerDemandCoordinator?.updateRelayDemand(demand);
+      });
+      computerRelayDemandQueue = run.catch((error) => {
+        logger.debug('[DAEMON RUN] Failed to handle computer stream demand', error);
+      });
+      await computerRelayDemandQueue;
+    };
+
+    const handleComputerStreamInput = async (
+      targetKey: string,
+      event: ComputerStreamInputEvent,
+    ): Promise<void> => {
+      await ensureComputerRuntime();
+      await getComputerStreamBridge().handleInput(targetKey, event);
+    };
+
+    const handleComputerRtcSignal = async (signal: ComputerRtcDaemonSignal): Promise<void> => {
+      await ensureComputerRuntime();
+      await computerWebRtcStreamServer?.handleSignal(signal);
+    };
+
     // Start control server
+    const localToken = randomBytes(32).toString('base64url');
     const { port: controlPort, server: controlHttpServer, stop: stopControlServer } = await startDaemonControlServer({
+      localToken,
       getChildren: getCurrentChildren,
       stopSession,
       spawnSession,
@@ -846,6 +1174,17 @@ export async function startDaemon(): Promise<void> {
         }
         return apiMachine.callRemoteEmulatorControl(targetMachine, request, timeoutMs);
       },
+      onComputerControl: handleComputerControl,
+      onRemoteComputerControl: async (targetMachine, request, timeoutMs) => {
+        if (!apiMachine) {
+          return {
+            ok: false,
+            code: 'provider_unavailable',
+            error: 'Happy daemon is still connecting to the server. Please retry in a moment.',
+          };
+        }
+        return apiMachine.callRemoteComputerControl(targetMachine, request, timeoutMs);
+      },
     });
 
     // Write initial daemon state (no lock needed for state file)
@@ -855,7 +1194,7 @@ export async function startDaemon(): Promise<void> {
       startTime: new Date().toLocaleString(),
       startedWithCliVersion: packageJson.version,
       daemonLogPath: logger.logFilePath,
-      localToken: randomBytes(32).toString('base64url')
+      localToken
     };
     writeDaemonState(fileState);
     logger.debug('[DAEMON RUN] Daemon state written');
@@ -902,6 +1241,7 @@ export async function startDaemon(): Promise<void> {
     // Create realtime machine session
     const machineClient = api.machineSyncClient(machine);
     apiMachine = machineClient;
+    machineClientForComputer = machineClient;
 
     const emulatorDemandCoordinator = new EmulatorStreamDemandCoordinator({
       onMergedDemand: (demand, counts) => {
@@ -1096,6 +1436,15 @@ export async function startDaemon(): Promise<void> {
       emulatorStreamInput: (deviceId, event) => getEmulatorStreamBridge().handleInput(deviceId, event),
       emulatorStreamDisconnect: () => emulatorDemandCoordinator.resetRelayDemand(),
       emulatorRtcSignal: (signal) => emulatorWebRtcStreamServer?.handleSignal(signal),
+      computerControl: handleComputerControl,
+      computerStreamDemand: (demand) => {
+        void handleComputerStreamDemand(demand);
+      },
+      computerStreamInput: (targetKey, event) => handleComputerStreamInput(targetKey, event),
+      computerStreamDisconnect: () => {
+        computerDemandCoordinator?.resetRelayDemand();
+      },
+      computerRtcSignal: (signal) => handleComputerRtcSignal(signal),
       terminalRtcSignal: (signal) => terminalWebRtcServer?.handleSignal(signal),
     });
 
@@ -1245,6 +1594,7 @@ export async function startDaemon(): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       emulatorStreamBridge?.dispose();
+      computerStreamBridge?.dispose();
       await Promise.all([
         shellExecutor?.stopAll(),
         transferExecutor?.stopAll(),
@@ -1256,6 +1606,15 @@ export async function startDaemon(): Promise<void> {
         }),
         emulatorManager?.dispose().catch((error) => {
           logger.debug('[DAEMON RUN] Failed to dispose emulator manager', error);
+        }),
+        computerDirectStreamServer?.stop().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to stop computer direct stream server', error);
+        }),
+        computerWebRtcStreamServer?.stop().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to stop computer WebRTC stream server', error);
+        }),
+        computerManager?.dispose().catch((error) => {
+          logger.debug('[DAEMON RUN] Failed to dispose computer manager', error);
         }),
       ]);
 

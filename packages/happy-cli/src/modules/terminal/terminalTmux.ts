@@ -202,6 +202,9 @@ let availability: Promise<boolean> | null = null;
  * instead, which is the better trade.
  */
 export function isTerminalTmuxAvailable(): Promise<boolean> {
+    if (process.platform === 'win32') {
+        return Promise.resolve(false);
+    }
     availability ??= probe().then((found) => {
         if (!found) {
             availability = null;

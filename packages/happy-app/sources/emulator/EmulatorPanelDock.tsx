@@ -10,9 +10,10 @@ import { isEmulatorToggleShortcut } from './emulatorTypes';
 import { useEmulatorPanelAvailable } from './useEmulatorPanelAvailable';
 
 /**
- * Wraps the main column with an optional right-side mobile emulator workbench (web and desktop only).
- * The workbench is fully independent of the left-hand session/project navigation so switching
- * sessions, projects, or machines never interrupts the active emulator stream.
+ * Wraps the main column with the unified right-side remote devices workbench (mobile devices
+ * and computer desktops, web and desktop only). The workbench is independent of the left-hand
+ * session/project navigation so switching sessions, projects, or machines never interrupts
+ * an active stream.
  *
  * Toggle shortcut: Control+Shift+M on macOS web (also Cmd+Shift+M on macOS desktop), Ctrl+Shift+M on Windows/Linux.
  */

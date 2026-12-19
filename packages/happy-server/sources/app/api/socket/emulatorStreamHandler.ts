@@ -64,6 +64,10 @@ function normalizeNonEmptyString(value: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
+function subscriptionKey(machineId: string, deviceId: string): string {
+    return `${machineId}\u0000${deviceId}`;
+}
+
 function getDaemonSocket(userId: string, machineId: string): Socket | undefined {
     return machineDaemons.get(userId)?.get(machineId);
 }
@@ -233,9 +237,17 @@ function emitStreamDemand(
 
 export function emulatorStreamHandler(userId: string, socket: Socket, connection: ClientConnection) {
     let isDisconnected = false;
+    let subscriptionGeneration = 0;
 
     /** Tracks `(machineId -> Set<deviceId>)` subscribed by this socket for O(k) disconnect cleanup. */
     const ownedSubscriptions = new Map<string, Set<string>>();
+
+    /**
+     * Tracks in-flight subscribe attempts keyed by `subscriptionKey(machineId, deviceId)`.
+     * An unsubscribe (or a newer subscribe) replaces/removes the generation so an
+     * earlier `await isMachineValid()` result cannot add a subscription after it was cancelled.
+     */
+    const pendingSubscriptions = new Map<string, number>();
 
     /** Tracks `(machineId -> Set<peerId>)` registered by this client socket for O(k) disconnect cleanup. */
     const ownedRtcPeers = new Map<string, Set<string>>();
@@ -319,8 +331,15 @@ export function emulatorStreamHandler(userId: string, socket: Socket, connection
                     return;
                 }
 
+                const subKey = subscriptionKey(machineId, deviceId);
+                const generation = ++subscriptionGeneration;
+                pendingSubscriptions.set(subKey, generation);
+
                 const allowed = await activityCache.isMachineValid(machineId, userId);
                 if (!allowed) {
+                    if (pendingSubscriptions.get(subKey) === generation) {
+                        pendingSubscriptions.delete(subKey);
+                    }
                     callback?.({ ok: false, error: 'Forbidden' });
                     return;
                 }
@@ -328,9 +347,19 @@ export function emulatorStreamHandler(userId: string, socket: Socket, connection
                 // Guard against the socket disconnecting while the async
                 // ownership check was in flight.
                 if (isDisconnected || !socket.connected) {
+                    if (pendingSubscriptions.get(subKey) === generation) {
+                        pendingSubscriptions.delete(subKey);
+                    }
                     callback?.({ ok: false, error: 'Disconnected' });
                     return;
                 }
+
+                // An unsubscribe (or newer subscribe) arrived while auth was in flight.
+                if (pendingSubscriptions.get(subKey) !== generation) {
+                    callback?.({ ok: false, error: 'Cancelled' });
+                    return;
+                }
+                pendingSubscriptions.delete(subKey);
 
                 const subscriberCount = addSubscriber(userId, machineId, deviceId, socket);
                 trackOwnedSubscription(machineId, deviceId);
@@ -351,6 +380,7 @@ export function emulatorStreamHandler(userId: string, socket: Socket, connection
             return;
         }
 
+        pendingSubscriptions.delete(subscriptionKey(machineId, deviceId));
         const { removed, remainingCount } = removeSubscriber(userId, machineId, deviceId, socket);
         untrackOwnedSubscription(machineId, deviceId);
         if (removed) {
@@ -549,6 +579,7 @@ export function emulatorStreamHandler(userId: string, socket: Socket, connection
 
     socket.on('disconnect', () => {
         isDisconnected = true;
+        pendingSubscriptions.clear();
 
         if (connection.connectionType === 'machine-scoped') {
             const wasCurrentDaemon = unregisterDaemonSocket(userId, connection.machineId, socket);

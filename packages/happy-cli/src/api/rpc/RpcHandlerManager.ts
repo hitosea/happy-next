@@ -37,6 +37,7 @@ const PLAINTEXT_METHODS = new Set([
     'session-peer-spawn',
     'session-peer-control',
     'emulator-peer-control',
+    'computer-peer-control',
 ]);
 
 export type RpcInterceptor<TRequest = any, TResponse = any> = (

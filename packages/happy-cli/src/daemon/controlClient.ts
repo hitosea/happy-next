@@ -17,7 +17,15 @@ import {
   EmulatorControlResponseSchema,
   type EmulatorControlRequest,
   type EmulatorControlResponse,
+  ComputerControlRequestSchema,
+  ComputerControlResponseSchema,
+  type ComputerControlRequest,
+  type ComputerControlResponse,
 } from 'happy-wire';
+
+function daemonAuthHeaders(localToken?: string): Record<string, string> {
+  return localToken ? { 'x-happy-local-token': localToken } : {};
+}
 
 async function daemonPost(path: string, body?: any): Promise<{ error?: string } | any> {
   const state = await readDaemonState();
@@ -43,7 +51,7 @@ async function daemonPost(path: string, body?: any): Promise<{ error?: string } 
     const timeout = process.env.HAPPY_DAEMON_HTTP_TIMEOUT ? parseInt(process.env.HAPPY_DAEMON_HTTP_TIMEOUT) : 10_000;
     const response = await fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders(state.localToken) },
       body: JSON.stringify(body || {}),
       // Mostly increased for stress test
       signal: AbortSignal.timeout(timeout)
@@ -174,7 +182,7 @@ export async function callDaemonEmulatorControl(
   try {
     const response = await fetch(`http://127.0.0.1:${state.httpPort}/emulator/control`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders(state.localToken) },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -406,4 +414,106 @@ async function waitForProcessDeath(pid: number, timeout: number): Promise<void> 
     }
   }
   throw new Error('Process did not die within timeout');
+}
+
+function defaultComputerHttpTimeoutMs(request: ComputerControlRequest): number {
+  const envTimeout = process.env.HAPPY_DAEMON_COMPUTER_TIMEOUT
+    ? Number.parseInt(process.env.HAPPY_DAEMON_COMPUTER_TIMEOUT, 10)
+    : Number.NaN;
+  if (Number.isFinite(envTimeout) && envTimeout > 0) {
+    return envTimeout;
+  }
+  switch (request.action) {
+    case 'wait':
+      return Math.min((request.params.timeoutMs ?? 10_000) + 5_000, 130_000);
+    case 'screenshot':
+      return 60_000;
+    case 'doctor':
+    case 'list-apps':
+    case 'capabilities':
+      return 30_000;
+    default:
+      return 30_000;
+  }
+}
+
+export async function callDaemonComputerControl(
+  request: ComputerControlRequest,
+  options?: { timeoutMs?: number; machine?: string },
+): Promise<ComputerControlResponse> {
+  const state = await readDaemonState();
+  if (!state?.httpPort) {
+    return {
+      ok: false,
+      code: 'provider_unavailable',
+      error: 'Happy daemon is not running. Start it with `happy daemon start`.',
+    };
+  }
+
+  try {
+    process.kill(state.pid, 0);
+  } catch {
+    return {
+      ok: false,
+      code: 'provider_unavailable',
+      error: 'Happy daemon is not running (stale state file). Start it with `happy daemon start`.',
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? defaultComputerHttpTimeoutMs(request);
+  const machine = options?.machine?.trim();
+  const payload = machine
+    ? {
+        ...request,
+        machine,
+        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      }
+    : request;
+  try {
+    const response = await fetch(`http://127.0.0.1:${state.httpPort}/computer/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders(state.localToken) },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const rawBody = await response.text();
+    if (rawBody) {
+      try {
+        const parsed = ComputerControlResponseSchema.safeParse(JSON.parse(rawBody));
+        if (parsed.success) {
+          return parsed.data;
+        }
+      } catch {
+        // Fall through to generic HTTP error handling
+      }
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        code: response.status === 404 ? 'provider_unavailable' : 'internal_error',
+        error:
+          response.status === 404
+            ? 'Running Happy daemon does not support computer control. Restart it with `happy daemon restart`.'
+            : `Daemon computer request failed with HTTP ${response.status}${rawBody ? `: ${rawBody}` : ''}`,
+      };
+    }
+
+    return {
+      ok: false,
+      code: 'internal_error',
+      error: 'Received invalid response from Happy daemon computer endpoint.',
+    };
+  } catch (error) {
+    const isTimeout =
+      error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    return {
+      ok: false,
+      code: isTimeout ? 'action_timeout' : 'provider_unavailable',
+      error: isTimeout
+        ? `Computer request "${request.action}" timed out after ${timeoutMs}ms.`
+        : `Failed to reach Happy daemon: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }

@@ -166,6 +166,50 @@ describe('emulator-subscribe & ownership gating', () => {
         expect(daemon.emitted).toEqual([]);
     });
 
+    it('cancels a pending subscribe when unsubscribe arrives during ownership validation', async () => {
+        let resolveAuth!: (allowed: boolean) => void;
+        vi.mocked(activityCache.isMachineValid).mockImplementation(
+            () => new Promise<boolean>((resolve) => {
+                resolveAuth = resolve;
+            }),
+        );
+
+        const daemon = registerDaemon('m-pending-unsub');
+        const client = registerClient();
+        const callback = vi.fn();
+
+        const pending = subscribe(client, 'm-pending-unsub', 'dev-1', callback);
+        client.handlers.get(EMULATOR_UNSUBSCRIBE_EVENT)!({
+            machineId: 'm-pending-unsub',
+            deviceId: 'dev-1',
+        });
+        resolveAuth(true);
+        await pending;
+
+        expect(callback).toHaveBeenCalledWith({ ok: false, error: 'Cancelled' });
+        expect(daemon.emitted).toEqual([]);
+
+        // The cancelled attempt must not leak a subscriber entry or subscription slot.
+        daemon.handlers.get(EMULATOR_FRAME_EVENT)!({
+            deviceId: 'dev-1',
+            seq: 1,
+            codec: 'h264',
+            payload: 'should-not-arrive',
+        });
+        expect(client.emitted).toEqual([]);
+
+        vi.mocked(activityCache.isMachineValid).mockResolvedValue(true);
+        const retryAck = vi.fn();
+        await subscribe(client, 'm-pending-unsub', 'dev-1', retryAck);
+        expect(retryAck).toHaveBeenCalledWith({ ok: true });
+        expect(daemon.emitted).toEqual([
+            {
+                event: EMULATOR_STREAM_DEMAND_EVENT,
+                payload: { deviceId: 'dev-1', subscriberCount: 1, requestKeyFrame: true },
+            },
+        ]);
+    });
+
     it('accepts an owner and relays the daemon frames with server-trusted machineId', async () => {
         vi.mocked(activityCache.isMachineValid).mockResolvedValue(true);
 

@@ -24,6 +24,7 @@ import { useOpenTerminal, useTerminalPanelAvailable } from '@/hooks/useOpenTermi
 import { toggleTerminalPanel } from '@/terminal/terminalPanelState';
 import { toggleEmulatorPanel, useEmulatorPanelOpen, useEmulatorRuntime } from '@/emulator/emulatorPanelState';
 import { useEmulatorPanelAvailable } from '@/emulator/useEmulatorPanelAvailable';
+import { useComputerRuntime } from '@/computer/computerPanelState';
 import { mergeMachineOrder } from '@/utils/machineOrder';
 
 const stylesheet = StyleSheet.create((theme, runtime) => ({
@@ -161,8 +162,16 @@ const SidebarMachineRail = React.memo(({
     const emulatorPanelAvailable = useEmulatorPanelAvailable();
     const emulatorPanelOpen = useEmulatorPanelOpen();
     const emulatorConnected = useEmulatorRuntime((s) =>
-        Object.values(s.sessionsByDevice).some((item) => item.status === 'connected'),
+        Object.values(s.sessionsByDevice).some(
+            (item) => item.status === 'connected' || item.status === 'switching-quality',
+        ),
     );
+    const computerConnected = useComputerRuntime((s) =>
+        Object.values(s.sessionsByTarget).some(
+            (item) => item.status === 'connected' || item.status === 'switching-quality',
+        ),
+    );
+    const workbenchConnected = emulatorConnected || computerConnected;
     const [hideIdleMachines, setHideIdleMachines] = useSettingMutable('hideIdleMachines');
     const [machineOrder, setMachineOrder] = useSettingMutable('machineOrder');
     // The saved order as reordering began, put back if it is cancelled.
@@ -214,7 +223,7 @@ const SidebarMachineRail = React.memo(({
             onToggleTerminalPanel={terminalPanelAvailable ? toggleTerminalPanel : undefined}
             onToggleEmulatorPanel={emulatorPanelAvailable ? toggleEmulatorPanel : undefined}
             emulatorPanelOpen={emulatorPanelOpen}
-            emulatorConnected={emulatorConnected}
+            emulatorConnected={workbenchConnected}
             hideIdleMachines={hideIdleMachines}
             onHideIdleMachinesChange={setHideIdleMachines}
             onReorderMachines={handleReorderMachines}

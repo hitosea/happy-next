@@ -3,6 +3,7 @@ import type { Machine } from '@/sync/storageTypes';
 import type { EmulatorDevice } from './emulatorTypes';
 
 const localSettings = {
+    computerPanelOpen: false,
     emulatorPanelOpen: false,
     emulatorPanelWidth: null as number | null,
     emulatorSelectedMachineId: null as string | null,
@@ -64,6 +65,7 @@ vi.mock('./emulatorClient', () => {
 
 const {
     DEFAULT_ACTION_NOTICE_DURATION_MS,
+    DESKTOP_DEVICE_ID,
     EMULATOR_PANEL_MAX_WIDTH,
     EMULATOR_PANEL_MIN_WIDTH,
     EMULATOR_PANEL_PAGE_MIN_WIDTH,
@@ -77,17 +79,20 @@ const {
     detachEmulatorDevice,
     dismissEmulatorNotice,
     emulatorSessionKey,
+    isDesktopDeviceId,
     openEmulatorPanel,
     refreshMachineDevices,
     resolveSelectedMachine,
     rotateEmulatorDevice,
     selectEmulatorMachine,
     setEmulatorQuality,
+    setEmulatorPanelOpen,
     setMachineActiveDevice,
     showEmulatorNotice,
     shutdownEmulatorDevice,
     triggerEmulatorButton,
     typeEmulatorText,
+    toggleEmulatorPanel,
     updateLiveSessionDimensions,
     useEmulatorRuntime,
 } = await import('./emulatorPanelState');
@@ -129,6 +134,7 @@ function makeDevice(machineId: string, id: string, overrides?: Partial<EmulatorD
 }
 
 beforeEach(() => {
+    localSettings.computerPanelOpen = false;
     localSettings.emulatorPanelOpen = false;
     localSettings.emulatorPanelWidth = null;
     localSettings.emulatorSelectedMachineId = null;
@@ -172,27 +178,27 @@ afterEach(() => {
 });
 
 describe('clampEmulatorPanelWidth', () => {
-    it('exports landscape-iPad-friendly max width and minimum page width bounds', () => {
+    it('exports desktop-and-iPad-friendly max width (1440) and minimum page width bounds (360)', () => {
         expect(EMULATOR_PANEL_MIN_WIDTH).toBe(310);
-        expect(EMULATOR_PANEL_MAX_WIDTH).toBe(1280);
+        expect(EMULATOR_PANEL_MAX_WIDTH).toBe(1440);
         expect(EMULATOR_PANEL_PAGE_MIN_WIDTH).toBe(360);
     });
 
     it('allows wide expansion on 1440px and 1920px screens while preserving minimum page width', () => {
-        // 1440 - 360 = 1080 available for emulator panel
+        // 1440 - 360 = 1080 available for workbench panel
         expect(clampEmulatorPanelWidth(1200, 1440)).toBe(1080);
         expect(clampEmulatorPanelWidth(960, 1440)).toBe(960);
-        // 1920 - 360 = 1560 available, capped by EMULATOR_PANEL_MAX_WIDTH (1280)
-        expect(clampEmulatorPanelWidth(1400, 1920)).toBe(1280);
-        expect(clampEmulatorPanelWidth(1280, 1920)).toBe(1280);
+        // 1920 - 360 = 1560 available, capped by EMULATOR_PANEL_MAX_WIDTH (1440)
+        expect(clampEmulatorPanelWidth(1400, 1920)).toBe(1400);
+        expect(clampEmulatorPanelWidth(1600, 1920)).toBe(1440);
     });
 
     it('clamps to EMULATOR_PANEL_MIN_WIDTH on narrow viewports or small requested widths', () => {
         expect(clampEmulatorPanelWidth(200, 1440)).toBe(310);
         // 600 - 360 = 240 < 310, so panel stays at EMULATOR_PANEL_MIN_WIDTH (310)
         expect(clampEmulatorPanelWidth(500, 600)).toBe(310);
-        // containerWidth <= 0 falls back to EMULATOR_PANEL_MAX_WIDTH
-        expect(clampEmulatorPanelWidth(1500, 0)).toBe(1280);
+        // containerWidth <= 0 falls back to EMULATOR_PANEL_MAX_WIDTH (1440)
+        expect(clampEmulatorPanelWidth(1500, 0)).toBe(1440);
     });
 });
 
@@ -289,6 +295,29 @@ describe('independent workbench state & openEmulatorPanel', () => {
         expect(localSettings.emulatorSelectedMachineId).toBe('m1');
         expect(localSettings.emulatorActiveDeviceByMachine['m1']).toBe('sim-iphone-16');
         expect(localSettings.emulatorActiveDeviceByMachine['m2']).toBe('emulator-5554');
+    });
+
+    it('supports selecting DESKTOP_DEVICE_ID as a per-machine active device and toggles the unified drawer cleanly', () => {
+        expect(isDesktopDeviceId(DESKTOP_DEVICE_ID)).toBe(true);
+        expect(isDesktopDeviceId('emulator-5554')).toBe(false);
+        expect(isDesktopDeviceId(null)).toBe(false);
+
+        setMachineActiveDevice('m1', DESKTOP_DEVICE_ID);
+        expect(localSettings.emulatorActiveDeviceByMachine['m1']).toBe(DESKTOP_DEVICE_ID);
+
+        setEmulatorPanelOpen(true);
+        expect(localSettings.emulatorPanelOpen).toBe(true);
+
+        // Toggling off closes the unified drawer while remembering the active device (desktop).
+        toggleEmulatorPanel();
+        expect(localSettings.emulatorPanelOpen).toBe(false);
+        expect(localSettings.computerPanelOpen).toBe(false);
+        expect(localSettings.emulatorActiveDeviceByMachine['m1']).toBe(DESKTOP_DEVICE_ID);
+
+        // Toggling back on reopens the unified drawer with desktop still selected.
+        toggleEmulatorPanel();
+        expect(localSettings.emulatorPanelOpen).toBe(true);
+        expect(localSettings.emulatorActiveDeviceByMachine['m1']).toBe(DESKTOP_DEVICE_ID);
     });
 });
 

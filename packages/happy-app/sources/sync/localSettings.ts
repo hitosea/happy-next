@@ -1,5 +1,13 @@
 import * as z from 'zod';
 
+const ComputerTargetPreferenceSchema = z.object({
+    kind: z.enum(['display', 'window']),
+    displayId: z.string().trim().min(1).optional(),
+    app: z.string().trim().min(1).optional(),
+    windowId: z.string().trim().min(1).optional(),
+    windowIndex: z.number().int().nonnegative().optional(),
+});
+
 //
 // Schema
 //
@@ -35,6 +43,12 @@ export const LocalSettingsSchema = z.object({
     emulatorSelectedMachineId: z.string().nullable().describe('Selected machine id in the mobile emulator workbench'),
     emulatorActiveDeviceByMachine: z.record(z.string(), z.string()).describe('Last attached/viewed emulator device id per machine'),
     emulatorQualityByMachine: z.record(z.string(), z.enum(['smooth', 'standard', 'hd', 'hd60', 'native'])).describe('Last selected emulator stream quality preset per machine'),
+    // Computer workbench UI state (device-specific, web and desktop)
+    computerPanelOpen: z.boolean().describe('Whether the right computer workbench panel was left open (web and desktop)'),
+    computerSelectedMachineId: z.string().nullable().describe('Selected machine id in the computer workbench'),
+    computerQualityByMachine: z.record(z.string(), z.enum(['smooth', 'standard', 'hd', 'hd60', 'native'])).describe('Last selected computer stream quality preset per machine'),
+    computerTargetByMachine: z.record(z.string(), ComputerTargetPreferenceSchema).describe('Last selected desktop stream target (display or application window) per machine'),
+    computerForegroundByMachine: z.record(z.string(), z.boolean()).describe('Whether foreground control mode (restoreWindow) is enabled per machine'),
 });
 
 //
@@ -77,6 +91,11 @@ export const localSettingsDefaults: LocalSettings = {
     emulatorSelectedMachineId: null,
     emulatorActiveDeviceByMachine: {},
     emulatorQualityByMachine: {},
+    computerPanelOpen: false,
+    computerSelectedMachineId: null,
+    computerQualityByMachine: {},
+    computerTargetByMachine: {},
+    computerForegroundByMachine: {},
 };
 Object.freeze(localSettingsDefaults);
 

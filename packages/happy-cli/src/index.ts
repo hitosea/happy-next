@@ -116,6 +116,18 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       }
       process.exit(1)
     }
+  } else if (subcommand === 'computer') {
+    try {
+      const { handleComputerCommand } = await import('@/commands/computer');
+      const exitCode = await handleComputerCommand(args.slice(1));
+      process.exit(exitCode);
+    } catch (error) {
+      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
+      if (isDebug()) {
+        console.error(error)
+      }
+      process.exit(1)
+    }
   } else if (subcommand === 'doctor') {
     // Check for clean subcommand
     if (args[1] === 'clean') {
@@ -807,6 +819,7 @@ ${chalk.bold('Platform & Orchestration:')}
   happy run               Inspect or cancel async exec/transfer runs
   happy schedule          Manage scheduled tasks
   happy emulator          Control Android & iOS emulators (local or remote via --machine)
+  happy computer          Control the desktop GUI and live-stream it (local or remote via --machine)
 
 ${chalk.bold('Account & System:')}
   happy login [--force]   Authenticate with Happy (shortcut for happy auth login)

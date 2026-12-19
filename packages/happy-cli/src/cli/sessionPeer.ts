@@ -25,6 +25,7 @@ export const SESSION_PEER_READ_RPC = 'session-peer-read';
 export const SESSION_PEER_SEND_RPC = 'session-peer-send';
 export const SESSION_PEER_SPAWN_RPC = 'session-peer-spawn';
 export const EMULATOR_PEER_CONTROL_RPC = 'emulator-peer-control';
+export const COMPUTER_PEER_CONTROL_RPC = 'computer-peer-control';
 
 export const SESSION_PEER_RPC_METHODS = [
     SESSION_PEER_INFO_RPC,
@@ -32,6 +33,7 @@ export const SESSION_PEER_RPC_METHODS = [
     SESSION_PEER_SEND_RPC,
     SESSION_PEER_SPAWN_RPC,
     EMULATOR_PEER_CONTROL_RPC,
+    COMPUTER_PEER_CONTROL_RPC,
 ] as const;
 
 export const DEFAULT_MAX_PEER_CALL_DEPTH = 6;
@@ -144,6 +146,7 @@ export type PeerRpcPurpose =
     | 'session-peer-spawn'
     | 'session-peer-control'
     | 'emulator-peer-control'
+    | 'computer-peer-control'
     | 'session-peer-response'
     | 'peer-directory-cache';
 

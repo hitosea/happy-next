@@ -87,7 +87,22 @@ export interface TerminalSession {
 
 const DEFAULT_SIZE: TerminalSize = { rows: 30, cols: 100 };
 
-export function resolveDefaultTerminalShell(platform = process.platform, currentShell = process.env.SHELL): string {
+export function resolveDefaultTerminalShell(
+    platform = process.platform,
+    currentShell = process.env.SHELL,
+    comspec = process.env.COMSPEC,
+): string {
+    if (platform === 'win32') {
+        if (currentShell && currentShell.trim()) {
+            return currentShell;
+        }
+        const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+        const powershellPath = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+        if (existsSync(powershellPath)) {
+            return powershellPath;
+        }
+        return comspec && comspec.trim() ? comspec : 'powershell.exe';
+    }
     if (platform === 'darwin') {
         return existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
     }

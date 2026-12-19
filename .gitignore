@@ -59,3 +59,7 @@ tmp/
 
 # Nested deploy repository
 deploy/
+
+# Python bytecode
+__pycache__/
+*.pyc

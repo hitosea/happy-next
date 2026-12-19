@@ -3,6 +3,7 @@ export const PUBLIC_HAPPY_COMMANDS = [
   'auth',
   'claude',
   'codex',
+  'computer',
   'context',
   'daemon',
   'deepseek',

@@ -34,6 +34,8 @@ export const EMULATOR_WEBRTC_DISABLED_ENV = 'HAPPY_EMULATOR_WEBRTC_DISABLED';
 export const EMULATOR_ICE_SERVERS_ENV = 'HAPPY_EMULATOR_ICE_SERVERS';
 
 export const DEFAULT_EMULATOR_ICE_SERVERS = [
+  'stun:stun.miwifi.com:3478',
+  'stun:stun.chat.bilibili.com:3478',
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
 ] as const;

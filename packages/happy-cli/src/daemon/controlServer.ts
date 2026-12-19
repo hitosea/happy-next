@@ -4,7 +4,8 @@
  */
 
 import fastify, { FastifyInstance } from 'fastify';
-import type { Server } from 'node:http';
+import type { IncomingHttpHeaders, Server } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { serializerCompiler, validatorCompiler, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { logger } from '@/ui/logger';
@@ -18,7 +19,115 @@ import {
   type EmulatorControlRequest,
   type EmulatorControlResponse,
   type EmulatorErrorCode,
+  COMPUTER_CONTROL_ACTIONS,
+  ComputerControlRequestSchema,
+  type ComputerControlAction,
+  type ComputerControlRequest,
+  type ComputerControlResponse,
+  type ComputerErrorCode,
 } from 'happy-wire';
+
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function firstHeaderValue(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+/** True only for loopback Host headers (`127.0.0.1`, `localhost`, `[::1]`) with optional port. */
+export function isAllowedLocalHostHeader(host: string | undefined): boolean {
+  if (!host) return false;
+  const trimmed = host.trim().toLowerCase();
+  if (!trimmed) return false;
+  let hostname: string;
+  let port: string | undefined;
+  if (trimmed.startsWith('[')) {
+    const closing = trimmed.indexOf(']');
+    if (closing === -1) return false;
+    hostname = trimmed.slice(0, closing + 1);
+    const rest = trimmed.slice(closing + 1);
+    if (rest) {
+      if (!/^:\d+$/.test(rest)) return false;
+      port = rest.slice(1);
+    }
+  } else {
+    const colon = trimmed.lastIndexOf(':');
+    if (colon !== -1) {
+      // Unbracketed multiple colons are an invalid Host header for our loopback check.
+      if (trimmed.indexOf(':') !== colon) return false;
+      hostname = trimmed.slice(0, colon);
+      port = trimmed.slice(colon + 1);
+      if (!/^\d+$/.test(port)) return false;
+    } else {
+      hostname = trimmed;
+    }
+  }
+  if (port !== undefined) {
+    const parsedPort = Number.parseInt(port, 10);
+    if (!Number.isFinite(parsedPort) || parsedPort < 0 || parsedPort > 65535) return false;
+  }
+  return LOOPBACK_HOSTNAMES.has(hostname);
+}
+
+/** Rejects cross-site Origins; absent Origin (CLI/native HTTP clients) is allowed. */
+export function isAllowedLocalOrigin(origin: string | undefined): boolean {
+  if (origin === undefined) return true;
+  const trimmed = origin.trim();
+  if (!trimmed || trimmed === 'null') return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return isAllowedLocalHostHeader(parsed.host);
+  } catch {
+    return false;
+  }
+}
+
+function extractProvidedLocalToken(
+  headers: IncomingHttpHeaders,
+  queryToken?: unknown,
+): string | undefined {
+  const explicit = firstHeaderValue(
+    (headers['x-happy-local-token'] ??
+      headers['x-happy-daemon-token'] ??
+      headers['x-local-token']) as string | string[] | undefined,
+  );
+  if (explicit && explicit.trim()) return explicit.trim();
+  const authorization = firstHeaderValue(headers.authorization);
+  if (authorization && /^Bearer\s+/i.test(authorization)) {
+    const token = authorization.replace(/^Bearer\s+/i, '').trim();
+    if (token) return token;
+  }
+  if (typeof queryToken === 'string' && queryToken.trim()) return queryToken.trim();
+  return undefined;
+}
+
+function localTokenMatches(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function getLocalControlAuthError(
+  headers: IncomingHttpHeaders,
+  localToken?: string,
+  queryToken?: unknown,
+): string | null {
+  if (!isAllowedLocalHostHeader(firstHeaderValue(headers.host))) {
+    return `Forbidden Host header: ${firstHeaderValue(headers.host) ?? '(missing)'}`;
+  }
+  const origin = firstHeaderValue(headers.origin);
+  if (!isAllowedLocalOrigin(origin)) {
+    return `Forbidden Origin header: ${origin ?? ''}`;
+  }
+  if (localToken) {
+    const provided = extractProvidedLocalToken(headers, queryToken);
+    if (!provided || !localTokenMatches(provided, localToken)) {
+      return 'Missing or invalid local daemon token';
+    }
+  }
+  return null;
+}
 
 const EMULATOR_ACTION_ROUTE_ALIASES: Readonly<Record<string, EmulatorControlAction>> = {
   devices: 'devices',
@@ -52,6 +161,79 @@ const EMULATOR_ACTION_ROUTE_ALIASES: Readonly<Record<string, EmulatorControlActi
   exec: 'exec',
   crashes: 'crashes',
 };
+
+const COMPUTER_ACTION_ROUTE_ALIASES: Readonly<Record<string, ComputerControlAction>> = {
+  capabilities: 'capabilities',
+  doctor: 'doctor',
+  'list-apps': 'list-apps',
+  listApps: 'list-apps',
+  'list-windows': 'list-windows',
+  listWindows: 'list-windows',
+  'launch-app': 'launch-app',
+  launchApp: 'launch-app',
+  launch: 'launch-app',
+  'get-app-state': 'get-app-state',
+  getAppState: 'get-app-state',
+  state: 'get-app-state',
+  click: 'click',
+  'perform-secondary-action': 'perform-secondary-action',
+  performSecondaryAction: 'perform-secondary-action',
+  'secondary-action': 'perform-secondary-action',
+  setValue: 'set-value',
+  'set-value': 'set-value',
+  'type-text': 'type-text',
+  typeText: 'type-text',
+  type: 'type-text',
+  'press-key': 'press-key',
+  pressKey: 'press-key',
+  key: 'press-key',
+  hotkey: 'hotkey',
+  'paste-text': 'paste-text',
+  pasteText: 'paste-text',
+  paste: 'paste-text',
+  scroll: 'scroll',
+  drag: 'drag',
+  wait: 'wait',
+  screenshot: 'screenshot',
+};
+
+function computerErrorHttpStatus(code: ComputerErrorCode): number {
+  switch (code) {
+    case 'invalid_argument':
+      return 400;
+    case 'app_not_found':
+    case 'window_not_found':
+    case 'element_not_found':
+    case 'window_stale':
+      return 404;
+    case 'app_blocked':
+    case 'system_shortcut_blocked':
+    case 'permission_denied':
+    case 'screen_locked':
+      return 403;
+    case 'window_not_focused':
+    case 'verification_failed':
+    case 'element_not_enabled':
+    case 'element_not_clickable':
+    case 'value_not_settable':
+      return 409;
+    case 'unsupported_capability':
+    case 'action_not_supported':
+    case 'provider_incompatible':
+      return 501;
+    case 'provider_unavailable':
+    case 'background_unavailable':
+      return 503;
+    case 'action_timeout':
+    case 'wait_timeout':
+      return 504;
+    case 'accessibility_error':
+    case 'screenshot_failed':
+    case 'internal_error':
+    default:
+      return 500;
+  }
+}
 
 function emulatorErrorHttpStatus(code: EmulatorErrorCode): number {
   switch (code) {
@@ -88,7 +270,10 @@ export function startDaemonControlServer({
   onScheduledRunActivity,
   onScheduledRunSettled,
   onEmulatorControl,
-  onRemoteEmulatorControl
+  onRemoteEmulatorControl,
+  onComputerControl,
+  onRemoteComputerControl,
+  localToken,
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
@@ -103,6 +288,14 @@ export function startDaemonControlServer({
     request: EmulatorControlRequest,
     timeoutMs?: number,
   ) => Promise<EmulatorControlResponse>;
+  onComputerControl?: (request: unknown) => Promise<ComputerControlResponse>;
+  onRemoteComputerControl?: (
+    machine: string,
+    request: ComputerControlRequest,
+    timeoutMs?: number,
+  ) => Promise<ComputerControlResponse>;
+  /** Per-daemon secret from daemon.state.json; required on computer/emulator HTTP routes when set. */
+  localToken?: string;
 }): Promise<{ port: number; server: Server; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
     const app = fastify({
@@ -338,6 +531,11 @@ export function startDaemonControlServer({
     };
 
     app.post('/emulator/control', async (request, reply) => {
+      const denied = getLocalControlAuthError(request.headers, localToken, (request.query as { token?: unknown } | undefined)?.token);
+      if (denied) {
+        reply.code(403);
+        return { ok: false as const, code: 'invalid_request' as const, error: denied };
+      }
       logger.debug('[CONTROL SERVER] Emulator control request');
       const body = request.body;
       if (body && typeof body === 'object' && !Array.isArray(body)) {
@@ -360,6 +558,11 @@ export function startDaemonControlServer({
     });
 
     app.post<{ Params: { action: string } }>('/emulator/:action', async (request, reply) => {
+      const denied = getLocalControlAuthError(request.headers, localToken, (request.query as { token?: unknown } | undefined)?.token);
+      if (denied) {
+        reply.code(403);
+        return { ok: false as const, code: 'invalid_request' as const, error: denied };
+      }
       const rawAction = request.params.action;
       const mappedAction = EMULATOR_ACTION_ROUTE_ALIASES[rawAction];
       if (!mappedAction) {
@@ -389,6 +592,123 @@ export function startDaemonControlServer({
         );
       }
       return dispatchEmulatorControl({ action: mappedAction, params: rawParams }, reply);
+    });
+
+    // Computer control endpoints (unified envelope + per-action routes)
+    const dispatchComputerControl = async (
+      payload: unknown,
+      reply: { code: (statusCode: number) => unknown },
+      remote?: { machine: string; timeoutMs?: number },
+    ): Promise<ComputerControlResponse> => {
+      if (remote) {
+        if (!onRemoteComputerControl) {
+          reply.code(503);
+          return {
+            ok: false,
+            code: 'provider_unavailable',
+            error: 'Remote computer control is not enabled on this daemon',
+          };
+        }
+        const parsed = ComputerControlRequestSchema.safeParse(payload);
+        if (!parsed.success) {
+          reply.code(400);
+          return {
+            ok: false,
+            code: 'invalid_argument',
+            error: parsed.error.issues
+              .map((issue) => `${issue.path.join('.') || 'request'}: ${issue.message}`)
+              .join('; '),
+          };
+        }
+        const response = await onRemoteComputerControl(
+          remote.machine,
+          parsed.data,
+          remote.timeoutMs,
+        );
+        if (!response.ok) {
+          reply.code(computerErrorHttpStatus(response.code));
+        }
+        return response;
+      }
+
+      if (!onComputerControl) {
+        reply.code(503);
+        return {
+          ok: false,
+          code: 'provider_unavailable',
+          error: 'Computer control is not enabled on this daemon',
+        };
+      }
+      const response = await onComputerControl(payload);
+      if (!response.ok) {
+        reply.code(computerErrorHttpStatus(response.code));
+      }
+      return response;
+    };
+
+    app.post('/computer/control', async (request, reply) => {
+      const denied = getLocalControlAuthError(request.headers, localToken, (request.query as { token?: unknown } | undefined)?.token);
+      if (denied) {
+        reply.code(403);
+        return { ok: false as const, code: 'permission_denied' as const, error: denied };
+      }
+      logger.debug('[CONTROL SERVER] Computer control request');
+      const body = request.body;
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const record = body as Record<string, unknown>;
+        const rawMachine = typeof record.machine === 'string' ? record.machine.trim() : '';
+        if (rawMachine) {
+          const rawTimeout = record.timeoutMs;
+          const timeoutMs =
+            typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+              ? Math.floor(rawTimeout)
+              : undefined;
+          const { machine: _machine, timeoutMs: _timeoutMs, ...rest } = record;
+          return dispatchComputerControl(
+            rest,
+            reply,
+            { machine: rawMachine, timeoutMs },
+          );
+        }
+      }
+      return dispatchComputerControl(body, reply);
+    });
+
+    app.post<{ Params: { action: string } }>('/computer/:action', async (request, reply) => {
+      const denied = getLocalControlAuthError(request.headers, localToken, (request.query as { token?: unknown } | undefined)?.token);
+      if (denied) {
+        reply.code(403);
+        return { ok: false as const, code: 'permission_denied' as const, error: denied };
+      }
+      const rawAction = request.params.action;
+      const mappedAction = COMPUTER_ACTION_ROUTE_ALIASES[rawAction];
+      if (!mappedAction) {
+        reply.code(400);
+        return {
+          ok: false as const,
+          code: 'invalid_argument' as const,
+          error: `Unknown computer action "${rawAction}". Expected one of: ${COMPUTER_CONTROL_ACTIONS.join(', ')}.`,
+        };
+      }
+      logger.debug(`[CONTROL SERVER] Computer action request: ${mappedAction}`);
+      const rawParams =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const rawMachine = typeof rawParams.machine === 'string' ? rawParams.machine.trim() : '';
+      if (rawMachine) {
+        const { machine: _machine, timeoutMs: rawTimeout, ...params } = rawParams;
+        const timeoutMs =
+          typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+            ? Math.floor(rawTimeout)
+            : undefined;
+        return dispatchComputerControl(
+          { action: mappedAction, params },
+          reply,
+          { machine: rawMachine, timeoutMs },
+        );
+      }
+      return dispatchComputerControl({ action: mappedAction, params: rawParams }, reply);
     });
 
     // Stop daemon

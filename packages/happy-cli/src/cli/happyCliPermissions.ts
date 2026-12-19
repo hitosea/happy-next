@@ -28,7 +28,49 @@ export interface HappyCliCommandClassification {
     reason?: string;
 }
 
-const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule', 'emulator']);
+const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule', 'emulator', 'computer']);
+
+const COMPUTER_LEADING_VALUE_FLAGS = new Set(['-m', '--machine', '--machine-id']);
+const COMPUTER_READ_ONLY_SUBCOMMANDS = new Set([
+    'doctor',
+    'capabilities',
+    'list-apps',
+    'listApps',
+    'list-windows',
+    'listWindows',
+    'state',
+    'get-app-state',
+    'getAppState',
+]);
+const COMPUTER_WRITE_SUBCOMMANDS = new Set([
+    'launch',
+    'launch-app',
+    'launchApp',
+    'click',
+    'secondary-action',
+    'perform-secondary-action',
+    'performSecondaryAction',
+    'secondaryAction',
+    'set-value',
+    'setValue',
+    'type',
+    'type-text',
+    'typeText',
+    'key',
+    'press-key',
+    'pressKey',
+    'hotkey',
+    'paste',
+    'paste-text',
+    'pasteText',
+    'scroll',
+    'drag',
+    'wait',
+    'permissions',
+    'setup-permissions',
+]);
+const COMPUTER_OUTPUT_FLAG_RE = /^(--output|--save-path)(=|$)|^-o$/;
+const COMPUTER_DANGEROUS_FLAG_RE = /^--(out|write|exec|eval)(=|$)/;
 
 const EMULATOR_LEADING_VALUE_FLAGS = new Set(['-m', '--machine', '--machine-id', '-d', '--device', '--emulator', '-p', '--platform']);
 const EMULATOR_READ_ONLY_SUBCOMMANDS = new Set(['status', 'devices', 'ax']);
@@ -281,6 +323,57 @@ export function classifyHappyCliCommand(
         return { kind: 'write', reason: 'Bare happy command starts an interactive session' };
     }
 
+    // Help flag on any known platform namespace (`happy session --help`, `happy orch submit --help`, etc.).
+    if (KNOWN_PLATFORM_GROUPS.has(args[0]) && (args.includes('--help') || args.includes('-h'))) {
+        if (args.some((arg) => FORBIDDEN_FLAGS_RE.test(arg))) {
+            return { kind: 'unsafe', reason: 'Flag writes output or executes arbitrary commands' };
+        }
+        return { kind: 'read-only', subcommand: [args[0], '--help'] };
+    }
+
+    // `happy computer` supports leading `-m/--machine/--machine-id/--json` before the subcommand.
+    // Handled before the global FORBIDDEN_FLAGS_RE check so `--output` on `screenshot` classifies as `write` (not `unsafe`).
+    if (args[0] === 'computer') {
+        if (args.some((arg) => COMPUTER_DANGEROUS_FLAG_RE.test(arg))) {
+            return { kind: 'unsafe', reason: 'Flag writes output or executes arbitrary commands' };
+        }
+        let idx = 1;
+        while (idx < args.length) {
+            const token = args[idx];
+            if (COMPUTER_LEADING_VALUE_FLAGS.has(token)) {
+                if (idx + 1 >= args.length) {
+                    return { kind: 'unsafe', reason: `Option "${token}" requires a value` };
+                }
+                idx += 2;
+                continue;
+            }
+            if (/^--(machine|machine-id)=/.test(token) || token === '--json') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+        const compRest = args.slice(idx);
+        if (compRest.length === 0 || compRest[0] === 'help') {
+            return { kind: 'read-only', subcommand: ['computer', '--help'] };
+        }
+        const sub = compRest[0];
+        const writesFile = compRest.slice(1).some((arg) => COMPUTER_OUTPUT_FLAG_RE.test(arg));
+        if (sub === 'screenshot') {
+            return { kind: writesFile ? 'write' : 'read-only', subcommand: ['computer', 'screenshot'] };
+        }
+        if (COMPUTER_READ_ONLY_SUBCOMMANDS.has(sub)) {
+            if (writesFile) {
+                return { kind: 'write', subcommand: ['computer', sub] };
+            }
+            return { kind: 'read-only', subcommand: ['computer', sub] };
+        }
+        if (COMPUTER_WRITE_SUBCOMMANDS.has(sub)) {
+            return { kind: 'write', subcommand: ['computer', sub] };
+        }
+        return { kind: 'unsafe', reason: `Unrecognized computer subcommand: ${sub}` };
+    }
+
     // Refuse dangerous/writing flags anywhere in args.
     if (args.some((arg) => FORBIDDEN_FLAGS_RE.test(arg))) {
         return { kind: 'unsafe', reason: 'Flag writes output or executes arbitrary commands' };
@@ -289,11 +382,6 @@ export function classifyHappyCliCommand(
     // Top-level version/help flags.
     if (args.length === 1 && (args[0] === '--version' || args[0] === '-v' || args[0] === '--help' || args[0] === '-h')) {
         return { kind: 'read-only', subcommand: [args[0]] };
-    }
-
-    // Help flag on any known platform namespace (`happy session --help`, `happy orch submit --help`, etc.).
-    if (KNOWN_PLATFORM_GROUPS.has(args[0]) && (args.includes('--help') || args.includes('-h'))) {
-        return { kind: 'read-only', subcommand: [args[0], '--help'] };
     }
 
     // `happy emulator` supports leading `-m/--machine` options before the subcommand.

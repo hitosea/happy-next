@@ -14,7 +14,9 @@ import {
     emulatorType,
 } from './emulatorClient';
 import {
+    DESKTOP_DEVICE_ID,
     EMULATOR_QUALITY_SPECS,
+    isDesktopDeviceId,
     isIosPhysicalDevice,
     isIosQualityLockedByMissingFfmpeg,
     mapWireEmulatorDevice,
@@ -31,9 +33,10 @@ import {
 } from './emulatorTypes';
 import { base64ToUint8Array } from './emulatorVideoCodec';
 
+export { DESKTOP_DEVICE_ID, isDesktopDeviceId };
 export const EMULATOR_PANEL_MIN_WIDTH = 310;
 export const EMULATOR_PANEL_DEFAULT_WIDTH = 390;
-export const EMULATOR_PANEL_MAX_WIDTH = 1280;
+export const EMULATOR_PANEL_MAX_WIDTH = 1440;
 export const EMULATOR_PANEL_PAGE_MIN_WIDTH = 360;
 export const DEFAULT_ACTION_NOTICE_DURATION_MS = 3000;
 export const ROTATE_VERIFY_DELAY_MS = 1300;
@@ -260,8 +263,14 @@ export function useEmulatorPanelOpen(): boolean {
 }
 
 export function setEmulatorPanelOpen(open: boolean): void {
-    if (storage.getState().localSettings.emulatorPanelOpen !== open) {
-        storage.getState().applyLocalSettings({ emulatorPanelOpen: open });
+    const state = storage.getState();
+    const panelChanged = state.localSettings.emulatorPanelOpen !== open;
+    const closeComputer = state.localSettings.computerPanelOpen === true && !open;
+    if (panelChanged || closeComputer) {
+        state.applyLocalSettings({
+            ...(panelChanged ? { emulatorPanelOpen: open } : {}),
+            ...(closeComputer ? { computerPanelOpen: false } : {}),
+        });
     }
 }
 
