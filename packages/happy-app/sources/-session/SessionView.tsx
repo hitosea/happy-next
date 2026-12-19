@@ -278,14 +278,15 @@ export const SessionView = React.memo((props: { id: string }) => {
         : session
             ? getSessionName(session)
             : (sessionNotFound ? t('errors.sessionDeleted') : '');
-    // The project's name as shown everywhere — its custom name if it has one — with its worktree.
+    // The machine's name, project's name as shown everywhere — its custom name if it has one — with its worktree.
+    const headerMachineName = machine?.metadata?.displayName || machine?.metadata?.host || session?.metadata?.host;
     const headerProjectName = useProjectDisplayName(session?.metadata?.machineId, session?.metadata?.path, {
         worktreeBasePath: session?.metadata?.worktreeBasePath,
         homeDir: session?.metadata?.homeDir,
     });
     const headerWorktree = session?.metadata?.path?.match(WORKTREE_PATH_PATTERN)?.[2];
     const headerSubtitle = isDataReady && session?.metadata?.path
-        ? [headerProjectName, headerWorktree && `${t('sessionInfo.worktree.title')} ${headerWorktree}`].filter(Boolean).join(' · ')
+        ? [headerMachineName, headerProjectName, headerWorktree && `${t('sessionInfo.worktree.title')} ${headerWorktree}`].filter(Boolean).join(' · ')
         : undefined;
     const headerAvatarId = isDataReady && session ? getSessionAvatarId(session) : undefined;
     const headerConnected = isDataReady && session?.presence === 'online';
