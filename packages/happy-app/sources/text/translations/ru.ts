@@ -3018,6 +3018,7 @@ export const ru: TranslationStructure = {
         curatedSequentialThinking: "Structured step-by-step reasoning for complex tasks",
         curatedMemory: "Official local knowledge graph for persistent cross-session memory",
         curated12306: "Query China Railway train schedules, ticket availability, and stops",
+        curatedHealthVietnam: "Zero-auth multilingual medical reference and 37 WHO Asia-Pacific clinical calculators",
         curatedNotion: "Search and edit Notion pages and databases",
         curatedLinear: "Create and update Linear issues, cycles, and projects",
         curatedTavily: "Real-time AI-optimized web search and content extraction",

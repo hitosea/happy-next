@@ -307,8 +307,8 @@ describe('CURATED_MCP_TEMPLATES', () => {
     it('contains 33 unique templates (15 zero-config + 18 config-required) with valid keys and transport configs', () => {
         const ids = new Set<string>();
         const names = new Set<string>();
-        expect(CURATED_MCP_TEMPLATES).toHaveLength(33);
-        expect(CURATED_MCP_TEMPLATES.filter((t) => t.zeroConfig)).toHaveLength(15);
+        expect(CURATED_MCP_TEMPLATES).toHaveLength(34);
+        expect(CURATED_MCP_TEMPLATES.filter((t) => t.zeroConfig)).toHaveLength(16);
         expect(CURATED_MCP_TEMPLATES.filter((t) => !t.zeroConfig)).toHaveLength(18);
 
         const mcpStrings = en.sessionMcp as Record<string, unknown>;

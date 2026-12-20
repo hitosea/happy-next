@@ -34,7 +34,7 @@ export interface CuratedMcpTemplate {
 }
 
 export const CURATED_MCP_TEMPLATES: readonly CuratedMcpTemplate[] = [
-    // Zero-config templates (15)
+    // Zero-config templates (16)
     {
         id: 'curated-context7',
         name: 'context7',
@@ -194,6 +194,16 @@ export const CURATED_MCP_TEMPLATES: readonly CuratedMcpTemplate[] = [
         transport: 'stdio',
         command: 'npx',
         args: ['-y', '12306-mcp'],
+        zeroConfig: true,
+        fields: [],
+    },
+    {
+        id: 'curated-health-vietnam',
+        name: 'health-vietnam',
+        label: 'Health Vietnam',
+        descriptionKey: 'sessionMcp.curatedHealthVietnam',
+        transport: 'http',
+        url: 'https://healthvietnam.com/mcp',
         zeroConfig: true,
         fields: [],
     },

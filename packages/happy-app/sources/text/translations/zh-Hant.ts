@@ -3007,6 +3007,7 @@ export const zhHant: TranslationStructure = {
         curatedSequentialThinking: "MCP 官方結構化分步推理工具，適合複雜架構與排錯",
         curatedMemory: "MCP 官方本地知識圖譜，提供跨工作階段持久化記憶",
         curated12306: "查詢中國鐵路火車/高鐵餘票、時刻表與經停站",
+        curatedHealthVietnam: "免驗證多語言實證醫學指南與 37 項 WHO 亞太標準臨床計算器",
         curatedNotion: "檢索並編輯 Notion 頁面與資料庫",
         curatedLinear: "建立、查詢與更新 Linear Issue 及專案狀態",
         curatedTavily: "專為 AI Agent 最佳化的即時聯網搜尋與網頁內容擷取",

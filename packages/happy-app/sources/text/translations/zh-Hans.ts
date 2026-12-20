@@ -3008,6 +3008,7 @@ export const zhHans: TranslationStructure = {
         curatedSequentialThinking: "MCP 官方结构化分步推理工具，适合复杂架构与排错",
         curatedMemory: "MCP 官方本地知识图谱，为 Agent 提供跨会话持久化记忆",
         curated12306: "查询全国火车/高铁余票、车次时刻表与经停站",
+        curatedHealthVietnam: "免鉴权多语言循证医学指南与 37 项 WHO 亚太标准临床计算器",
         curatedNotion: "检索并编辑 Notion 页面与数据库",
         curatedLinear: "创建、查询与更新 Linear Issue 及项目状态",
         curatedTavily: "专为 AI Agent 优化的实时联网搜索与网页正文提取",
