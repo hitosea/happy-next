@@ -5,7 +5,12 @@
 
 import { io, Socket } from 'socket.io-client';
 import { logger } from '@/ui/logger';
-import { deleteHibernatedSessionSnapshot } from '@/daemon/hibernatedSessions';
+import {
+    deleteHibernatedSessionSnapshot,
+    WAKE_ENCRYPTION_KEY_ENV,
+    WAKE_IN_PLACE_ENV,
+    WAKE_SESSION_TAG_ENV,
+} from '@/daemon/hibernatedSessions';
 import { configuration } from '@/configuration';
 import { isDebug } from '@/utils/env';
 import { MachineMetadata, DaemonState, Machine, Update, UpdateMachineBody } from './types';
@@ -93,7 +98,7 @@ import { duplicateQoderSession, qoderTranscriptStore, readAllQoderSessionUserMes
 import { fetchLatestQoderModelDescriptions, readCachedQoderModelDescriptions } from '@/qoder/modelTexts';
 import { findCodexSessionFile, readAllCodexSessionUserMessages, listCodexSessions, getCodexSessionPreview, saveCodexSessionCacheStats } from '@/codex/utils/codexSessionReader';
 import { forkCodexSession, forkAndTruncateCodexSession } from '@/codex/utils/codexSessionFork';
-import { executeSessionArchive } from '@/daemon/executeSessionArchive';
+import { executeSessionArchive, restoreCodexSession } from '@/daemon/executeSessionArchive';
 import { pickLatestNativeSessionId, readSessionBinding } from '@/daemon/sessionBinding';
 import { createScheduledWorktree } from '@/daemon/scheduledTaskExecutor';
 import { buildSubsessionEnvVars, INITIAL_NOTIFICATIONS_MUTED_ENV, INITIAL_PERMISSION_MODE_ENV } from '@/cli/subsession';
@@ -624,6 +629,115 @@ export class ApiMachineClient {
         this.computerStreamDisconnectHandler = computerStreamDisconnect ?? null;
         this.computerRtcSignalHandler = computerRtcSignal ?? null;
         this.terminalRtcSignalHandler = terminalRtcSignal ?? null;
+
+        // Register in-place session revival handler (for disconnected & archived sessions)
+        this.rpcHandlerManager.registerHandler('resume-session-in-place', async (params: any) => {
+            const sessionId = typeof params?.sessionId === 'string' ? params.sessionId.trim() : '';
+            const sessionTag = typeof params?.sessionTag === 'string' ? params.sessionTag.trim() : '';
+            const encryptionKeyBase64 = typeof params?.encryptionKeyBase64 === 'string' ? params.encryptionKeyBase64.trim() : undefined;
+            const directory = typeof params?.directory === 'string' ? params.directory.trim() : '';
+            const agent = typeof params?.agent === 'string' ? params.agent.trim() : '';
+            const nativeSessionId = typeof params?.nativeSessionId === 'string' ? params.nativeSessionId.trim() : '';
+            const qoderBuild = parseQoderBuild(params?.qoderBuild);
+            const permissionMode = typeof params?.permissionMode === 'string' ? params.permissionMode.trim() : undefined;
+            const appendSystemPrompt = typeof params?.appendSystemPrompt === 'string' ? params.appendSystemPrompt : undefined;
+            const mcpServers = Array.isArray(params?.mcpServers) ? params.mcpServers : undefined;
+
+            if (!sessionId || !sessionTag || !directory || !agent || !nativeSessionId) {
+                return {
+                    type: 'error',
+                    reason: 'invalid_params',
+                    errorMessage: 'Missing required parameters for in-place resume',
+                };
+            }
+
+            if (!existsSync(directory)) {
+                return {
+                    type: 'error',
+                    reason: 'directory_not_found',
+                    errorMessage: `Directory not found: ${directory}`,
+                };
+            }
+
+            const allowedAgents = new Set(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder']);
+            if (!allowedAgents.has(agent)) {
+                return {
+                    type: 'error',
+                    reason: 'unsupported_agent',
+                    errorMessage: `Unsupported agent for in-place resume: ${agent}`,
+                };
+            }
+
+            let resolvedResumeId = nativeSessionId;
+            let resolvedCodexHome: string | undefined;
+
+            if (agent === 'claude') {
+                const projectId = await findClaudeProjectId(nativeSessionId);
+                if (!projectId) {
+                    return {
+                        type: 'error',
+                        reason: 'native_session_not_found',
+                        errorMessage: 'Claude session history is no longer available on this machine.',
+                    };
+                }
+            } else if (agent === 'codex') {
+                let rolloutPath = findCodexSessionFile(nativeSessionId);
+                if (!rolloutPath) {
+                    try {
+                        rolloutPath = await this.codexArchiveLock.inLock(async () => {
+                            try {
+                                resolvedCodexHome = await restoreCodexSession(nativeSessionId);
+                                return findCodexSessionFile(nativeSessionId, resolvedCodexHome) ?? findCodexSessionFile(nativeSessionId);
+                            } finally {
+                                this.codexCache.invalidate();
+                            }
+                        });
+                    } catch (error) {
+                        logger.debug('[API MACHINE] restoreCodexSession failed during in-place resume:', error);
+                    }
+                }
+                if (!rolloutPath) {
+                    return {
+                        type: 'error',
+                        reason: 'native_session_not_found',
+                        errorMessage: 'Codex session history is no longer available on this machine.',
+                    };
+                }
+                resolvedResumeId = rolloutPath;
+            }
+
+            logger.debug(`[API MACHINE] Resuming session ${sessionId} in place (agent=${agent}, cwd=${directory})`);
+
+            const result = await spawnSession({
+                directory,
+                agent: agent as 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder',
+                qoderBuild,
+                machineId: this.machine.id,
+                approvedNewDirectoryCreation: false,
+                resumeSessionId: resolvedResumeId,
+                skipForkSession: true,
+                appendSystemPrompt,
+                ...(mcpServers?.length ? { mcpServers } : {}),
+                environmentVariables: {
+                    [WAKE_SESSION_TAG_ENV]: sessionTag,
+                    [WAKE_IN_PLACE_ENV]: '1',
+                    ...(encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: encryptionKeyBase64 } : {}),
+                    ...(permissionMode ? { [INITIAL_PERMISSION_MODE_ENV]: permissionMode } : {}),
+                    ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
+                },
+            });
+
+            if (result.type === 'success') {
+                deleteHibernatedSessionSnapshot(sessionId);
+                return { type: 'success', sessionId: result.sessionId };
+            }
+
+            return {
+                type: 'error',
+                reason: result.type === 'requestToApproveDirectoryCreation' ? 'directory_not_found' : 'spawn_failed',
+                errorMessage: result.type === 'error' ? result.errorMessage : `Directory not found: ${directory}`,
+            };
+        });
 
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {

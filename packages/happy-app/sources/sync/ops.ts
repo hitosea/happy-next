@@ -1376,6 +1376,87 @@ export interface SessionWakeResponse {
     error?: string;
 }
 
+export interface SessionResumeTarget {
+    id: string;
+    tag: string;
+    active: boolean;
+    hibernated: boolean;
+    isSubsession: boolean;
+    subsessionStatus: string | null;
+}
+
+/**
+ * Fetch owner-only resume metadata (`tag`, hibernation/subsession status) for seamless in-place session revival.
+ */
+export async function sessionGetResumeTarget(
+    sessionId: string,
+): Promise<{ ok: true; target: SessionResumeTarget } | { ok: false; unsupported?: boolean; error?: string }> {
+    try {
+        const response = await apiSocket.request(`/v1/sessions/${sessionId}/resume-target`, {
+            method: 'GET',
+        });
+        if (response.status === 404) {
+            return { ok: false, unsupported: true, error: 'Resume target endpoint not available' };
+        }
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            return { ok: false, error: text || `HTTP ${response.status}` };
+        }
+        const target = await response.json() as SessionResumeTarget;
+        return { ok: true, target };
+    } catch (error) {
+        return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Unknown error',
+        };
+    }
+}
+
+export interface MachineResumeSessionInPlaceParams {
+    sessionId: string;
+    sessionTag: string;
+    encryptionKeyBase64?: string;
+    directory: string;
+    agent: 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
+    nativeSessionId: string;
+    qoderBuild?: 'cn' | 'intl';
+    permissionMode?: string;
+    appendSystemPrompt?: string;
+    mcpServers?: unknown[];
+}
+
+export type MachineResumeSessionInPlaceResult =
+    | { type: 'success'; sessionId: string }
+    | { type: 'error'; reason?: string; errorMessage: string; unsupported?: boolean };
+
+/**
+ * Ask a machine daemon (over E2E-encrypted machineRPC) to revive a disconnected or archived
+ * session in place under its original sessionId & encryption key.
+ */
+export async function machineResumeSessionInPlace(
+    machineId: string,
+    params: MachineResumeSessionInPlaceParams,
+): Promise<MachineResumeSessionInPlaceResult> {
+    try {
+        const result = await apiSocket.machineRPC<MachineResumeSessionInPlaceResult, MachineResumeSessionInPlaceParams>(
+            machineId,
+            'resume-session-in-place',
+            params,
+            120_000,
+        );
+        return result;
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const unsupported = /not available|not found|unknown method|not implemented/i.test(message);
+        return {
+            type: 'error',
+            reason: unsupported ? 'unsupported' : 'rpc_error',
+            errorMessage: message,
+            unsupported,
+        };
+    }
+}
+
 /**
  * Ask the server to wake a hibernated session in place via its machine daemon.
  */

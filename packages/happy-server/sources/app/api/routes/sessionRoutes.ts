@@ -847,4 +847,44 @@ export function sessionRoutes(app: Fastify) {
         const result = await ensureSessionAwake(userId, sessionId);
         return reply.send(result);
     });
+
+    // Fetch owner-only resume metadata (`tag`, hibernation/subsession status) for seamless in-place session revival
+    app.get('/v1/sessions/:sessionId/resume-target', {
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+            }),
+        },
+        preHandler: app.authenticate,
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { sessionId } = request.params;
+
+        const session = await db.session.findFirst({
+            where: {
+                id: sessionId,
+                accountId: userId,
+            },
+            select: {
+                id: true,
+                tag: true,
+                active: true,
+                hibernatedMachineId: true,
+                parentSessionId: true,
+                subsessionStatus: true,
+            },
+        });
+        if (!session) {
+            return reply.code(404).send({ error: 'Session not found or not owned by user' });
+        }
+
+        return reply.send({
+            id: session.id,
+            tag: session.tag,
+            active: session.active,
+            hibernated: Boolean(session.hibernatedMachineId),
+            isSubsession: Boolean(session.parentSessionId),
+            subsessionStatus: session.subsessionStatus ?? null,
+        });
+    });
 }

@@ -24,6 +24,7 @@ import { showCopiedToast } from '@/components/Toast';
 import { sessionDelete, machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionSetNotificationsMuted, sessionUpdateMetadataFields } from '@/sync/ops';
 import { leaveSharedSession } from '@/sync/apiSharing';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
+import { tryResumeSessionInPlace } from '@/sync/resumeSessionInPlace';
 import { useDismissToHome } from '@/hooks/useDismissToHome';
 import { pushWorktreeBranch, mergeWorktreeBranch, createWorktreePR, cleanupWorktree, cleanupWorkspace, getLocalBranches, getCurrentBranch } from '@/utils/worktreeOps';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
@@ -340,6 +341,26 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
         setForkingSession(true);
         try {
+            // Resuming a disconnected or archived session revives the original sessionId in place
+            // when supported; copying an online session always forks into a new session.
+            if (!isOnline) {
+                const inPlace = await tryResumeSessionInPlace(session);
+                if (inPlace.status === 'resumed') {
+                    dismissToHome();
+                    router.push(`/session/${inPlace.sessionId}`);
+                    return;
+                }
+                if (inPlace.status === 'error') {
+                    Modal.alert(
+                        t('common.error'),
+                        inPlace.reason === 'directory_not_found'
+                            ? t('claudeHistory.directoryNotFound')
+                            : inPlace.message || t('claudeHistory.resumeFailed'),
+                    );
+                    return;
+                }
+            }
+
             const originalTitle = session.metadata?.summary?.text || getSessionName(session);
             let sessionTitle = originalTitle;
             if (isOnline) {

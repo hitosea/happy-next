@@ -4,6 +4,7 @@ import type { Session } from '@/sync/storageTypes';
 import { machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession } from '@/sync/ops';
 import { sync } from '@/sync/sync';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
+import { tryResumeSessionInPlace } from '@/sync/resumeSessionInPlace';
 import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { copySessionMetadata, copySessionModeSettings, generateCopyTitle, getSessionName } from '@/utils/sessionUtils';
@@ -57,6 +58,26 @@ const forkSession = React.useCallback(async (session: Session, mode: SessionFork
 
     setResumingSessionId(session.id);
     try {
+        // Preferred path for resuming disconnected or archived sessions: revive the original
+        // sessionId in place without forking, backfilling, or leaving an archived duplicate behind.
+        // Copying (`mode === 'copy'`) always forks into a new session.
+        if (mode === 'resume') {
+            const inPlace = await tryResumeSessionInPlace(session);
+            if (inPlace.status === 'resumed') {
+                navigateToSession(inPlace.sessionId);
+                return;
+            }
+            if (inPlace.status === 'error') {
+                Modal.alert(
+                    t('common.error'),
+                    inPlace.reason === 'directory_not_found'
+                        ? t('claudeHistory.directoryNotFound')
+                        : inPlace.message || t('claudeHistory.resumeFailed'),
+                );
+                return;
+            }
+        }
+
         const originalTitle = session.metadata?.summary?.text || getSessionName(session);
         let sessionTitle = originalTitle;
         if (mode === 'copy') {

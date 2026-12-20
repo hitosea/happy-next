@@ -37,6 +37,7 @@ import {
 import { isSessionNotificationsMuted } from 'happy-wire';
 import { ActionMenuModal } from './ActionMenuModal';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
+import { tryResumeSessionInPlace } from '@/sync/resumeSessionInPlace';
 import { ActionMenuItem } from './ActionMenu';
 import { getSessionQuickActionKinds, getSessionQuickActionSections, SessionQuickActionKind } from './sessionQuickActions';
 import {
@@ -293,6 +294,26 @@ function useSessionQuickActions(session: Session) {
 
         if (!beginSessionFork(session.id)) return;
         try {
+            // Resuming a disconnected or archived session revives the original sessionId in place
+            // when supported; copying an active session always forks into a new session.
+            if (!session.active) {
+                const inPlace = await tryResumeSessionInPlace(session);
+                if (inPlace.status === 'resumed') {
+                    dismissToHome();
+                    router.push(`/session/${inPlace.sessionId}`);
+                    return;
+                }
+                if (inPlace.status === 'error') {
+                    Modal.alert(
+                        t('common.error'),
+                        inPlace.reason === 'directory_not_found'
+                            ? t('claudeHistory.directoryNotFound')
+                            : inPlace.message || t('claudeHistory.resumeFailed'),
+                    );
+                    return;
+                }
+            }
+
             const originalTitle = session.metadata?.summary?.text || getSessionName(session);
             const sessionTitle = session.active ? generateCopyTitle(originalTitle) : originalTitle;
             let resumeSessionId: string | undefined;
