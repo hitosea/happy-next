@@ -70,7 +70,7 @@ Long-press a session card or use the session menu for additional actions:
 
 - **Duplicate** — Create a copy of the session with the same configuration
 - **Fork** — Start a new session from a specific point in the conversation
-- **Resume** — Resume an ended session
+- **Resume** — Revive a disconnected or archived session in place under the original session ID and conversation history (including automatic Codex unarchive), while Duplicate continues to fork a new session
 - **Delete** — Remove the session permanently
 - **Custom avatar & subsession tree** — Assign a custom avatar to any session, and expand delegated child subsessions directly in a collapsible tree under their parent session
 
@@ -92,7 +92,8 @@ Active messages sit at the top in send order (pinned first); paused drafts sink 
 ## Session resources & CLI updates
 
 - **Resources & files** — Open a session's Resources page to inspect images, files, and links shared in the conversation, or tap `file://` links to open external files in the built-in viewer (with offline Mermaid zoom and diff rendering).
-- **Agent CLI updates** — From a machine's detail page, check for updates to Happy CLI and every installed agent CLI (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN), queue updates, or view install guides for uninstalled CLIs.
+- **Agent CLI updates** — From a machine's detail page, check for updates to Happy CLI and every installed agent CLI (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN), queue updates, or view install guides for uninstalled CLIs. Upgrading a running session to a newer Happy CLI restarts it seamlessly in place under the same session ID.
+- **Idle session hibernation** — Daemon-managed remote sessions automatically release their outer CLI process after extended inactivity (60 minutes agent subprocess stop + 30 minutes additional idle) to free memory down to 0 MB, while staying listed as online and waking transparently in place when you send a new message.
 
 ## Notifications, subsessions & project settings
 

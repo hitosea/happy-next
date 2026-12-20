@@ -529,9 +529,10 @@ Extensive improvements to the chat and session management experience.
 - **Consistent device language detection**: language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 - **Chat images keep their proportions**: shared, agent-sent and markdown images are sized to the conversation column at their true aspect ratio, so nothing is cropped or stretched, and a very thin or small image keeps a comfortable tap target
 - **Per-session Do Not Disturb**: mute push and desktop notifications per session from session info or the session context menu; newly created subsessions default to muted, and `happy session mute` / `happy subsession mute` control the same setting from the CLI
-- **Subsession folding and actions**: deeper nested subsessions fold into "+more" counts, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
+- **Subsession folding and actions**: deeper nested subsessions fold into "+more" pills with live status dots and compact 1px thread connector lines, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
 - **Project settings**: a per-project hub reachable from the session list, session info, new session screen and Settings edits agent-native files on the host — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — plus end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - **Custom project display names**: rename any project with the name synced across devices, with unified project naming across the app
+- **Idle session hibernation, in-place CLI upgrade & in-place revival**: daemon-managed remote sessions hibernate after extended inactivity (60m subprocess release + 30m idle) to free memory down to 0 MB while staying listed as online and waking transparently in place on the next message; upgrading a running session's CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) without forking or navigating away
 
 ## CLI Improvements
 
@@ -614,6 +615,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.29.0**: queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
 - **Happy CLI v0.31.0**: adds `happy emulator` for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control — status, devices, start/attach/stop/shutdown, quality, screenshot, tap/double-tap/long-press/swipe/gesture/type/button, rotate, app install/launch/terminate/uninstall/list, permissions, open-url, clipboard, logs, crashes and exec — adds `happy session mute` and `happy subsession mute`, enforces cross-machine authorization rules with interactive approval, and streams terminals over WebRTC DataChannel P2P when available
 - **Happy CLI v0.32.1**: expands shared file MIME detection across common audio and video formats (via `happy-wire`) so shared media plays reliably in the app and web client
+- **Happy CLI v0.33.0**: introduces two-stage idle session hibernation (60m subprocess stop + 30m idle → 0 MB outer process exit) with transparent in-place wake, seamless in-place session CLI upgrades preserving active Codex/Claude state, in-place revival for disconnected and archived sessions (including automatic Codex unarchive), and lazy-loaded CLI startup slimming
 
 ## Server
 

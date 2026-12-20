@@ -58,3 +58,4 @@ The daemon:
 3. Exposes a local HTTP server (localhost only) for CLI-to-daemon communication
 4. Sends heartbeats every 60 seconds to check for updates and prune dead sessions
 5. Stores its state at `~/.happy-next/daemon.state.json`
+6. Stores local hibernation snapshots for idle remote sessions and wakes them in place under the same session ID on incoming messages, in-place CLI upgrades, or session revival requests

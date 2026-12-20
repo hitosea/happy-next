@@ -441,9 +441,10 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Language settings use the same device-locale detection as app startup with shorter `简体中文` / `繁體中文` labels
 - Chat images fit the conversation width at their true proportions — no cropping, no stretching — and a very thin or small image keeps a comfortable tap target
 - Per-session Do Not Disturb: toggle notification mute from session info or the session context menu to silence push and desktop notifications for that session; new subsessions default to muted
-- Subsessions folding and actions: deeper nested subsessions collapse into "+more" counts, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
+- Subsessions folding and actions: deeper nested subsessions collapse into "+more" counts with live status dots and compact 1px thread connector lines, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
 - Project settings: a per-project hub (from the session list, session info, new session screen or Settings) edits agent-native host files — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — and E2E-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - Custom project display names synced across devices, with unified project naming everywhere
+- Idle session hibernation, seamless in-place CLI upgrades & in-place session revival: daemon-managed remote sessions hibernate after extended inactivity (60m subprocess release + 30m idle) to free memory down to 0 MB and wake transparently in place on the next message; upgrading a session's Happy CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) while Duplicate continues to fork
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -500,6 +501,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.28.0 adds the session MCP tools selector to new sessions — DooTask over a dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates, and custom HTTP or STDIO servers injected with the session
 - Happy CLI v0.29.0 queues Happy CLI updates behind agent CLI updates during "Update all", lets session owners read external files over the machine daemon, clears pending DeepSeek permission requests when a tool call finishes, and generalizes multi-agent copy
 - Happy CLI v0.31.0 adds the `happy emulator` command for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control (input, screenshot, rotate, app lifecycle, logs, crashes, exec), `happy session mute` / `happy subsession mute` for notification Do Not Disturb, cross-machine authorization rule enforcement with interactive approval, and WebRTC DataChannel P2P direct terminal streaming
+- Happy CLI v0.33.0 adds two-stage idle session hibernation (60m subprocess stop + 30m idle → 0 MB outer process exit) with transparent in-place wake, seamless in-place session CLI upgrades preserving active Codex/Claude state, in-place revival for disconnected and archived sessions (including automatic Codex unarchive), and slimmer CLI startup memory usage
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing

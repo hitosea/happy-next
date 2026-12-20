@@ -58,3 +58,4 @@ happy daemon uninstall   # 等同于 disable
 3. 暴露本地 HTTP 服务器（仅 localhost），用于 CLI 与守护进程的通信
 4. 每 60 秒发送心跳，检查更新并清理失效会话
 5. 将状态存储在 `~/.happy-next/daemon.state.json`
+6. 保存空闲远程会话的本地休眠快照，并在收到新消息、原地 CLI 升级或恢复请求时按原会话 ID 原地唤醒
