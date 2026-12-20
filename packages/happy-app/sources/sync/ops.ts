@@ -1332,6 +1332,82 @@ export async function sessionKill(sessionId: string): Promise<SessionKillRespons
     }
 }
 
+export interface SessionRestartInPlaceResponse {
+    ok: boolean;
+    reason?: string;
+    unsupported?: boolean;
+}
+
+/**
+ * Ask a running daemon-spawned CLI process to snapshot its state, transition to
+ * hibernated on the server (without ending the session), and exit cleanly so the
+ * daemon can immediately wake the same sessionId with the latest CLI binary.
+ */
+export async function sessionRestartInPlace(sessionId: string): Promise<SessionRestartInPlaceResponse> {
+    try {
+        const response = await apiSocket.sessionRPC<{ ok?: boolean; reason?: string }, Record<string, never>>(
+            sessionId,
+            'restartInPlace',
+            {}
+        );
+        if (response?.ok) {
+            return { ok: true };
+        }
+        return {
+            ok: false,
+            reason: response?.reason || 'rejected',
+            unsupported: response?.reason === 'not_eligible',
+        };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const unsupported = /not available|not found|unknown method|not implemented/i.test(message);
+        return {
+            ok: false,
+            reason: unsupported ? 'unsupported' : message,
+            unsupported,
+        };
+    }
+}
+
+export interface SessionWakeResponse {
+    ok: boolean;
+    alreadyOnline?: boolean;
+    reason?: string;
+    error?: string;
+}
+
+/**
+ * Ask the server to wake a hibernated session in place via its machine daemon.
+ */
+export async function sessionWake(
+    sessionId: string,
+    opts?: { waitForDisconnectMs?: number },
+): Promise<SessionWakeResponse> {
+    try {
+        const response = await apiSocket.request(`/v1/sessions/${sessionId}/wake`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(opts ?? {}),
+        });
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            return {
+                ok: false,
+                reason: `http_${response.status}`,
+                error: text || `HTTP ${response.status}`,
+            };
+        }
+        const data = await response.json() as SessionWakeResponse;
+        return data;
+    } catch (error) {
+        return {
+            ok: false,
+            reason: 'network_error',
+            error: error instanceof Error ? error.message : 'Unknown error',
+        };
+    }
+}
+
 /**
  * Mark a stopped session archived. The CLI writes this too as it exits, but without waiting for the
  * server, so a version conflict on the way out loses it — and with it the archived, read-only screen.

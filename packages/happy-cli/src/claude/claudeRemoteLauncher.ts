@@ -25,7 +25,7 @@ import { isClaudeMode, toRunnableClaudeMode } from "./utils/permissionMode";
 import { inlinePreviewHtmlFileArgs, previewHtmlFilePath } from "@/utils/previewHtmlFile";
 import { ClaudeIdleCompactionController, ClaudePromptCacheClock } from "./utils/claudeIdleCompaction";
 import { IdleSubprocessController } from "@/utils/idleSubprocessStop";
-import { IdleSessionHibernateController } from "@/utils/idleSessionHibernate";
+import { IdleSessionHibernateController, registerInPlaceRestartRpc } from "@/utils/idleSessionHibernate";
 import { captureHibernationExtraEnv } from "@/daemon/hibernatedSessions";
 import { stopCaffeinate } from "@/utils/caffeinate";
 
@@ -681,6 +681,13 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 session.sessionId !== null &&
                 Boolean(session.sessionTag) &&
                 Boolean(session.client.getMetadataSnapshot()?.machineId),
+            canRestartInPlace: () =>
+                !exitReason &&
+                !session.thinking &&
+                !pending &&
+                session.queue.size() === 0 &&
+                Boolean(session.sessionTag) &&
+                Boolean(session.client.getMetadataSnapshot()?.machineId),
             buildSnapshot: () => {
                 const snapMeta = session.client.getMetadataSnapshot();
                 if (!session.sessionTag || !snapMeta?.machineId) return null;
@@ -707,6 +714,9 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 exitReason = 'exit';
                 idleCompaction.dispose();
                 idleSubprocess.dispose();
+                if (currentQuery) {
+                    await abort({ graceful: false }).catch(() => {});
+                }
                 session.cleanup();
                 stopCaffeinate();
                 await session.client.close();
@@ -714,6 +724,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             },
             onLog: (m) => logger.debug(m),
         });
+        registerInPlaceRestartRpc(session.client.rpcHandlerManager, idleHibernate);
         const idleSubprocess = new IdleSubprocessController({
             isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
             canStop: () =>

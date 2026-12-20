@@ -111,4 +111,52 @@ describe('IdleSessionHibernateController', () => {
 
         expect(onHibernated).not.toHaveBeenCalled();
     });
+
+    it('rejects in-place restart when not eligible or busy', async () => {
+        const ineligible = new IdleSessionHibernateController({
+            eligible: false,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated: vi.fn(),
+        });
+        expect(await ineligible.requestInPlaceRestart()).toEqual({ ok: false, reason: 'not_eligible' });
+
+        const busy = new IdleSessionHibernateController({
+            eligible: true,
+            isEnabled: async () => true,
+            canHibernate: () => false,
+            canRestartInPlace: () => false,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated: vi.fn(),
+        });
+        expect(await busy.requestInPlaceRestart()).toEqual({ ok: false, reason: 'busy' });
+    });
+
+    it('writes restart snapshot, handshakes with server, returns ok before delayed exit', async () => {
+        const onRestartInPlace = vi.fn();
+        const restartSnapshot = { ...baseSnapshot, nativeSessionId: 'active-native-42' };
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            isEnabled: async () => true,
+            canHibernate: () => false,
+            canRestartInPlace: () => true,
+            buildSnapshot: () => baseSnapshot,
+            buildRestartSnapshot: () => restartSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated: vi.fn(),
+            onRestartInPlace,
+        });
+
+        const res = await ctrl.requestInPlaceRestart();
+        expect(res).toEqual({ ok: true });
+        expect(hibernatedSessions.writeHibernatedSessionSnapshot).toHaveBeenCalledWith(restartSnapshot);
+        // Must not exit synchronously before RPC ack flushes
+        expect(onRestartInPlace).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(60);
+        expect(onRestartInPlace).toHaveBeenCalledTimes(1);
+    });
 });

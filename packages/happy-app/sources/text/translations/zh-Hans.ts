@@ -1379,7 +1379,7 @@ export const zhHans: TranslationStructure = {
         cliUpgradeAvailableSubtitle: '点击以使用最新 CLI 重启会话',
         sessionUpgradeBanner: ({ version }: { version: string }) => `此会话可升级到 CLI v${version}`,
         cliUpgradeInProgress: '正在升级...',
-        cliUpgradeConfirm: '这将结束当前会话并使用最新 CLI 版本启动新会话。对话历史将会保留。',
+        cliUpgradeConfirm: '这将使用最新 CLI 版本原地重启当前会话，对话历史和会话 ID 将完整保留。',
         cliUpgradeSessionBusy: '会话正在处理中，请等待完成后再升级。',
         cliUpgradeSendBlocked: '会话正在升级到新版本 CLI，请稍候。',
         deleteSession: '删除会话',

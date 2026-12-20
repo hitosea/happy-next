@@ -1,13 +1,30 @@
 // Upgrading a session to the CLI version its machine now runs, from its info page or the chat
-// header's menu: once confirmed, the session is stopped, its agent conversation forked and resumed
-// in a new session on the same folder (as resuming one does), and the app moves to that session.
+// header's menu:
+// 1. Preferred path (in-place seamless upgrade): keeps the exact same sessionId and history —
+//    asks the running daemon-spawned CLI to snapshot & hibernate via `restartInPlace`, then wakes
+//    the same sessionId through the server/daemon using the newly installed CLI binary (or wakes
+//    directly if the session is already hibernated).
+// 2. Legacy fallback: for older CLIs without `restartInPlace` or terminal-started sessions,
+//    stops the session, forks/resumes into a new session on the same folder, and navigates there.
 // Refused while the session is thinking. `upgrade` is stable across renders, reading the session
 // as it is when pressed.
 import * as React from 'react';
 import { useRouter } from 'expo-router';
 import { Modal } from '@/modal';
-import { machineForkClaudeSession, machineForkCodexSession, machineForkGeminiSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionKill } from '@/sync/ops';
+import {
+    machineForkClaudeSession,
+    machineForkCodexSession,
+    machineForkGeminiSession,
+    machineForkQoderSession,
+    machineForkAntigravitySession,
+    machineForkDeepSeekSession,
+    machineSpawnNewSession,
+    sessionKill,
+    sessionRestartInPlace,
+    sessionWake,
+} from '@/sync/ops';
 import { storage } from '@/sync/storage';
+import { sync } from '@/sync/sync';
 import type { Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { copySessionMetadata, copySessionModeSettings, getSessionName } from '@/utils/sessionUtils';
@@ -48,7 +65,42 @@ export function useSessionUpgrade(session: Session | null | undefined) {
         storage.getState().setSessionUpgrading(session.id, true);
 
         try {
-            // Kill old session
+            // Fast path 1: Session is already hibernated — simply wake it in place with the latest CLI
+            if (session.hibernated === true) {
+                const wakeResult = await sessionWake(session.id);
+                if (wakeResult.ok) {
+                    await sync.refreshSessions().catch(() => {});
+                    return;
+                }
+                Modal.alert(t('common.error'), wakeResult.error || wakeResult.reason || 'Upgrade failed');
+                return;
+            }
+
+            // Fast path 2: Seamless in-place restart (same sessionId, no fork, no navigation)
+            const restartResult = await sessionRestartInPlace(session.id);
+            if (restartResult.ok) {
+                const wakeResult = await sessionWake(session.id, { waitForDisconnectMs: 5000 });
+                if (wakeResult.ok) {
+                    await sync.refreshSessions().catch(() => {});
+                    return;
+                }
+                Modal.alert(t('common.error'), wakeResult.error || wakeResult.reason || 'Upgrade failed');
+                return;
+            }
+            if (restartResult.reason === 'busy') {
+                Modal.alert(
+                    t('sessionInfo.cliUpgradeAvailable'),
+                    t('sessionInfo.cliUpgradeSessionBusy')
+                );
+                return;
+            }
+            if (!restartResult.unsupported) {
+                Modal.alert(t('common.error'), restartResult.reason || 'Upgrade failed');
+                return;
+            }
+
+            // Legacy fallback for older CLIs without `restartInPlace` or non-daemon TTY sessions:
+            // Kill old session, fork native conversation, spawn a new session, and navigate there.
             await sessionKill(session.id);
 
             // Fork and resume — mirrors the "resume session" flow exactly

@@ -27,10 +27,30 @@ export interface IdleSessionHibernateControllerOptions {
     delayMs?: number;
     isEnabled: () => Promise<boolean>;
     canHibernate: () => boolean;
+    /** Optional relaxed idle check for explicit in-place restart (e.g. CLI upgrade while inner subprocess is still warm). */
+    canRestartInPlace?: () => boolean;
     buildSnapshot: () => HibernatedSessionSnapshot | null;
+    /** Optional snapshot builder for explicit in-place restart when active subprocess holds the latest native session id. */
+    buildRestartSnapshot?: () => HibernatedSessionSnapshot | null;
     requestHibernate: () => Promise<{ ok: boolean; reason?: string }>;
     onHibernated: () => Promise<void> | void;
+    /** Optional cleanup hook for explicit in-place restart (disposes active subprocess before closing socket & exiting). */
+    onRestartInPlace?: () => Promise<void> | void;
     onLog?: (message: string) => void;
+}
+
+export interface InPlaceRestartResult {
+    ok: boolean;
+    reason?: string;
+}
+
+export function registerInPlaceRestartRpc(
+    rpcHandlerManager: { registerHandler: <TParams, TResult>(method: string, handler: (params: TParams) => Promise<TResult>) => void },
+    controller: Pick<IdleSessionHibernateController, 'requestInPlaceRestart'>,
+): void {
+    rpcHandlerManager.registerHandler<Record<string, never>, InPlaceRestartResult>('restartInPlace', async () => {
+        return await controller.requestInPlaceRestart();
+    });
 }
 
 export class IdleSessionHibernateController {
@@ -65,6 +85,65 @@ export class IdleSessionHibernateController {
     dispose(): void {
         this.disposed = true;
         this.disarm();
+    }
+
+    /**
+     * Explicit in-place restart handshake (used for seamless CLI upgrades):
+     * writes wake snapshot, transitions session to hibernated state on server,
+     * returns `{ ok: true }` so the RPC ack reaches the caller, and then cleanly
+     * disposes the inner subprocess + exits the process so the daemon can wake
+     * the same sessionId with the newly installed CLI binary.
+     */
+    async requestInPlaceRestart(): Promise<InPlaceRestartResult> {
+        if (!this.opts.eligible) {
+            return { ok: false, reason: 'not_eligible' };
+        }
+        if (this.disposed || this.hibernating) {
+            return { ok: false, reason: 'busy' };
+        }
+        const canRestart = this.opts.canRestartInPlace
+            ? this.opts.canRestartInPlace()
+            : this.opts.canHibernate();
+        if (!canRestart) {
+            return { ok: false, reason: 'busy' };
+        }
+
+        const snapshot = this.opts.buildRestartSnapshot
+            ? this.opts.buildRestartSnapshot()
+            : this.opts.buildSnapshot();
+        if (!snapshot) {
+            return { ok: false, reason: 'snapshot_unavailable' };
+        }
+
+        this.disarm();
+        this.hibernating = true;
+        try {
+            writeHibernatedSessionSnapshot(snapshot);
+            const result = await this.opts.requestHibernate();
+            if (!result.ok) {
+                deleteHibernatedSessionSnapshot(snapshot.sessionId);
+                return { ok: false, reason: result.reason ?? 'rejected' };
+            }
+
+            this.opts.onLog?.(
+                `[idleSessionHibernate] Session ${snapshot.sessionId} prepared for in-place restart; exiting process after RPC ack`,
+            );
+            this.disposed = true;
+            const exitHandler = this.opts.onRestartInPlace ?? this.opts.onHibernated;
+            // Delay slightly so the Socket.IO RPC ack flushes to server/app before closing the socket.
+            setTimeout(() => {
+                void exitHandler();
+            }, 50);
+            return { ok: true };
+        } catch (error) {
+            deleteHibernatedSessionSnapshot(snapshot.sessionId);
+            return {
+                ok: false,
+                reason: error instanceof Error ? error.message : 'error',
+            };
+        } finally {
+            this.hibernating = false;
+        }
     }
 
     private async fire(): Promise<void> {

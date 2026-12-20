@@ -32,6 +32,29 @@ export function hasActiveCliConnection(ownerId: string, sessionId: string): bool
     );
 }
 
+/**
+ * Wait until no active `session-scoped` CLI socket remains for the given session.
+ * Used during in-place session upgrades so the old CLI process finishes closing its
+ * socket right after acknowledging `restartInPlace` before the daemon spawns the new CLI.
+ */
+export async function waitForCliSocketDisconnect(
+    ownerId: string,
+    sessionId: string,
+    timeoutMs: number = 5_000,
+): Promise<boolean> {
+    if (!hasActiveCliConnection(ownerId, sessionId)) {
+        return true;
+    }
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (!hasActiveCliConnection(ownerId, sessionId)) {
+            return true;
+        }
+    }
+    return !hasActiveCliConnection(ownerId, sessionId);
+}
+
 function findOnlineMachineConnection(ownerId: string, machineId: string): (ClientConnection & { connectionType: 'machine-scoped' }) | null {
     const connections = eventRouter.getConnections(ownerId);
     if (!connections) {

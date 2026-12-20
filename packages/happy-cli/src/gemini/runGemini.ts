@@ -11,7 +11,7 @@ import os from 'node:os';
 
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
-import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
 import { captureHibernationExtraEnv, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
@@ -1122,29 +1122,46 @@ export async function runGemini(opts: {
         messageQueue.size() === 0 &&
         geminiBackend === null &&
         Boolean(idleResumeSessionId),
-      buildSnapshot: () => ({
-        version: 1,
-        sessionId: session.sessionId,
-        sessionTag,
-        ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
-        agent: 'gemini',
-        cwd: process.cwd(),
-        ...(idleResumeSessionId ? { nativeSessionId: idleResumeSessionId } : {}),
-        ...(displayedModel ? { modelMode: displayedModel } : {}),
-        extraEnv: captureHibernationExtraEnv(),
-        hibernatedAt: Date.now(),
-      }),
+      canRestartInPlace: () =>
+        !shouldExit &&
+        !isProcessingMessage &&
+        !thinking &&
+        !pending &&
+        messageQueue.size() === 0,
+      buildSnapshot: () => {
+        const nativeSessionId = acpSessionId ?? idleResumeSessionId;
+        return {
+          version: 1,
+          sessionId: session.sessionId,
+          sessionTag,
+          ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+          agent: 'gemini',
+          cwd: process.cwd(),
+          ...(nativeSessionId ? { nativeSessionId } : {}),
+          ...(displayedModel ? { modelMode: displayedModel } : {}),
+          extraEnv: captureHibernationExtraEnv(),
+          hibernatedAt: Date.now(),
+        };
+      },
       requestHibernate: () => session.requestHibernate(machineId),
       onHibernated: async () => {
         shouldExit = true;
         idleSubprocess?.dispose();
         clearInterval(keepAliveInterval);
         stopCaffeinate();
+        if (geminiBackend) {
+          const live = geminiBackend;
+          geminiBackend = null;
+          acpSessionId = null;
+          wasSessionCreated = false;
+          await live.dispose().catch(() => {});
+        }
         await session.close();
         process.exit(0);
       },
       onLog: (m) => logger.debug(`[Gemini] ${m}`),
     });
+    registerInPlaceRestartRpc(session.rpcHandlerManager, idleHibernate);
 
     // Adaptive Gemini 60m idle subprocess stop:
     // ONLY releases the inner Gemini CLI process when the host's Gemini CLI advertised

@@ -1388,7 +1388,7 @@ export const en = {
         cliUpgradeAvailableSubtitle: 'Tap to restart session with the latest CLI',
         sessionUpgradeBanner: ({ version }: { version: string }) => `This session can be upgraded to CLI v${version}`,
         cliUpgradeInProgress: 'Upgrading...',
-        cliUpgradeConfirm: 'This will end the current session and start a new one with the latest CLI version. Your conversation history will be preserved.',
+        cliUpgradeConfirm: 'This will restart the current session in place with the latest CLI version. Your conversation history will be preserved.',
         cliUpgradeSessionBusy: 'Session is currently working. Please wait until it finishes before upgrading.',
         cliUpgradeSendBlocked: 'Session is upgrading to new CLI version, please wait.',
         deleteSession: 'Delete Session',

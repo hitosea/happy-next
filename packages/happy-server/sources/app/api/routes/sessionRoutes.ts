@@ -9,6 +9,7 @@ import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
 import { allocateUserSeq } from "@/storage/seq";
 import { sessionDelete } from "@/app/session/sessionDelete";
+import { ensureSessionAwake, waitForCliSocketDisconnect } from "@/app/session/sessionWakeService";
 import { invokeUserRpc } from "@/app/api/socket/rpcRegistry";
 import { canViewSession } from "@/app/share/accessControl";
 import { emitSessionCapabilitiesUpdate, updateSessionCapabilitiesAtomic } from "@/app/session/sessionCapabilities";
@@ -810,5 +811,40 @@ export function sessionRoutes(app: Fastify) {
         }
 
         return reply.send({ success: true });
+    });
+
+    // Wake a hibernated session in place (used by App for seamless in-place CLI upgrades or manual wake)
+    app.post('/v1/sessions/:sessionId/wake', {
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+            }),
+            body: z.object({
+                waitForDisconnectMs: z.number().int().min(0).max(10_000).optional(),
+            }).optional(),
+        },
+        preHandler: app.authenticate,
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { sessionId } = request.params;
+        const waitForDisconnectMs = request.body?.waitForDisconnectMs ?? 0;
+
+        const session = await db.session.findFirst({
+            where: {
+                id: sessionId,
+                accountId: userId,
+            },
+            select: { id: true },
+        });
+        if (!session) {
+            return reply.code(404).send({ ok: false, reason: 'not_found' });
+        }
+
+        if (waitForDisconnectMs > 0) {
+            await waitForCliSocketDisconnect(userId, sessionId, waitForDisconnectMs);
+        }
+
+        const result = await ensureSessionAwake(userId, sessionId);
+        return reply.send(result);
     });
 }

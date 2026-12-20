@@ -13,7 +13,7 @@ import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
-import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
 import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
@@ -1022,30 +1022,43 @@ export async function runAntigravity(opts: {
       !isProcessingMessage &&
       messageQueue.size() === 0 &&
       antigravityBackend === null,
-    buildSnapshot: () => ({
-      version: 1,
-      sessionId: session.sessionId,
-      sessionTag,
-      ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
-      agent: 'antigravity',
-      cwd: process.cwd(),
-      ...(idleResumeSessionId ? { nativeSessionId: idleResumeSessionId } : {}),
-      permissionMode: desiredPermissionMode,
-      ...(displayedModel ? { modelMode: displayedModel } : {}),
-      extraEnv: captureHibernationExtraEnv(),
-      hibernatedAt: Date.now(),
-    }),
+    canRestartInPlace: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0,
+    buildSnapshot: () => {
+      const nativeSessionId = antigravityBackend?.getSessionId() ?? idleResumeSessionId;
+      return {
+        version: 1,
+        sessionId: session.sessionId,
+        sessionTag,
+        ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+        agent: 'antigravity',
+        cwd: process.cwd(),
+        ...(nativeSessionId ? { nativeSessionId } : {}),
+        permissionMode: desiredPermissionMode,
+        ...(displayedModel ? { modelMode: displayedModel } : {}),
+        extraEnv: captureHibernationExtraEnv(),
+        hibernatedAt: Date.now(),
+      };
+    },
     requestHibernate: () => session.requestHibernate(machineId),
     onHibernated: async () => {
       shouldExit = true;
       idleSubprocess.dispose();
       clearInterval(keepAliveInterval);
       stopCaffeinate();
+      if (antigravityBackend) {
+        const live = antigravityBackend;
+        antigravityBackend = null;
+        await live.dispose().catch(() => {});
+      }
       await session.close();
       process.exit(0);
     },
     onLog: (m) => logger.debug(`[Antigravity] ${m}`),
   });
+  registerInPlaceRestartRpc(session.rpcHandlerManager, idleHibernate);
   const idleSubprocess = new IdleSubprocessController({
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
     canStop: () =>

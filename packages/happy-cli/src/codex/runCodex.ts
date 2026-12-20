@@ -11,7 +11,7 @@ import { DiffProcessor } from './utils/diffProcessor';
 import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { randomUUID } from 'node:crypto';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
-import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
 import { captureHibernationExtraEnv, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
@@ -1424,6 +1424,11 @@ export async function runCodex(opts: {
                 !pending &&
                 messageQueue.size() === 0 &&
                 backend === null,
+            canRestartInPlace: () =>
+                !shouldExit &&
+                !thinking &&
+                !pending &&
+                messageQueue.size() === 0,
             buildSnapshot: () => ({
                 version: 1,
                 sessionId: session.sessionId,
@@ -1441,11 +1446,18 @@ export async function runCodex(opts: {
                 idleSubprocess?.dispose();
                 clearInterval(keepAliveInterval);
                 stopCaffeinate();
+                if (backend) {
+                    const live = backend;
+                    wasCreated = false;
+                    backend = null;
+                    await live.dispose().catch(() => {});
+                }
                 await session.close();
                 process.exit(0);
             },
             onLog: (m) => logger.debug(`[Codex] ${m}`),
         });
+        registerInPlaceRestartRpc(session.rpcHandlerManager, idleHibernate);
 
         idleSubprocess = new IdleSubprocessController({
             isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,

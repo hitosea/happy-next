@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent, type DeepSeekPermissionMode } from 'happy-wire';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
-import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
 import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 
 import { ApiClient } from '@/api/api';
@@ -1118,6 +1118,10 @@ export async function runDeepSeek(opts: {
       !isProcessingMessage &&
       messageQueue.size() === 0 &&
       deepSeekBackend === null,
+    canRestartInPlace: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0,
     buildSnapshot: () => ({
       version: 1,
       sessionId: session.sessionId,
@@ -1137,11 +1141,18 @@ export async function runDeepSeek(opts: {
       idleSubprocess.dispose();
       clearInterval(keepAliveInterval);
       stopCaffeinate();
+      if (deepSeekBackend) {
+        const previous = deepSeekBackend;
+        deepSeekBackend = null;
+        closeSteerBridge();
+        await previous.dispose().catch(() => {});
+      }
       await session.close();
       process.exit(0);
     },
     onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
   });
+  registerInPlaceRestartRpc(session.rpcHandlerManager, idleHibernate);
   const idleSubprocess = new IdleSubprocessController({
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
     canStop: () =>

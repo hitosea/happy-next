@@ -49,7 +49,7 @@ vi.mock('@/storage/db', () => ({
 vi.mock('@/utils/log', () => ({ log: vi.fn() }));
 vi.mock('@/utils/randomKeyNaked', () => ({ randomKeyNaked: () => 'rand' }));
 
-import { ensureSessionAwake, handleSessionCliConnected } from './sessionWakeService';
+import { ensureSessionAwake, handleSessionCliConnected, waitForCliSocketDisconnect } from './sessionWakeService';
 
 describe('sessionWakeService', () => {
     beforeEach(() => {
@@ -127,5 +127,22 @@ describe('sessionWakeService', () => {
             data: expect.objectContaining({ hibernatedMachineId: null, active: false }),
         }));
         expect(mockEmitEphemeralToSessionSubscribers).toHaveBeenCalled();
+    });
+
+    it('waits until an active CLI socket disconnects before waking during in-place restart', async () => {
+        let connected = true;
+        mockGetConnections.mockImplementation(() => {
+            if (!connected) return new Set();
+            return new Set([
+                { connectionType: 'session-scoped', sessionId: 'sess-upgrade', userId: 'u1', socket: { connected: true } },
+            ]);
+        });
+
+        setTimeout(() => {
+            connected = false;
+        }, 80);
+
+        const disconnected = await waitForCliSocketDisconnect('u1', 'sess-upgrade', 1000);
+        expect(disconnected).toBe(true);
     });
 });
