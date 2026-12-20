@@ -3450,6 +3450,25 @@ export const pt: TranslationStructure = {
         permissionsOpenFailedNotice: "Não foi possível abrir a janela de permissões",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Tarefa em segundo plano em execução',
+        runningMultiple: ({ count }: { count: number }) => `${count} tarefas em segundo plano em execução`,
+        viewRunning: 'Ver tarefas em segundo plano em execução',
+        collapse: 'Recolher tarefas em segundo plano',
+        viewDetail: ({ title }: { title: string }) => `Ver detalhes de ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} máquinas`,
+        confirmCancel: 'Confirmar',
+        confirmCancelDetail: 'Toque novamente para cancelar',
+        cancelTask: 'Cancelar tarefa',
+        runId: 'Run ID',
+        elapsed: 'Decorrido',
+        command: 'Comando',
+        machines: 'Máquinas',
+        latestOutput: 'Última saída',
+        remoteMachine: 'Máquina remota',
+        gotIt: 'Entendi',
+    },
+
 } as const;
 
 export type TranslationsPt = typeof pt;

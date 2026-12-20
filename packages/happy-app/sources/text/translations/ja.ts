@@ -3448,4 +3448,23 @@ export const ja: TranslationStructure = {
         permissionsOpenFailedNotice: "権限ウィンドウを開けませんでした",
     },
 
+    backgroundTasks: {
+        runningSingle: 'バックグラウンドタスク実行中',
+        runningMultiple: ({ count }: { count: number }) => `${count} 件のバックグラウンドタスクを実行中`,
+        viewRunning: '実行中のバックグラウンドタスクを表示',
+        collapse: 'バックグラウンドタスク一覧を閉じる',
+        viewDetail: ({ title }: { title: string }) => `${title} の詳細を表示`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} 台`,
+        confirmCancel: '確定',
+        confirmCancelDetail: 'もう一度タップしてキャンセル',
+        cancelTask: 'タスクをキャンセル',
+        runId: 'Run ID',
+        elapsed: '経過時間',
+        command: 'コマンド',
+        machines: '対象マシン',
+        latestOutput: '最新の出力',
+        remoteMachine: 'リモートマシン',
+        gotIt: '閉じる',
+    },
+
 } as const;

@@ -3450,6 +3450,25 @@ export const ca: TranslationStructure = {
         permissionsOpenFailedNotice: "No s'ha pogut obrir la finestra de permisos",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Tasca en segon pla en curs',
+        runningMultiple: ({ count }: { count: number }) => `${count} tasques en segon pla en curs`,
+        viewRunning: 'Mostra les tasques en segon pla en curs',
+        collapse: 'Replega les tasques en segon pla',
+        viewDetail: ({ title }: { title: string }) => `Mostra els detalls de ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} màquines`,
+        confirmCancel: 'Confirma',
+        confirmCancelDetail: 'Toca de nou per cancel·lar',
+        cancelTask: 'Cancel·la la tasca',
+        runId: 'Run ID',
+        elapsed: 'Transcorregut',
+        command: 'Ordre',
+        machines: 'Màquines',
+        latestOutput: 'Última sortida',
+        remoteMachine: 'Màquina remota',
+        gotIt: 'Entesos',
+    },
+
 } as const;
 
 export type TranslationsCa = typeof ca;

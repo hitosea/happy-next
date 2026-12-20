@@ -3456,6 +3456,25 @@ export const pl: TranslationStructure = {
         permissionsOpenFailedNotice: "Nie udało się otworzyć okna uprawnień",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Zadanie w tle jest uruchomione',
+        runningMultiple: ({ count }: { count: number }) => `Uruchomione zadania w tle: ${count}`,
+        viewRunning: 'Pokaż uruchomione zadania w tle',
+        collapse: 'Zwiń listę zadań w tle',
+        viewDetail: ({ title }: { title: string }) => `Pokaż szczegóły: ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} maszyn`,
+        confirmCancel: 'Potwierdź',
+        confirmCancelDetail: 'Dotknij ponownie, aby anulować',
+        cancelTask: 'Anuluj zadanie',
+        runId: 'Run ID',
+        elapsed: 'Czas trwania',
+        command: 'Polecenie',
+        machines: 'Maszyny',
+        latestOutput: 'Ostatnie wyjście',
+        remoteMachine: 'Zdalna maszyna',
+        gotIt: 'Rozumiem',
+    },
+
 } as const;
 
 export type TranslationsPl = typeof pl;

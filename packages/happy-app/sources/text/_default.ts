@@ -3473,6 +3473,25 @@ export const en = {
         permissionsOpenFailedNotice: "Unable to open permissions window",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Background task running',
+        runningMultiple: ({ count }: { count: number }) => `${count} background tasks running`,
+        viewRunning: 'View running background tasks',
+        collapse: 'Collapse background tasks',
+        viewDetail: ({ title }: { title: string }) => `View details for ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} machines`,
+        confirmCancel: 'Confirm',
+        confirmCancelDetail: 'Tap again to cancel',
+        cancelTask: 'Cancel task',
+        runId: 'Run ID',
+        elapsed: 'Elapsed',
+        command: 'Command',
+        machines: 'Machines',
+        latestOutput: 'Latest output',
+        remoteMachine: 'Remote machine',
+        gotIt: 'Got it',
+    },
+
 } as const;
 
 export type Translations = typeof en;

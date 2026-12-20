@@ -3446,4 +3446,23 @@ export const zhHans: TranslationStructure = {
         permissionsOpenFailedNotice: "无法打开授权窗口",
     },
 
+    backgroundTasks: {
+        runningSingle: '后台任务运行中',
+        runningMultiple: ({ count }: { count: number }) => `${count} 个后台任务运行中`,
+        viewRunning: '查看运行中的后台任务',
+        collapse: '收起后台任务列表',
+        viewDetail: ({ title }: { title: string }) => `查看 ${title} 详情`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} 台`,
+        confirmCancel: '确认取消',
+        confirmCancelDetail: '再次点击确认取消',
+        cancelTask: '取消任务',
+        runId: 'Run ID',
+        elapsed: '已运行',
+        command: '执行命令',
+        machines: '目标机器',
+        latestOutput: '最新输出摘要',
+        remoteMachine: '远端机器',
+        gotIt: '知道了',
+    },
+
 } as const;

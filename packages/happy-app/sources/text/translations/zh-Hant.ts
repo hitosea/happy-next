@@ -3445,4 +3445,23 @@ export const zhHant: TranslationStructure = {
         permissionsOpenFailedNotice: "無法開啟授權視窗",
     },
 
+    backgroundTasks: {
+        runningSingle: '背景任務執行中',
+        runningMultiple: ({ count }: { count: number }) => `${count} 個背景任務執行中`,
+        viewRunning: '查看執行中的背景任務',
+        collapse: '收合背景任務列表',
+        viewDetail: ({ title }: { title: string }) => `查看 ${title} 詳情`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} 台`,
+        confirmCancel: '確認取消',
+        confirmCancelDetail: '再次點擊確認取消',
+        cancelTask: '取消任務',
+        runId: 'Run ID',
+        elapsed: '已執行',
+        command: '執行指令',
+        machines: '目標機器',
+        latestOutput: '最新輸出摘要',
+        remoteMachine: '遠端機器',
+        gotIt: '知道了',
+    },
+
 } as const;

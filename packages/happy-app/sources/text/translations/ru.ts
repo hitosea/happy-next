@@ -3456,6 +3456,25 @@ export const ru: TranslationStructure = {
         permissionsOpenFailedNotice: "Не удалось открыть окно разрешений",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Фоновая задача выполняется',
+        runningMultiple: ({ count }: { count: number }) => `Выполняется фоновых задач: ${count}`,
+        viewRunning: 'Показать выполняющиеся фоновые задачи',
+        collapse: 'Свернуть список фоновых задач',
+        viewDetail: ({ title }: { title: string }) => `Подробнее о ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} машин`,
+        confirmCancel: 'Подтвердить',
+        confirmCancelDetail: 'Нажмите ещё раз для отмены',
+        cancelTask: 'Отменить задачу',
+        runId: 'Run ID',
+        elapsed: 'Прошло',
+        command: 'Команда',
+        machines: 'Машины',
+        latestOutput: 'Последний вывод',
+        remoteMachine: 'Удалённая машина',
+        gotIt: 'Понятно',
+    },
+
 } as const;
 
 export type TranslationsRu = typeof ru;

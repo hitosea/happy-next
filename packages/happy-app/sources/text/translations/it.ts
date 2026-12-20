@@ -3449,6 +3449,25 @@ export const it: TranslationStructure = {
         permissionsOpenFailedNotice: "Impossibile aprire la finestra permessi",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Attività in background in corso',
+        runningMultiple: ({ count }: { count: number }) => `${count} attività in background in corso`,
+        viewRunning: 'Visualizza attività in background in corso',
+        collapse: 'Comprimi attività in background',
+        viewDetail: ({ title }: { title: string }) => `Visualizza dettagli di ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} macchine`,
+        confirmCancel: 'Conferma',
+        confirmCancelDetail: 'Tocca di nuovo per annullare',
+        cancelTask: 'Annulla attività',
+        runId: 'Run ID',
+        elapsed: 'Trascorso',
+        command: 'Comando',
+        machines: 'Macchine',
+        latestOutput: 'Ultimo output',
+        remoteMachine: 'Macchina remota',
+        gotIt: 'Ho capito',
+    },
+
 } as const;
 
 export type TranslationsIt = typeof it;

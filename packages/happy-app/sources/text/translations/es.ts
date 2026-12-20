@@ -3450,6 +3450,25 @@ export const es: TranslationStructure = {
         permissionsOpenFailedNotice: "No se pudo abrir la ventana de permisos",
     },
 
+    backgroundTasks: {
+        runningSingle: 'Tarea en segundo plano en curso',
+        runningMultiple: ({ count }: { count: number }) => `${count} tareas en segundo plano en curso`,
+        viewRunning: 'Ver tareas en segundo plano en curso',
+        collapse: 'Contraer tareas en segundo plano',
+        viewDetail: ({ title }: { title: string }) => `Ver detalles de ${title}`,
+        machinesProgress: ({ done, total }: { done: number; total: number }) => `${done}/${total} máquinas`,
+        confirmCancel: 'Confirmar',
+        confirmCancelDetail: 'Toca de nuevo para cancelar',
+        cancelTask: 'Cancelar tarea',
+        runId: 'Run ID',
+        elapsed: 'Transcurrido',
+        command: 'Comando',
+        machines: 'Máquinas',
+        latestOutput: 'Última salida',
+        remoteMachine: 'Máquina remota',
+        gotIt: 'Entendido',
+    },
+
 } as const;
 
 export type TranslationsEs = typeof es;

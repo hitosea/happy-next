@@ -22,6 +22,8 @@ import { hapticsLight } from '@/components/haptics';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { EmptyMessages } from '@/components/EmptyMessages';
 import { PendingQueuePanel } from '@/components/PendingQueuePanel';
+import { BackgroundTasksDropdown } from '@/components/BackgroundTasksPanel';
+import { useSessionBackgroundTasks } from '@/hooks/useSessionBackgroundTasks';
 import { ScheduleMessageSheet } from '@/components/ScheduleMessageSheet';
 import { showToast } from '@/components/Toast';
 import { subscribeScheduleAtLimit } from '@/sync/usageLimitNotice';
@@ -304,6 +306,48 @@ export const SessionView = React.memo((props: { id: string }) => {
 
     const hasSession = !!session;
     const isSharedSession = !!session?.accessLevel;
+    const canEditHeaderSession = !!session && (!session.accessLevel || session.accessLevel === 'edit') && !isArchivedSession;
+    const isHeaderTurnRunning = Boolean(
+        session && (
+            session.thinking
+            || (session.agentState?.requests && Object.keys(session.agentState.requests).length > 0)
+        )
+    );
+    const {
+        tasks: backgroundTasks,
+        cancelTask: cancelBackgroundTask,
+    } = useSessionBackgroundTasks(sessionId);
+    const hasIdleBackgroundTasks = !isHeaderTurnRunning && backgroundTasks.length > 0;
+    const [backgroundTasksOpen, setBackgroundTasksOpen] = React.useState(false);
+
+    React.useEffect(() => {
+        setBackgroundTasksOpen(false);
+    }, [sessionId]);
+
+    React.useEffect(() => {
+        if (!hasIdleBackgroundTasks && backgroundTasksOpen) {
+            setBackgroundTasksOpen(false);
+        }
+    }, [hasIdleBackgroundTasks, backgroundTasksOpen]);
+
+    const handleToggleBackgroundTasks = React.useCallback(() => {
+        hapticsLight();
+        setBackgroundTasksOpen((prev) => !prev);
+    }, []);
+    const handleCloseBackgroundTasks = React.useCallback(() => {
+        setBackgroundTasksOpen(false);
+    }, []);
+    const handleCancelBackgroundTask = React.useCallback(async (runId: string) => {
+        try {
+            await cancelBackgroundTask(runId);
+        } catch (error) {
+            Modal.alert(
+                t('common.error'),
+                error instanceof Error ? error.message : t('status.operationFailed'),
+            );
+        }
+    }, [cancelBackgroundTask]);
+
     // The + opens /new pre-filled with this session's machine and path, which only works on a
     // machine of my own — a session shared with me points at the owner's.
     const headerNewSession = isSharedSession ? undefined : handleNewSession;
@@ -357,6 +401,8 @@ export const SessionView = React.memo((props: { id: string }) => {
                 onAvatarPress={headerProps.onAvatarPress}
                 cliUpgrade={headerCliUpgrade}
                 onNewSession={headerNewSession}
+                backgroundTasksLoading={hasIdleBackgroundTasks}
+                onBackgroundTasksPress={handleToggleBackgroundTasks}
                 subsessionAutoCallback={hasSubsessionLinkControl ? subsessionAutoCallback : null}
                 subsessionAutoCallbackLoading={togglingSubsessionAutoCallback}
                 onSubsessionLinkPress={hasSubsessionLinkControl ? handleSubsessionLinkPress : undefined}
@@ -396,6 +442,8 @@ export const SessionView = React.memo((props: { id: string }) => {
                         onAvatarPress={headerProps.onAvatarPress}
                         cliUpgrade={headerCliUpgrade}
                         onNewSession={headerNewSession}
+                        backgroundTasksLoading={hasIdleBackgroundTasks}
+                        onBackgroundTasksPress={handleToggleBackgroundTasks}
                         subsessionAutoCallback={null}
                         menu={headerMenu}
                         onOpenMenu={openHeaderMenu}
@@ -406,7 +454,7 @@ export const SessionView = React.memo((props: { id: string }) => {
     }), [
         shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, useIosSplitHeaderRight, headerProps, leftAlignTitleWidth,
         headerTitleWidth, headerSubtitleColor, headerTintColor, handleBackPress, hasSession,
-        headerNewSession, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
+        headerNewSession, hasIdleBackgroundTasks, handleToggleBackgroundTasks, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
         togglingSubsessionAutoCallback, handleSubsessionLinkPress, headerMenu, openHeaderMenu,
     ]);
 
@@ -467,6 +515,14 @@ export const SessionView = React.memo((props: { id: string }) => {
                     // Normal session view
                     <SessionViewLoaded key={sessionId} sessionId={sessionId} session={session} headerInset={headerInset} listUnderHeader={listUnderHeader} />
                 ) : null}
+                <BackgroundTasksDropdown
+                    visible={backgroundTasksOpen && hasIdleBackgroundTasks}
+                    topOffset={headerInset + 8}
+                    tasks={backgroundTasks}
+                    glass={shouldUseTransparentNativeHeader || Platform.OS === 'web'}
+                    onClose={handleCloseBackgroundTasks}
+                    onCancelTask={canEditHeaderSession ? handleCancelBackgroundTask : undefined}
+                />
             </View>
         </>
     );
@@ -2341,6 +2397,9 @@ const ChatHeaderRight = React.memo((props: {
     /** The CLI version this session can restart on; its icon then takes the avatar's place. */
     cliUpgrade: string | null;
     onNewSession?: () => void;
+    /** When the session is idle with active background tasks, the + icon switches to a loading spinner. */
+    backgroundTasksLoading?: boolean;
+    onBackgroundTasksPress?: () => void;
     /** For active subsessions: whether turns auto-report back to the parent session (`null` hides the button). */
     subsessionAutoCallback?: boolean | null;
     subsessionAutoCallbackLoading?: boolean;
@@ -2362,7 +2421,19 @@ const ChatHeaderRight = React.memo((props: {
                     leading
                 />
             ) : null}
-            {props.onNewSession ? (
+            {props.backgroundTasksLoading && props.onBackgroundTasksPress ? (
+                <HeaderButton
+                    onPress={props.onBackgroundTasksPress}
+                    menu={menu}
+                    accessibilityLabel={t('backgroundTasks.viewRunning')}
+                    leading
+                >
+                    <ActivityIndicator
+                        size="small"
+                        color={theme.colors.header.tint}
+                    />
+                </HeaderButton>
+            ) : props.onNewSession ? (
                 <HeaderButton
                     onPress={props.onNewSession}
                     menu={menu}
