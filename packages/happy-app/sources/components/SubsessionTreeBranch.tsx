@@ -6,8 +6,10 @@ import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import type { Session } from '@/sync/storageTypes';
 import { storage, useSetting } from '@/sync/storage';
+import { sessionLastViewedAt } from '@/sync/sync';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
+import { StatusDot } from './StatusDot';
 import {
     COMPACT_DOT_SLOT_GAP,
     COMPACT_DOT_SLOT_SIZE,
@@ -20,10 +22,12 @@ import {
     type CompactSessionRightTag,
 } from './CompactSessionRow';
 import {
+    getCollapsedSubsessionsIndicator,
     getSubsessionSliceLimits,
     sliceVisibleSubsessions,
     subtreeContainsSession,
     updateExpandedSubsessionBranches,
+    type CollapsedSubsessionIndicator,
 } from './subsessionTree';
 import { t } from '@/text';
 
@@ -83,6 +87,12 @@ const styles = StyleSheet.create((theme) => ({
         height: COMPACT_DOT_SLOT_SIZE,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    unreadDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#007AFF',
     },
     moreText: {
         fontSize: 13,
@@ -271,6 +281,13 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     }
 
     const { visible, hiddenCount, hasOverflow } = sliceVisibleSubsessions(children, expanded, depth);
+    const collapsedIndicator: CollapsedSubsessionIndicator = !expanded && hasOverflow
+        ? getCollapsedSubsessionsIndicator(
+            children.slice(collapsedVisibleLimit),
+            childrenByParentId,
+            (id) => sessionLastViewedAt.get(id) ?? 0,
+        )
+        : null;
     const { treeLeft, treeSlotWidth, treeSlotGap } = resolveTreeSlotGeometry(depth, compact, parentUnindented);
     const morePaddingLeft = Math.max(COMPACT_LIST_INSET - COMPACT_ROW_INSET, treeLeft - COMPACT_ROW_INSET);
 
@@ -354,11 +371,19 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                                     { width: treeSlotWidth, marginRight: treeSlotGap },
                                 ]}
                             >
-                                <Ionicons
-                                    name={expanded ? 'chevron-up' : 'chevron-down'}
-                                    size={13}
-                                    color={theme.colors.textSecondary}
-                                />
+                                {!expanded && collapsedIndicator === 'permission_required' ? (
+                                    <StatusDot color="#FF9500" isPulsing />
+                                ) : !expanded && collapsedIndicator === 'working' ? (
+                                    <StatusDot color="#007AFF" isPulsing />
+                                ) : !expanded && collapsedIndicator === 'unread' ? (
+                                    <View style={styles.unreadDot} />
+                                ) : (
+                                    <Ionicons
+                                        name={expanded ? 'chevron-up' : 'chevron-down'}
+                                        size={13}
+                                        color={theme.colors.textSecondary}
+                                    />
+                                )}
                             </View>
                             <Text style={styles.moreText}>
                                 {expanded

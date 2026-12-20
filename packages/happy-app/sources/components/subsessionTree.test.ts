@@ -5,6 +5,7 @@ import {
     collectArchivableDescendantSubsessions,
     collectDescendantSubsessions,
     collectUnreadDescendantSubsessions,
+    getCollapsedSubsessionsIndicator,
     getSubsessionSliceLimits,
     hasArchivableDescendantSubsession,
     hasUnreadDescendantSubsession,
@@ -360,5 +361,93 @@ describe('subsessionTree', () => {
 
         expect(hasUnreadDescendantSubsession('p', sessions, (id) => viewed[id] ?? 0, now)).toBe(true);
         expect(hasUnreadDescendantSubsession('p', sessions, () => now, now)).toBe(false);
+    });
+
+    it('computes collapsed subsession indicator with priority permission_required > working > unread > null', () => {
+        const now = 1_000_000;
+        const readChild = makeSession({
+            id: 'read-child',
+            parentSessionId: 'p',
+            agentState: { taskCompleted: now - 5_000 },
+        });
+        const unreadChild = makeSession({
+            id: 'unread-child',
+            parentSessionId: 'p',
+            agentState: { taskCompleted: now - 2_000 },
+        });
+        const workingChild = makeSession({
+            id: 'working-child',
+            parentSessionId: 'p',
+            thinking: true,
+        });
+        const awaitingChild = makeSession({
+            id: 'awaiting-child',
+            parentSessionId: 'p',
+            awaitingResponseSince: now - 5_000,
+        });
+        const permissionChild = makeSession({
+            id: 'permission-child',
+            parentSessionId: 'p',
+            agentState: { requests: { r1: { tool: 'Bash', arguments: {} } } },
+        });
+        const offlineBusy = makeSession({
+            id: 'offline-busy',
+            parentSessionId: 'p',
+            presence: 1000,
+            thinking: true,
+            agentState: { requests: { r2: { tool: 'Bash', arguments: {} } } },
+        });
+        const viewed: Record<string, number> = { 'read-child': now };
+        const getViewed = (id: string) => viewed[id] ?? 0;
+
+        expect(getCollapsedSubsessionsIndicator([], undefined, getViewed, now)).toBe(null);
+        expect(getCollapsedSubsessionsIndicator([readChild, offlineBusy], undefined, getViewed, now)).toBe(null);
+        expect(getCollapsedSubsessionsIndicator([readChild, unreadChild], undefined, getViewed, now)).toBe('unread');
+        expect(getCollapsedSubsessionsIndicator([unreadChild, workingChild], undefined, getViewed, now)).toBe('working');
+        expect(getCollapsedSubsessionsIndicator([unreadChild, awaitingChild], undefined, getViewed, now)).toBe('working');
+        expect(getCollapsedSubsessionsIndicator([unreadChild, workingChild, permissionChild], undefined, getViewed, now)).toBe('permission_required');
+    });
+
+    it('bubbles up indicators from grandchildren of hidden subsessions and handles cycles safely', () => {
+        const now = 1_000_000;
+        const readChild = makeSession({
+            id: 'read-child',
+            parentSessionId: 'p',
+            agentState: { taskCompleted: now - 5_000 },
+        });
+        const unreadGrandchild = makeSession({
+            id: 'unread-gc',
+            parentSessionId: 'read-child',
+            agentState: { taskCompleted: now - 1_000 },
+        });
+        const workingGrandchild = makeSession({
+            id: 'working-gc',
+            parentSessionId: 'read-child',
+            thinking: true,
+        });
+        const permissionGrandchild = makeSession({
+            id: 'perm-gc',
+            parentSessionId: 'unread-gc',
+            agentState: { requests: { r1: { tool: 'Edit', arguments: {} } } },
+        });
+        const viewed: Record<string, number> = { 'read-child': now };
+        const getViewed = (id: string) => viewed[id] ?? 0;
+
+        const mapUnread = new Map<string, Session[]>([
+            ['read-child', [unreadGrandchild]],
+            ['unread-gc', [readChild]], // cycle back to read-child
+        ]);
+        expect(getCollapsedSubsessionsIndicator([readChild], mapUnread, getViewed, now)).toBe('unread');
+
+        const mapWorking = new Map<string, Session[]>([
+            ['read-child', [unreadGrandchild, workingGrandchild]],
+        ]);
+        expect(getCollapsedSubsessionsIndicator([readChild], mapWorking, getViewed, now)).toBe('working');
+
+        const mapPermission = new Map<string, Session[]>([
+            ['read-child', [unreadGrandchild, workingGrandchild]],
+            ['unread-gc', [permissionGrandchild]],
+        ]);
+        expect(getCollapsedSubsessionsIndicator([readChild], mapPermission, getViewed, now)).toBe('permission_required');
     });
 });

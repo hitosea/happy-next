@@ -443,6 +443,86 @@ export function hasArchivableDescendantSubsession(
     return false;
 }
 
+export type CollapsedSubsessionIndicator = 'permission_required' | 'working' | 'unread' | null;
+
+const AWAITING_RESPONSE_MAX_MS = 120_000;
+
+function getSessionCollapsedIndicator(
+    session: Session,
+    localLastViewedAt: number,
+    now: number,
+): CollapsedSubsessionIndicator {
+    if (session.presence === 'online') {
+        if (session.agentState?.requests && Object.keys(session.agentState.requests).length > 0) {
+            return 'permission_required';
+        }
+        if (
+            session.thinking === true
+            || (session.awaitingResponseSince != null && now - session.awaitingResponseSince < AWAITING_RESPONSE_MAX_MS)
+        ) {
+            return 'working';
+        }
+    }
+    if (hasVisibleUnreadCompletionSince(session, localLastViewedAt, now, AWAITING_RESPONSE_MAX_MS)) {
+        return 'unread';
+    }
+    return null;
+}
+
+/**
+ * Computes the highest-priority status indicator among collapsed `sessions` and all of their
+ * descendants in `childrenByParentId` (with cycle protection).
+ * Priority: permission_required (yellow pulsing) > working (blue pulsing) > unread (blue static) > null.
+ */
+export function getCollapsedSubsessionsIndicator(
+    sessions: readonly Session[],
+    childrenByParentId: ReadonlyMap<string, Session[]> | undefined,
+    getLocalLastViewedAt: (sessionId: string) => number,
+    now: number = Date.now(),
+): CollapsedSubsessionIndicator {
+    if (sessions.length === 0) return null;
+
+    let best: CollapsedSubsessionIndicator = null;
+    const visited = new Set<string>();
+    const stack: Session[] = [];
+
+    for (let i = 0; i < sessions.length; i++) {
+        stack.push(sessions[i]);
+    }
+
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (visited.has(current.id)) continue;
+        visited.add(current.id);
+
+        const indicator = getSessionCollapsedIndicator(
+            current,
+            getLocalLastViewedAt(current.id),
+            now,
+        );
+        if (indicator === 'permission_required') {
+            return 'permission_required';
+        }
+        if (indicator === 'working') {
+            best = 'working';
+        } else if (indicator === 'unread' && best === null) {
+            best = 'unread';
+        }
+
+        const children = childrenByParentId?.get(current.id);
+        if (children) {
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i];
+                if (!visited.has(child.id)) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+
+    return best;
+}
+
 /**
  * Collects all descendant subsessions that have not been archived yet (both live and
  * offline/disconnected own sessions), so parent archiving can cascade cleanly without
