@@ -261,6 +261,15 @@ export class AntigravityCompactionCoordinator {
     this.compactionCompletedEmitted = false;
   }
 
+  /**
+   * Advances/syncs the transcript checkpoint baseline when (re)starting the backend
+   * without clobbering an already-active turn (e.g. cold-start or system-prompt restart
+   * occurring inside a `/compact` turn).
+   */
+  syncSessionBaseline(lastStep = -1): void {
+    this.checkpointReportedThrough = lastStep;
+  }
+
   beginTurn(isCompactCommand: boolean): void {
     this.clearRetryTimer();
     this.turnActive = true;
@@ -835,7 +844,7 @@ export async function runAntigravity(opts: {
     session.updateMetadata((current) => ({ ...current, antigravitySessionId }));
     const initialSteps = antigravitySessionId ? await readAntigravityTranscript(antigravitySessionId) : [];
     usageReportedThrough = antigravityUsageAfter(initialSteps, -1).lastStep;
-    compactionCoordinator.resetSession(usageReportedThrough);
+    compactionCoordinator.syncSessionBaseline(usageReportedThrough);
     logger.debug('[Antigravity] Session started', { antigravitySessionId, resumeSessionId, appliedMode, appliedModel, hasSystemPrompt: Boolean(systemPrompt) });
     return replayed;
   };

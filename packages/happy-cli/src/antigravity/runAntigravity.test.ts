@@ -346,4 +346,56 @@ describe('AntigravityCompactionCoordinator', () => {
     });
     expect(failOutcome).toEqual({ shouldResetContextUsage: false, compactionFailed: true });
   });
+
+  it('preserves active /compact turn state when backend starts or restarts mid-turn', async () => {
+    const events: string[] = [];
+    let steps: AntigravityTranscriptStep[] = [
+      { step_index: 10, type: 'CHECKPOINT', content: 'Prior checkpoint' },
+    ];
+    const coordinator = new AntigravityCompactionCoordinator({
+      readTranscript: async () => steps,
+      readSummary: async (_sid, _idx, fallback) => fallback ?? null,
+      onAutoCompactionStarted: () => events.push('auto-started'),
+      onCompactSummary: (s) => events.push(`summary:${s}`),
+      flushSession: async () => { events.push('flush'); },
+      onCompactionCompleted: () => events.push('completed'),
+      onMidTurnCompactionSettled: () => events.push('settled'),
+      retryDelayMs: 5,
+    });
+
+    // Simulate `/compact <follow-up>` starting before `startBackend()` restarts/cold-starts agy
+    coordinator.beginTurn(true);
+    coordinator.syncSessionBaseline(10);
+
+    // New checkpoint lands mid-turn; must emit immediately without a duplicate auto-started event
+    steps = [
+      { step_index: 10, type: 'CHECKPOINT', content: 'Prior checkpoint' },
+      { step_index: 11, type: 'CHECKPOINT', content: 'Fresh compacted summary' },
+    ];
+    await coordinator.scheduleMidTurnCheck('sess-1', { retryIfEmpty: true });
+    expect(events).toEqual([
+      'summary:Fresh compacted summary',
+      'flush',
+      'completed',
+      'settled',
+    ]);
+
+    // Turn finishes after follow-up response -> must not duplicate summary or auto-started
+    steps = [
+      ...steps,
+      { step_index: 12, type: 'PLANNER_RESPONSE', content: 'Follow-up answer' },
+    ];
+    const outcome = await coordinator.finishTurn({
+      sessionId: 'sess-1',
+      steps,
+      abortRequested: false,
+    });
+    expect(outcome).toEqual({ shouldResetContextUsage: false, compactionFailed: false });
+    expect(events).toEqual([
+      'summary:Fresh compacted summary',
+      'flush',
+      'completed',
+      'settled',
+    ]);
+  });
 });
