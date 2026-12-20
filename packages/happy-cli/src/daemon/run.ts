@@ -1416,27 +1416,32 @@ export async function startDaemon(): Promise<void> {
 
     const wakingHibernatedSessions = new Map<string, Promise<{ ok: boolean; reason?: string; error?: string }>>();
     const wakeHibernatedSession = async (targetSessionId: string): Promise<{ ok: boolean; reason?: string; error?: string }> => {
-      for (const tracked of pidToTrackedSession.values()) {
-        if (tracked.happySessionId === targetSessionId) {
-          try {
-            process.kill(tracked.pid, 0);
-            return { ok: true };
-          } catch {
-            // Process is dead; fall through to wake
-          }
-        }
-      }
-
       const existingWake = wakingHibernatedSessions.get(targetSessionId);
       if (existingWake) {
         return existingWake;
       }
 
-      const wakePromise = (async (): Promise<{ ok: boolean; reason?: string; error?: string }> => {
-        const snapshot = readHibernatedSessionSnapshot(targetSessionId);
-        if (!snapshot) {
-          return { ok: false, reason: 'snapshot_not_found' };
+      // If a wake snapshot exists on disk, the previous process has already handed off to
+      // hibernation/in-place-restart and closed its socket (even if its PID is still winding
+      // down `live.dispose()` for a few hundred ms). Only short-circuit as "already alive"
+      // when NO snapshot exists on disk.
+      const pendingSnapshot = readHibernatedSessionSnapshot(targetSessionId);
+      if (!pendingSnapshot) {
+        for (const tracked of pidToTrackedSession.values()) {
+          if (tracked.happySessionId === targetSessionId) {
+            try {
+              process.kill(tracked.pid, 0);
+              return { ok: true };
+            } catch {
+              // Process is dead
+            }
+          }
         }
+        return { ok: false, reason: 'snapshot_not_found' };
+      }
+
+      const wakePromise = (async (): Promise<{ ok: boolean; reason?: string; error?: string }> => {
+        const snapshot = pendingSnapshot;
 
         let resumeSessionId = snapshot.nativeSessionId;
         if (snapshot.agent === 'codex' && resumeSessionId) {

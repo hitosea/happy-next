@@ -1429,30 +1429,33 @@ export async function runCodex(opts: {
                 !thinking &&
                 !pending &&
                 messageQueue.size() === 0,
-            buildSnapshot: () => ({
-                version: 1,
-                sessionId: session.sessionId,
-                sessionTag,
-                ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
-                agent: 'codex',
-                cwd: process.cwd(),
-                ...(storedSessionIdForResume ? { nativeSessionId: storedSessionIdForResume } : {}),
-                extraEnv: captureHibernationExtraEnv(),
-                hibernatedAt: Date.now(),
-            }),
+            buildSnapshot: () => {
+                const nativeSessionId = backend?.getSessionId() ?? storedSessionIdForResume ?? session.getMetadataSnapshot()?.codexSessionId ?? undefined;
+                return {
+                    version: 1,
+                    sessionId: session.sessionId,
+                    sessionTag,
+                    ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+                    agent: 'codex',
+                    cwd: process.cwd(),
+                    ...(nativeSessionId ? { nativeSessionId } : {}),
+                    extraEnv: captureHibernationExtraEnv(),
+                    hibernatedAt: Date.now(),
+                };
+            },
             requestHibernate: () => session.requestHibernate(machineId),
             onHibernated: async () => {
                 shouldExit = true;
                 idleSubprocess?.dispose();
                 clearInterval(keepAliveInterval);
                 stopCaffeinate();
+                await session.close();
                 if (backend) {
                     const live = backend;
                     wasCreated = false;
                     backend = null;
                     await live.dispose().catch(() => {});
                 }
-                await session.close();
                 process.exit(0);
             },
             onLog: (m) => logger.debug(`[Codex] ${m}`),

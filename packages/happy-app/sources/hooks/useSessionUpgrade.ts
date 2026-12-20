@@ -79,7 +79,7 @@ export function useSessionUpgrade(session: Session | null | undefined) {
             // Fast path 2: Seamless in-place restart (same sessionId, no fork, no navigation)
             const restartResult = await sessionRestartInPlace(session.id);
             if (restartResult.ok) {
-                const wakeResult = await sessionWake(session.id, { waitForDisconnectMs: 5000 });
+                const wakeResult = await sessionWake(session.id, { waitForDisconnectMs: 8000 });
                 if (wakeResult.ok) {
                     await sync.refreshSessions().catch(() => {});
                     return;

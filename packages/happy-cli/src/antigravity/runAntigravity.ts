@@ -1048,12 +1048,13 @@ export async function runAntigravity(opts: {
       idleSubprocess.dispose();
       clearInterval(keepAliveInterval);
       stopCaffeinate();
+      // Disconnect socket first so server sees disconnect immediately during in-place upgrades
+      await session.close();
       if (antigravityBackend) {
         const live = antigravityBackend;
         antigravityBackend = null;
         await live.dispose().catch(() => {});
       }
-      await session.close();
       process.exit(0);
     },
     onLog: (m) => logger.debug(`[Antigravity] ${m}`),

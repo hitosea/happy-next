@@ -701,6 +701,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     const exitCode = await loop({
         path: workingDirectory,
         sessionTag,
+        startedBy: options.startedBy,
         model: options.model,
         permissionMode: options.permissionMode,
         startingMode: options.startingMode,

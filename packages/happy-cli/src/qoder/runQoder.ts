@@ -814,12 +814,12 @@ export async function runQoder(opts: {
       idleSubprocess.dispose();
       clearInterval(keepAliveInterval);
       stopCaffeinate();
+      await session.close();
       if (qoderBackend) {
         const live = qoderBackend;
         qoderBackend = null;
         await live.dispose().catch(() => {});
       }
-      await session.close();
       process.exit(0);
     },
     onLog: (m) => logger.debug(`[Qoder] ${m}`),

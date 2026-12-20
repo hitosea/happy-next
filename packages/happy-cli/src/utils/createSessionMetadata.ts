@@ -71,6 +71,8 @@ export interface SessionMetadataResult {
 function detectWorkspaceSubdirectories(cwd: string): Partial<Metadata> {
     try {
         const entries = readdirSync(cwd, { withFileTypes: true });
+        // Skip huge shared directories (e.g. /tmp with thousands of entries) to avoid blocking session startup.
+        if (entries.length > 100) return {};
         const repos: Array<{ path: string; basePath: string; branchName: string; displayName: string }> = [];
 
         for (const entry of entries) {

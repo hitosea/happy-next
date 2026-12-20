@@ -1149,6 +1149,7 @@ export async function runGemini(opts: {
         idleSubprocess?.dispose();
         clearInterval(keepAliveInterval);
         stopCaffeinate();
+        await session.close();
         if (geminiBackend) {
           const live = geminiBackend;
           geminiBackend = null;
@@ -1156,7 +1157,6 @@ export async function runGemini(opts: {
           wasSessionCreated = false;
           await live.dispose().catch(() => {});
         }
-        await session.close();
         process.exit(0);
       },
       onLog: (m) => logger.debug(`[Gemini] ${m}`),

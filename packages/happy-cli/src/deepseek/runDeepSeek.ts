@@ -1141,13 +1141,13 @@ export async function runDeepSeek(opts: {
       idleSubprocess.dispose();
       clearInterval(keepAliveInterval);
       stopCaffeinate();
+      await session.close();
       if (deepSeekBackend) {
         const previous = deepSeekBackend;
         deepSeekBackend = null;
         closeSteerBridge();
         await previous.dispose().catch(() => {});
       }
-      await session.close();
       process.exit(0);
     },
     onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
