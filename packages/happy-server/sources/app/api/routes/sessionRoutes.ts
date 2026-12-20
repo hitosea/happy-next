@@ -25,6 +25,8 @@ type SessionListRow = {
     dataEncryptionKey: Uint8Array | null;
     active: boolean;
     lastActiveAt: Date;
+    hibernatedMachineId: string | null;
+    hibernatedAt: Date | null;
     lastMessageAt: Date | null;
     parentSessionId?: string | null;
     subsessionDepth?: number;
@@ -42,6 +44,8 @@ function serializeSessionRow(v: SessionListRow) {
         updatedAt: v.updatedAt.getTime(),
         active: v.active,
         activeAt: v.lastActiveAt.getTime(),
+        hibernated: Boolean(v.hibernatedMachineId),
+        hibernatedAt: v.hibernatedAt?.getTime() ?? null,
         lastMessageAt: v.lastMessageAt?.getTime() ?? null,
         metadata: v.metadata,
         metadataVersion: v.metadataVersion,
@@ -71,6 +75,8 @@ const sessionListSelect = {
     dataEncryptionKey: true,
     active: true,
     lastActiveAt: true,
+    hibernatedMachineId: true,
+    hibernatedAt: true,
     lastMessageAt: true,
     parentSessionId: true,
     subsessionDepth: true,

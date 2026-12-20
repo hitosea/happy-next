@@ -1,6 +1,7 @@
 import { sessionAliveEventsCounter, websocketEventsCounter } from "@/app/monitoring/metrics2";
 import { activityCache } from "@/app/presence/sessionCache";
-import { updateThinkingState } from "@/app/presence/sessionTurnRuntime";
+import { isSessionThinking, updateThinkingState } from "@/app/presence/sessionTurnRuntime";
+import { ensureSessionAwake, notifyDaemonDeleteHibernatedSnapshot } from "@/app/session/sessionWakeService";
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
 import { buildMessageDeliveryClearedEphemeral, buildMessageDeliveryErrorEphemeral, buildMessageErrorEphemeral, buildMessageSyncingEphemeral, buildMessageSyncedEphemeral, buildNewMessageUpdate, buildSessionActivityEphemeral, buildUpdateSessionUpdate, ClientConnection, eventRouter } from "@/app/events/eventRouter";
 import { db } from "@/storage/db";
@@ -575,6 +576,9 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                 // If message is from App (user-scoped), check if CLI is connected to receive it
                 // This prevents "message lost" scenario when CLI process has died
                 if (connection.connectionType === 'user-scoped') {
+                    if (!hasCliConnection(userId, sid) && session.hibernatedMachineId) {
+                        await ensureSessionAwake(userId, sid);
+                    }
                     const cliConnected = await waitForCliConnection(userId, sid);
                     if (!cliConnected) {
                         log({ module: 'websocket' }, `No CLI connection for session ${sid} after waiting, returning error`);
@@ -672,11 +676,17 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
             // Update last active at
             await db.session.update({
                 where: { id: sid },
-                data: { lastActiveAt: new Date(t), active: false }
+                data: {
+                    lastActiveAt: new Date(t),
+                    active: false,
+                    hibernatedMachineId: null,
+                    hibernatedAt: null,
+                }
             });
+            notifyDaemonDeleteHibernatedSnapshot(userId, session.hibernatedMachineId, sid);
 
             // Emit session activity update to owner and shared users
-            const sessionActivity = buildSessionActivityEphemeral(sid, false, t, false);
+            const sessionActivity = buildSessionActivityEphemeral(sid, false, t, false, false, null);
             eventRouter.emitEphemeralToSessionSubscribers({
                 ownerId: userId,
                 sessionId: sid,
@@ -686,6 +696,76 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
         } catch (error) {
             log({ module: 'websocket', level: 'error' }, `Error in session-end: ${error}`);
         }
+    });
+
+    // Two-phase hibernation handshake initiated by idle daemon-spawned CLI processes.
+    socket.on('session-hibernate', async (data: {
+        sid?: string;
+        machineId?: string;
+        time?: number;
+    }, callback?: (response: { ok: boolean; reason?: string }) => void) => {
+        await receiveMessageLock.inLock(async () => {
+            try {
+                const sid = typeof data?.sid === 'string' ? data.sid : '';
+                const machineId = typeof data?.machineId === 'string' ? data.machineId : '';
+                if (!sid || !machineId || connection.connectionType !== 'session-scoped' || connection.sessionId !== sid) {
+                    callback?.({ ok: false, reason: 'invalid_request' });
+                    return;
+                }
+
+                if (isSessionThinking(sid)) {
+                    callback?.({ ok: false, reason: 'busy' });
+                    return;
+                }
+
+                const [session, machine, waitingCount] = await Promise.all([
+                    db.session.findUnique({ where: { id: sid, accountId: userId } }),
+                    db.machine.findFirst({ where: { id: machineId, accountId: userId }, select: { id: true } }),
+                    db.sessionMessageDeliveryIssue.count({
+                        where: {
+                            status: 'waiting',
+                            sessionMessage: { sessionId: sid },
+                        },
+                    }),
+                ]);
+
+                if (!session || !machine) {
+                    callback?.({ ok: false, reason: 'not_found' });
+                    return;
+                }
+
+                if (waitingCount > 0) {
+                    callback?.({ ok: false, reason: 'busy' });
+                    return;
+                }
+
+                const nowMs = Date.now();
+                const now = new Date(nowMs);
+                await db.session.update({
+                    where: { id: sid },
+                    data: {
+                        active: true,
+                        lastActiveAt: now,
+                        hibernatedMachineId: machineId,
+                        hibernatedAt: now,
+                    },
+                });
+
+                const sessionActivity = buildSessionActivityEphemeral(sid, true, nowMs, false, true, nowMs);
+                await eventRouter.emitEphemeralToSessionSubscribers({
+                    ownerId: userId,
+                    sessionId: sid,
+                    payload: sessionActivity,
+                    recipientFilter: { type: 'user-scoped-only' },
+                });
+
+                log({ module: 'session-hibernate', sessionId: sid, userId, machineId }, 'Session transitioned to hibernated state');
+                callback?.({ ok: true });
+            } catch (error) {
+                log({ module: 'websocket', level: 'error' }, `Error in session-hibernate: ${error}`);
+                callback?.({ ok: false, reason: 'internal_error' });
+            }
+        });
     });
 
 }

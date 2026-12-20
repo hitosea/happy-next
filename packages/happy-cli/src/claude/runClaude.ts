@@ -18,7 +18,8 @@ import { parseSpecialCommand } from '@/parsers/specialCommands';
 import { getEnvironmentInfo } from '@/ui/doctor';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
+import { resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { createMcpContext } from '@/agent/mcp';
 import { startHookServer } from '@/claude/utils/startHookServer';
 import { backfillClaudeSessionHistory } from '@/claude/utils/claudeBackfill';
@@ -137,7 +138,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     logger.debug(`[CLAUDE] This is the Claude agent, NOT Gemini`);
     
     const workingDirectory = process.cwd();
-    const sessionTag = randomUUID();
+    const sessionTag = resolveSessionTag();
 
     // Log environment info at startup
     logger.debugLargeJson('[START] Happy process started', getEnvironmentInfo());
@@ -699,6 +700,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     // Create claude loop
     const exitCode = await loop({
         path: workingDirectory,
+        sessionTag,
         model: options.model,
         permissionMode: options.permissionMode,
         startingMode: options.startingMode,

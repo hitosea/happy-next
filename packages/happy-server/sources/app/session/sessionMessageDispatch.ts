@@ -1,4 +1,5 @@
 import { buildMessageDeliveryErrorEphemeral, buildNewMessageUpdate, eventRouter, type ClientConnection } from "@/app/events/eventRouter";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
 import { db } from "@/storage/db";
 import { allocateSessionSeqBatch } from "@/storage/seq";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
@@ -53,6 +54,15 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
     const shouldTrackCliDelivery = params.trackCliDelivery
         && hasReceiptCapableCliConnection(params.ownerId, params.sessionId);
 
+    const isHibernatedSession = !shouldTrackCliDelivery && params.trackCliDelivery
+        ? Boolean((await db.session.findFirst({
+            where: { id: params.sessionId, accountId: params.ownerId },
+            select: { hibernatedMachineId: true },
+        }))?.hibernatedMachineId)
+        : false;
+
+    const createWaitingDelivery = shouldTrackCliDelivery || isHibernatedSession;
+
     const createdMessage = await db.$transaction(async (tx) => {
         const [seq] = await allocateSessionSeqBatch(params.sessionId, 1, tx);
         const created = await tx.sessionMessage.create({
@@ -80,7 +90,7 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
             },
         });
 
-        if (shouldTrackCliDelivery) {
+        if (createWaitingDelivery) {
             await tx.sessionMessageDeliveryIssue.create({
                 data: {
                     sessionMessageId: created.id,
@@ -106,27 +116,54 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
     });
 
     if (params.trackCliDelivery && emitResult.ownerDelivery.sessionScoped === 0) {
-        await db.sessionMessageDeliveryIssue.upsert({
-            where: {
-                sessionMessageId: createdMessage.id,
-            },
-            create: {
-                sessionMessageId: createdMessage.id,
-                status: 'error',
-                reason: 'no_cli_connection',
-            },
-            update: {
-                status: 'error',
-                reason: 'no_cli_connection',
-            },
-        });
+        if (isHibernatedSession) {
+            // Wake hibernated CLI in background; handleSessionCliConnected will replay this `waiting` message.
+            void ensureSessionAwake(params.ownerId, params.sessionId).then(async (wakeResult) => {
+                if (wakeResult.ok) {
+                    return;
+                }
+                await db.sessionMessageDeliveryIssue.upsert({
+                    where: { sessionMessageId: createdMessage.id },
+                    create: {
+                        sessionMessageId: createdMessage.id,
+                        status: 'error',
+                        reason: 'no_cli_connection',
+                    },
+                    update: {
+                        status: 'error',
+                        reason: 'no_cli_connection',
+                    },
+                });
+                await eventRouter.emitEphemeralToSessionSubscribers({
+                    ownerId: params.ownerId,
+                    sessionId: params.sessionId,
+                    payload: buildMessageDeliveryErrorEphemeral(params.sessionId, createdMessage.id, createdMessage.localId ?? null, 'no_cli_connection'),
+                    recipientFilter: { type: 'all-interested-in-session', sessionId: params.sessionId },
+                });
+            });
+        } else {
+            await db.sessionMessageDeliveryIssue.upsert({
+                where: {
+                    sessionMessageId: createdMessage.id,
+                },
+                create: {
+                    sessionMessageId: createdMessage.id,
+                    status: 'error',
+                    reason: 'no_cli_connection',
+                },
+                update: {
+                    status: 'error',
+                    reason: 'no_cli_connection',
+                },
+            });
 
-        await eventRouter.emitEphemeralToSessionSubscribers({
-            ownerId: params.ownerId,
-            sessionId: params.sessionId,
-            payload: buildMessageDeliveryErrorEphemeral(params.sessionId, createdMessage.id, createdMessage.localId ?? null, 'no_cli_connection'),
-            recipientFilter: { type: 'all-interested-in-session', sessionId: params.sessionId },
-        });
+            await eventRouter.emitEphemeralToSessionSubscribers({
+                ownerId: params.ownerId,
+                sessionId: params.sessionId,
+                payload: buildMessageDeliveryErrorEphemeral(params.sessionId, createdMessage.id, createdMessage.localId ?? null, 'no_cli_connection'),
+                recipientFilter: { type: 'all-interested-in-session', sessionId: params.sessionId },
+            });
+        }
     }
 
     return {

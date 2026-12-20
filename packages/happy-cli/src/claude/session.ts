@@ -9,6 +9,7 @@ import { ClaudeRateLimitCache } from "@/accountUsage";
 export class Session {
     readonly path: string;
     readonly logPath: string;
+    readonly sessionTag?: string;
     readonly api: ApiClient;
     readonly client: ApiSessionClient;
     readonly queue: MessageQueue2<EnhancedMode, QueueMessageContent>;
@@ -39,6 +40,7 @@ export class Session {
         client: ApiSessionClient,
         path: string,
         logPath: string,
+        sessionTag?: string,
         sessionId: string | null,
         claudeEnvVars?: Record<string, string>,
         claudeArgs?: string[],
@@ -56,6 +58,7 @@ export class Session {
         this.api = opts.api;
         this.client = opts.client;
         this.logPath = opts.logPath;
+        this.sessionTag = opts.sessionTag;
         this.sessionId = opts.sessionId;
         this.queue = opts.messageQueue;
         this.claudeEnvVars = opts.claudeEnvVars;

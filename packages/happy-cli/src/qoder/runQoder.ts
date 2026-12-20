@@ -9,8 +9,6 @@
  * picking another one restarts qodercli and continues the conversation with `session/load`.
  */
 
-import { render } from 'ink';
-import React from 'react';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,11 +17,13 @@ import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
+import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import { createMcpContext } from '@/agent/mcp';
@@ -44,7 +44,6 @@ import type { AgentMessage } from '@/agent';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
 import { extractConfigOptionsFromPayload } from '@/agent/acp/sessionConfigMetadata';
 import { createQoderBackend, type QoderLaunch } from '@/agent/factories/qoder';
-import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
 import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
@@ -112,7 +111,8 @@ export async function runQoder(opts: {
   if (opts.qoderBuild) {
     process.env[QODER_BUILD_ENV] = opts.qoderBuild;
   }
-  const sessionTag = randomUUID();
+  const wakingInPlace = isWakeInPlace();
+  const sessionTag = resolveSessionTag();
   const qoderCommand = resolveQoderCommand();
   connectionState.setBackend('Qoder');
 
@@ -132,7 +132,7 @@ export async function runQoder(opts: {
 
   // A resumed session's history is backfilled into the app once qodercli has restored it
   const resumeSessionId = process.env[QODER_RESUME_SESSION_ID_ENV]?.trim() || undefined;
-  const { state, metadata } = createSessionMetadata({ flavor: 'qoder', machineId, startedBy: opts.startedBy, historyBackfill: !!resumeSessionId });
+  const { state, metadata } = createSessionMetadata({ flavor: 'qoder', machineId, startedBy: opts.startedBy, historyBackfill: !!resumeSessionId && !wakingInPlace });
   // The build actually started, so copying or resuming the session reaches the same Qoder
   metadata.qoderBuild = qoderBuildOf(qoderCommand);
   const response = await api.getOrCreateSession({ tag: sessionTag, metadata, state });
@@ -247,7 +247,7 @@ export async function runQoder(opts: {
 
   const messageBuffer = new MessageBuffer();
   const hasTTY = process.stdout.isTTY && process.stdin.isTTY;
-  let inkInstance: ReturnType<typeof render> | null = null;
+  let inkInstance: { unmount: () => void } | null = null;
   let shouldExit = false;
   let displayedModel = 'auto';
 
@@ -716,6 +716,12 @@ export async function runQoder(opts: {
   });
 
   if (hasTTY) {
+    const [{ render }, ReactModule, { GeminiDisplay }] = await Promise.all([
+      import('ink'),
+      import('react'),
+      import('@/ui/ink/GeminiDisplay'),
+    ]);
+    const React = ReactModule.default;
     console.clear();
     inkInstance = render(React.createElement(() => React.createElement(GeminiDisplay, {
       messageBuffer,
@@ -740,7 +746,7 @@ export async function runQoder(opts: {
   //
 
   try {
-    setThinking(!!resumeSessionId);
+    setThinking(!!resumeSessionId && !wakingInPlace);
     const replayed = await startBackend(resumeSessionId);
     const restored = !!resumeSessionId && qoderBackend!.getSessionId() === resumeSessionId;
     if (restored) {
@@ -748,7 +754,9 @@ export async function runQoder(opts: {
       for (let i = 0; i < 150 && !session.isConnected(); i++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'qoder'), 'replace');
+      if (!wakingInPlace) {
+        await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'qoder'), 'replace');
+      }
       await sendContextUsage();
       messageBuffer.addMessage('Resumed previous Qoder conversation', 'status');
     } else if (resumeSessionId) {
@@ -761,7 +769,7 @@ export async function runQoder(opts: {
     }
   } finally {
     setThinking(false);
-    if (resumeSessionId) {
+    if (resumeSessionId && !wakingInPlace) {
       session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
     }
   }
@@ -771,6 +779,39 @@ export async function runQoder(opts: {
   //
 
   let idleResumeSessionId: string | undefined;
+  const idleHibernate = new IdleSessionHibernateController({
+    eligible: opts.startedBy === 'daemon',
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canHibernate: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      qoderBackend === null,
+    buildSnapshot: () => ({
+      version: 1,
+      sessionId: session.sessionId,
+      sessionTag,
+      ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+      agent: 'qoder',
+      ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
+      cwd: process.cwd(),
+      ...(idleResumeSessionId ? { nativeSessionId: idleResumeSessionId } : {}),
+      permissionMode: desiredPermissionMode,
+      ...(displayedModel ? { modelMode: displayedModel } : {}),
+      extraEnv: captureHibernationExtraEnv(),
+      hibernatedAt: Date.now(),
+    }),
+    requestHibernate: () => session.requestHibernate(machineId),
+    onHibernated: async () => {
+      shouldExit = true;
+      idleSubprocess.dispose();
+      clearInterval(keepAliveInterval);
+      stopCaffeinate();
+      await session.close();
+      process.exit(0);
+    },
+    onLog: (m) => logger.debug(`[Qoder] ${m}`),
+  });
   const idleSubprocess = new IdleSubprocessController({
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
     canStop: () =>
@@ -788,6 +829,7 @@ export async function runQoder(opts: {
       qoderBackend = null;
       appliedSystemPrompt = undefined;
       await live.dispose();
+      idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[Qoder] ${m}`),
   });
@@ -801,6 +843,7 @@ export async function runQoder(opts: {
         continue;
       }
       idleSubprocess.disarm();
+      idleHibernate.disarm();
 
       if (parseClear(batch.message).isClear) {
         session.resetInitialTitleSeed();
@@ -998,6 +1041,7 @@ export async function runQoder(opts: {
     }
   } finally {
     idleSubprocess.dispose();
+    idleHibernate.dispose();
     logger.debug('[Qoder] Final cleanup');
     clearTimeout(backgroundTurnEndTimer);
     reconnectionHandle?.cancel();

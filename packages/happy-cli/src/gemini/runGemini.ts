@@ -6,18 +6,18 @@
  * communication with the Happy server and mobile app.
  */
 
-import { render } from 'ink';
-import React from 'react';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
+import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { captureHibernationExtraEnv, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
 import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
@@ -40,7 +40,6 @@ import { createGeminiBackend } from '@/agent/factories/gemini';
 import type { AgentBackend, AgentMessage } from '@/agent';
 import type { AcpBackend } from '@/agent/acp/AcpBackend';
 import { handleConfigMetadataEvent } from '@/agent/acp/sessionUpdateHandlers';
-import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import { GeminiPermissionHandler } from '@/gemini/utils/permissionHandler';
 import { GeminiReasoningProcessor } from '@/gemini/utils/reasoningProcessor';
 import { GeminiDiffProcessor } from '@/gemini/utils/diffProcessor';
@@ -81,7 +80,7 @@ export async function runGemini(opts: {
   //
 
   
-  const sessionTag = randomUUID();
+  const sessionTag = resolveSessionTag();
 
   // Set backend for offline warnings (before any API calls)
   connectionState.setBackend('Gemini');
@@ -512,7 +511,7 @@ export async function runGemini(opts: {
 
   const messageBuffer = new MessageBuffer();
   const hasTTY = process.stdout.isTTY && process.stdin.isTTY;
-  let inkInstance: ReturnType<typeof render> | null = null;
+  let inkInstance: { unmount: () => void } | null = null;
 
   // Track current model for UI display
   // Initialize with env var or default to show correct model from start
@@ -553,6 +552,12 @@ export async function runGemini(opts: {
   };
 
   if (hasTTY) {
+    const [{ render }, ReactModule, { GeminiDisplay }] = await Promise.all([
+      import('ink'),
+      import('react'),
+      import('@/ui/ink/GeminiDisplay'),
+    ]);
+    const React = ReactModule.default;
     console.clear();
     // Create a React component that reads displayedModel from closure
     // Model will update when UI re-renders (on messageBuffer updates)
@@ -1100,10 +1105,46 @@ export async function runGemini(opts: {
 
   let idleResumeSessionId: string | undefined;
   let idleSubprocess: IdleSubprocessController | null = null;
+  let idleHibernate: IdleSessionHibernateController | null = null;
 
   try {
     let currentModeHash: string | null = null;
     let pending: { message: string; mode: GeminiMode; isolate: boolean; hash: string } | null = null;
+
+    idleHibernate = new IdleSessionHibernateController({
+      eligible: opts.startedBy === 'daemon',
+      isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+      canHibernate: () =>
+        !shouldExit &&
+        !isProcessingMessage &&
+        !thinking &&
+        !pending &&
+        messageQueue.size() === 0 &&
+        geminiBackend === null &&
+        Boolean(idleResumeSessionId),
+      buildSnapshot: () => ({
+        version: 1,
+        sessionId: session.sessionId,
+        sessionTag,
+        ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+        agent: 'gemini',
+        cwd: process.cwd(),
+        ...(idleResumeSessionId ? { nativeSessionId: idleResumeSessionId } : {}),
+        ...(displayedModel ? { modelMode: displayedModel } : {}),
+        extraEnv: captureHibernationExtraEnv(),
+        hibernatedAt: Date.now(),
+      }),
+      requestHibernate: () => session.requestHibernate(machineId),
+      onHibernated: async () => {
+        shouldExit = true;
+        idleSubprocess?.dispose();
+        clearInterval(keepAliveInterval);
+        stopCaffeinate();
+        await session.close();
+        process.exit(0);
+      },
+      onLog: (m) => logger.debug(`[Gemini] ${m}`),
+    });
 
     // Adaptive Gemini 60m idle subprocess stop:
     // ONLY releases the inner Gemini CLI process when the host's Gemini CLI advertised
@@ -1128,6 +1169,7 @@ export async function runGemini(opts: {
         acpSessionId = null;
         wasSessionCreated = false;
         await live.dispose();
+        idleHibernate?.arm();
       },
       onLog: (m) => logger.debug(`[Gemini] ${m}`),
     });
@@ -1156,6 +1198,7 @@ export async function runGemini(opts: {
         break;
       }
       idleSubprocess.disarm();
+      idleHibernate?.disarm();
 
       // Handle /clear command - reset session
       if (parseClear(message.message).isClear) {
@@ -1652,6 +1695,7 @@ export async function runGemini(opts: {
 
   } finally {
     idleSubprocess?.dispose();
+    idleHibernate?.dispose();
     // Clean up resources
     logger.debug('[gemini]: Final cleanup start');
 

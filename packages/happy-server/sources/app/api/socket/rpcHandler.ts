@@ -6,6 +6,32 @@ import { getOrCreateUserRpcListeners } from "./rpcRegistry";
 import { db } from "@/storage/db";
 import { updateThinkingState } from "@/app/presence/sessionTurnRuntime";
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
+import { delay } from "@/utils/delay";
+
+const WAKE_ON_RPC_METHODS = new Set([
+    'readFile',
+    'openFilePreview',
+    'readFilePreviewChunk',
+    'closeFilePreview',
+    'openFileDownload',
+    'readFileDownloadChunk',
+    'closeFileDownload',
+    'listDirectory',
+    'getDirectoryTree',
+    'ripgrep',
+    'bash',
+    'writeFile',
+    'permission',
+    'permission-mode-changed',
+    'switch',
+    'abort',
+    'sideQuestion',
+    'getSessionUsage',
+    'getGitStatus',
+    'getGitDiff',
+    'session-peer-send',
+]);
 
 const VIEW_SHARED_SESSION_RPC_METHODS = new Set([
     'readFile',
@@ -91,6 +117,45 @@ export async function forwardRpcCall(userId: string, data: any, rpcListeners: Ma
                         const ownerSocket = ownerListeners.get(method);
                         if (ownerSocket?.connected) {
                             targetSocket = ownerSocket;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!targetSocket || !targetSocket.connected) {
+            // If this is a session-scoped RPC targeting a hibernated session, wake it transparently.
+            const colonIndex = method.indexOf(':');
+            if (colonIndex > 0) {
+                const sessionId = method.substring(0, colonIndex);
+                const rpcMethod = method.substring(colonIndex + 1);
+                if (WAKE_ON_RPC_METHODS.has(rpcMethod)) {
+                    const session = await db.session.findUnique({
+                        where: { id: sessionId },
+                        select: { accountId: true, hibernatedMachineId: true },
+                    });
+                    if (session?.hibernatedMachineId) {
+                        const isOwner = session.accountId === userId;
+                        let allowed = isOwner;
+                        if (!isOwner) {
+                            const access = await checkSessionAccess(userId, sessionId);
+                            allowed = Boolean(access && !access.isOwner && access.level !== 'owner' && canSharedUserCallSessionRpc(access.level, rpcMethod));
+                        }
+                        if (allowed) {
+                            const wakeResult = await ensureSessionAwake(session.accountId, sessionId);
+                            if (wakeResult.ok) {
+                                const listeners = isOwner ? rpcListeners : getOrCreateUserRpcListeners(session.accountId);
+                                // Wait briefly for the woken CLI's `rpc-register` to arrive right after socket connect
+                                const deadline = Date.now() + 1500;
+                                while (Date.now() < deadline) {
+                                    const wokenSocket = listeners.get(method);
+                                    if (wokenSocket?.connected) {
+                                        targetSocket = wokenSocket;
+                                        break;
+                                    }
+                                    await delay(50);
+                                }
+                            }
                         }
                     }
                 }

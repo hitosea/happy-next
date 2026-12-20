@@ -9,6 +9,17 @@
 
 export const DEFAULT_IDLE_SUBPROCESS_STOP_MS = 60 * 60_000;
 
+export function resolveIdleSubprocessStopMs(env: NodeJS.ProcessEnv = process.env): number {
+    const raw = env.HAPPY_IDLE_SUBPROCESS_STOP_MS?.trim();
+    if (raw) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+            return parsed;
+        }
+    }
+    return DEFAULT_IDLE_SUBPROCESS_STOP_MS;
+}
+
 export interface IdleSubprocessControllerOptions {
     idleMs?: number;
     isEnabled: () => Promise<boolean>;
@@ -24,7 +35,7 @@ export class IdleSubprocessController {
     private readonly idleMs: number;
 
     constructor(private readonly opts: IdleSubprocessControllerOptions) {
-        this.idleMs = opts.idleMs ?? DEFAULT_IDLE_SUBPROCESS_STOP_MS;
+        this.idleMs = opts.idleMs ?? resolveIdleSubprocessStopMs();
     }
 
     arm(): void {

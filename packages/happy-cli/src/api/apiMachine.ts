@@ -5,6 +5,7 @@
 
 import { io, Socket } from 'socket.io-client';
 import { logger } from '@/ui/logger';
+import { deleteHibernatedSessionSnapshot } from '@/daemon/hibernatedSessions';
 import { configuration } from '@/configuration';
 import { isDebug } from '@/utils/env';
 import { MachineMetadata, DaemonState, Machine, Update, UpdateMachineBody } from './types';
@@ -317,6 +318,11 @@ interface ServerToDaemonEvents {
     [COMPUTER_INPUT_EVENT]: (data: ComputerDaemonInput) => void;
     [COMPUTER_RTC_SIGNAL_EVENT]: (data: ComputerRtcDaemonSignal) => void;
     [TERMINAL_RTC_SIGNAL_EVENT]: (data: TerminalRtcDaemonSignal) => void;
+    'wake-hibernated-session': (
+        data: { sessionId?: string },
+        callback?: (res: { ok: boolean; reason?: string; error?: string }) => void
+    ) => void;
+    'delete-hibernated-snapshot': (data: { sessionId?: string }) => void;
 }
 
 interface DaemonToServerEvents {
@@ -567,6 +573,14 @@ export class ApiMachineClient {
             const providers = stdout.split('\n').filter((line) => line.endsWith(':true')).map((line) => line.slice(0, -':true'.length));
             return { providers, hostname: hostname() };
         });
+    }
+
+    private wakeHibernatedSessionHandler?: (sessionId: string) => Promise<{ ok: boolean; reason?: string; error?: string }>;
+
+    setWakeHibernatedSessionHandler(
+        handler: (sessionId: string) => Promise<{ ok: boolean; reason?: string; error?: string }>
+    ) {
+        this.wakeHibernatedSessionHandler = handler;
     }
 
     setRPCHandlers({
@@ -1795,6 +1809,33 @@ export class ApiMachineClient {
         // WebRTC DataChannel signaling for P2P direct terminal sessions (offer / ICE / close)
         this.socket.on(TERMINAL_RTC_SIGNAL_EVENT, (rawData: unknown) => {
             this.handleTerminalRtcSignal(rawData);
+        });
+
+        // Server-initiated wake of a hibernated session (bypasses E2E RPC envelope since server has no E2E key)
+        this.socket.on('wake-hibernated-session', async (data: { sessionId?: string }, callback?: (res: { ok: boolean; reason?: string; error?: string }) => void) => {
+            const sessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+            if (!sessionId || !this.wakeHibernatedSessionHandler) {
+                callback?.({ ok: false, reason: 'unsupported' });
+                return;
+            }
+            try {
+                const res = await this.wakeHibernatedSessionHandler(sessionId);
+                callback?.(res);
+            } catch (error) {
+                callback?.({
+                    ok: false,
+                    reason: 'wake_failed',
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        });
+
+        // Server-initiated cleanup of local hibernation snapshot when a session is archived/deleted
+        this.socket.on('delete-hibernated-snapshot', (data: { sessionId?: string }) => {
+            const sessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+            if (sessionId) {
+                deleteHibernatedSessionSnapshot(sessionId);
+            }
         });
 
         // Single consolidated RPC handler

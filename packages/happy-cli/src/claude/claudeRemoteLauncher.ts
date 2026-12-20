@@ -1,9 +1,6 @@
-import { render } from "ink";
 import { randomUUID } from "node:crypto";
 import { Session } from "./session";
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
-import { RemoteModeDisplay } from "@/ui/ink/RemoteModeDisplay";
-import React from "react";
 import { claudeRemote, type ClaudeSteer } from "./claudeRemote";
 import { PermissionHandler } from "./utils/permissionHandler";
 import { Future } from "@/utils/future";
@@ -28,6 +25,9 @@ import { isClaudeMode, toRunnableClaudeMode } from "./utils/permissionMode";
 import { inlinePreviewHtmlFileArgs, previewHtmlFilePath } from "@/utils/previewHtmlFile";
 import { ClaudeIdleCompactionController, ClaudePromptCacheClock } from "./utils/claudeIdleCompaction";
 import { IdleSubprocessController } from "@/utils/idleSubprocessStop";
+import { IdleSessionHibernateController } from "@/utils/idleSessionHibernate";
+import { captureHibernationExtraEnv } from "@/daemon/hibernatedSessions";
+import { stopCaffeinate } from "@/utils/caffeinate";
 
 interface PermissionsField {
     date: number;
@@ -48,6 +48,12 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     let inkInstance: any = null;
 
     if (hasTTY) {
+        const [{ render }, ReactModule, { RemoteModeDisplay }] = await Promise.all([
+            import("ink"),
+            import("react"),
+            import("@/ui/ink/RemoteModeDisplay"),
+        ]);
+        const React = ReactModule.default;
         console.clear();
         inkInstance = render(React.createElement(RemoteModeDisplay, {
             messageBuffer,
@@ -662,6 +668,52 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             },
             onLog: (m) => logger.debug(m),
         });
+        const metaSnap = session.client.getMetadataSnapshot();
+        const idleHibernate = new IdleSessionHibernateController({
+            eligible: metaSnap?.startedBy === 'daemon' || metaSnap?.startedFromDaemon === true,
+            isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            canHibernate: () =>
+                !exitReason &&
+                !session.thinking &&
+                !pending &&
+                session.queue.size() === 0 &&
+                currentQuery === null &&
+                session.sessionId !== null &&
+                Boolean(session.sessionTag) &&
+                Boolean(session.client.getMetadataSnapshot()?.machineId),
+            buildSnapshot: () => {
+                const snapMeta = session.client.getMetadataSnapshot();
+                if (!session.sessionTag || !snapMeta?.machineId) return null;
+                return {
+                    version: 1,
+                    sessionId: session.client.sessionId,
+                    sessionTag: session.sessionTag,
+                    ...(session.client.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.client.getEncryptionKeyBase64() } : {}),
+                    agent: 'claude',
+                    cwd: session.path,
+                    ...(session.sessionId ? { nativeSessionId: session.sessionId } : {}),
+                    ...(lastActiveMode?.permissionMode ? { permissionMode: lastActiveMode.permissionMode } : {}),
+                    ...(lastActiveMode?.model ? { modelMode: lastActiveMode.model } : {}),
+                    extraEnv: captureHibernationExtraEnv(),
+                    hibernatedAt: Date.now(),
+                };
+            },
+            requestHibernate: () => {
+                const mid = session.client.getMetadataSnapshot()?.machineId;
+                if (!mid) return Promise.resolve({ ok: false, reason: 'missing_machine_id' });
+                return session.client.requestHibernate(mid);
+            },
+            onHibernated: async () => {
+                exitReason = 'exit';
+                idleCompaction.dispose();
+                idleSubprocess.dispose();
+                session.cleanup();
+                stopCaffeinate();
+                await session.client.close();
+                process.exit(0);
+            },
+            onLog: (m) => logger.debug(m),
+        });
         const idleSubprocess = new IdleSubprocessController({
             isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
             canStop: () =>
@@ -674,6 +726,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             onIdleStop: async () => {
                 idleStopTriggered = true;
                 await abort({ graceful: false });
+                idleHibernate.arm();
             },
             onLog: (m) => logger.debug(m),
         });
@@ -725,6 +778,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             pending = null;
                             idleCompaction.cancel();
                             idleSubprocess.disarm();
+                            idleHibernate.disarm();
                             // The subprocess is being spawned with this mode — make it the
                             // baseline so the next mode change is detected against it.
                             modeHash = p.hash;
@@ -741,6 +795,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         if (msg) {
                             idleCompaction.cancel();
                             idleSubprocess.disarm();
+                            idleHibernate.disarm();
                             const modeChanged = (modeHash !== null && msg.hash !== modeHash) || msg.isolate;
                             const incomingMode = withRunningContextWindow(msg.mode, mode, currentSyncedContextWindowSize);
                             if (modeChanged) {
@@ -883,6 +938,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             session.client.off('title-changed', handleExternalTitleChanged);
             idleCompaction.dispose();
             idleSubprocess.dispose();
+            idleHibernate.dispose();
         }
     } finally {
 

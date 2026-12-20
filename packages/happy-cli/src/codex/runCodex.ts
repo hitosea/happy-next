@@ -1,5 +1,3 @@
-import { render } from "ink";
-import React from "react";
 import { ApiClient } from '@/api/api';
 import { createCodexBackend } from '@/agent/factories/codex';
 import { codexPackage } from './package';
@@ -13,10 +11,12 @@ import { DiffProcessor } from './utils/diffProcessor';
 import { parseClear, parseCompact } from '@/parsers/specialCommands';
 import { randomUUID } from 'node:crypto';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
+import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { captureHibernationExtraEnv, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
 // configuration and packageJson not currently used but kept for future use
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
@@ -29,7 +29,6 @@ import { expandOrchestratorSlashCommand } from '@/orchestrator/slashCommands';
 import { addBuiltinSlashCommands, expandBuiltinSlashCommand, syncBuiltinCommands } from '@/commands/builtinCommands';
 import { parseCodexSlashCommand, type CodexSlashCommand } from './slashCommands';
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
-import { CodexDisplay } from "@/ui/ink/CodexDisplay";
 // trimIdent not currently used
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
 import { composeAcpSystemPrompt, resolveAppendSystemPromptUpdate } from '@/agent/acp/sessionInstructions';
@@ -295,7 +294,7 @@ export async function runCodex(opts: {
     // Define session
     //
 
-    const sessionTag = randomUUID();
+    const sessionTag = resolveSessionTag();
 
     // Set backend for offline warnings (before any API calls)
     connectionState.setBackend('Codex');
@@ -845,6 +844,12 @@ export async function runCodex(opts: {
     let inkInstance: any = null;
 
     if (hasTTY) {
+        const [{ render }, ReactModule, { CodexDisplay }] = await Promise.all([
+            import("ink"),
+            import("react"),
+            import("@/ui/ink/CodexDisplay"),
+        ]);
+        const React = ReactModule.default;
         console.clear();
         inkInstance = render(React.createElement(CodexDisplay, {
             messageBuffer,
@@ -1403,11 +1408,44 @@ export async function runCodex(opts: {
     }
 
     let idleSubprocess: IdleSubprocessController | null = null;
+    let idleHibernate: IdleSessionHibernateController | null = null;
     try {
         let wasCreated = false;
         let currentModeHash: string | null = null;
         let pending: { message: string; mode: EnhancedMode; isolate: boolean; hash: string } | null = null;
         let nextResumeFile: string | null = null;
+
+        idleHibernate = new IdleSessionHibernateController({
+            eligible: opts.startedBy === 'daemon',
+            isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            canHibernate: () =>
+                !shouldExit &&
+                !thinking &&
+                !pending &&
+                messageQueue.size() === 0 &&
+                backend === null,
+            buildSnapshot: () => ({
+                version: 1,
+                sessionId: session.sessionId,
+                sessionTag,
+                ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+                agent: 'codex',
+                cwd: process.cwd(),
+                ...(storedSessionIdForResume ? { nativeSessionId: storedSessionIdForResume } : {}),
+                extraEnv: captureHibernationExtraEnv(),
+                hibernatedAt: Date.now(),
+            }),
+            requestHibernate: () => session.requestHibernate(machineId),
+            onHibernated: async () => {
+                shouldExit = true;
+                idleSubprocess?.dispose();
+                clearInterval(keepAliveInterval);
+                stopCaffeinate();
+                await session.close();
+                process.exit(0);
+            },
+            onLog: (m) => logger.debug(`[Codex] ${m}`),
+        });
 
         idleSubprocess = new IdleSubprocessController({
             isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
@@ -1428,6 +1466,7 @@ export async function runCodex(opts: {
                 wasCreated = false;
                 backend = null;
                 try { await live.dispose(); } catch { /* ignore */ }
+                idleHibernate?.arm();
             },
             onLog: (m) => logger.debug(`[Codex] ${m}`),
         });
@@ -1451,6 +1490,7 @@ export async function runCodex(opts: {
                 message = batch;
             }
             idleSubprocess.disarm();
+            idleHibernate?.disarm();
 
             if (!message) break;
 
@@ -1778,6 +1818,7 @@ export async function runCodex(opts: {
 
     } finally {
         idleSubprocess?.dispose();
+        idleHibernate?.dispose();
         logger.debug('[codex]: Final cleanup start');
         logActiveHandles('cleanup-start');
 

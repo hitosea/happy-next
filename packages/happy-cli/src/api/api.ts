@@ -2,8 +2,13 @@ import axios from 'axios'
 import { logger } from '@/ui/logger'
 import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, MachineMetadata, DaemonState } from '@/api/types'
 import { ApiSessionClient } from './apiSession';
-import { ApiMachineClient } from './apiMachine';
+import type { ApiMachineClient } from './apiMachine';
+import { resolve } from 'node:path';
+import os from 'node:os';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
+import { isWakeInPlace, WAKE_ENCRYPTION_KEY_ENV } from '@/daemon/hibernatedSessions';
+import { projectPath } from '@/projectPath';
+import packageJson from '../../package.json';
 import { readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
@@ -42,8 +47,15 @@ export class ApiClient {
     let encryptionVariant: 'legacy' | 'dataKey';
     if (this.credential.encryption.type === 'dataKey') {
 
-      // Generate new encryption key
-      encryptionKey = getRandomBytes(32);
+      // Reuse the original session dataKey when waking a hibernated session in place,
+      // otherwise generate a fresh 32-byte key for a new session.
+      const wakeKeyB64 = process.env[WAKE_ENCRYPTION_KEY_ENV]?.trim();
+      if (wakeKeyB64) {
+        delete process.env[WAKE_ENCRYPTION_KEY_ENV];
+        encryptionKey = decodeBase64(wakeKeyB64);
+      } else {
+        encryptionKey = getRandomBytes(32);
+      }
       encryptionVariant = 'dataKey';
 
       // Derive and encrypt data encryption key
@@ -310,11 +322,25 @@ export class ApiClient {
   sessionSyncClient(session: Session): ApiSessionClient {
     const client = new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
     this.pushClient.registerSessionMuteChecker(session.id, () => client.isNotificationsMuted());
+    if (isWakeInPlace() && session.metadata) {
+      const libDir = projectPath();
+      client.updateMetadata((current) => ({
+        ...current,
+        host: os.hostname(),
+        version: packageJson.version,
+        happyLibDir: libDir,
+        happyToolsDir: resolve(libDir, 'tools', 'unpacked'),
+        hostPid: process.pid,
+        lifecycleState: 'running',
+        lifecycleStateSince: Date.now(),
+      }));
+    }
     return client;
   }
 
-  machineSyncClient(machine: Machine): ApiMachineClient {
-    return new ApiMachineClient(this.credential.token, machine);
+  async machineSyncClient(machine: Machine): Promise<ApiMachineClient> {
+    const { ApiMachineClient: MachineClient } = await import('./apiMachine');
+    return new MachineClient(this.credential.token, machine);
   }
 
   push(): PushNotificationClient {

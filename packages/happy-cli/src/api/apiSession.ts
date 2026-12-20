@@ -5248,6 +5248,34 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    getEncryptionKeyBase64(): string | undefined {
+        return this.encryptionVariant === 'dataKey' ? encodeBase64(this.encryptionKey) : undefined;
+    }
+
+    async requestHibernate(machineId: string): Promise<{ ok: boolean; reason?: string }> {
+        if (!this.socket.connected) {
+            return { ok: false, reason: 'not_connected' };
+        }
+        try {
+            // Flush pending outbox before requesting hibernation so server sees a clean state.
+            await this.sendSync.invalidateAndAwait();
+            const response = await this.socket
+                .timeout(10_000)
+                .emitWithAck('session-hibernate', {
+                    sid: this.sessionId,
+                    machineId,
+                    time: Date.now(),
+                }) as { ok?: boolean; reason?: string } | undefined;
+            if (response?.ok) {
+                return { ok: true };
+            }
+            return { ok: false, reason: response?.reason || 'rejected' };
+        } catch (error) {
+            logger.debug('[API] requestHibernate failed:', error);
+            return { ok: false, reason: error instanceof Error ? error.message : 'error' };
+        }
+    }
+
     async close() {
         logger.debug('[API] socket.close() called');
         if (this.subsessionTurnActive) {

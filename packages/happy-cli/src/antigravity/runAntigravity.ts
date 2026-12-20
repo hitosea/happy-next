@@ -7,19 +7,19 @@
  * with `session/load` and backfills that history into the app.
  */
 
-import { render } from 'ink';
-import React from 'react';
 import { randomUUID } from 'node:crypto';
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent } from 'happy-wire';
 
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
+import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import { createMcpContext } from '@/agent/mcp';
@@ -50,7 +50,6 @@ import {
   readAntigravityCompactSummary,
   readAntigravityTranscript,
 } from '@/antigravity/transcript';
-import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
 import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
@@ -347,7 +346,8 @@ export async function runAntigravity(opts: {
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
 }): Promise<void> {
-  const sessionTag = randomUUID();
+  const wakingInPlace = isWakeInPlace();
+  const sessionTag = resolveSessionTag();
   const antigravityCommand = resolveAntigravityCommand();
   connectionState.setBackend('Antigravity');
 
@@ -367,7 +367,7 @@ export async function runAntigravity(opts: {
 
   // A resumed session's history is backfilled into the app once agy has restored it
   const resumeSessionId = process.env[ANTIGRAVITY_RESUME_SESSION_ID_ENV]?.trim() || undefined;
-  const { state, metadata } = createSessionMetadata({ flavor: 'antigravity', machineId, startedBy: opts.startedBy, historyBackfill: !!resumeSessionId });
+  const { state, metadata } = createSessionMetadata({ flavor: 'antigravity', machineId, startedBy: opts.startedBy, historyBackfill: !!resumeSessionId && !wakingInPlace });
   const response = await api.getOrCreateSession({ tag: sessionTag, metadata, state });
 
   let session: ApiSessionClient;
@@ -476,7 +476,7 @@ export async function runAntigravity(opts: {
 
   const messageBuffer = new MessageBuffer();
   const hasTTY = process.stdout.isTTY && process.stdin.isTTY;
-  let inkInstance: ReturnType<typeof render> | null = null;
+  let inkInstance: { unmount: () => void } | null = null;
   let shouldExit = false;
   let displayedModel = 'auto';
 
@@ -949,6 +949,12 @@ export async function runAntigravity(opts: {
   });
 
   if (hasTTY) {
+    const [{ render }, ReactModule, { GeminiDisplay }] = await Promise.all([
+      import('ink'),
+      import('react'),
+      import('@/ui/ink/GeminiDisplay'),
+    ]);
+    const React = ReactModule.default;
     console.clear();
     inkInstance = render(React.createElement(() => React.createElement(GeminiDisplay, {
       messageBuffer,
@@ -972,7 +978,7 @@ export async function runAntigravity(opts: {
   //
 
   try {
-    setThinking(!!resumeSessionId);
+    setThinking(!!resumeSessionId && !wakingInPlace);
     const replayed = await startBackend(resumeSessionId);
     const restored = !!resumeSessionId && antigravityBackend!.getSessionId() === resumeSessionId;
     if (restored) {
@@ -980,7 +986,9 @@ export async function runAntigravity(opts: {
       for (let i = 0; i < 150 && !session.isConnected(); i++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'antigravity'), 'replace');
+      if (!wakingInPlace) {
+        await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'antigravity'), 'replace');
+      }
       contextUsageTracker.initFromReplayed(replayed);
       sendContextUsage();
       messageBuffer.addMessage('Resumed previous Antigravity conversation', 'status');
@@ -996,7 +1004,7 @@ export async function runAntigravity(opts: {
     }
   } finally {
     setThinking(false);
-    if (resumeSessionId) {
+    if (resumeSessionId && !wakingInPlace) {
       session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
     }
   }
@@ -1006,6 +1014,38 @@ export async function runAntigravity(opts: {
   //
 
   let idleResumeSessionId: string | undefined;
+  const idleHibernate = new IdleSessionHibernateController({
+    eligible: opts.startedBy === 'daemon',
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canHibernate: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      antigravityBackend === null,
+    buildSnapshot: () => ({
+      version: 1,
+      sessionId: session.sessionId,
+      sessionTag,
+      ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+      agent: 'antigravity',
+      cwd: process.cwd(),
+      ...(idleResumeSessionId ? { nativeSessionId: idleResumeSessionId } : {}),
+      permissionMode: desiredPermissionMode,
+      ...(displayedModel ? { modelMode: displayedModel } : {}),
+      extraEnv: captureHibernationExtraEnv(),
+      hibernatedAt: Date.now(),
+    }),
+    requestHibernate: () => session.requestHibernate(machineId),
+    onHibernated: async () => {
+      shouldExit = true;
+      idleSubprocess.dispose();
+      clearInterval(keepAliveInterval);
+      stopCaffeinate();
+      await session.close();
+      process.exit(0);
+    },
+    onLog: (m) => logger.debug(`[Antigravity] ${m}`),
+  });
   const idleSubprocess = new IdleSubprocessController({
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
     canStop: () =>
@@ -1023,6 +1063,7 @@ export async function runAntigravity(opts: {
       antigravityBackend = null;
       appliedSystemPrompt = undefined;
       await live.dispose();
+      idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[Antigravity] ${m}`),
   });
@@ -1036,6 +1077,7 @@ export async function runAntigravity(opts: {
         continue;
       }
       idleSubprocess.disarm();
+      idleHibernate.disarm();
 
       if (parseClear(batch.message).isClear) {
         session.resetInitialTitleSeed();
@@ -1195,6 +1237,7 @@ export async function runAntigravity(opts: {
     }
   } finally {
     idleSubprocess.dispose();
+    idleHibernate.dispose();
     logger.debug('[Antigravity] Final cleanup');
     reconnectionHandle?.cancel();
     try {

@@ -420,6 +420,10 @@ export class GitStatusSync {
                     return;
                 }
                 const { sessionId: targetSessionId, session: targetSession } = liveSession;
+                // Do not wake hibernated CLI processes just for background git status polling
+                if (targetSession.hibernated) {
+                    return;
+                }
                 const metadata = targetSession.metadata;
                 if (!metadata?.path) {
                     this.unlinkSession(targetSessionId);

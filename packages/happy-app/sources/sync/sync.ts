@@ -2587,6 +2587,8 @@ class Sync {
         dataEncryptionKey: string | null;
         active: boolean;
         activeAt: number;
+        hibernated?: boolean;
+        hibernatedAt?: number | null;
         lastMessageAt?: number | null;
         parentSessionId?: string | null;
         subsessionDepth?: number;
@@ -5750,6 +5752,8 @@ class Sync {
                     ...session,
                     active: update.active,
                     activeAt: update.activeAt,
+                    ...(update.hibernated !== undefined ? { hibernated: update.hibernated } : {}),
+                    ...(update.hibernatedAt !== undefined ? { hibernatedAt: update.hibernatedAt } : {}),
                     thinking: update.thinking ?? false,
                     thinkingAt: update.activeAt // Always use activeAt for consistency
                 });

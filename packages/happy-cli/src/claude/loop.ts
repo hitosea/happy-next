@@ -28,6 +28,7 @@ export interface EnhancedMode {
 
 interface LoopOptions {
     path: string
+    sessionTag?: string
     model?: string
     permissionMode?: PermissionMode
     startingMode?: 'local' | 'remote'
@@ -55,6 +56,7 @@ export async function loop(opts: LoopOptions): Promise<number> {
         api: opts.api,
         client: opts.session,
         path: opts.path,
+        sessionTag: opts.sessionTag,
         // For pre-forked resume sessions (duplicate/restore, spawned with
         // HAPPY_CLAUDE_SKIP_FORK_SESSION=1), seed the Claude session id up front.
         // Otherwise the resume target lives only in the one-time `--resume` flag,

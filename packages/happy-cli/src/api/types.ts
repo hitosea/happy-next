@@ -122,6 +122,10 @@ export interface ClientToServerEvents {
     thinking: boolean;
     mode?: 'local' | 'remote';
   }) => void
+  'session-hibernate': (
+    data: { sid: string; machineId: string; time: number },
+    callback: (response: { ok: boolean; reason?: string }) => void
+  ) => void
   'session-end': (data: { sid: string, time: number }) => void,
   'pending-steer-result': (data: PendingSteerResult) => void,
   'update-metadata': (data: { sid: string, expectedVersion: number, metadata: string }, cb: (answer: {

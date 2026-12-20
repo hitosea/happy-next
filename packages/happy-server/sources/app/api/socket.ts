@@ -16,6 +16,7 @@ import { terminalStreamHandler } from "./socket/terminalStreamHandler";
 import { emulatorStreamHandler } from "./socket/emulatorStreamHandler";
 import { computerStreamHandler } from "./socket/computerStreamHandler";
 import { cleanupUserRpcSocket, getOrCreateUserRpcListeners } from "./socket/rpcRegistry";
+import { handleSessionCliConnected } from "@/app/session/sessionWakeService";
 
 export function startSocket(app: Fastify) {
     const io = new Server(app.server, {
@@ -153,6 +154,10 @@ export function startSocket(app: Fastify) {
         }
         eventRouter.addConnection(userId, connection);
         incrementWebSocketConnection(connection.connectionType);
+
+        if (connection.connectionType === 'session-scoped') {
+            void handleSessionCliConnected(userId, connection.sessionId);
+        }
 
         // Broadcast daemon online status
         if (connection.connectionType === 'machine-scoped') {

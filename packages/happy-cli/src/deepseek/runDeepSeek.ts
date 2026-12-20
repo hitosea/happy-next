@@ -12,19 +12,19 @@
  *   the app renders its native question and plan review cards with zero DSH private hacks.
  */
 
-import { render } from 'ink';
-import React from 'react';
 import { randomUUID } from 'node:crypto';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent, type DeepSeekPermissionMode } from 'happy-wire';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
+import { IdleSessionHibernateController } from '@/utils/idleSessionHibernate';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 
 import { ApiClient } from '@/api/api';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
-import { initialMachineMetadata } from '@/daemon/run';
+import { initialMachineMetadata } from '@/daemon/machineMetadata';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import { createMcpContext } from '@/agent/mcp';
@@ -52,7 +52,6 @@ import { decodeDeepSeekModelValue, encodeDeepSeekModelValue, shouldHideDeepSeekM
 import { deepSeekEventsToAcpUpdates, deepSeekUsageAfter, readDeepSeekTranscript } from '@/deepseek/transcript';
 import { DeepSeekPermissionHandler, HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/deepseek/utils/permissionHandler';
 import { DeepSeekSteerBridge } from '@/deepseek/steering';
-import { GeminiDisplay } from '@/ui/ink/GeminiDisplay';
 import type { ImageContent, PermissionMode } from '@/api/types';
 import { stageAndAppendImagesToPrompt } from '@/utils/stageImages';
 import { getFirstTurnInstruction } from '@/orchestrator/firstTurnInstruction';
@@ -290,7 +289,8 @@ export async function runDeepSeek(opts: {
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
 }): Promise<void> {
-  const sessionTag = randomUUID();
+  const wakingInPlace = isWakeInPlace();
+  const sessionTag = resolveSessionTag();
   const deepSeekCommand = resolveDeepSeekCommand();
   connectionState.setBackend('DeepSeek');
 
@@ -313,7 +313,7 @@ export async function runDeepSeek(opts: {
     flavor: 'deepseek',
     machineId,
     startedBy: opts.startedBy,
-    historyBackfill: !!resumeSessionId,
+    historyBackfill: !!resumeSessionId && !wakingInPlace,
   });
   const response = await api.getOrCreateSession({ tag: sessionTag, metadata, state });
 
@@ -465,7 +465,7 @@ export async function runDeepSeek(opts: {
 
   const messageBuffer = new MessageBuffer();
   const hasTTY = process.stdout.isTTY && process.stdin.isTTY;
-  let inkInstance: ReturnType<typeof render> | null = null;
+  let inkInstance: { unmount: () => void } | null = null;
   let shouldExit = false;
   let displayedModel = 'default';
 
@@ -1051,6 +1051,12 @@ export async function runDeepSeek(opts: {
   });
 
   if (hasTTY) {
+    const [{ render }, ReactModule, { GeminiDisplay }] = await Promise.all([
+      import('ink'),
+      import('react'),
+      import('@/ui/ink/GeminiDisplay'),
+    ]);
+    const React = ReactModule.default;
     console.clear();
     inkInstance = render(React.createElement(() => React.createElement(GeminiDisplay, {
       messageBuffer,
@@ -1072,16 +1078,18 @@ export async function runDeepSeek(opts: {
   //
 
   try {
-    setThinking(!!resumeSessionId);
+    setThinking(!!resumeSessionId && !wakingInPlace);
     const restored = await withBackendLock(() => startBackend(desiredPermissionMode));
     if (restored && resumeSessionId) {
       for (let i = 0; i < 150 && !session.isConnected(); i++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      const events = await readDeepSeekTranscript(resumeSessionId);
-      const updates = deepSeekEventsToAcpUpdates(events);
-      if (updates.length > 0) {
-        await session.sendBackfillBatch(buildAcpBackfillMessages(updates, resumeSessionId, 'deepseek'), 'replace');
+      if (!wakingInPlace) {
+        const events = await readDeepSeekTranscript(resumeSessionId);
+        const updates = deepSeekEventsToAcpUpdates(events);
+        if (updates.length > 0) {
+          await session.sendBackfillBatch(buildAcpBackfillMessages(updates, resumeSessionId, 'deepseek'), 'replace');
+        }
       }
       sendContextUsage(true);
       messageBuffer.addMessage('Resumed previous DeepSeek conversation', 'status');
@@ -1093,7 +1101,7 @@ export async function runDeepSeek(opts: {
     }
   } finally {
     setThinking(false);
-    if (resumeSessionId) {
+    if (resumeSessionId && !wakingInPlace) {
       session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
     }
   }
@@ -1102,6 +1110,38 @@ export async function runDeepSeek(opts: {
   // Main loop
   //
 
+  const idleHibernate = new IdleSessionHibernateController({
+    eligible: opts.startedBy === 'daemon',
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    canHibernate: () =>
+      !shouldExit &&
+      !isProcessingMessage &&
+      messageQueue.size() === 0 &&
+      deepSeekBackend === null,
+    buildSnapshot: () => ({
+      version: 1,
+      sessionId: session.sessionId,
+      sessionTag,
+      ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+      agent: 'deepseek',
+      cwd: process.cwd(),
+      ...(deepSeekSessionId ? { nativeSessionId: deepSeekSessionId } : {}),
+      permissionMode: desiredPermissionMode,
+      ...(displayedModel ? { modelMode: displayedModel } : {}),
+      extraEnv: captureHibernationExtraEnv(),
+      hibernatedAt: Date.now(),
+    }),
+    requestHibernate: () => session.requestHibernate(machineId),
+    onHibernated: async () => {
+      shouldExit = true;
+      idleSubprocess.dispose();
+      clearInterval(keepAliveInterval);
+      stopCaffeinate();
+      await session.close();
+      process.exit(0);
+    },
+    onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
+  });
   const idleSubprocess = new IdleSubprocessController({
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
     canStop: () =>
@@ -1121,6 +1161,7 @@ export async function runDeepSeek(opts: {
         closeSteerBridge();
         await previous.dispose();
       });
+      idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
   });
@@ -1133,6 +1174,7 @@ export async function runDeepSeek(opts: {
         continue;
       }
       idleSubprocess.disarm();
+      idleHibernate.disarm();
 
       if (parseClear(batch.message).isClear) {
         session.resetInitialTitleSeed();
@@ -1330,6 +1372,7 @@ export async function runDeepSeek(opts: {
     }
   } finally {
     idleSubprocess.dispose();
+    idleHibernate.dispose();
     logger.debug('[DeepSeek] Final cleanup');
     reconnectionHandle?.cancel();
     permissionHandler.reset();

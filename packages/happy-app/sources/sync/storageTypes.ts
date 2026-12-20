@@ -212,6 +212,8 @@ export interface Session {
     updatedAt: number,
     active: boolean,
     activeAt: number,
+    hibernated?: boolean,
+    hibernatedAt?: number | null,
     // Newest message time; null until the session has a message
     lastMessageAt?: number | null,
     // First-class subsession hierarchy fields from server

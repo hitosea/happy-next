@@ -39,6 +39,7 @@ export type ClientConnection = SessionScopedConnection | UserScopedConnection | 
 
 export type RecipientFilter =
     | { type: 'all-interested-in-session'; sessionId: string }
+    | { type: 'session-scoped-only'; sessionId: string }
     | { type: 'user-scoped-only' }
     | { type: 'machine-scoped-only'; machineId: string }  // For update-machine: sends to user-scoped + only the specific machine
     | { type: 'all-user-authenticated-connections' };
@@ -194,6 +195,8 @@ export type EphemeralEvent = {
     active: boolean;
     activeAt: number;
     thinking?: boolean;
+    hibernated?: boolean;
+    hibernatedAt?: number | null;
 } | {
     type: 'message-syncing';
     id: string;
@@ -451,6 +454,9 @@ class EventRouter {
                 // user-scoped always gets it
                 return true;
 
+            case 'session-scoped-only':
+                return connection.connectionType === 'session-scoped' && connection.sessionId === filter.sessionId;
+
             case 'user-scoped-only':
                 return connection.connectionType === 'user-scoped';
 
@@ -685,13 +691,22 @@ export function buildUpdateMachineUpdate(machineId: string, updateSeq: number, u
     };
 }
 
-export function buildSessionActivityEphemeral(sessionId: string, active: boolean, activeAt: number, thinking?: boolean): EphemeralPayload {
+export function buildSessionActivityEphemeral(
+    sessionId: string,
+    active: boolean,
+    activeAt: number,
+    thinking?: boolean,
+    hibernated?: boolean,
+    hibernatedAt?: number | null,
+): EphemeralPayload {
     return {
         type: 'activity',
         id: sessionId,
         active,
         activeAt,
-        thinking: thinking || false
+        thinking: thinking || false,
+        ...(hibernated !== undefined ? { hibernated } : {}),
+        ...(hibernatedAt !== undefined ? { hibernatedAt } : {}),
     };
 }
 

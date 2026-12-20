@@ -10,9 +10,12 @@ export const ACTIVITY_TIMESTAMP_REFRESH_MS = 60_000;
  * of state, and carries its own time.
  */
 export function isMinorActivityHeartbeat(
-    session: { active: boolean; activeAt: number; thinking: boolean },
+    session: { active: boolean; activeAt: number; thinking: boolean; hibernated?: boolean },
     update: ApiEphemeralActivityUpdate,
 ): boolean {
+    if (update.hibernated !== undefined && update.hibernated !== Boolean(session.hibernated)) {
+        return false;
+    }
     return session.active === update.active
         && session.thinking === (update.thinking ?? false)
         && update.activeAt - session.activeAt < ACTIVITY_TIMESTAMP_REFRESH_MS;

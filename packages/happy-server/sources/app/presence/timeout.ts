@@ -6,10 +6,11 @@ import { buildMachineActivityEphemeral, buildSessionActivityEphemeral, eventRout
 
 export function startTimeout() {
     forever('session-timeout', async () => {
-        // Find timed out sessions
+        // Find timed out sessions (skip hibernated sessions whose liveness follows their machine daemon)
         const sessions = await db.session.findMany({
             where: {
                 active: true,
+                hibernatedMachineId: null,
                 lastActiveAt: {
                     lte: new Date(Date.now() - 1000 * 60 * 10) // 10 minutes
                 }
@@ -17,7 +18,7 @@ export function startTimeout() {
         });
         for (const session of sessions) {
             const updated = await db.session.updateManyAndReturn({
-                where: { id: session.id, active: true },
+                where: { id: session.id, active: true, hibernatedMachineId: null },
                 data: { active: false }
             });
             if (updated.length === 0) {

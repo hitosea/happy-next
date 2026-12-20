@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    IdleSessionHibernateController,
+    DEFAULT_IDLE_SESSION_HIBERNATE_DELAY_MS,
+    resolveIdleSessionHibernateDelayMs,
+} from './idleSessionHibernate';
+import * as hibernatedSessions from '@/daemon/hibernatedSessions';
+
+describe('IdleSessionHibernateController', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(hibernatedSessions, 'writeHibernatedSessionSnapshot').mockImplementation(() => {});
+        vi.spyOn(hibernatedSessions, 'deleteHibernatedSessionSnapshot').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    const baseSnapshot: hibernatedSessions.HibernatedSessionSnapshot = {
+        version: 1,
+        sessionId: 'sess-123',
+        sessionTag: 'tag-abc',
+        agent: 'claude',
+        cwd: '/tmp/work',
+        nativeSessionId: 'native-1',
+        hibernatedAt: 1_700_000_000_000,
+    };
+
+    it('defaults to 30 minutes and respects HAPPY_IDLE_HIBERNATE_MS override', () => {
+        expect(resolveIdleSessionHibernateDelayMs({})).toBe(DEFAULT_IDLE_SESSION_HIBERNATE_DELAY_MS);
+        expect(resolveIdleSessionHibernateDelayMs({ HAPPY_IDLE_HIBERNATE_MS: '5000' })).toBe(5000);
+        expect(resolveIdleSessionHibernateDelayMs({ HAPPY_IDLE_HIBERNATE_MS: 'invalid' })).toBe(DEFAULT_IDLE_SESSION_HIBERNATE_DELAY_MS);
+    });
+
+    it('never arms when eligible is false (terminal TTY sessions)', async () => {
+        const onHibernated = vi.fn();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: false,
+            delayMs: 1000,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated,
+        });
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(onHibernated).not.toHaveBeenCalled();
+    });
+
+    it('writes snapshot, performs server handshake, and invokes onHibernated when accepted', async () => {
+        const onHibernated = vi.fn();
+        const requestHibernate = vi.fn(async () => ({ ok: true }));
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate,
+            onHibernated,
+        });
+
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(hibernatedSessions.writeHibernatedSessionSnapshot).toHaveBeenCalledWith(baseSnapshot);
+        expect(requestHibernate).toHaveBeenCalledTimes(1);
+        expect(onHibernated).toHaveBeenCalledTimes(1);
+        expect(hibernatedSessions.deleteHibernatedSessionSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('deletes snapshot and stays online when server rejects hibernation as busy', async () => {
+        const onHibernated = vi.fn();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: false, reason: 'busy' }),
+            onHibernated,
+        });
+
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(hibernatedSessions.writeHibernatedSessionSnapshot).toHaveBeenCalledTimes(1);
+        expect(hibernatedSessions.deleteHibernatedSessionSnapshot).toHaveBeenCalledWith('sess-123');
+        expect(onHibernated).not.toHaveBeenCalled();
+    });
+
+    it('cancels hibernation when disarmed before timer fires', async () => {
+        const onHibernated = vi.fn();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated,
+        });
+
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(500);
+        ctrl.disarm();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(onHibernated).not.toHaveBeenCalled();
+    });
+});

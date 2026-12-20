@@ -127,11 +127,23 @@ export function useSessionStatus(session: Session): SessionStatus {
         return {
             state: 'awaiting',
             isConnected: true,
-            statusText: 'processing…',
+            statusText: session.hibernated ? 'waking…' : 'processing…',
             shouldShowStatus: true,
             statusColor: '#007AFF',
             statusDotColor: '#007AFF',
             isPulsing: true
+        };
+    }
+
+    if (session.hibernated === true) {
+        return {
+            state: 'waiting',
+            isConnected: true,
+            statusText: t('status.online'),
+            shouldShowStatus: false,
+            statusColor: '#8E8E93',
+            statusDotColor: '#8E8E93',
+            hasUnreadCompletion: hasUnreadCompletion(session)
         };
     }
 

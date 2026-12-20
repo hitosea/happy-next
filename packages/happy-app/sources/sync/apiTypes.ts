@@ -293,6 +293,8 @@ export const ApiEphemeralActivityUpdateSchema = z.object({
     active: z.boolean(),
     activeAt: z.number(),
     thinking: z.boolean(),
+    hibernated: z.boolean().optional(),
+    hibernatedAt: z.number().nullable().optional(),
 });
 
 const usageMetricMapSchema = z.object({

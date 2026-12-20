@@ -1,7 +1,14 @@
 import axios from 'axios'
 import { randomUUID } from 'node:crypto'
 import { logger } from '@/ui/logger'
-import { Expo, ExpoPushMessage } from 'expo-server-sdk'
+import type { Expo, ExpoPushMessage } from 'expo-server-sdk'
+
+function isExpoPushToken(token: unknown): boolean {
+    return typeof token === 'string' && (
+        ((token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[')) && token.endsWith(']'))
+        || /^[a-z\d]{8}-[a-z\d]{4}-[a-z\d]{4}-[a-z\d]{4}-[a-z\d]{12}$/i.test(token)
+    )
+}
 import { shouldSuppressScheduledTaskCompletionPush } from '@/scheduledTasks/bootstrap'
 import { delay } from '@/utils/time'
 
@@ -45,10 +52,10 @@ export function partitionPushTokens(tokens: PushToken[]): {
 } {
     return {
         expoTokens: tokens.filter(({ token, provider }) =>
-            provider === 'expo' || (!provider && Expo.isExpoPushToken(token))
+            provider === 'expo' || (!provider && isExpoPushToken(token))
         ),
         dooPushTokens: tokens.filter(({ token, provider }) =>
-            provider === 'doopush' || (!provider && !Expo.isExpoPushToken(token))
+            provider === 'doopush' || (!provider && !isExpoPushToken(token))
         ),
     }
 }
@@ -70,14 +77,21 @@ interface DooPushSendResult {
 export class PushNotificationClient {
     private readonly token: string
     private readonly baseUrl: string
-    private readonly expo: Expo
+    private expo: Expo | null = null
     private readonly completionChecks = new Map<string, Promise<void>>()
     private readonly sessionMuteCheckers = new Map<string, () => boolean>()
 
     constructor(token: string, baseUrl: string = 'https://api.happy-next.com') {
         this.token = token
         this.baseUrl = baseUrl
-        this.expo = new Expo()
+    }
+
+    private async getExpo(): Promise<Expo> {
+        if (!this.expo) {
+            const { Expo: ExpoCtor } = await import('expo-server-sdk')
+            this.expo = new ExpoCtor()
+        }
+        return this.expo
     }
 
     registerSessionMuteChecker(sessionId: string, isMuted: () => boolean): void {
@@ -204,9 +218,9 @@ export class PushNotificationClient {
         // Filter out invalid push tokens
         const validMessages = messages.filter(message => {
             if (Array.isArray(message.to)) {
-                return message.to.every(token => Expo.isExpoPushToken(token))
+                return message.to.every(token => isExpoPushToken(token))
             }
-            return Expo.isExpoPushToken(message.to)
+            return isExpoPushToken(message.to)
         })
 
         if (validMessages.length === 0) {
@@ -214,8 +228,10 @@ export class PushNotificationClient {
             return
         }
 
+        const expo = await this.getExpo()
+
         // Create chunks to respect Expo's rate limits
-        const chunks = this.expo.chunkPushNotifications(validMessages)
+        const chunks = expo.chunkPushNotifications(validMessages)
 
         for (const chunk of chunks) {
             // Retry with exponential backoff for 5 minutes
@@ -225,7 +241,7 @@ export class PushNotificationClient {
             
             while (true) {
                 try {
-                    const ticketChunk = await this.expo.sendPushNotificationsAsync(chunk)
+                    const ticketChunk = await expo.sendPushNotificationsAsync(chunk)
                     
                     // Log any errors but don't throw
                     const errors = ticketChunk.filter(ticket => ticket.status === 'error')

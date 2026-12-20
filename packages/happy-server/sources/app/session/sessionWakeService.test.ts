@@ -1,0 +1,131 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+    mockGetConnections,
+    mockEmitEphemeralToSessionSubscribers,
+    mockEmitToSessionSubscribers,
+    mockSessionFindFirst,
+    mockSessionUpdateMany,
+    mockMessageFindMany,
+} = vi.hoisted(() => ({
+    mockGetConnections: vi.fn(),
+    mockEmitEphemeralToSessionSubscribers: vi.fn(async () => {}),
+    mockEmitToSessionSubscribers: vi.fn(async () => ({ ownerDelivery: { sessionScoped: 1 } })),
+    mockSessionFindFirst: vi.fn(),
+    mockSessionUpdateMany: vi.fn(),
+    mockMessageFindMany: vi.fn(),
+}));
+
+vi.mock('@/app/events/eventRouter', () => ({
+    eventRouter: {
+        getConnections: mockGetConnections,
+        emitEphemeralToSessionSubscribers: mockEmitEphemeralToSessionSubscribers,
+        emitToSessionSubscribers: mockEmitToSessionSubscribers,
+    },
+    buildSessionActivityEphemeral: vi.fn((id: string, active: boolean, activeAt: number, thinking?: boolean, hibernated?: boolean, hibernatedAt?: number | null) => ({
+        type: 'activity',
+        id,
+        active,
+        activeAt,
+        thinking: !!thinking,
+        hibernated,
+        hibernatedAt,
+    })),
+    buildNewMessageUpdate: vi.fn((msg: any, sid: string) => ({ body: { t: 'new-message', sid, message: msg } })),
+}));
+
+vi.mock('@/storage/db', () => ({
+    db: {
+        session: {
+            findFirst: mockSessionFindFirst,
+            updateMany: mockSessionUpdateMany,
+        },
+        sessionMessage: {
+            findMany: mockMessageFindMany,
+        },
+    },
+}));
+
+vi.mock('@/utils/log', () => ({ log: vi.fn() }));
+vi.mock('@/utils/randomKeyNaked', () => ({ randomKeyNaked: () => 'rand' }));
+
+import { ensureSessionAwake, handleSessionCliConnected } from './sessionWakeService';
+
+describe('sessionWakeService', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('returns alreadyOnline immediately when CLI socket is already connected', async () => {
+        mockGetConnections.mockReturnValue(new Set([
+            { connectionType: 'session-scoped', sessionId: 'sess-1', userId: 'u1', socket: { connected: true } },
+        ]));
+
+        const result = await ensureSessionAwake('u1', 'sess-1');
+        expect(result).toEqual({ ok: true, alreadyOnline: true });
+        expect(mockSessionFindFirst).not.toHaveBeenCalled();
+    });
+
+    it('deduplicates concurrent wake calls and resolves when CLI connects', async () => {
+        let cliConnected = false;
+        const emitWithAck = vi.fn(async () => {
+            setTimeout(() => {
+                cliConnected = true;
+                void handleSessionCliConnected('u1', 'sess-wake');
+            }, 10);
+            return { ok: true };
+        });
+
+        mockGetConnections.mockImplementation(() => {
+            const set = new Set<any>([
+                {
+                    connectionType: 'machine-scoped',
+                    machineId: 'm-1',
+                    userId: 'u1',
+                    socket: { connected: true, timeout: () => ({ emitWithAck }) },
+                },
+            ]);
+            if (cliConnected) {
+                set.add({ connectionType: 'session-scoped', sessionId: 'sess-wake', userId: 'u1', socket: { connected: true } });
+            }
+            return set;
+        });
+
+        mockSessionFindFirst.mockResolvedValue({ id: 'sess-wake', hibernatedMachineId: 'm-1' });
+        mockSessionUpdateMany.mockResolvedValue({ count: 1 });
+        mockMessageFindMany.mockResolvedValue([
+            { id: 'msg-1', seq: 5, content: { t: 'encrypted', c: 'abc' }, localId: 'loc-1', sentBy: 'u1', sentByName: null, createdAt: new Date(), updatedAt: new Date() },
+        ]);
+
+        const [r1, r2] = await Promise.all([
+            ensureSessionAwake('u1', 'sess-wake', { timeoutMs: 2000 }),
+            ensureSessionAwake('u1', 'sess-wake', { timeoutMs: 2000 }),
+        ]);
+
+        expect(r1).toEqual({ ok: true, alreadyOnline: false });
+        expect(r2).toEqual({ ok: true, alreadyOnline: false });
+        expect(emitWithAck).toHaveBeenCalledTimes(1);
+        expect(mockEmitToSessionSubscribers).toHaveBeenCalledTimes(1);
+    });
+
+    it('degrades gracefully to offline when daemon reports snapshot_not_found', async () => {
+        const emitWithAck = vi.fn(async () => ({ ok: false, reason: 'snapshot_not_found' }));
+        mockGetConnections.mockReturnValue(new Set([
+            {
+                connectionType: 'machine-scoped',
+                machineId: 'm-1',
+                userId: 'u1',
+                socket: { connected: true, timeout: () => ({ emitWithAck }) },
+            },
+        ]));
+        mockSessionFindFirst.mockResolvedValue({ id: 'sess-missing', hibernatedMachineId: 'm-1' });
+        mockSessionUpdateMany.mockResolvedValue({ count: 1 });
+
+        const result = await ensureSessionAwake('u1', 'sess-missing');
+        expect(result).toEqual({ ok: false, reason: 'snapshot_not_found', error: undefined });
+        expect(mockSessionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ hibernatedMachineId: null, active: false }),
+        }));
+        expect(mockEmitEphemeralToSessionSubscribers).toHaveBeenCalled();
+    });
+});

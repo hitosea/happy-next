@@ -119,6 +119,10 @@ model Session {
   seq               Int                     @default(0)
   active            Boolean                 @default(true)
   lastActiveAt      DateTime                @default(now())
+  /// Machine hosting the local wake snapshot while this session's CLI process is hibernated
+  hibernatedMachineId String?
+  /// Timestamp when this session entered process hibernation
+  hibernatedAt      DateTime?
   /// Time of the newest message; unlike updatedAt it ignores heartbeats, metadata and state writes
   lastMessageAt     DateTime?
   createdAt         DateTime                @default(now())
@@ -156,6 +160,7 @@ model Session {
   @@index([predecessorSessionId])
   @@index([accountId, parentSessionId])
   @@index([accountId, subsessionBatchId])
+  @@index([accountId, hibernatedMachineId])
 }
 
 model SessionDeletion {

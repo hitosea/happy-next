@@ -3,6 +3,16 @@ import os from 'os';
 import * as tmp from 'tmp';
 
 import { ApiClient } from '@/api/api';
+import { ApiMachineClient } from '@/api/apiMachine';
+import {
+  deleteHibernatedSessionSnapshot,
+  pruneStaleHibernatedSnapshots,
+  readHibernatedSessionSnapshot,
+  WAKE_ENCRYPTION_KEY_ENV,
+  WAKE_IN_PLACE_ENV,
+  WAKE_SESSION_TAG_ENV,
+} from '@/daemon/hibernatedSessions';
+import { findCodexSessionFile } from '@/codex/utils/codexSessionReader';
 import { TrackedSession } from './types';
 import { getUnexpandedSessionAuthVariables } from './sessionAuth';
 import { QODER_BUILD_ENV, QODER_RESUME_SESSION_ID_ENV } from '@/qoder/constants';
@@ -85,15 +95,8 @@ type ComputerModules = {
   isComputerWebRtcStreamDisabled: typeof import('@/computer/webrtcStreamServer').isComputerWebRtcStreamDisabled;
 };
 
-// Prepare initial metadata
-export const initialMachineMetadata: MachineMetadata = {
-  host: os.hostname(),
-  platform: os.platform(),
-  happyCliVersion: packageJson.version,
-  homeDir: os.homedir(),
-  happyHomeDir: configuration.happyHomeDir,
-  happyLibDir: projectPath()
-};
+import { initialMachineMetadata } from './machineMetadata';
+export { initialMachineMetadata };
 
 export async function startDaemon(): Promise<void> {
   // We don't have cleanup function at the time of server construction
@@ -342,17 +345,22 @@ export async function startDaemon(): Promise<void> {
 
         // Final merge: app vars first, then auth (auth takes precedence to protect authentication)
         let extraEnv = { ...options.environmentVariables, ...authEnv };
+        const wakingInPlace = extraEnv[WAKE_IN_PLACE_ENV] === '1';
         if (resumeSessionId && isClaudeAgent) {
-          extraEnv.HAPPY_CLAUDE_BACKFILL = '1';
-          extraEnv.HAPPY_CLAUDE_BACKFILL_MAX_USER_MESSAGES = '20';
+          if (!wakingInPlace) {
+            extraEnv.HAPPY_CLAUDE_BACKFILL = '1';
+            extraEnv.HAPPY_CLAUDE_BACKFILL_MAX_USER_MESSAGES = '20';
+          }
           extraEnv.HAPPY_CLAUDE_RESUME_SESSION_ID = resumeSessionId;
-          if (skipForkSession) {
+          if (skipForkSession || wakingInPlace) {
             extraEnv.HAPPY_CLAUDE_SKIP_FORK_SESSION = '1';
           }
         }
         if (resumeSessionId && options.agent === 'gemini') {
           extraEnv.HAPPY_GEMINI_RESUME_SESSION_ID = resumeSessionId;
-          extraEnv.HAPPY_GEMINI_BACKFILL = '1';
+          if (!wakingInPlace) {
+            extraEnv.HAPPY_GEMINI_BACKFILL = '1';
+          }
         }
         if (resumeSessionId && options.agent === 'qoder') {
           extraEnv[QODER_RESUME_SESSION_ID_ENV] = resumeSessionId;
@@ -370,7 +378,9 @@ export async function startDaemon(): Promise<void> {
         }
         if (resumeSessionId && options.agent === 'codex') {
           extraEnv.HAPPY_CODEX_RESUME_FILE = resumeSessionId;
-          extraEnv.HAPPY_CODEX_BACKFILL = '1';
+          if (!wakingInPlace) {
+            extraEnv.HAPPY_CODEX_BACKFILL = '1';
+          }
         }
         // Session title - passed to all agents (Claude, Codex, Gemini, ACP)
         if (sessionTitle) {
@@ -822,8 +832,8 @@ export async function startDaemon(): Promise<void> {
     let emulatorDirectStreamServer: EmulatorDirectStreamServer | null = null;
     let emulatorWebRtcStreamServer: EmulatorWebRtcStreamServer | null = null;
     let emulatorDirectStreamToken: string | null = null;
-    let apiMachine: ReturnType<ApiClient['machineSyncClient']> | null = null;
-    let machineClientForComputer: ReturnType<ApiClient['machineSyncClient']> | null = null;
+    let apiMachine: ApiMachineClient | null = null;
+    let machineClientForComputer: ApiMachineClient | null = null;
 
     // Desktop computer control/streaming modules are loaded lazily on demand so a
     // headless Linux daemon never imports macOS/Windows provider code at startup.
@@ -1239,7 +1249,7 @@ export async function startDaemon(): Promise<void> {
     logger.debug(`[DAEMON RUN] Machine registered: ${machine.id}`);
 
     // Create realtime machine session
-    const machineClient = api.machineSyncClient(machine);
+    const machineClient = new ApiMachineClient(credentials.token, machine);
     apiMachine = machineClient;
     machineClientForComputer = machineClient;
 
@@ -1403,6 +1413,82 @@ export async function startDaemon(): Promise<void> {
     });
 
     let terminalWebRtcServer: TerminalWebRtcServer | null = null;
+
+    const wakingHibernatedSessions = new Map<string, Promise<{ ok: boolean; reason?: string; error?: string }>>();
+    const wakeHibernatedSession = async (targetSessionId: string): Promise<{ ok: boolean; reason?: string; error?: string }> => {
+      for (const tracked of pidToTrackedSession.values()) {
+        if (tracked.happySessionId === targetSessionId) {
+          try {
+            process.kill(tracked.pid, 0);
+            return { ok: true };
+          } catch {
+            // Process is dead; fall through to wake
+          }
+        }
+      }
+
+      const existingWake = wakingHibernatedSessions.get(targetSessionId);
+      if (existingWake) {
+        return existingWake;
+      }
+
+      const wakePromise = (async (): Promise<{ ok: boolean; reason?: string; error?: string }> => {
+        const snapshot = readHibernatedSessionSnapshot(targetSessionId);
+        if (!snapshot) {
+          return { ok: false, reason: 'snapshot_not_found' };
+        }
+
+        let resumeSessionId = snapshot.nativeSessionId;
+        if (snapshot.agent === 'codex' && resumeSessionId) {
+          const rolloutExists = await fs.access(resumeSessionId).then(() => true, () => false);
+          if (!rolloutExists) {
+            const codexHome = snapshot.extraEnv?.CODEX_HOME;
+            const resolved = findCodexSessionFile(resumeSessionId, codexHome) ?? findCodexSessionFile(resumeSessionId);
+            resumeSessionId = resolved ?? undefined;
+          }
+        }
+
+        const result = await spawnSession({
+          directory: snapshot.cwd,
+          agent: snapshot.agent,
+          qoderBuild: snapshot.qoderBuild,
+          machineId: machine.id,
+          approvedNewDirectoryCreation: true,
+          ...(resumeSessionId ? { resumeSessionId, skipForkSession: true } : {}),
+          environmentVariables: {
+            ...(snapshot.extraEnv ?? {}),
+            ...(snapshot.permissionMode ? { HAPPY_INITIAL_PERMISSION_MODE: snapshot.permissionMode } : {}),
+            [WAKE_SESSION_TAG_ENV]: snapshot.sessionTag,
+            [WAKE_IN_PLACE_ENV]: '1',
+            ...(snapshot.encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: snapshot.encryptionKeyBase64 } : {}),
+          },
+        });
+
+        if (result.type === 'success') {
+          deleteHibernatedSessionSnapshot(targetSessionId);
+          logger.debug(`[DAEMON] Woke hibernated session ${targetSessionId} in place (sessionId=${result.sessionId})`);
+          return { ok: true };
+        }
+
+        return {
+          ok: false,
+          reason: 'wake_failed',
+          error: result.type === 'error' ? result.errorMessage : 'Directory approval required',
+        };
+      })();
+
+      wakingHibernatedSessions.set(targetSessionId, wakePromise);
+      try {
+        return await wakePromise;
+      } finally {
+        if (wakingHibernatedSessions.get(targetSessionId) === wakePromise) {
+          wakingHibernatedSessions.delete(targetSessionId);
+        }
+      }
+    };
+
+    machineClient.setWakeHibernatedSessionHandler(wakeHibernatedSession);
+    pruneStaleHibernatedSnapshots();
 
     // Set RPC handlers
     machineClient.setRPCHandlers({

@@ -4,6 +4,7 @@ import { eventRouter, buildDeleteSessionUpdate } from "@/app/events/eventRouter"
 import { allocateUserSeq } from "@/storage/seq";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
 import { log } from "@/utils/log";
+import { notifyDaemonDeleteHibernatedSnapshot } from "@/app/session/sessionWakeService";
 
 /**
  * Delete a session and all its related data.
@@ -104,6 +105,7 @@ export async function sessionDelete(ctx: Context, sessionId: string): Promise<bo
 
         // Send notification after transaction commits
         afterTx(tx, async () => {
+            notifyDaemonDeleteHibernatedSnapshot(ctx.uid, session.hibernatedMachineId, sessionId);
             const updSeq = await allocateUserSeq(ctx.uid);
             const updatePayload = buildDeleteSessionUpdate(sessionId, updSeq, randomKeyNaked(12));
             
