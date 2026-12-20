@@ -15,7 +15,6 @@ import {
     COMPACT_DOT_SLOT_SIZE,
     COMPACT_LIST_INSET,
     COMPACT_ROW_INSET,
-    COMPACT_ROW_RADIUS,
     COMPACT_TREE_RAIL_WIDTH,
     CompactSessionRow,
     type AncestorTreeRail,
@@ -34,19 +33,44 @@ import { t } from '@/text';
 const NORMAL_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
 const NORMAL_AVATAR_GAP = 12;
 const SUBSESSION_ROW_HEIGHT = 34;
+const COMPACT_SUBSESSION_ROW_HEIGHT = 33;
+const COMPACT_NESTED_SUBSESSION_ROW_HEIGHT = 31;
 const SUBSESSION_ROW_GAP = 0;
 const SUBSESSION_TITLE_FONT_SIZE = 15;
-const COMPACT_ROOT_EXTRA_BOTTOM_GAP = 3; // 0px row gap + 3px spacer = 3px total below compact subtree
-const MORE_ROW_HEIGHT = 30;
+const COMPACT_SUBSESSION_TITLE_FONT_SIZE = 14.5;
+const COMPACT_NESTED_SUBSESSION_TITLE_FONT_SIZE = 13.5;
+const COMPACT_ROOT_EXTRA_BOTTOM_GAP = 4;
+const MORE_ROW_HEIGHT = 31;
+const COMPACT_NESTED_MORE_ROW_HEIGHT = 29;
+const RAIL_ELBOW_HEIGHT = 16;
 
 const styles = StyleSheet.create((theme) => ({
     containerNormalRoot: {
         marginTop: -2,
         marginBottom: 4,
     },
-    compactRootBottomSpacer: {
+    containerCompactBranch: {
         position: 'relative',
-        height: COMPACT_ROOT_EXTRA_BOTTOM_GAP,
+    },
+    containerCompactRoot: {
+        position: 'relative',
+        marginBottom: COMPACT_ROOT_EXTRA_BOTTOM_GAP,
+    },
+    threadBar: {
+        position: 'absolute',
+        top: 0,
+        bottom: 4,
+        width: COMPACT_TREE_RAIL_WIDTH,
+        borderRadius: 1,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
+    },
+    threadBarContinueRoot: {
+        bottom: -COMPACT_ROOT_EXTRA_BOTTOM_GAP,
+    },
+    threadBarNested: {
+        top: 4,
+        bottom: 4,
+        opacity: 0.85,
     },
     rowOuter: {
         position: 'relative',
@@ -62,12 +86,14 @@ const styles = StyleSheet.create((theme) => ({
         flex: 1,
         backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
-    moreRailTop: {
+    railElbow: {
         position: 'absolute',
         top: 0,
-        height: 8,
-        width: COMPACT_TREE_RAIL_WIDTH,
-        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
+        height: RAIL_ELBOW_HEIGHT,
+        borderLeftWidth: COMPACT_TREE_RAIL_WIDTH,
+        borderBottomWidth: COMPACT_TREE_RAIL_WIDTH,
+        borderBottomLeftRadius: 7,
+        borderColor: theme.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(15, 23, 42, 0.13)',
     },
     moreRowFrame: {
         marginHorizontal: COMPACT_ROW_INSET,
@@ -75,29 +101,61 @@ const styles = StyleSheet.create((theme) => ({
     },
     moreRow: {
         height: MORE_ROW_HEIGHT,
-        borderRadius: COMPACT_ROW_RADIUS,
         flexDirection: 'row',
         alignItems: 'center',
         paddingRight: COMPACT_LIST_INSET - COMPACT_ROW_INSET,
     },
-    moreRowHovered: {
-        backgroundColor: theme.colors.sessionList.rowHover,
+    moreRowCompactNested: {
+        height: COMPACT_NESTED_MORE_ROW_HEIGHT,
     },
-    moreIconSlot: {
-        height: COMPACT_DOT_SLOT_SIZE,
+    foldPill: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        gap: 5,
+        height: 23,
+        paddingLeft: 8,
+        paddingRight: 9,
+        borderRadius: 999,
+        borderWidth: 1,
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(15, 23, 42, 0.055)',
+        borderColor: theme.dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.08)',
     },
-    unreadDot: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        backgroundColor: '#007AFF',
+    foldPillHovered: {
+        backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.095)',
     },
-    moreText: {
-        fontSize: 13,
+    foldPillPressed: {
+        opacity: 0.78,
+    },
+    foldPillBlue: {
+        backgroundColor: theme.dark ? 'rgba(10, 132, 255, 0.16)' : 'rgba(0, 122, 255, 0.11)',
+        borderColor: theme.dark ? 'rgba(10, 132, 255, 0.30)' : 'rgba(0, 122, 255, 0.22)',
+    },
+    foldPillBlueHovered: {
+        backgroundColor: theme.dark ? 'rgba(10, 132, 255, 0.24)' : 'rgba(0, 122, 255, 0.16)',
+    },
+    foldPillAmber: {
+        backgroundColor: theme.dark ? 'rgba(255, 159, 10, 0.17)' : 'rgba(255, 149, 0, 0.13)',
+        borderColor: theme.dark ? 'rgba(255, 159, 10, 0.34)' : 'rgba(255, 149, 0, 0.28)',
+    },
+    foldPillAmberHovered: {
+        backgroundColor: theme.dark ? 'rgba(255, 159, 10, 0.25)' : 'rgba(255, 149, 0, 0.19)',
+    },
+    pillUnreadDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: theme.dark ? '#0A84FF' : '#007AFF',
+    },
+    foldPillText: {
+        fontSize: 12,
         color: theme.colors.textSecondary,
         ...Typography.default('medium'),
+    },
+    foldPillTextBlue: {
+        color: theme.dark ? '#0A84FF' : '#007AFF',
+    },
+    foldPillTextAmber: {
+        color: theme.dark ? '#FF9F0A' : '#FF9500',
     },
 }));
 
@@ -141,6 +199,12 @@ interface TreeSlotGeometry {
     treeLeft: number;
     treeSlotWidth: number;
     treeSlotGap: number;
+    /** Screen x of this level's vertical guide line (rail center in normal mode, thread bar in compact mode). */
+    guideX: number;
+    /** Screen x where the fold pill's left edge sits. */
+    pillLeft: number;
+    /** Width of the rounded L-elbow in normal mode (0 in compact mode where thread bars are used). */
+    elbowWidth: number;
 }
 
 function resolveTreeSlotGeometry(
@@ -149,45 +213,78 @@ function resolveTreeSlotGeometry(
     parentUnindented: boolean,
 ): TreeSlotGeometry {
     if (!compact) {
+        const depth1TitleX = COMPACT_LIST_INSET + NORMAL_AVATAR_SIZE + NORMAL_AVATAR_GAP;
         if (depth === 1) {
             // Normal mode depth-1: vertical rail and status dot sit centered directly beneath the
             // parent session's avatar, so child titles align strictly with the parent's title.
+            const guideX = COMPACT_LIST_INSET + NORMAL_AVATAR_SIZE / 2;
             return {
                 treeLeft: COMPACT_LIST_INSET,
                 treeSlotWidth: NORMAL_AVATAR_SIZE,
                 treeSlotGap: NORMAL_AVATAR_GAP,
+                guideX,
+                pillLeft: depth1TitleX,
+                elbowWidth: Math.max(12, depth1TitleX - guideX - 3),
             };
         }
-        const depth1TitleX = COMPACT_LIST_INSET + NORMAL_AVATAR_SIZE + NORMAL_AVATAR_GAP;
         const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20px per deeper level
-        const railCenterX = depth1TitleX + (depth - 2) * step;
+        const guideX = depth1TitleX + (depth - 2) * step;
         return {
-            treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
+            treeLeft: guideX - COMPACT_DOT_SLOT_SIZE / 2,
             treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
             treeSlotGap: COMPACT_DOT_SLOT_GAP,
+            guideX,
+            pillLeft: guideX + 14,
+            elbowWidth: 12,
         };
     }
 
+    // Compact mode (1C · 1px thread bar):
+    // Depth 1 bar sits right under parent's status dot (x=28) or pinned title left edge (x=18),
+    // and each deeper level steps cleanly to sit right under the previous level's status dot.
     if (parentUnindented) {
-        const baseCenterX = COMPACT_LIST_INSET + COMPACT_DOT_SLOT_SIZE / 2; // 28
-        const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20
-        const railCenterX = baseCenterX + (depth - 1) * step;
+        if (depth === 1) {
+            return {
+                treeLeft: 26,
+                treeSlotWidth: 16,
+                treeSlotGap: 7,
+                guideX: 18,
+                pillLeft: 28,
+                elbowWidth: 0,
+            };
+        }
+        const offset = (depth - 2) * 16;
         return {
-            treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
-            treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
-            treeSlotGap: COMPACT_DOT_SLOT_GAP,
+            treeLeft: 43 + offset,
+            treeSlotWidth: 14,
+            treeSlotGap: 6,
+            guideX: 34 + offset,
+            pillLeft: 45 + offset,
+            elbowWidth: 0,
         };
     }
 
-    // Compact mode under a project group: parent dot is at x=28 and parent title starts at x=48.
-    // Depth-1 rail centers at x=48 (right beneath parent title start), stepping +20px per deeper level.
-    const parentTitleX = COMPACT_LIST_INSET + COMPACT_DOT_SLOT_SIZE + COMPACT_DOT_SLOT_GAP; // 48
-    const step = COMPACT_DOT_SLOT_SIZE / 2 + COMPACT_DOT_SLOT_GAP; // 20
-    const railCenterX = parentTitleX + (depth - 1) * step;
+    if (depth === 1) {
+        // Parent dot center is x=28 (COMPACT_LIST_INSET 16 + COMPACT_DOT_SLOT_SIZE/2 12).
+        return {
+            treeLeft: 38,
+            treeSlotWidth: 16,
+            treeSlotGap: 7,
+            guideX: COMPACT_LIST_INSET + COMPACT_DOT_SLOT_SIZE / 2, // 28
+            pillLeft: 40,
+            elbowWidth: 0,
+        };
+    }
+
+    // Depth-1 dot center is 38 + 16/2 = 46 (18px right of depth-1 bar at x=28).
+    const offset = (depth - 2) * 16;
     return {
-        treeLeft: railCenterX - COMPACT_DOT_SLOT_SIZE / 2,
-        treeSlotWidth: COMPACT_DOT_SLOT_SIZE,
-        treeSlotGap: COMPACT_DOT_SLOT_GAP,
+        treeLeft: 55 + offset,
+        treeSlotWidth: 14,
+        treeSlotGap: 6,
+        guideX: 46 + offset,
+        pillLeft: 57 + offset,
+        elbowWidth: 0,
     };
 }
 
@@ -288,18 +385,47 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
             (id) => sessionLastViewedAt.get(id) ?? 0,
         )
         : null;
-    const { treeLeft, treeSlotWidth, treeSlotGap } = resolveTreeSlotGeometry(depth, compact, parentUnindented);
-    const morePaddingLeft = Math.max(COMPACT_LIST_INSET - COMPACT_ROW_INSET, treeLeft - COMPACT_ROW_INSET);
+    const {
+        treeLeft,
+        treeSlotWidth,
+        treeSlotGap,
+        guideX,
+        pillLeft,
+        elbowWidth,
+    } = resolveTreeSlotGeometry(depth, compact, parentUnindented);
+    const pillPaddingLeft = Math.max(COMPACT_LIST_INSET - COMPACT_ROW_INSET, pillLeft - COMPACT_ROW_INSET);
+    const rowHeight = compact
+        ? (depth >= 2 ? COMPACT_NESTED_SUBSESSION_ROW_HEIGHT : COMPACT_SUBSESSION_ROW_HEIGHT)
+        : SUBSESSION_ROW_HEIGHT;
+    const titleFontSize = compact
+        ? (depth >= 2 ? COMPACT_NESTED_SUBSESSION_TITLE_FONT_SIZE : COMPACT_SUBSESSION_TITLE_FONT_SIZE)
+        : SUBSESSION_TITLE_FONT_SIZE;
+
+    const activeIndicator = !expanded ? collapsedIndicator : null;
+    const isBluePill = activeIndicator === 'working' || activeIndicator === 'unread';
+    const isAmberPill = activeIndicator === 'permission_required';
+    const pillIconColor = isAmberPill
+        ? (theme.dark ? '#FF9F0A' : '#FF9500')
+        : isBluePill
+            ? (theme.dark ? '#0A84FF' : '#007AFF')
+            : theme.colors.textSecondary;
+
+    const containerStyle = compact
+        ? (depth === 1 ? styles.containerCompactRoot : styles.containerCompactBranch)
+        : (depth === 1 ? styles.containerNormalRoot : undefined);
+    const hasContinuingProjectRail = Boolean(compact && depth === 1 && ancestorRails && ancestorRails.length > 0);
 
     return (
-        <View style={depth === 1 ? (compact ? undefined : styles.containerNormalRoot) : undefined}>
+        <View style={containerStyle}>
             {visible.map((child, index) => {
                 const isLastSibling = !hasOverflow && index === visible.length - 1;
                 const childSessions = childrenByParentId?.get(child.id);
                 const contextTag = getSubsessionContextTag(child, parentSession, machineNames, machineAvatars);
-                const nextAncestorRails: AncestorTreeRail[] | undefined = isLastSibling
-                    ? (ancestorRails ? [...ancestorRails] : undefined)
-                    : [...(ancestorRails ?? []), { left: treeLeft, width: treeSlotWidth }];
+                const nextAncestorRails: AncestorTreeRail[] | undefined = compact
+                    ? undefined
+                    : isLastSibling
+                        ? (ancestorRails ? [...ancestorRails] : undefined)
+                        : [...(ancestorRails ?? []), { left: treeLeft, width: treeSlotWidth }];
 
                 return (
                     <View key={child.id}>
@@ -307,15 +433,16 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                             session={child}
                             selected={selectedSessionId === child.id}
                             registerSessionRowRef={registerSessionRowRef}
+                            hideOwnTreeRail={compact}
                             isLastInProject={isLastSibling}
                             treeLeft={treeLeft}
                             treeSlotWidth={treeSlotWidth}
                             treeSlotGap={treeSlotGap}
-                            ancestorRails={ancestorRails}
+                            ancestorRails={compact ? undefined : ancestorRails}
                             rightTag={contextTag}
-                            rowHeight={SUBSESSION_ROW_HEIGHT}
+                            rowHeight={rowHeight}
                             rowGap={SUBSESSION_ROW_GAP}
-                            titleFontSize={SUBSESSION_TITLE_FONT_SIZE}
+                            titleFontSize={titleFontSize}
                         />
                         {childSessions && childSessions.length > 0 ? (
                             <SubsessionTreeBranch
@@ -335,7 +462,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
 
             {hasOverflow ? (
                 <View style={styles.rowOuter}>
-                    {ancestorRails?.map((rail, index) => (
+                    {!compact && ancestorRails?.map((rail, index) => (
                         <View
                             key={`more-${rail.left}-${rail.width}-${index}`}
                             pointerEvents="none"
@@ -347,67 +474,79 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                             <View style={styles.treeRailFull} />
                         </View>
                     ))}
-                    <View
-                        pointerEvents="none"
-                        style={[
-                            styles.treeRailColumn,
-                            { left: treeLeft, width: treeSlotWidth },
-                        ]}
-                    >
-                        <View style={styles.moreRailTop} />
-                    </View>
+                    {!compact && elbowWidth > 0 ? (
+                        <View
+                            pointerEvents="none"
+                            style={[
+                                styles.railElbow,
+                                { left: guideX - COMPACT_TREE_RAIL_WIDTH / 2, width: elbowWidth },
+                            ]}
+                        />
+                    ) : null}
                     <View style={styles.moreRowFrame}>
-                        <Pressable
-                            onPress={handleToggleExpanded}
-                            style={({ hovered }: any) => [
+                        <View
+                            style={[
                                 styles.moreRow,
-                                { paddingLeft: morePaddingLeft },
-                                Platform.OS === 'web' && hovered && styles.moreRowHovered,
+                                compact && depth >= 2 && styles.moreRowCompactNested,
+                                { paddingLeft: pillPaddingLeft },
                             ]}
                         >
-                            <View
-                                style={[
-                                    styles.moreIconSlot,
-                                    { width: treeSlotWidth, marginRight: treeSlotGap },
+                            <Pressable
+                                onPress={handleToggleExpanded}
+                                hitSlop={{ top: 4, bottom: 4, left: 6, right: 8 }}
+                                style={({ hovered, pressed }: any) => [
+                                    styles.foldPill,
+                                    isBluePill && styles.foldPillBlue,
+                                    isAmberPill && styles.foldPillAmber,
+                                    Platform.OS === 'web' && hovered && (
+                                        isAmberPill
+                                            ? styles.foldPillAmberHovered
+                                            : isBluePill
+                                                ? styles.foldPillBlueHovered
+                                                : styles.foldPillHovered
+                                    ),
+                                    pressed && styles.foldPillPressed,
                                 ]}
                             >
-                                {!expanded && collapsedIndicator === 'permission_required' ? (
-                                    <StatusDot color="#FF9500" isPulsing />
-                                ) : !expanded && collapsedIndicator === 'working' ? (
-                                    <StatusDot color="#007AFF" isPulsing />
-                                ) : !expanded && collapsedIndicator === 'unread' ? (
-                                    <View style={styles.unreadDot} />
-                                ) : (
-                                    <Ionicons
-                                        name={expanded ? 'chevron-up' : 'chevron-down'}
-                                        size={13}
-                                        color={theme.colors.textSecondary}
-                                    />
-                                )}
-                            </View>
-                            <Text style={styles.moreText}>
-                                {expanded
-                                    ? t('subsession.collapse')
-                                    : t('subsession.expandMore', { count: hiddenCount })}
-                            </Text>
-                        </Pressable>
+                                {activeIndicator === 'permission_required' ? (
+                                    <StatusDot color="#FF9500" isPulsing size={6} />
+                                ) : activeIndicator === 'working' ? (
+                                    <StatusDot color="#007AFF" isPulsing size={6} />
+                                ) : activeIndicator === 'unread' ? (
+                                    <View style={styles.pillUnreadDot} />
+                                ) : null}
+                                <Text
+                                    style={[
+                                        styles.foldPillText,
+                                        isBluePill && styles.foldPillTextBlue,
+                                        isAmberPill && styles.foldPillTextAmber,
+                                    ]}
+                                >
+                                    {expanded
+                                        ? t('subsession.collapse')
+                                        : t('subsession.expandMore', { count: hiddenCount })}
+                                </Text>
+                                <Ionicons
+                                    name={expanded ? 'chevron-up' : 'chevron-down'}
+                                    size={11}
+                                    color={pillIconColor}
+                                />
+                            </Pressable>
+                        </View>
                     </View>
                 </View>
             ) : null}
-            {depth === 1 && compact ? (
-                <View style={styles.compactRootBottomSpacer} pointerEvents="none">
-                    {ancestorRails?.map((rail, index) => (
-                        <View
-                            key={`spacer-${rail.left}-${rail.width}-${index}`}
-                            style={[
-                                styles.treeRailColumn,
-                                { left: rail.left, width: rail.width },
-                            ]}
-                        >
-                            <View style={styles.treeRailFull} />
-                        </View>
-                    ))}
-                </View>
+
+            {compact ? (
+                <View
+                    pointerEvents="none"
+                    style={[
+                        styles.threadBar,
+                        hasContinuingProjectRail && styles.threadBarContinueRoot,
+                        depth >= 2 && styles.threadBarNested,
+                        { left: guideX - COMPACT_TREE_RAIL_WIDTH / 2 },
+                    ]}
+                />
             ) : null}
         </View>
     );

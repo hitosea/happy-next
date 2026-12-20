@@ -192,6 +192,8 @@ export interface CompactSessionRowProps {
     selected?: boolean;
     /** Not under a project header (the pinned group), so no left tree rail. */
     unindented?: boolean;
+    /** Suppresses this row's own vertical tree rail above/below its dot (e.g. when an outer thread bar draws the guide). */
+    hideOwnTreeRail?: boolean;
     /** Ends the vertical tree rail at this row's dot instead of continuing downward. */
     isLastInProject?: boolean;
     /** Left offset (screen x) of the tree rail & status dot slot. Defaults to 16. */
@@ -219,6 +221,7 @@ export const CompactSessionRow = React.memo(({
     selected,
     registerSessionRowRef,
     unindented,
+    hideOwnTreeRail,
     isLastInProject,
     treeLeft = COMPACT_LIST_INSET,
     treeSlotWidth = COMPACT_DOT_SLOT_SIZE,
@@ -457,7 +460,7 @@ export const CompactSessionRow = React.memo(({
                     <View style={styles.treeRailFull} />
                 </View>
             ))}
-            {!unindented && (
+            {!unindented && !hideOwnTreeRail && (
                 <View
                     pointerEvents="none"
                     style={[
