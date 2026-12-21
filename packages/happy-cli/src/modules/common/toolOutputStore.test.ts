@@ -6,6 +6,7 @@ import { RpcHandlerManager } from '../../api/rpc/RpcHandlerManager';
 import { decodeBase64, decrypt, encodeBase64, encrypt } from '../../api/encryption';
 import { registerCommonHandlers } from './registerCommonHandlers';
 import { getToolOutputRecord, saveToolOutputRecord, type ToolOutputRecord } from './toolOutputStore';
+import { saveDiffRecords } from './diffStore';
 
 vi.mock('@/configuration', () => ({
     configuration: {
@@ -153,5 +154,63 @@ describe('getToolOutput rpc', () => {
             success: false,
             error: 'not_found',
         });
+    });
+
+    it('serves getToolOutput and getDiffDetail from daemon scope using requested sessionId while blocking traversal', async () => {
+        const daemonManager = new RpcHandlerManager({
+            scopePrefix: 'machine-1',
+            encryptionKey: new Uint8Array(32).fill(7),
+            encryptionVariant: 'legacy',
+        });
+        registerCommonHandlers(daemonManager, '/');
+
+        saveToolOutputRecord(testSessionId, {
+            callId: 'daemon-call-1',
+            toolName: 'Bash',
+            agent: 'claude',
+            result: { stdout: 'from-daemon' },
+            timestamp: Date.now(),
+        });
+        saveDiffRecords(testSessionId, [{
+            callId: 'diff-call-1',
+            agent: 'claude',
+            filePath: 'src/app.ts',
+            diff: '+hello',
+            additions: 1,
+            deletions: 0,
+            timestamp: Date.now(),
+        }]);
+
+        const key = new Uint8Array(32).fill(7);
+        const callDaemon = async (method: string, payload: unknown) => {
+            const raw = await daemonManager.handleRequest({
+                method: `machine-1:${method}`,
+                params: encodeBase64(encrypt(key, 'legacy', payload)),
+            });
+            return decrypt(key, 'legacy', decodeBase64(raw));
+        };
+
+        expect(await callDaemon('getToolOutput', { sessionId: testSessionId, callId: 'daemon-call-1' })).toEqual({
+            success: true,
+            toolName: 'Bash',
+            agent: 'claude',
+            result: { stdout: 'from-daemon' },
+        });
+        expect(await callDaemon('getDiffDetail', { sessionId: testSessionId, callId: 'diff-call-1', filePath: 'src/app.ts' })).toEqual({
+            success: true,
+            diff: '+hello',
+            additions: 1,
+            deletions: 0,
+        });
+        expect(await callDaemon('getToolOutput', { sessionId: '../etc/passwd', callId: 'daemon-call-1' })).toEqual({
+            success: false,
+            error: 'invalid_session_id',
+        });
+        expect(await callDaemon('getDiffDetail', { callId: 'diff-call-1', filePath: 'src/app.ts' })).toEqual({
+            success: false,
+            error: 'invalid_session_id',
+        });
+
+        rmSync(join(configuration.happyHomeDir, 'diffs', `${testSessionId}.json`), { force: true });
     });
 });

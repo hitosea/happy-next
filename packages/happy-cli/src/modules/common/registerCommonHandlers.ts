@@ -588,44 +588,60 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
         }
     });
 
-    // Get diff detail handler - returns stored diff for a specific callId + filePath
-    if (sessionId) {
-        rpcHandlerManager.registerHandler<
-            { callId: string; filePath: string },
-            { success: boolean; diff?: string; additions?: number; deletions?: number; error?: string }
-        >('getDiffDetail', async (data) => {
-            logger.debug('getDiffDetail request:', data.callId, data.filePath);
+    const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]+$/;
+    const resolveScopedSessionId = (requestedSessionId: unknown): string | null => {
+        if (sessionId) return sessionId;
+        if (typeof requestedSessionId !== 'string') return null;
+        const trimmed = requestedSessionId.trim();
+        return trimmed && SAFE_SESSION_ID_RE.test(trimmed) ? trimmed : null;
+    };
 
-            const result = getDiffDetail(sessionId, data.callId, data.filePath);
-            if (!result) {
-                return { success: false, error: 'not_found' };
-            }
+    // Get diff detail & tool output handlers - registered on both sessions (pinned to their own
+    // sessionId) and the machine daemon (resolving data.sessionId) so hibernated/offline/archived
+    // sessions can read disk-persisted diffs and tool outputs without waking a session process.
+    rpcHandlerManager.registerHandler<
+        { sessionId?: string; callId: string; filePath: string },
+        { success: boolean; diff?: string; additions?: number; deletions?: number; error?: string }
+    >('getDiffDetail', async (data) => {
+        const targetSessionId = resolveScopedSessionId(data?.sessionId);
+        if (!targetSessionId) {
+            return { success: false, error: 'invalid_session_id' };
+        }
+        logger.debug('getDiffDetail request:', targetSessionId, data.callId, data.filePath);
 
-            return {
-                success: true,
-                diff: result.diff,
-                additions: result.additions,
-                deletions: result.deletions,
-            };
-        });
+        const result = getDiffDetail(targetSessionId, data.callId, data.filePath);
+        if (!result) {
+            return { success: false, error: 'not_found' };
+        }
 
-        rpcHandlerManager.registerHandler<
-            { callId: string },
-            { success: boolean; toolName?: string; agent?: 'claude' | 'codex' | 'gemini'; result?: unknown; error?: string }
-        >('getToolOutput', async (data) => {
-            logger.debug('getToolOutput request:', data.callId);
+        return {
+            success: true,
+            diff: result.diff,
+            additions: result.additions,
+            deletions: result.deletions,
+        };
+    });
 
-            const record = getToolOutputRecord(sessionId, data.callId);
-            if (!record) {
-                return { success: false, error: 'not_found' };
-            }
+    rpcHandlerManager.registerHandler<
+        { sessionId?: string; callId: string },
+        { success: boolean; toolName?: string; agent?: 'claude' | 'codex' | 'gemini'; result?: unknown; error?: string }
+    >('getToolOutput', async (data) => {
+        const targetSessionId = resolveScopedSessionId(data?.sessionId);
+        if (!targetSessionId) {
+            return { success: false, error: 'invalid_session_id' };
+        }
+        logger.debug('getToolOutput request:', targetSessionId, data.callId);
 
-            return {
-                success: true,
-                toolName: record.toolName,
-                agent: record.agent,
-                result: record.result,
-            };
-        });
-    }
+        const record = getToolOutputRecord(targetSessionId, data.callId);
+        if (!record) {
+            return { success: false, error: 'not_found' };
+        }
+
+        return {
+            success: true,
+            toolName: record.toolName,
+            agent: record.agent,
+            result: record.result,
+        };
+    });
 }

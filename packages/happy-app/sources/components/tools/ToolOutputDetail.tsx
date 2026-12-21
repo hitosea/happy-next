@@ -2,7 +2,7 @@ import * as React from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet } from 'react-native-unistyles';
-import { apiSocket } from '@/sync/apiSocket';
+import { sessionGetToolOutput } from '@/sync/ops';
 import { ToolCall } from '@/sync/typesMessage';
 import { MODEL_MODE_DEFAULT } from 'happy-wire';
 import { CommandView } from '../CommandView';
@@ -29,12 +29,6 @@ import { deleteWebCacheItem, isWebCacheStoreAvailable, readWebCacheWithLegacyMig
 
 interface ToolOutputDetailProps {
     tool: ToolCall;
-}
-
-interface GetToolOutputResponse {
-    success: boolean;
-    result?: unknown;
-    error?: string;
 }
 
 export const ToolOutputDetail = React.memo<ToolOutputDetailProps>(({ tool }) => {
@@ -66,11 +60,7 @@ export const ToolOutputDetail = React.memo<ToolOutputDetailProps>(({ tool }) => 
             setError(null);
 
             try {
-                const response = await apiSocket.sessionRPC<GetToolOutputResponse, { callId: string }>(
-                    sessionId,
-                    'getToolOutput',
-                    { callId: marker._callId }
-                );
+                const response = await sessionGetToolOutput(sessionId, { callId: marker._callId });
 
                 if (cancelled) {
                     return;

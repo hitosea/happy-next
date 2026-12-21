@@ -3,7 +3,7 @@ import { View, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
-import { apiSocket } from '@/sync/apiSocket';
+import { sessionGetDiffDetail } from '@/sync/ops';
 import { ToolDiffView } from '@/components/tools/ToolDiffView';
 import { useSetting } from '@/sync/storage';
 import { useUnistyles, StyleSheet } from 'react-native-unistyles';
@@ -12,14 +12,6 @@ import { FileIcon } from '@/components/FileIcon';
 import { trimIdent } from '@/utils/trimIdent';
 import { LongPressCopy, useCopySelectable } from '@/components/LongPressCopy';
 import { softHeaderOptions, useSoftHeaderInset } from '@/components/navigation/softHeader';
-
-interface DiffDetailResponse {
-    success: boolean;
-    diff?: string;
-    additions?: number;
-    deletions?: number;
-    error?: string;
-}
 
 /**
  * Render a unified diff string with syntax coloring (same as CodexDiffView).
@@ -129,9 +121,7 @@ function ToolDiffScreen() {
 
             try {
                 if (mode === 'unified') {
-                    const result = await apiSocket.sessionRPC<DiffDetailResponse, { callId: string; filePath: string }>(
-                        sessionId, 'getDiffDetail', { callId, filePath }
-                    );
+                    const result = await sessionGetDiffDetail(sessionId, { callId, filePath });
                     if (cancelled) return;
                     if (result.success && result.diff) {
                         setUnifiedDiff(result.diff);
@@ -139,9 +129,7 @@ function ToolDiffScreen() {
                         setError(result.error || 'Diff not available');
                     }
                 } else if (mode === 'edit') {
-                    const result = await apiSocket.sessionRPC<DiffDetailResponse, { callId: string; filePath: string }>(
-                        sessionId, 'getDiffDetail', { callId, filePath }
-                    );
+                    const result = await sessionGetDiffDetail(sessionId, { callId, filePath });
                     if (cancelled) return;
                     if (result.success && result.diff) {
                         const parsed = JSON.parse(result.diff);
@@ -150,9 +138,7 @@ function ToolDiffScreen() {
                         setError(result.error || 'Diff not available');
                     }
                 } else if (mode === 'write') {
-                    const result = await apiSocket.sessionRPC<DiffDetailResponse, { callId: string; filePath: string }>(
-                        sessionId, 'getDiffDetail', { callId, filePath }
-                    );
+                    const result = await sessionGetDiffDetail(sessionId, { callId, filePath });
                     if (cancelled) return;
                     if (result.success && result.diff) {
                         const parsed = JSON.parse(result.diff);
@@ -162,9 +148,7 @@ function ToolDiffScreen() {
                     }
                 } else if (mode === 'multi-edit' && editCount > 0) {
                     const promises = Array.from({ length: editCount }, (_, i) =>
-                        apiSocket.sessionRPC<DiffDetailResponse, { callId: string; filePath: string }>(
-                            sessionId, 'getDiffDetail', { callId, filePath: `${filePath}#edit-${i}` }
-                        )
+                        sessionGetDiffDetail(sessionId, { callId, filePath: `${filePath}#edit-${i}` })
                     );
                     const results = await Promise.allSettled(promises);
                     if (cancelled) return;

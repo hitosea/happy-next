@@ -1313,6 +1313,72 @@ export async function sessionRipgrep(
     }
 }
 
+export interface SessionDiffDetailResponse {
+    success: boolean;
+    diff?: string;
+    additions?: number;
+    deletions?: number;
+    error?: string;
+}
+
+export interface SessionToolOutputResponse {
+    success: boolean;
+    toolName?: string;
+    agent?: string;
+    result?: unknown;
+    error?: string;
+}
+
+/**
+ * Fetch a persisted diff record, asking the machine daemon first so hibernated/offline/archived
+ * sessions load without waking a session process; falls back to sessionRPC for shared sessions or older daemons.
+ */
+export async function sessionGetDiffDetail(
+    sessionId: string,
+    request: { callId: string; filePath: string },
+): Promise<SessionDiffDetailResponse> {
+    const machineId = storage.getState().sessions[sessionId]?.metadata?.machineId;
+    if (machineId) {
+        const response = await apiSocket.machineRPC<
+            SessionDiffDetailResponse,
+            { sessionId: string; callId: string; filePath: string }
+        >(machineId, 'getDiffDetail', { sessionId, ...request }).catch(() => null);
+        if (typeof response?.success === 'boolean') {
+            return response;
+        }
+    }
+    return apiSocket.sessionRPC<SessionDiffDetailResponse, { callId: string; filePath: string }>(
+        sessionId,
+        'getDiffDetail',
+        request,
+    );
+}
+
+/**
+ * Fetch a persisted tool output record, asking the machine daemon first so hibernated/offline/archived
+ * sessions load without waking a session process; falls back to sessionRPC for shared sessions or older daemons.
+ */
+export async function sessionGetToolOutput(
+    sessionId: string,
+    request: { callId: string },
+): Promise<SessionToolOutputResponse> {
+    const machineId = storage.getState().sessions[sessionId]?.metadata?.machineId;
+    if (machineId) {
+        const response = await apiSocket.machineRPC<
+            SessionToolOutputResponse,
+            { sessionId: string; callId: string }
+        >(machineId, 'getToolOutput', { sessionId, ...request }).catch(() => null);
+        if (typeof response?.success === 'boolean') {
+            return response;
+        }
+    }
+    return apiSocket.sessionRPC<SessionToolOutputResponse, { callId: string }>(
+        sessionId,
+        'getToolOutput',
+        request,
+    );
+}
+
 /**
  * Kill the session process immediately
  */
