@@ -1,15 +1,18 @@
 # Changelog
 
-## Version 53 - 2026-12-20
+## Version 53 - 2026-12-21
 
-Happy Next v2.41.0 introduces automatic idle session hibernation with transparent in-place wake, seamless in-place session CLI upgrades, and in-place revival for disconnected and archived sessions without forking, alongside slimmer CLI memory usage and subsession tree UI refinements.
+Happy Next v2.41.1 closes hibernation lifecycle gaps across auto-wake, archiving, Apple Watch visibility, and snapshot fidelity, lets you inspect tool diffs and tool outputs on hibernated, offline, or archived sessions directly over the machine daemon without waking them, and fixes Antigravity `/compact` turn state rendering. It also includes automatic idle session hibernation with transparent in-place wake, seamless in-place session CLI upgrades, and in-place revival for disconnected and archived sessions introduced in v2.41.0.
 
+- Hibernation status & archive lifecycle: hibernated sessions stay listed with a green online dot while showing "Online · Hibernated" in session info and hover cards; archiving a hibernated session cleanly ends it on the server and clears its snapshot; Apple Watch active lists keep hibernated sessions visible; scheduled messages, scheduled tasks, subsession callbacks, and cross-session reads all auto-wake reliably
+- Zero-wake diff & tool output viewing: opening tool diff details or tool output details on hibernated, offline, or archived sessions reads disk-persisted outputs directly via the machine daemon without waking the session (falling back to session RPC for shared sessions or older daemons)
+- Snapshot fidelity & Antigravity `/compact` fix: waking a hibernated session preserves user-renamed titles, model, reasoning effort, permission mode, and OAuth credentials, avoids unintended worktree cleanup or interrupting active `/btw` side questions, and fixes duplicate "Compaction started" / delayed summary rendering during Antigravity `/compact`
 - Idle session hibernation & transparent wake: daemon-managed remote sessions release their outer CLI process after extended inactivity (60 min agent subprocess stop + 30 min additional idle) to reclaim memory down to 0 MB, while staying listed as online and waking transparently in place under the same session ID when you send a new message
 - Seamless in-place CLI upgrade: upgrading a running session to a newer Happy CLI restarts it in place via the hibernation wake flow — preserving the original session ID, conversation history, and active Codex/Claude session state without archiving, forking, or navigating away (with automatic fallback for older CLIs)
 - In-place session revival: resuming a disconnected or archived session restores it in place under the original session ID (including automatic Codex unarchive), while Duplicate/Copy continues to fork a new session
 - Slimmer CLI startup: lazy-loading unused runtime modules reduces idle session process baseline memory
 - Subsession tree UI: refined collapsed subsession fold pills with live status dots and compact 1px thread connector lines
-- CLI: Happy CLI v0.33.0
+- CLI: Happy CLI v0.33.1
 
 ## Version 52 - 2026-12-19
 
