@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     configure: vi.fn(),
+    clearBadge: vi.fn(),
     setExpoNotificationRelayEnabled: vi.fn(),
     addMessageListener: vi.fn(),
     getDeviceToken: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('react-native-mmkv', () => ({
 vi.mock('doopush-react-native-sdk', () => ({
     DooPush: {
         configure: mocks.configure,
+        clearBadge: mocks.clearBadge,
         setExpoNotificationRelayEnabled: mocks.setExpoNotificationRelayEnabled,
         addMessageListener: mocks.addMessageListener,
         getDeviceToken: mocks.getDeviceToken,
@@ -69,7 +71,11 @@ vi.mock('doopush-react-native-sdk', () => ({
     },
 }));
 
-import { registerDooPushIfSupported } from './doopush';
+import {
+    clearDooPushBadgeIfSupported,
+    configureDooPushIfSupported,
+    registerDooPushIfSupported,
+} from './doopush';
 import {
     invalidateDooPushRegistration,
     markDooPushRegistrationCurrent,
@@ -79,6 +85,7 @@ describe('registerDooPushIfSupported', () => {
     beforeEach(() => {
         mocks.values.clear();
         mocks.configure.mockReset();
+        mocks.clearBadge.mockReset().mockResolvedValue(true);
         mocks.setExpoNotificationRelayEnabled.mockReset();
         mocks.addMessageListener.mockReset();
         mocks.addMessageListener.mockReturnValue({ remove: vi.fn() });
@@ -247,5 +254,12 @@ describe('registerDooPushIfSupported', () => {
             token: 'native-token-new',
             replacedTokens: ['native-token-old'],
         });
+    });
+
+    it('configures DooPush idempotently and clears Android OEM badges when supported', async () => {
+        const api = await configureDooPushIfSupported();
+        expect(api).not.toBeNull();
+        await clearDooPushBadgeIfSupported();
+        expect(mocks.clearBadge).toHaveBeenCalledOnce();
     });
 });

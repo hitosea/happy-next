@@ -20,7 +20,7 @@ export {
 export function useNavigateToSession() {
     const router = useRouter();
     return React.useCallback((sessionId: string) => {
-        router.navigate(`/session/${sessionId}`, {
+        router.navigate(`/session/${encodeURIComponent(sessionId)}`, {
             dangerouslySingular(name, params) {
                 return 'session'
             },
