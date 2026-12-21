@@ -337,7 +337,11 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                 <EditableTitle key={session.id} session={session} onEditingChange={sessionHoverCard.setEditing} />
                 <View style={styles.statusRow}>
                     <StatusDot color={status.statusDotColor} isPulsing={status.isPulsing} />
-                    <Text style={[styles.statusText, { color: status.statusColor }]} numberOfLines={1}>{status.statusText}</Text>
+                    <Text style={[styles.statusText, { color: status.statusColor }]} numberOfLines={1}>
+                        {session.hibernated && status.state === 'waiting'
+                            ? t('status.onlineHibernated')
+                            : status.statusText}
+                    </Text>
                 </View>
                 <View style={styles.rows}>
                     {rows.map(row => (

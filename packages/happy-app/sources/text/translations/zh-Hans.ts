@@ -200,6 +200,7 @@ export const zhHans: TranslationStructure = {
         disconnected: '已断开',
         error: '错误',
         online: '在线',
+        onlineHibernated: '在线 · 休眠中',
         loading: '加载中…',
         refreshing: '刷新中...',
         refreshFailed: '刷新失败',

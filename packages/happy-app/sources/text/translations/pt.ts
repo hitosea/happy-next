@@ -198,6 +198,7 @@ export const pt: TranslationStructure = {
         disconnected: 'desconectado',
         error: 'erro',
         online: 'online',
+        onlineHibernated: 'online · hibernada',
         loading: 'carregando…',
         refreshing: 'atualizando...',
         refreshFailed: 'falha ao atualizar',

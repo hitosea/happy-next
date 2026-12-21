@@ -197,6 +197,7 @@ export const it: TranslationStructure = {
         disconnected: 'disconnesso',
         error: 'errore',
         online: 'online',
+        onlineHibernated: 'online · ibernata',
         loading: 'caricamento…',
         refreshing: 'aggiornando...',
         refreshFailed: 'aggiornamento non riuscito',

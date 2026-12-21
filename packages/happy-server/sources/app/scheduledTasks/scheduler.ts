@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/storage/db";
 import { hasUserRpcMethod, invokeUserRpc } from "@/app/api/socket/rpcRegistry";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
 import { delay } from "@/utils/delay";
 import { forever } from "@/utils/forever";
 import { log, warn } from "@/utils/log";
@@ -158,6 +159,21 @@ async function requeueBusyRun(action: DispatchRunAction): Promise<void> {
 export async function dispatchScheduledTaskRun(action: DispatchRunAction): Promise<void> {
     const reuseSessionId = action.payload.reuseSessionId;
     const followupMethod = reuseSessionId ? `${reuseSessionId}:${SCHEDULED_TASK_RPC_FOLLOWUP_METHOD}` : null;
+    if (reuseSessionId && followupMethod && !hasUserRpcMethod(action.accountId, followupMethod)) {
+        const reuseSession = await db.session.findUnique({
+            where: { id: reuseSessionId },
+            select: { hibernatedMachineId: true },
+        });
+        if (reuseSession?.hibernatedMachineId) {
+            const wakeResult = await ensureSessionAwake(action.accountId, reuseSessionId);
+            if (wakeResult.ok) {
+                const deadline = Date.now() + 1_500;
+                while (Date.now() < deadline && !hasUserRpcMethod(action.accountId, followupMethod)) {
+                    await delay(50);
+                }
+            }
+        }
+    }
     if (followupMethod && hasUserRpcMethod(action.accountId, followupMethod)) {
         try {
             const res = await invokeUserRpc(

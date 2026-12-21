@@ -725,7 +725,8 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         claudeArgs: options.claudeArgs,
         hookSettingsPath,
         jsRuntime: options.jsRuntime,
-        rateLimitCache: claudeRateLimitCache
+        rateLimitCache: claudeRateLimitCache,
+        hasActiveSideQuestion: () => claudeSideQuestionController.hasActiveRun(),
     });
 
     // Cleanup session resources (intervals, callbacks) - prevents memory leak

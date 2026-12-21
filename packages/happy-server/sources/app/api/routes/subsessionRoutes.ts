@@ -8,6 +8,7 @@ import {
     buildSubsessionCallbackEphemeral,
     eventRouter,
 } from "@/app/events/eventRouter";
+import { notifyDaemonDeleteHibernatedSnapshot } from "@/app/session/sessionWakeService";
 import {
     ackSubsessionCallbacks,
     pullSubsessionCallbacks,
@@ -23,6 +24,8 @@ const SUBSESSION_SELECT = {
     subsessionStatus: true,
     active: true,
     lastActiveAt: true,
+    hibernatedMachineId: true,
+    hibernatedAt: true,
     lastMessageAt: true,
     createdAt: true,
     updatedAt: true,
@@ -39,6 +42,8 @@ function formatSubsessionRow(
         subsessionStatus: string | null;
         active: boolean;
         lastActiveAt: Date;
+        hibernatedMachineId: string | null;
+        hibernatedAt: Date | null;
         lastMessageAt: Date | null;
         createdAt: Date;
         updatedAt: Date;
@@ -55,6 +60,8 @@ function formatSubsessionRow(
         status: row.subsessionStatus ?? (row.active ? 'running' : 'stopped'),
         active: row.active,
         activeAt: row.lastActiveAt.getTime(),
+        hibernated: Boolean(row.hibernatedMachineId),
+        hibernatedAt: row.hibernatedAt?.getTime() ?? null,
         lastMessageAt: row.lastMessageAt?.getTime() ?? null,
         createdAt: row.createdAt.getTime(),
         updatedAt: row.updatedAt.getTime(),
@@ -289,6 +296,7 @@ export function subsessionRoutes(app: Fastify) {
                 id: true,
                 parentSessionId: true,
                 subsessionStatus: true,
+                hibernatedMachineId: true,
             },
         });
 
@@ -311,10 +319,13 @@ export function subsessionRoutes(app: Fastify) {
                 active: false,
                 lastActiveAt: new Date(now),
                 subsessionStatus: 'archived',
+                hibernatedMachineId: null,
+                hibernatedAt: null,
             },
         });
+        notifyDaemonDeleteHibernatedSnapshot(userId, existing.hibernatedMachineId, subsessionId);
 
-        const sessionActivity = buildSessionActivityEphemeral(subsessionId, false, now, false);
+        const sessionActivity = buildSessionActivityEphemeral(subsessionId, false, now, false, false, null);
         eventRouter.emitEphemeral({
             userId,
             payload: sessionActivity,

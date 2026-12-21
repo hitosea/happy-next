@@ -581,6 +581,24 @@ export class ApiMachineClient {
     }
 
     private wakeHibernatedSessionHandler?: (sessionId: string) => Promise<{ ok: boolean; reason?: string; error?: string }>;
+    private readonly inPlaceSessionLocks = new Map<string, { lock: AsyncLock; refs: number }>();
+
+    private async withInPlaceSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+        let entry = this.inPlaceSessionLocks.get(sessionId);
+        if (!entry) {
+            entry = { lock: new AsyncLock(), refs: 0 };
+            this.inPlaceSessionLocks.set(sessionId, entry);
+        }
+        entry.refs += 1;
+        try {
+            return await entry.lock.inLock(fn);
+        } finally {
+            entry.refs -= 1;
+            if (entry.refs === 0 && this.inPlaceSessionLocks.get(sessionId) === entry) {
+                this.inPlaceSessionLocks.delete(sessionId);
+            }
+        }
+    }
 
     setWakeHibernatedSessionHandler(
         handler: (sessionId: string) => Promise<{ ok: boolean; reason?: string; error?: string }>
@@ -706,37 +724,39 @@ export class ApiMachineClient {
                 resolvedResumeId = rolloutPath;
             }
 
-            logger.debug(`[API MACHINE] Resuming session ${sessionId} in place (agent=${agent}, cwd=${directory})`);
+            return this.withInPlaceSessionLock(sessionId, async () => {
+                logger.debug(`[API MACHINE] Resuming session ${sessionId} in place (agent=${agent}, cwd=${directory})`);
 
-            const result = await spawnSession({
-                directory,
-                agent: agent as 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder',
-                qoderBuild,
-                machineId: this.machine.id,
-                approvedNewDirectoryCreation: false,
-                resumeSessionId: resolvedResumeId,
-                skipForkSession: true,
-                appendSystemPrompt,
-                ...(mcpServers?.length ? { mcpServers } : {}),
-                environmentVariables: {
-                    [WAKE_SESSION_TAG_ENV]: sessionTag,
-                    [WAKE_IN_PLACE_ENV]: '1',
-                    ...(encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: encryptionKeyBase64 } : {}),
-                    ...(permissionMode ? { [INITIAL_PERMISSION_MODE_ENV]: permissionMode } : {}),
-                    ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
-                },
+                const result = await spawnSession({
+                    directory,
+                    agent: agent as 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder',
+                    qoderBuild,
+                    machineId: this.machine.id,
+                    approvedNewDirectoryCreation: false,
+                    resumeSessionId: resolvedResumeId,
+                    skipForkSession: true,
+                    appendSystemPrompt,
+                    ...(mcpServers?.length ? { mcpServers } : {}),
+                    environmentVariables: {
+                        [WAKE_SESSION_TAG_ENV]: sessionTag,
+                        [WAKE_IN_PLACE_ENV]: '1',
+                        ...(encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: encryptionKeyBase64 } : {}),
+                        ...(permissionMode ? { [INITIAL_PERMISSION_MODE_ENV]: permissionMode } : {}),
+                        ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
+                    },
+                });
+
+                if (result.type === 'success') {
+                    deleteHibernatedSessionSnapshot(sessionId);
+                    return { type: 'success', sessionId: result.sessionId };
+                }
+
+                return {
+                    type: 'error',
+                    reason: result.type === 'requestToApproveDirectoryCreation' ? 'directory_not_found' : 'spawn_failed',
+                    errorMessage: result.type === 'error' ? result.errorMessage : `Directory not found: ${directory}`,
+                };
             });
-
-            if (result.type === 'success') {
-                deleteHibernatedSessionSnapshot(sessionId);
-                return { type: 'success', sessionId: result.sessionId };
-            }
-
-            return {
-                type: 'error',
-                reason: result.type === 'requestToApproveDirectoryCreation' ? 'directory_not_found' : 'spawn_failed',
-                errorMessage: result.type === 'error' ? result.errorMessage : `Directory not found: ${directory}`,
-            };
         });
 
         // Register spawn session handler
@@ -1933,7 +1953,7 @@ export class ApiMachineClient {
                 return;
             }
             try {
-                const res = await this.wakeHibernatedSessionHandler(sessionId);
+                const res = await this.withInPlaceSessionLock(sessionId, () => this.wakeHibernatedSessionHandler!(sessionId));
                 callback?.(res);
             } catch (error) {
                 callback?.({

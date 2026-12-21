@@ -1,6 +1,7 @@
 import { eventRouter } from "@/app/events/eventRouter";
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
 import { listSessionIdsWithDueScheduledMessages } from "@/app/session/pendingMessageService";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
 import { db } from "@/storage/db";
 import { delay } from "@/utils/delay";
 import { forever } from "@/utils/forever";
@@ -19,7 +20,7 @@ async function dispatchDueScheduledMessages(): Promise<void> {
     for (const sessionId of sessionIds) {
         const session = await db.session.findUnique({
             where: { id: sessionId },
-            select: { accountId: true },
+            select: { accountId: true, hibernatedMachineId: true },
         });
         if (!session) {
             continue;
@@ -30,7 +31,13 @@ async function dispatchDueScheduledMessages(): Promise<void> {
             connection.connectionType === "session-scoped" && connection.sessionId === sessionId
         ));
         if (!cliOnline) {
-            continue;
+            if (!session.hibernatedMachineId) {
+                continue;
+            }
+            const wakeResult = await ensureSessionAwake(session.accountId, sessionId);
+            if (!wakeResult.ok) {
+                continue;
+            }
         }
 
         try {

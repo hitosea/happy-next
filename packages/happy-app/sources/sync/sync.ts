@@ -5732,7 +5732,8 @@ class Sync {
                 if (isMinorActivityHeartbeat(session, update) && !this.heldIdleActivity.has(sessionId)) {
                     continue;
                 }
-                if (shouldInvalidateGitStatusOnActivityTransition(session.active, update.active)) {
+                const wokeFromHibernation = Boolean(session.hibernated) && update.hibernated === false;
+                if (shouldInvalidateGitStatusOnActivityTransition(session.active, update.active) || wokeFromHibernation) {
                     recoveredSessionIds.push(sessionId);
                 }
                 // Messages reach the list through decryption and a paced dispatch queue, while
@@ -5744,7 +5745,13 @@ class Sync {
                     const alreadyHeld = this.heldIdleActivity.has(sessionId);
                     this.heldIdleActivity.set(sessionId, update);
                     if (!alreadyHeld) this.releaseHeldIdleActivity(sessionId);
-                    sessions.push({ ...session, active: update.active, activeAt: update.activeAt });
+                    sessions.push({
+                        ...session,
+                        active: update.active,
+                        activeAt: update.activeAt,
+                        ...(update.hibernated !== undefined ? { hibernated: update.hibernated } : {}),
+                        ...(update.hibernatedAt !== undefined ? { hibernatedAt: update.hibernatedAt } : {}),
+                    });
                     continue;
                 }
                 this.heldIdleActivity.delete(sessionId);
@@ -5763,7 +5770,9 @@ class Sync {
                     sessionId,
                     update.active,
                     update.activeAt,
-                    update.thinking ?? false
+                    update.thinking ?? false,
+                    update.hibernated,
+                    update.hibernatedAt
                 );
             }
         }
@@ -5795,7 +5804,15 @@ class Sync {
             const session = storage.getState().sessions[sessionId];
             if (!held || this.hasQueuedSessionMessages(sessionId)) return;
             this.heldIdleActivity.delete(sessionId);
-            if (session) this.applySessions([{ ...session, thinking: false, thinkingAt: held.activeAt }]);
+            if (session) {
+                this.applySessions([{
+                    ...session,
+                    thinking: false,
+                    thinkingAt: held.activeAt,
+                    ...(held.hibernated !== undefined ? { hibernated: held.hibernated } : {}),
+                    ...(held.hibernatedAt !== undefined ? { hibernatedAt: held.hibernatedAt } : {}),
+                }]);
+            }
         }).then(() => {
             if (this.heldIdleActivity.has(sessionId) && storage.getState().sessions[sessionId]) {
                 this.releaseHeldIdleActivity(sessionId);

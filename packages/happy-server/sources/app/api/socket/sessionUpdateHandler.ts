@@ -1,8 +1,9 @@
 import { sessionAliveEventsCounter, websocketEventsCounter } from "@/app/monitoring/metrics2";
 import { activityCache } from "@/app/presence/sessionCache";
 import { isSessionThinking, updateThinkingState } from "@/app/presence/sessionTurnRuntime";
-import { ensureSessionAwake, notifyDaemonDeleteHibernatedSnapshot } from "@/app/session/sessionWakeService";
+import { ensureSessionAwake, markSessionEndedOnServer } from "@/app/session/sessionWakeService";
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
+import { hasDispatchablePendingMessage } from "@/app/session/pendingMessageService";
 import { buildMessageDeliveryClearedEphemeral, buildMessageDeliveryErrorEphemeral, buildMessageErrorEphemeral, buildMessageSyncingEphemeral, buildMessageSyncedEphemeral, buildNewMessageUpdate, buildSessionActivityEphemeral, buildUpdateSessionUpdate, ClientConnection, eventRouter } from "@/app/events/eventRouter";
 import { db } from "@/storage/db";
 import { allocateSessionSeq } from "@/storage/seq";
@@ -671,27 +672,11 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                 return;
             }
 
-            activityCache.markSessionEnded(sid, t);
-
-            // Update last active at
-            await db.session.update({
-                where: { id: sid },
-                data: {
-                    lastActiveAt: new Date(t),
-                    active: false,
-                    hibernatedMachineId: null,
-                    hibernatedAt: null,
-                }
-            });
-            notifyDaemonDeleteHibernatedSnapshot(userId, session.hibernatedMachineId, sid);
-
-            // Emit session activity update to owner and shared users
-            const sessionActivity = buildSessionActivityEphemeral(sid, false, t, false, false, null);
-            eventRouter.emitEphemeralToSessionSubscribers({
-                ownerId: userId,
+            await markSessionEndedOnServer({
+                userId,
                 sessionId: sid,
-                payload: sessionActivity,
-                recipientFilter: { type: 'user-scoped-only' }
+                hibernatedMachineId: session.hibernatedMachineId,
+                endedAtMs: t,
             });
         } catch (error) {
             log({ module: 'websocket', level: 'error' }, `Error in session-end: ${error}`);
@@ -718,7 +703,7 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                     return;
                 }
 
-                const [session, machine, waitingCount] = await Promise.all([
+                const [session, machine, waitingCount, hasPendingDispatchable] = await Promise.all([
                     db.session.findUnique({ where: { id: sid, accountId: userId } }),
                     db.machine.findFirst({ where: { id: machineId, accountId: userId }, select: { id: true } }),
                     db.sessionMessageDeliveryIssue.count({
@@ -727,6 +712,7 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                             sessionMessage: { sessionId: sid },
                         },
                     }),
+                    hasDispatchablePendingMessage(sid),
                 ]);
 
                 if (!session || !machine) {
@@ -734,7 +720,7 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                     return;
                 }
 
-                if (waitingCount > 0) {
+                if (waitingCount > 0 || hasPendingDispatchable) {
                     callback?.({ ok: false, reason: 'busy' });
                     return;
                 }

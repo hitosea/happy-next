@@ -8,6 +8,8 @@ import { logger } from '@/ui/logger';
 export const WAKE_SESSION_TAG_ENV = 'HAPPY_WAKE_SESSION_TAG';
 export const WAKE_IN_PLACE_ENV = 'HAPPY_WAKE_IN_PLACE';
 export const WAKE_ENCRYPTION_KEY_ENV = 'HAPPY_WAKE_ENCRYPTION_KEY';
+export const WAKE_MODEL_MODE_ENV = 'HAPPY_WAKE_MODEL_MODE';
+export const WAKE_EFFORT_ENV = 'HAPPY_WAKE_EFFORT';
 
 export const HibernatedAgentSchema = z.enum([
     'claude',
@@ -30,6 +32,8 @@ export const HibernatedSessionSnapshotSchema = z.object({
     nativeSessionId: z.string().min(1).optional(),
     permissionMode: z.string().min(1).optional(),
     modelMode: z.string().min(1).optional(),
+    reasoningEffort: z.string().min(1).optional(),
+    appendSystemPrompt: z.string().min(1).optional(),
     extraEnv: z.record(z.string(), z.string()).optional(),
     hibernatedAt: z.number().int().nonnegative(),
 });
@@ -46,10 +50,10 @@ const SAFE_SESSION_ENV_PREFIXES = [
     'HAPPY_EXTRA_MCP_SERVERS',
     'HAPPY_INITIAL_PERMISSION_MODE',
     'HAPPY_INITIAL_NOTIFICATIONS_MUTED',
-    'HAPPY_SESSION_TITLE',
     'HAPPY_QODER_BUILD',
     'CODEX_HOME',
     'CLAUDE_CONFIG_DIR',
+    'CLAUDE_CODE_OAUTH_TOKEN',
     'ANTHROPIC_',
     'OPENAI_',
     'DEEPSEEK_',
@@ -61,6 +65,9 @@ const EXCLUDED_SESSION_ENV_KEYS = new Set([
     WAKE_SESSION_TAG_ENV,
     WAKE_IN_PLACE_ENV,
     WAKE_ENCRYPTION_KEY_ENV,
+    WAKE_MODEL_MODE_ENV,
+    WAKE_EFFORT_ENV,
+    'HAPPY_SESSION_TITLE',
     'HAPPY_CLAUDE_BACKFILL',
     'HAPPY_CLAUDE_BACKFILL_MAX_USER_MESSAGES',
     'HAPPY_CODEX_BACKFILL',
@@ -88,6 +95,18 @@ export function isWakeInPlace(env: NodeJS.ProcessEnv = process.env): boolean {
 export function resolveSessionTag(env: NodeJS.ProcessEnv = process.env): string {
     const wakeTag = env[WAKE_SESSION_TAG_ENV]?.trim();
     return wakeTag || randomUUID();
+}
+
+export function takeWakeModelMode(env: NodeJS.ProcessEnv = process.env): string | null {
+    const value = env[WAKE_MODEL_MODE_ENV]?.trim();
+    delete env[WAKE_MODEL_MODE_ENV];
+    return value && value !== 'default' ? value : null;
+}
+
+export function takeWakeEffort(env: NodeJS.ProcessEnv = process.env): string | null {
+    const value = env[WAKE_EFFORT_ENV]?.trim();
+    delete env[WAKE_EFFORT_ENV];
+    return value || null;
 }
 
 export function captureHibernationExtraEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> | undefined {
@@ -131,6 +150,30 @@ export function deleteHibernatedSessionSnapshot(sessionId: string): void {
     } catch (error) {
         logger.debug(`[hibernatedSessions] Failed to delete snapshot for ${sessionId}:`, error);
     }
+}
+
+/**
+ * Returns true when an exiting daemon child process handed off its session via hibernation
+ * or in-place restart, so daemon exit cleanup scripts (e.g. worktree cleanup) must be skipped.
+ */
+export function isHibernatedOrReplacedChildExit(
+    exitedPid: number,
+    happySessionId: string | undefined,
+    trackedSessions: Iterable<{ pid: number; happySessionId?: string }>,
+    hasSnapshot: (sessionId: string) => boolean = (id) => readHibernatedSessionSnapshot(id) !== null,
+): boolean {
+    if (!happySessionId) {
+        return false;
+    }
+    if (hasSnapshot(happySessionId)) {
+        return true;
+    }
+    for (const tracked of trackedSessions) {
+        if (tracked.pid !== exitedPid && tracked.happySessionId === happySessionId) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export function pruneStaleHibernatedSnapshots(maxAgeMs: number = SNAPSHOT_MAX_AGE_MS): number {

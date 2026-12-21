@@ -198,6 +198,7 @@ export const ca: TranslationStructure = {
         disconnected: 'desconnectat',
         error: 'error',
         online: 'en línia',
+        onlineHibernated: 'en línia · hibernada',
         loading: 'carregant…',
         refreshing: 'actualitzant...',
         refreshFailed: 'actualització fallida',

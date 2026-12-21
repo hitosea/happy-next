@@ -199,6 +199,7 @@ export const zhHant: TranslationStructure = {
         disconnected: '已中斷連線',
         error: '錯誤',
         online: '線上',
+        onlineHibernated: '線上 · 休眠中',
         loading: '載入中…',
         refreshing: '重新整理中...',
         refreshFailed: '重新整理失敗',

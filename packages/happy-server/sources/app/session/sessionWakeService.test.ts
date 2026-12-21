@@ -48,6 +48,7 @@ vi.mock('@/storage/db', () => ({
 
 vi.mock('@/utils/log', () => ({ log: vi.fn() }));
 vi.mock('@/utils/randomKeyNaked', () => ({ randomKeyNaked: () => 'rand' }));
+vi.mock('@/app/presence/sessionCache', () => ({ activityCache: { markSessionEnded: vi.fn() } }));
 
 import { ensureSessionAwake, handleSessionCliConnected, waitForCliSocketDisconnect } from './sessionWakeService';
 
@@ -91,7 +92,7 @@ describe('sessionWakeService', () => {
             return set;
         });
 
-        mockSessionFindFirst.mockResolvedValue({ id: 'sess-wake', hibernatedMachineId: 'm-1' });
+        mockSessionFindFirst.mockResolvedValue({ id: 'sess-wake', active: true, hibernatedMachineId: 'm-1' });
         mockSessionUpdateMany.mockResolvedValue({ count: 1 });
         mockMessageFindMany.mockResolvedValue([
             { id: 'msg-1', seq: 5, content: { t: 'encrypted', c: 'abc' }, localId: 'loc-1', sentBy: 'u1', sentByName: null, createdAt: new Date(), updatedAt: new Date() },
@@ -118,7 +119,7 @@ describe('sessionWakeService', () => {
                 socket: { connected: true, timeout: () => ({ emitWithAck }) },
             },
         ]));
-        mockSessionFindFirst.mockResolvedValue({ id: 'sess-missing', hibernatedMachineId: 'm-1' });
+        mockSessionFindFirst.mockResolvedValue({ id: 'sess-missing', active: true, hibernatedMachineId: 'm-1' });
         mockSessionUpdateMany.mockResolvedValue({ count: 1 });
 
         const result = await ensureSessionAwake('u1', 'sess-missing');
@@ -144,5 +145,22 @@ describe('sessionWakeService', () => {
 
         const disconnected = await waitForCliSocketDisconnect('u1', 'sess-upgrade', 1000);
         expect(disconnected).toBe(true);
+    });
+
+    it('refuses to wake an archived/inactive session even if hibernatedMachineId is still set', async () => {
+        const emitWithAck = vi.fn();
+        mockGetConnections.mockReturnValue(new Set([
+            {
+                connectionType: 'machine-scoped',
+                machineId: 'm-1',
+                userId: 'u1',
+                socket: { connected: true, timeout: () => ({ emitWithAck }) },
+            },
+        ]));
+        mockSessionFindFirst.mockResolvedValue({ id: 'sess-archived', active: false, hibernatedMachineId: 'm-1' });
+
+        const result = await ensureSessionAwake('u1', 'sess-archived');
+        expect(result).toEqual({ ok: false, reason: 'not_hibernated' });
+        expect(emitWithAck).not.toHaveBeenCalled();
     });
 });

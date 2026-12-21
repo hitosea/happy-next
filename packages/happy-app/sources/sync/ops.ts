@@ -1502,6 +1502,16 @@ async function persistArchivedLifecycle(sessionId: string): Promise<void> {
     if (latest) storage.getState().applySessions([{ ...latest, metadata: written.metadata, metadataVersion: written.version }]);
 }
 
+async function endSessionOnServer(sessionId: string): Promise<void> {
+    try {
+        await apiSocket.request(`/v1/sessions/${encodeURIComponent(sessionId)}/end`, {
+            method: 'POST',
+        });
+    } catch {
+        // Best-effort: older servers may not expose /end yet, and persistArchivedLifecycle still records archive.
+    }
+}
+
 /**
  * Keep Happy's stop-based archive behavior, then synchronize Codex's native history.
  * Archiving records the user's decision, which does not depend on reaching the process: the
@@ -1509,16 +1519,26 @@ async function persistArchivedLifecycle(sessionId: string): Promise<void> {
  */
 export async function sessionArchive(
     sessionId: string,
+    options?: { wasActive?: boolean; wasHibernated?: boolean },
 ): Promise<{ success: boolean; message?: string; nativeArchiveError?: string; archiveMetadataError?: string }> {
-    const metadata = storage.getState().sessions[sessionId]?.metadata;
-    const stopped = await sessionKill(sessionId);
-    // No process answers for the session: it is gone (killed, or its machine dropped), or cut off
-    // from the server, which can still list it as live for up to 10 minutes after. Either way there
-    // is nothing to stop from here, so archiving it is only the lifecycle mark; a process that was
-    // only cut off stops itself once it reconnects and sees the mark (the CLI's onArchived).
+    const session = storage.getState().sessions[sessionId];
+    const metadata = session?.metadata;
+    const wasHibernated = Boolean(options?.wasHibernated ?? session?.hibernated);
+    const wasActive = Boolean(options?.wasActive ?? session?.active);
+    const stopped = wasHibernated
+        ? { success: false, message: 'RPC method not available' }
+        : await sessionKill(sessionId);
+    // No process answers for the session: it is gone (killed, hibernated, or its machine dropped), or
+    // cut off from the server, which can still list it as live for up to 10 minutes after. Either way
+    // there is nothing to stop from here, so archiving it clears server active/hibernated state and
+    // records the lifecycle mark; a process that was only cut off stops itself once it reconnects and
+    // sees the mark (the CLI's onArchived).
     const processGone = !stopped.success && isRpcMethodNotAvailable(stopped.message);
     // With no stop to fall back on, a lost write is the archive failing.
     const archiveWithoutProcess = async (nativeArchiveError?: string) => {
+        if (wasHibernated || wasActive) {
+            await endSessionOnServer(sessionId);
+        }
         try {
             await persistArchivedLifecycle(sessionId);
         } catch (error) {

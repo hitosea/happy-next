@@ -61,4 +61,20 @@ describe('gitStatusSessionSelection', () => {
 
         expect(selected?.sessionId).toBe('newer-offline');
     });
+
+    it('prefers a non-hibernated active session over a hibernated session with a newer activeAt', () => {
+        const liveSession = createSession('live-active', true, 100);
+        const hibernatedSession: Session = {
+            ...createSession('hibernated-active', true, 500),
+            hibernated: true,
+            hibernatedAt: 500,
+        };
+
+        const selected = selectPreferredGitStatusSession([
+            { sessionId: hibernatedSession.id, session: hibernatedSession },
+            { sessionId: liveSession.id, session: liveSession },
+        ], 'machine-1:/repo');
+
+        expect(selected?.sessionId).toBe('live-active');
+    });
 });

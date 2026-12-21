@@ -267,4 +267,42 @@ describe('stop-based archive with Codex native synchronization', () => {
         await machineDuplicateCodexSession('m1', 'native-1', 'message-1', { timeoutMs: 45000 });
         expect(mocks.machineRPC).toHaveBeenCalledWith('m1', 'codex-duplicate-session', { codexSessionId: 'native-1', truncateBeforeUuid: 'message-1' }, 45000);
     });
+
+    it('ends a hibernated non-Codex session on the server without calling killSession RPC', async () => {
+        mocks.getState.mockReturnValue({
+            sessions: {
+                s1: { id: 's1', active: true, hibernated: true, metadataVersion: 2, metadata: { flavor: 'claude' } },
+            },
+        });
+        mocks.request.mockResolvedValue({ ok: true });
+
+        expect(await sessionArchive('s1')).toEqual({ success: true });
+        expect(mocks.sessionRPC).not.toHaveBeenCalled();
+        expect(mocks.request).toHaveBeenCalledWith('/v1/sessions/s1/end', { method: 'POST' });
+        expect(mocks.emitWithAck).toHaveBeenCalledWith('update-metadata', {
+            sid: 's1',
+            expectedVersion: 2,
+            metadata: JSON.stringify({ flavor: 'claude', lifecycleState: 'archived', lifecycleStateSince: 1_000 }),
+        });
+    });
+
+    it('ends a hibernated Codex session on the server after native archive without calling killSession RPC', async () => {
+        mocks.getState.mockReturnValue({
+            sessions: {
+                s1: {
+                    id: 's1',
+                    active: true,
+                    hibernated: true,
+                    metadataVersion: 4,
+                    metadata: { flavor: 'codex', machineId: 'm1', codexSessionId: 'native-1', lifecycleState: 'running' },
+                },
+            },
+        });
+        mocks.request.mockResolvedValue({ ok: true });
+
+        expect(await sessionArchive('s1')).toEqual({ success: true });
+        expect(mocks.sessionRPC).not.toHaveBeenCalled();
+        expect(mocks.machineRPC).toHaveBeenCalledWith('m1', 'codex-archive-session', { sessionId: 's1', nativeSessionId: 'native-1' }, 120_000);
+        expect(mocks.request).toHaveBeenCalledWith('/v1/sessions/s1/end', { method: 'POST' });
+    });
 });

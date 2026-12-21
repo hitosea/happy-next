@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
+import { areSessionsShallowEqual } from "./sessionShallowEqual";
 import type { DecryptedScheduledTask, DecryptedScheduledTaskRun, ScheduledTaskRunsPage } from "./apiScheduledTasks";
 import {
     appendScheduledTaskRunsPage,
@@ -318,7 +319,7 @@ interface StorageState {
     applySharedSessions: (sessions: Session[]) => void;
     addSharedSession: (session: Session) => void;
     updateSharedSessionAccessLevel: (sessionId: string, accessLevel: 'view' | 'edit' | 'admin') => void;
-    updateSharedSessionActivity: (sessionId: string, active: boolean, activeAt: number, thinking: boolean) => void;
+    updateSharedSessionActivity: (sessionId: string, active: boolean, activeAt: number, thinking: boolean, hibernated?: boolean, hibernatedAt?: number | null) => void;
     removeSharedSession: (sessionId: string) => void;
     // User cache methods
     applyUsers: (users: Record<string, UserProfile | null>) => void;
@@ -454,31 +455,6 @@ function buildSessionListViewData(
     }
 
     return listData;
-}
-
-function areSessionsShallowEqual(a: Session, b: Session): boolean {
-    return (
-        a.id === b.id &&
-        a.seq === b.seq &&
-        a.createdAt === b.createdAt &&
-        a.updatedAt === b.updatedAt &&
-        a.active === b.active &&
-        a.activeAt === b.activeAt &&
-        a.metadata === b.metadata &&
-        a.metadataVersion === b.metadataVersion &&
-        a.agentState === b.agentState &&
-        a.agentStateVersion === b.agentStateVersion &&
-        a.thinking === b.thinking &&
-        a.thinkingAt === b.thinkingAt &&
-        a.awaitingResponseSince === b.awaitingResponseSince &&
-        a.messageSyncing === b.messageSyncing &&
-        a.presence === b.presence &&
-        a.permissionMode === b.permissionMode &&
-        a.modelMode === b.modelMode &&
-        a.fastMode === b.fastMode &&
-        a.latestUsage === b.latestUsage &&
-        a.isShared === b.isShared
-    );
 }
 
 function hasReferenceMapChanges<T>(prev: Record<string, T>, next: Record<string, T>): boolean {
@@ -773,6 +749,7 @@ export const storage = create<StorageState>()((set, get) => {
                     // Preserve optimistic archive state
                     active: finalActive,
                     activeAt: isPreservingArchive ? existing!.activeAt : session.activeAt,
+                    ...(isArchived ? { hibernated: false, hibernatedAt: null } : {}),
                     // A fetch that raced a live new-message update must not roll the time back
                     lastMessageAt: Math.max(existing?.lastMessageAt ?? 0, session.lastMessageAt ?? 0) || null,
                     // Use existing metadata/agentState if their versions are higher
@@ -1836,6 +1813,7 @@ export const storage = create<StorageState>()((set, get) => {
                 ...session,
                 active,
                 activeAt: nextActiveAt,
+                ...(!active ? { hibernated: false, hibernatedAt: null } : {}),
                 presence: resolveSessionOnlineState({ active, activeAt: nextActiveAt }),
             };
 
@@ -1917,7 +1895,7 @@ export const storage = create<StorageState>()((set, get) => {
             if (!session) return;
             const flavor = session.metadata?.flavor;
             const agentType = resolveSessionModeAgentType(session.metadata);
-            if (flavor === 'claude' || flavor === 'gemini' || flavor === 'qoder' || flavor === 'antigravity' || flavor === 'deepseek') {
+            if (!session.hibernated && (flavor === 'claude' || flavor === 'gemini' || flavor === 'qoder' || flavor === 'antigravity' || flavor === 'deepseek')) {
                 const previousMode = session.permissionMode || 'default';
                 void sync.changePermissionMode(sessionId, mode).then((result) => {
                     // The CLI refused a mode it cannot run: go back to the one it keeps running,
@@ -2197,14 +2175,31 @@ export const storage = create<StorageState>()((set, get) => {
                 sessionListViewData: buildSessionListViewData(state.sessions, newSharedSessions)
             };
         }),
-        updateSharedSessionActivity: (sessionId, active, activeAt, thinking) => set((state) => {
+        updateSharedSessionActivity: (sessionId, active, activeAt, thinking, hibernated, hibernatedAt) => set((state) => {
             const session = state.sharedSessions[sessionId];
             if (!session) return state;
             const presence = resolveSessionOnlineState({ active, activeAt });
-            if (session.active === active && session.activeAt === activeAt && session.thinking === thinking) return state;
+            const nextHibernated = hibernated !== undefined ? hibernated : session.hibernated;
+            const nextHibernatedAt = hibernatedAt !== undefined ? hibernatedAt : session.hibernatedAt;
+            if (
+                session.active === active
+                && session.activeAt === activeAt
+                && session.thinking === thinking
+                && session.hibernated === nextHibernated
+                && session.hibernatedAt === nextHibernatedAt
+            ) return state;
             const newSharedSessions = {
                 ...state.sharedSessions,
-                [sessionId]: { ...session, active, activeAt, thinking, thinkingAt: activeAt, presence }
+                [sessionId]: {
+                    ...session,
+                    active,
+                    activeAt,
+                    thinking,
+                    thinkingAt: activeAt,
+                    presence,
+                    ...(hibernated !== undefined ? { hibernated } : {}),
+                    ...(hibernatedAt !== undefined ? { hibernatedAt } : {}),
+                }
             };
             return {
                 ...state,

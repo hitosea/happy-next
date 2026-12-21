@@ -121,6 +121,10 @@ export class SideQuestionRpcController {
 
   constructor(private readonly provider: SideQuestionProvider) {}
 
+  hasActiveRun(): boolean {
+    return this.activeRun !== null;
+  }
+
   private runLifecycleOp<T>(fn: () => Promise<T>): Promise<T> {
     const prev = this.pendingLifecycleOp;
     const run = prev ? prev.then(fn, fn) : (async () => await fn())();

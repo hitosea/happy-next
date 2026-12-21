@@ -9,7 +9,7 @@ import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
 import { allocateUserSeq } from "@/storage/seq";
 import { sessionDelete } from "@/app/session/sessionDelete";
-import { ensureSessionAwake, waitForCliSocketDisconnect } from "@/app/session/sessionWakeService";
+import { ensureSessionAwake, markSessionEndedOnServer, waitForCliSocketDisconnect } from "@/app/session/sessionWakeService";
 import { invokeUserRpc } from "@/app/api/socket/rpcRegistry";
 import { canViewSession } from "@/app/share/accessControl";
 import { emitSessionCapabilitiesUpdate, updateSessionCapabilitiesAtomic } from "@/app/session/sessionCapabilities";
@@ -289,7 +289,10 @@ export function sessionRoutes(app: Fastify) {
             where: {
                 accountId: userId,
                 active: true,
-                lastActiveAt: { gt: new Date(Date.now() - 1000 * 60 * 15) /* 15 minutes */ }
+                OR: [
+                    { lastActiveAt: { gt: new Date(Date.now() - 1000 * 60 * 15) /* 15 minutes */ } },
+                    { hibernatedMachineId: { not: null } },
+                ],
             },
             orderBy: { lastActiveAt: 'desc' },
             take: limit,
@@ -305,6 +308,8 @@ export function sessionRoutes(app: Fastify) {
                 dataEncryptionKey: true,
                 active: true,
                 lastActiveAt: true,
+                hibernatedMachineId: true,
+                hibernatedAt: true,
                 lastMessageAt: true,
             }
         });
@@ -317,6 +322,8 @@ export function sessionRoutes(app: Fastify) {
                 updatedAt: v.updatedAt.getTime(),
                 active: v.active,
                 activeAt: v.lastActiveAt.getTime(),
+                hibernated: Boolean(v.hibernatedMachineId),
+                hibernatedAt: v.hibernatedAt?.getTime() ?? null,
                 lastMessageAt: v.lastMessageAt?.getTime() ?? null,
                 metadata: v.metadata,
                 metadataVersion: v.metadataVersion,
@@ -389,6 +396,8 @@ export function sessionRoutes(app: Fastify) {
                 dataEncryptionKey: true,
                 active: true,
                 lastActiveAt: true,
+                hibernatedMachineId: true,
+                hibernatedAt: true,
                 lastMessageAt: true,
             }
         });
@@ -412,6 +421,8 @@ export function sessionRoutes(app: Fastify) {
                 updatedAt: v.updatedAt.getTime(),
                 active: v.active,
                 activeAt: v.lastActiveAt.getTime(),
+                hibernated: Boolean(v.hibernatedMachineId),
+                hibernatedAt: v.hibernatedAt?.getTime() ?? null,
                 lastMessageAt: v.lastMessageAt?.getTime() ?? null,
                 metadata: v.metadata,
                 metadataVersion: v.metadataVersion,
@@ -499,6 +510,8 @@ export function sessionRoutes(app: Fastify) {
                     dataEncryptionKey: session.dataEncryptionKey ? Buffer.from(session.dataEncryptionKey).toString('base64') : null,
                     active: session.active,
                     activeAt: session.lastActiveAt.getTime(),
+                    hibernated: Boolean(session.hibernatedMachineId),
+                    hibernatedAt: session.hibernatedAt?.getTime() ?? null,
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
                     createdAt: session.createdAt.getTime(),
                     updatedAt: session.updatedAt.getTime(),
@@ -595,6 +608,8 @@ export function sessionRoutes(app: Fastify) {
                     dataEncryptionKey: session.dataEncryptionKey ? Buffer.from(session.dataEncryptionKey).toString('base64') : null,
                     active: session.active,
                     activeAt: session.lastActiveAt.getTime(),
+                    hibernated: Boolean(session.hibernatedMachineId),
+                    hibernatedAt: session.hibernatedAt?.getTime() ?? null,
                     lastMessageAt: session.lastMessageAt?.getTime() ?? null,
                     createdAt: session.createdAt.getTime(),
                     updatedAt: session.updatedAt.getTime(),
@@ -846,6 +861,42 @@ export function sessionRoutes(app: Fastify) {
 
         const result = await ensureSessionAwake(userId, sessionId);
         return reply.send(result);
+    });
+
+    // End a session on the server (used when archiving/stopping a hibernated or unreachable session
+    // that has no live CLI socket to emit `session-end` itself).
+    app.post('/v1/sessions/:sessionId/end', {
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+            }),
+        },
+        preHandler: app.authenticate,
+    }, async (request, reply) => {
+        const userId = request.userId;
+        const { sessionId } = request.params;
+
+        const session = await db.session.findFirst({
+            where: {
+                id: sessionId,
+                accountId: userId,
+            },
+            select: {
+                id: true,
+                hibernatedMachineId: true,
+            },
+        });
+        if (!session) {
+            return reply.code(404).send({ ok: false, error: 'Session not found or not owned by user' });
+        }
+
+        await markSessionEndedOnServer({
+            userId,
+            sessionId,
+            hibernatedMachineId: session.hibernatedMachineId,
+        });
+
+        return reply.send({ ok: true });
     });
 
     // Fetch owner-only resume metadata (`tag`, hibernation/subsession status) for seamless in-place session revival

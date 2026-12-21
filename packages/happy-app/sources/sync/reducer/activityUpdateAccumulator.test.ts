@@ -488,6 +488,45 @@ describe('ActivityUpdateAccumulator Smart Debounce', () => {
                 new Map([['session1', update3]])
             );
         });
+        it('flushes immediately when hibernated state changes without waiting for debounce', () => {
+            const online: ApiEphemeralActivityUpdate = {
+                type: 'activity',
+                id: 'session1',
+                active: true,
+                activeAt: 1000,
+                thinking: false,
+                hibernated: false,
+                hibernatedAt: null,
+            };
+            accumulator.addUpdate(online);
+            expect(mockFlushHandler).toHaveBeenCalledTimes(1);
+
+            const hibernated: ApiEphemeralActivityUpdate = {
+                type: 'activity',
+                id: 'session1',
+                active: true,
+                activeAt: 1200,
+                thinking: false,
+                hibernated: true,
+                hibernatedAt: 1200,
+            };
+            accumulator.addUpdate(hibernated);
+            expect(mockFlushHandler).toHaveBeenCalledTimes(2);
+            expect(mockFlushHandler).toHaveBeenNthCalledWith(2, new Map([['session1', hibernated]]));
+
+            const woken: ApiEphemeralActivityUpdate = {
+                type: 'activity',
+                id: 'session1',
+                active: true,
+                activeAt: 1400,
+                thinking: false,
+                hibernated: false,
+                hibernatedAt: null,
+            };
+            accumulator.addUpdate(woken);
+            expect(mockFlushHandler).toHaveBeenCalledTimes(3);
+            expect(mockFlushHandler).toHaveBeenNthCalledWith(3, new Map([['session1', woken]]));
+        });
     });
 });
 describe('isMinorActivityHeartbeat', () => {

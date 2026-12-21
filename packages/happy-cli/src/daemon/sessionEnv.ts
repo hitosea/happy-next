@@ -29,6 +29,7 @@ const happyLegacySessionEnvKeys: readonly string[] = [
   'HAPPY_CODEX_RESUME_FILE',
   'HAPPY_CODEX_BACKFILL',
   'HAPPY_INITIAL_PERMISSION_MODE',
+  'HAPPY_INITIAL_NOTIFICATIONS_MUTED',
   QODER_BUILD_ENV,
   DEEPSEEK_STEER_PORT_ENV,
   DEEPSEEK_STEER_TOKEN_ENV,
@@ -70,9 +71,9 @@ export function dropSessionEnv(env: NodeJS.ProcessEnv): void {
   for (const key of happyLegacySessionEnvKeys) {
     delete env[key];
   }
-  // Session-scoped namespaces grow over time; clear both so a new field cannot leak.
+  // Session-scoped namespaces grow over time; clear them so new fields cannot leak.
   for (const key of Object.keys(env)) {
-    if (key.startsWith('HAPPY_SUBSESSION_')) {
+    if (key.startsWith('HAPPY_SUBSESSION_') || key.startsWith('HAPPY_WAKE_')) {
       delete env[key];
     } else if (key.startsWith('HAPPY_SESSION_') && !preservedHappySessionEnvKeys.has(key)) {
       delete env[key];

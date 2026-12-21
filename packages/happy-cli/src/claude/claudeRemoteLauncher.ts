@@ -676,6 +676,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 !exitReason &&
                 !session.thinking &&
                 !pending &&
+                !session.hasActiveSideQuestion?.() &&
                 session.queue.size() === 0 &&
                 currentQuery === null &&
                 session.sessionId !== null &&
@@ -685,12 +686,15 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 !exitReason &&
                 !session.thinking &&
                 !pending &&
+                !session.hasActiveSideQuestion?.() &&
                 session.queue.size() === 0 &&
                 Boolean(session.sessionTag) &&
                 Boolean(session.client.getMetadataSnapshot()?.machineId),
             buildSnapshot: () => {
                 const snapMeta = session.client.getMetadataSnapshot();
                 if (!session.sessionTag || !snapMeta?.machineId) return null;
+                const resolvedPermissionMode = lastActiveMode?.permissionMode ?? snapMeta.permissionMode ?? undefined;
+                const resolvedModelMode = lastActiveMode?.model ?? snapMeta.model ?? undefined;
                 return {
                     version: 1,
                     sessionId: session.client.sessionId,
@@ -699,8 +703,10 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     agent: 'claude',
                     cwd: session.path,
                     ...(session.sessionId ? { nativeSessionId: session.sessionId } : {}),
-                    ...(lastActiveMode?.permissionMode ? { permissionMode: lastActiveMode.permissionMode } : {}),
-                    ...(lastActiveMode?.model ? { modelMode: lastActiveMode.model } : {}),
+                    ...(resolvedPermissionMode ? { permissionMode: resolvedPermissionMode } : {}),
+                    ...(resolvedModelMode ? { modelMode: resolvedModelMode } : {}),
+                    ...(lastActiveMode?.reasoningEffort ? { reasoningEffort: lastActiveMode.reasoningEffort } : {}),
+                    ...(lastActiveMode?.appendSystemPrompt ? { appendSystemPrompt: lastActiveMode.appendSystemPrompt } : {}),
                     extraEnv: captureHibernationExtraEnv(),
                     hibernatedAt: Date.now(),
                 };

@@ -59,15 +59,26 @@ export function useSessionUpgrade(session: Session | null | undefined) {
         );
         if (!confirmed) return;
 
+        // Re-read the latest session snapshot after the confirmation dialog in case the
+        // session transitioned to hibernated (or started thinking) while the user decided.
+        const latestSession = storage.getState().sessions[session.id] ?? sessionRef.current ?? session;
+        if (latestSession.thinking) {
+            Modal.alert(
+                t('sessionInfo.cliUpgradeAvailable'),
+                t('sessionInfo.cliUpgradeSessionBusy')
+            );
+            return;
+        }
+
         // Set upgrading flag only after confirmation
         upgradingRef.current = true;
         setUpgrading(true);
-        storage.getState().setSessionUpgrading(session.id, true);
+        storage.getState().setSessionUpgrading(latestSession.id, true);
 
         try {
             // Fast path 1: Session is already hibernated — simply wake it in place with the latest CLI
-            if (session.hibernated === true) {
-                const wakeResult = await sessionWake(session.id);
+            if (latestSession.hibernated === true) {
+                const wakeResult = await sessionWake(latestSession.id);
                 if (wakeResult.ok) {
                     await sync.refreshSessions().catch(() => {});
                     return;

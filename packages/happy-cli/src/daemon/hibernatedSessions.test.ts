@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
     captureHibernationExtraEnv,
+    HibernatedSessionSnapshotSchema,
+    isHibernatedOrReplacedChildExit,
     isWakeInPlace,
     resolveSessionTag,
+    takeWakeEffort,
+    takeWakeModelMode,
+    WAKE_EFFORT_ENV,
     WAKE_IN_PLACE_ENV,
+    WAKE_MODEL_MODE_ENV,
     WAKE_SESSION_TAG_ENV,
 } from './hibernatedSessions';
 
@@ -20,14 +26,18 @@ describe('hibernatedSessions helpers', () => {
         expect(isWakeInPlace({})).toBe(false);
     });
 
-    it('captures safe session env vars and excludes transient wake/backfill/bridge vars', () => {
+    it('captures safe session env vars and excludes transient wake/backfill/bridge/title vars', () => {
         const captured = captureHibernationExtraEnv({
             HAPPY_WORKTREE_BASE_PATH: '/repo',
             HAPPY_EXTRA_MCP_SERVERS: '[]',
             ANTHROPIC_BASE_URL: 'https://api.example.com',
             CODEX_HOME: '/tmp/codex',
+            CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret',
+            HAPPY_SESSION_TITLE: 'Initial Title Should Not Overwrite Rename',
             [WAKE_SESSION_TAG_ENV]: 'should-skip',
             [WAKE_IN_PLACE_ENV]: '1',
+            [WAKE_MODEL_MODE_ENV]: 'gpt-5',
+            [WAKE_EFFORT_ENV]: 'high',
             HAPPY_CLAUDE_BACKFILL: '1',
             HAPPY_SESSION_BRIDGE_TOKEN: 'secret-bridge',
             PATH: '/usr/bin',
@@ -38,6 +48,73 @@ describe('hibernatedSessions helpers', () => {
             HAPPY_EXTRA_MCP_SERVERS: '[]',
             ANTHROPIC_BASE_URL: 'https://api.example.com',
             CODEX_HOME: '/tmp/codex',
+            CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret',
         });
+    });
+
+    it('takes and deletes wake model/effort env vars and parses v1 snapshots with optional fields', () => {
+        const env: NodeJS.ProcessEnv = {
+            [WAKE_MODEL_MODE_ENV]: 'claude-opus-4-6',
+            [WAKE_EFFORT_ENV]: 'high',
+        };
+        expect(takeWakeModelMode(env)).toBe('claude-opus-4-6');
+        expect(env[WAKE_MODEL_MODE_ENV]).toBeUndefined();
+        expect(takeWakeEffort(env)).toBe('high');
+        expect(env[WAKE_EFFORT_ENV]).toBeUndefined();
+        expect(takeWakeModelMode({ [WAKE_MODEL_MODE_ENV]: 'default' })).toBeNull();
+
+        const parsed = HibernatedSessionSnapshotSchema.parse({
+            version: 1,
+            sessionId: 'sess-1',
+            sessionTag: 'tag-1',
+            agent: 'antigravity',
+            cwd: '/repo',
+            modelMode: 'gemini-3-pro',
+            reasoningEffort: 'high',
+            appendSystemPrompt: 'Always respond concisely.',
+            hibernatedAt: 1000,
+        });
+        expect(parsed.reasoningEffort).toBe('high');
+        expect(parsed.appendSystemPrompt).toBe('Always respond concisely.');
+    });
+
+    it('identifies hibernated or in-place-restarted child exits to skip worktree cleanup', () => {
+        // Exited into idle hibernation: wake snapshot exists on disk
+        expect(
+            isHibernatedOrReplacedChildExit(
+                100,
+                'sess-1',
+                [{ pid: 100, happySessionId: 'sess-1' }],
+                (id) => id === 'sess-1',
+            ),
+        ).toBe(true);
+
+        // In-place restart race: new PID already replaced old PID and consumed the snapshot
+        expect(
+            isHibernatedOrReplacedChildExit(
+                100,
+                'sess-1',
+                [
+                    { pid: 100, happySessionId: 'sess-1' },
+                    { pid: 200, happySessionId: 'sess-1' },
+                ],
+                () => false,
+            ),
+        ).toBe(true);
+
+        // Normal permanent termination: no snapshot and no replacement PID
+        expect(
+            isHibernatedOrReplacedChildExit(
+                100,
+                'sess-1',
+                [{ pid: 100, happySessionId: 'sess-1' }],
+                () => false,
+            ),
+        ).toBe(false);
+
+        // Untracked session ID
+        expect(
+            isHibernatedOrReplacedChildExit(100, undefined, [{ pid: 100 }], () => true),
+        ).toBe(false);
     });
 });

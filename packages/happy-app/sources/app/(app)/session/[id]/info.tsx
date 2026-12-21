@@ -810,7 +810,9 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                                 fontWeight: '500',
                                 ...Typography.default()
                             }}>
-                                {sessionStatus.statusText}
+                                {session.hibernated && sessionStatus.state === 'waiting'
+                                    ? t('status.onlineHibernated')
+                                    : sessionStatus.statusText}
                             </Text>
                         </View>
                     </View>

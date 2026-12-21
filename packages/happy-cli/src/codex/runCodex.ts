@@ -1422,15 +1422,18 @@ export async function runCodex(opts: {
                 !shouldExit &&
                 !thinking &&
                 !pending &&
+                !sideQuestionController?.hasActiveRun() &&
                 messageQueue.size() === 0 &&
                 backend === null,
             canRestartInPlace: () =>
                 !shouldExit &&
                 !thinking &&
                 !pending &&
+                !sideQuestionController?.hasActiveRun() &&
                 messageQueue.size() === 0,
             buildSnapshot: () => {
-                const nativeSessionId = backend?.getSessionId() ?? storedSessionIdForResume ?? session.getMetadataSnapshot()?.codexSessionId ?? undefined;
+                const snapMeta = session.getMetadataSnapshot();
+                const nativeSessionId = backend?.getSessionId() ?? storedSessionIdForResume ?? snapMeta?.codexSessionId ?? undefined;
                 return {
                     version: 1,
                     sessionId: session.sessionId,
@@ -1439,6 +1442,8 @@ export async function runCodex(opts: {
                     agent: 'codex',
                     cwd: process.cwd(),
                     ...(nativeSessionId ? { nativeSessionId } : {}),
+                    ...(snapMeta?.permissionMode ? { permissionMode: snapMeta.permissionMode } : {}),
+                    ...(snapMeta?.model ? { modelMode: snapMeta.model } : {}),
                     extraEnv: captureHibernationExtraEnv(),
                     hibernatedAt: Date.now(),
                 };

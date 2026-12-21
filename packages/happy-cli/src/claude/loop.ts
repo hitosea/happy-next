@@ -47,6 +47,7 @@ interface LoopOptions {
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
     jsRuntime?: JsRuntime
     rateLimitCache?: ClaudeRateLimitCache
+    hasActiveSideQuestion?: () => boolean
 }
 
 export async function loop(opts: LoopOptions): Promise<number> {
@@ -78,7 +79,8 @@ export async function loop(opts: LoopOptions): Promise<number> {
         onModeChange: opts.onModeChange,
         hookSettingsPath: opts.hookSettingsPath,
         jsRuntime: opts.jsRuntime,
-        rateLimitCache: opts.rateLimitCache
+        rateLimitCache: opts.rateLimitCache,
+        hasActiveSideQuestion: opts.hasActiveSideQuestion,
     });
 
     opts.onSessionReady?.(session)

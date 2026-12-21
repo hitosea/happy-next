@@ -6,7 +6,12 @@ import type { ApiMachineClient } from './apiMachine';
 import { resolve } from 'node:path';
 import os from 'node:os';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
-import { isWakeInPlace, WAKE_ENCRYPTION_KEY_ENV } from '@/daemon/hibernatedSessions';
+import {
+  isWakeInPlace,
+  WAKE_ENCRYPTION_KEY_ENV,
+  WAKE_IN_PLACE_ENV,
+  WAKE_SESSION_TAG_ENV,
+} from '@/daemon/hibernatedSessions';
 import { projectPath } from '@/projectPath';
 import packageJson from '../../package.json';
 import { readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
@@ -322,7 +327,10 @@ export class ApiClient {
   sessionSyncClient(session: Session): ApiSessionClient {
     const client = new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
     this.pushClient.registerSessionMuteChecker(session.id, () => client.isNotificationsMuted());
-    if (isWakeInPlace() && session.metadata) {
+    const wakingInPlace = isWakeInPlace();
+    delete process.env[WAKE_IN_PLACE_ENV];
+    delete process.env[WAKE_SESSION_TAG_ENV];
+    if (wakingInPlace && session.metadata) {
       const libDir = projectPath();
       client.updateMetadata((current) => ({
         ...current,

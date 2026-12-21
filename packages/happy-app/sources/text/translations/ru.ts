@@ -1204,6 +1204,7 @@ export const ru: TranslationStructure = {
         disconnected: 'отключено',
         error: 'ошибка',
         online: 'online',
+        onlineHibernated: 'online · спящий режим',
         loading: 'загрузка…',
         refreshing: 'обновление...',
         refreshFailed: 'обновление не удалось',

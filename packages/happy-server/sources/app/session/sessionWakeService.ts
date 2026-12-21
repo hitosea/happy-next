@@ -4,6 +4,7 @@ import {
     eventRouter,
     type ClientConnection,
 } from "@/app/events/eventRouter";
+import { activityCache } from "@/app/presence/sessionCache";
 import { db } from "@/storage/db";
 import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
@@ -218,11 +219,12 @@ export async function ensureSessionAwake(
             },
             select: {
                 id: true,
+                active: true,
                 hibernatedMachineId: true,
             },
         });
 
-        if (!session?.hibernatedMachineId) {
+        if (!session?.active || !session.hibernatedMachineId) {
             if (hasActiveCliConnection(ownerId, sessionId)) {
                 return { ok: true, alreadyOnline: true };
             }
@@ -324,4 +326,37 @@ export function notifyDaemonDeleteHibernatedSnapshot(
     } catch (error) {
         log({ module: 'session-wake', level: 'error', sessionId, userId: ownerId, machineId }, `Failed to emit delete-hibernated-snapshot: ${error}`);
     }
+}
+
+/**
+ * Mark a session ended on the server, clear any hibernation state, notify the daemon
+ * to remove its wake snapshot, and broadcast the offline activity ephemeral to clients.
+ */
+export async function markSessionEndedOnServer(params: {
+    userId: string;
+    sessionId: string;
+    hibernatedMachineId: string | null;
+    endedAtMs?: number;
+}): Promise<void> {
+    const endedAtMs = params.endedAtMs ?? Date.now();
+    activityCache.markSessionEnded(params.sessionId, endedAtMs);
+
+    await db.session.update({
+        where: { id: params.sessionId },
+        data: {
+            lastActiveAt: new Date(endedAtMs),
+            active: false,
+            hibernatedMachineId: null,
+            hibernatedAt: null,
+        },
+    });
+    notifyDaemonDeleteHibernatedSnapshot(params.userId, params.hibernatedMachineId, params.sessionId);
+
+    const sessionActivity = buildSessionActivityEphemeral(params.sessionId, false, endedAtMs, false, false, null);
+    eventRouter.emitEphemeralToSessionSubscribers({
+        ownerId: params.userId,
+        sessionId: params.sessionId,
+        payload: sessionActivity,
+        recipientFilter: { type: 'user-scoped-only' },
+    });
 }

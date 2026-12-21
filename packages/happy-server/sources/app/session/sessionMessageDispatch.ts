@@ -1,5 +1,6 @@
 import { buildMessageDeliveryErrorEphemeral, buildNewMessageUpdate, eventRouter, type ClientConnection } from "@/app/events/eventRouter";
-import { ensureSessionAwake } from "@/app/session/sessionWakeService";
+import { clearSessionTurnState } from "@/app/presence/sessionTurnRuntime";
+import { ensureSessionAwake, hasActiveCliConnection } from "@/app/session/sessionWakeService";
 import { db } from "@/storage/db";
 import { allocateSessionSeqBatch } from "@/storage/seq";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
@@ -51,12 +52,13 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
     message: DispatchedSessionMessage;
     ownerSessionScopedDeliveries: number;
 }> {
+    const hasCliConnection = hasActiveCliConnection(params.ownerId, params.sessionId);
     const shouldTrackCliDelivery = params.trackCliDelivery
         && hasReceiptCapableCliConnection(params.ownerId, params.sessionId);
 
-    const isHibernatedSession = !shouldTrackCliDelivery && params.trackCliDelivery
+    const isHibernatedSession = !hasCliConnection
         ? Boolean((await db.session.findFirst({
-            where: { id: params.sessionId, accountId: params.ownerId },
+            where: { id: params.sessionId, accountId: params.ownerId, active: true },
             select: { hibernatedMachineId: true },
         }))?.hibernatedMachineId)
         : false;
@@ -115,13 +117,15 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
         skipSenderConnection: params.skipSenderConnection,
     });
 
-    if (params.trackCliDelivery && emitResult.ownerDelivery.sessionScoped === 0) {
+    if (emitResult.ownerDelivery.sessionScoped === 0) {
         if (isHibernatedSession) {
-            // Wake hibernated CLI in background; handleSessionCliConnected will replay this `waiting` message.
+            // Wake hibernated CLI in background regardless of trackCliDelivery;
+            // handleSessionCliConnected will replay this `waiting` message.
             void ensureSessionAwake(params.ownerId, params.sessionId).then(async (wakeResult) => {
                 if (wakeResult.ok) {
                     return;
                 }
+                clearSessionTurnState(params.sessionId);
                 await db.sessionMessageDeliveryIssue.upsert({
                     where: { sessionMessageId: createdMessage.id },
                     create: {
@@ -141,7 +145,7 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
                     recipientFilter: { type: 'all-interested-in-session', sessionId: params.sessionId },
                 });
             });
-        } else {
+        } else if (params.trackCliDelivery) {
             await db.sessionMessageDeliveryIssue.upsert({
                 where: {
                     sessionMessageId: createdMessage.id,

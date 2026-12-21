@@ -23,7 +23,7 @@ export function isMinorActivityHeartbeat(
 
 export class ActivityUpdateAccumulator {
     private pendingUpdates = new Map<string, ApiEphemeralActivityUpdate>();
-    private lastEmittedStates = new Map<string, { active: boolean; thinking: boolean; activeAt: number }>();
+    private lastEmittedStates = new Map<string, { active: boolean; thinking: boolean; activeAt: number; hibernated?: boolean }>();
     private timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     constructor(
@@ -40,9 +40,13 @@ export class ActivityUpdateAccumulator {
         const isCriticalTimestamp = timeSinceLastUpdate > 60000; // Half of 120 second timeout
 
         // Check if this is a significant state change that needs immediate emission
+        const hibernatedChanged = update.hibernated !== undefined
+            && lastState !== undefined
+            && lastState.hibernated !== update.hibernated;
         const isSignificantChange = !lastState || 
             lastState.active !== update.active || 
             lastState.thinking !== update.thinking ||
+            hibernatedChanged ||
             isCriticalTimestamp;
 
         if (isSignificantChange) {
@@ -82,10 +86,12 @@ export class ActivityUpdateAccumulator {
             
             // Update last emitted states for all flushed updates
             for (const [sessionId, update] of updatesToFlush) {
+                const prev = this.lastEmittedStates.get(sessionId);
                 this.lastEmittedStates.set(sessionId, {
                     active: update.active,
                     thinking: update.thinking,
-                    activeAt: update.activeAt
+                    activeAt: update.activeAt,
+                    hibernated: update.hibernated !== undefined ? update.hibernated : prev?.hibernated,
                 });
             }
             

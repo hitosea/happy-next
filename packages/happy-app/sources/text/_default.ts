@@ -197,6 +197,7 @@ export const en = {
         disconnected: 'disconnected',
         error: 'error',
         online: 'online',
+        onlineHibernated: 'online · hibernated',
         // A resumed or copied session whose history is still being sent in
         loading: 'loading…',
         refreshing: 'refreshing',

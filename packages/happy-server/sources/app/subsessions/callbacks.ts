@@ -1,6 +1,7 @@
 import { db } from "@/storage/db";
 import type { SubsessionBatchProgress, SubsessionCallbackItem, SubsessionCallbackStatus } from "happy-wire";
 import { buildSubsessionCallbackEphemeral, eventRouter, type SessionScopedConnection } from "@/app/events/eventRouter";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
 
 /**
  * Durable callback ledger for first-class subsessions.
@@ -218,6 +219,27 @@ export async function reportSubsessionOutcome(params: {
                 sessionId: targetSessionId,
             },
         });
+    }
+
+    if (!online.has(parentSessionId)) {
+        const parentSession = await db.session.findUnique({
+            where: { id: parentSessionId },
+            select: { hibernatedMachineId: true },
+        });
+        if (parentSession?.hibernatedMachineId) {
+            void ensureSessionAwake(userId, parentSessionId).then((wakeResult) => {
+                if (wakeResult.ok) {
+                    eventRouter.emitEphemeral({
+                        userId,
+                        payload: buildSubsessionCallbackEphemeral(session.id, parentSessionId, status, endedAtIso),
+                        recipientFilter: {
+                            type: 'session-scoped-only',
+                            sessionId: parentSessionId,
+                        },
+                    });
+                }
+            }).catch(() => {});
+        }
     }
 
     return {

@@ -200,6 +200,7 @@ export const ja: TranslationStructure = {
         disconnected: '切断済み',
         error: 'エラー',
         online: 'オンライン',
+        onlineHibernated: 'オンライン · 休止中',
         loading: '読み込み中…',
         refreshing: '更新中...',
         refreshFailed: '更新失敗',

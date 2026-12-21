@@ -21,6 +21,11 @@ function isPreferredCandidate(
     if (candidate.session.active !== currentBest.session.active) {
         return candidate.session.active;
     }
+    const candidateHibernated = Boolean(candidate.session.hibernated);
+    const bestHibernated = Boolean(currentBest.session.hibernated);
+    if (candidateHibernated !== bestHibernated) {
+        return !candidateHibernated;
+    }
     if (candidate.session.activeAt !== currentBest.session.activeAt) {
         return candidate.session.activeAt > currentBest.session.activeAt;
     }

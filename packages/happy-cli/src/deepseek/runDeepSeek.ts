@@ -17,7 +17,8 @@ import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import { isPermissionModeForAgent, type DeepSeekPermissionMode } from 'happy-wire';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
-import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag, takeWakeEffort, takeWakeModelMode } from '@/daemon/hibernatedSessions';
+import { readInitialPermissionModeEnv } from '@/cli/subsession';
 
 import { ApiClient } from '@/api/api';
 import { logger } from '@/ui/logger';
@@ -393,11 +394,15 @@ export async function runDeepSeek(opts: {
     appendSystemPrompt: mode.appendSystemPrompt,
   }));
 
-  let desiredPermissionMode: DeepSeekPermissionMode = 'default';
-  let previousNonPlanMode: DeepSeekPermissionMode = 'default';
+  const initialPermModeRaw = readInitialPermissionModeEnv() ?? session.getMetadataSnapshot()?.permissionMode ?? undefined;
+  let desiredPermissionMode: DeepSeekPermissionMode =
+    initialPermModeRaw && isPermissionModeForAgent('deepseek', initialPermModeRaw)
+      ? (initialPermModeRaw as DeepSeekPermissionMode)
+      : 'default';
+  let previousNonPlanMode: DeepSeekPermissionMode = desiredPermissionMode === 'plan' ? 'default' : desiredPermissionMode;
   let planGuidanceActive = false;
-  let desiredModel: string | null = null;
-  let desiredEffort: string | null = null;
+  let desiredModel: string | null = takeWakeModelMode();
+  let desiredEffort: string | null = takeWakeEffort();
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
   const firstTurnInstruction = getFirstTurnInstruction(process.env, {
     includeChatTitle: !(pinInitialTitle || session.isTitlePinned),
@@ -1122,19 +1127,25 @@ export async function runDeepSeek(opts: {
       !shouldExit &&
       !isProcessingMessage &&
       messageQueue.size() === 0,
-    buildSnapshot: () => ({
-      version: 1,
-      sessionId: session.sessionId,
-      sessionTag,
-      ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
-      agent: 'deepseek',
-      cwd: process.cwd(),
-      ...(deepSeekSessionId ? { nativeSessionId: deepSeekSessionId } : {}),
-      permissionMode: desiredPermissionMode,
-      ...(displayedModel ? { modelMode: displayedModel } : {}),
-      extraEnv: captureHibernationExtraEnv(),
-      hibernatedAt: Date.now(),
-    }),
+    buildSnapshot: () => {
+      const nativeSessionId = deepSeekBackend?.getSessionId() ?? deepSeekSessionId;
+      const resolvedModelMode = desiredModel ?? displayedModel ?? undefined;
+      return {
+        version: 1,
+        sessionId: session.sessionId,
+        sessionTag,
+        ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
+        agent: 'deepseek',
+        cwd: process.cwd(),
+        ...(nativeSessionId ? { nativeSessionId } : {}),
+        permissionMode: desiredPermissionMode,
+        ...(resolvedModelMode ? { modelMode: resolvedModelMode } : {}),
+        ...(desiredEffort ? { reasoningEffort: desiredEffort } : {}),
+        ...(desiredAppendSystemPrompt ? { appendSystemPrompt: desiredAppendSystemPrompt } : {}),
+        extraEnv: captureHibernationExtraEnv(),
+        hibernatedAt: Date.now(),
+      };
+    },
     requestHibernate: () => session.requestHibernate(machineId),
     onHibernated: async () => {
       shouldExit = true;

@@ -30,15 +30,29 @@ function setArchiving(sessionId: string, archiving: boolean) {
  * (Codex) archive error is returned for the caller.
  */
 export async function archiveSessionFromApp(session: Session): Promise<{ nativeArchiveError?: string }> {
-    const wasActive = storage.getState().sessions[session.id]?.active ?? session.active;
+    const latest = storage.getState().sessions[session.id] ?? session;
+    const wasActive = latest.active;
+    const wasHibernated = Boolean(latest.hibernated);
     setArchiving(session.id, true);
     try {
         // Only a live session is flipped: marking a stopped one pending archive would keep a later
         // resume showing offline if this archive fails.
         if (wasActive) storage.getState().updateSessionActivity(session.id, false);
-        const result = await sessionArchive(session.id);
+        const result = await sessionArchive(session.id, { wasActive, wasHibernated });
         if (!result.success) {
-            if (wasActive) storage.getState().updateSessionActivity(session.id, true);
+            if (wasActive) {
+                storage.getState().updateSessionActivity(session.id, true);
+                if (wasHibernated) {
+                    const current = storage.getState().sessions[session.id];
+                    if (current) {
+                        storage.getState().applySessions([{
+                            ...current,
+                            hibernated: true,
+                            hibernatedAt: latest.hibernatedAt ?? null,
+                        }]);
+                    }
+                }
+            }
             throw new HappyError(result.message || t('sessionInfo.failedToArchiveSession'), false);
         }
         await sync.clearSessionMessageCache(session.id);

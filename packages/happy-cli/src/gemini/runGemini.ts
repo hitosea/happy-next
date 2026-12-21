@@ -1127,8 +1127,11 @@ export async function runGemini(opts: {
         !isProcessingMessage &&
         !thinking &&
         !pending &&
-        messageQueue.size() === 0,
+        messageQueue.size() === 0 &&
+        (!geminiBackend || geminiBackend.supportsLoadSession()) &&
+        Boolean(acpSessionId ?? idleResumeSessionId),
       buildSnapshot: () => {
+        const snapMeta = session.getMetadataSnapshot();
         const nativeSessionId = acpSessionId ?? idleResumeSessionId;
         return {
           version: 1,
@@ -1138,6 +1141,7 @@ export async function runGemini(opts: {
           agent: 'gemini',
           cwd: process.cwd(),
           ...(nativeSessionId ? { nativeSessionId } : {}),
+          ...(snapMeta?.permissionMode ? { permissionMode: snapMeta.permissionMode } : {}),
           ...(displayedModel ? { modelMode: displayedModel } : {}),
           extraEnv: captureHibernationExtraEnv(),
           hibernatedAt: Date.now(),

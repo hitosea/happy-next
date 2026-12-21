@@ -18,7 +18,8 @@ import { isPermissionModeForAgent } from 'happy-wire';
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
-import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag, takeWakeEffort, takeWakeModelMode } from '@/daemon/hibernatedSessions';
+import { readInitialPermissionModeEnv } from '@/cli/subsession';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -200,9 +201,13 @@ export async function runQoder(opts: {
     appendSystemPrompt: mode.appendSystemPrompt,
   }));
 
-  let desiredPermissionMode: PermissionMode = 'default';
-  let desiredModel: string | null = null;
-  let desiredEffort: string | null = null;
+  const initialPermModeRaw = readInitialPermissionModeEnv() ?? session.getMetadataSnapshot()?.permissionMode ?? undefined;
+  let desiredPermissionMode: PermissionMode =
+    initialPermModeRaw && isPermissionModeForAgent('qoder', initialPermModeRaw)
+      ? initialPermModeRaw
+      : 'default';
+  let desiredModel: string | null = takeWakeModelMode();
+  let desiredEffort: string | null = takeWakeEffort();
   let desiredContextWindow: number | null = null;
   let desiredAppendSystemPrompt = takeSpawnAppendSystemPrompt();
   const firstTurnInstruction = getFirstTurnInstruction(process.env, {
@@ -793,17 +798,21 @@ export async function runQoder(opts: {
       messageQueue.size() === 0,
     buildSnapshot: () => {
       const nativeSessionId = qoderBackend?.getSessionId() ?? idleResumeSessionId;
+      const resolvedQoderBuild = opts.qoderBuild ?? metadata.qoderBuild;
+      const resolvedModelMode = desiredModel ?? displayedModel ?? undefined;
       return {
         version: 1,
         sessionId: session.sessionId,
         sessionTag,
         ...(session.getEncryptionKeyBase64() ? { encryptionKeyBase64: session.getEncryptionKeyBase64() } : {}),
         agent: 'qoder',
-        ...(opts.qoderBuild ? { qoderBuild: opts.qoderBuild } : {}),
+        ...(resolvedQoderBuild ? { qoderBuild: resolvedQoderBuild } : {}),
         cwd: process.cwd(),
         ...(nativeSessionId ? { nativeSessionId } : {}),
         permissionMode: desiredPermissionMode,
-        ...(displayedModel ? { modelMode: displayedModel } : {}),
+        ...(resolvedModelMode ? { modelMode: resolvedModelMode } : {}),
+        ...(desiredEffort ? { reasoningEffort: desiredEffort } : {}),
+        ...(desiredAppendSystemPrompt ? { appendSystemPrompt: desiredAppendSystemPrompt } : {}),
         extraEnv: captureHibernationExtraEnv(),
         hibernatedAt: Date.now(),
       };

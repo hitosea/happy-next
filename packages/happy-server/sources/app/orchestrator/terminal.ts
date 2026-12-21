@@ -1,4 +1,5 @@
 import { db } from "@/storage/db";
+import { ensureSessionAwake } from "@/app/session/sessionWakeService";
 import { orchestratorRunCallbackSessionIds } from "./sessions";
 import { orchestratorCallbackRecipients, orchestratorSessionConnections } from "./callbacks";
 import { isRunTerminal } from "./state";
@@ -97,5 +98,33 @@ export async function notifyOrchestratorRunTerminal(userId: string, runId: strin
                 sessionId,
             },
         });
+    }
+
+    const offlineCallbackSessionIds = callbackSessionIds.filter((id) => !online.has(id));
+    if (offlineCallbackSessionIds.length > 0) {
+        const hibernatedTargets = await db.session.findMany({
+            where: {
+                id: { in: offlineCallbackSessionIds },
+                accountId: userId,
+                hibernatedMachineId: { not: null },
+            },
+            select: { id: true },
+        });
+        if (hibernatedTargets.length > 0) {
+            for (const target of hibernatedTargets) {
+                void ensureSessionAwake(userId, target.id).then((wakeResult) => {
+                    if (wakeResult.ok) {
+                        eventRouter.emitEphemeral({
+                            userId,
+                            payload: buildOrchestratorRunTerminalEphemeral(run.id, run.status, run.title),
+                            recipientFilter: {
+                                type: 'session-scoped-only',
+                                sessionId: target.id,
+                            },
+                        });
+                    }
+                }).catch(() => {});
+            }
+        }
     }
 }

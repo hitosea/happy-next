@@ -29,6 +29,7 @@ export class Session {
     thinking: boolean = false;
     activeQuery: Query | null = null;
     readonly rateLimitCache: ClaudeRateLimitCache;
+    readonly hasActiveSideQuestion?: () => boolean;
     
     /** Callbacks to be notified when session ID is found/changed */
     private sessionFoundCallbacks: ((sessionId: string) => void)[] = [];
@@ -55,6 +56,7 @@ export class Session {
         /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
         jsRuntime?: JsRuntime,
         rateLimitCache?: ClaudeRateLimitCache,
+        hasActiveSideQuestion?: () => boolean,
     }) {
         this.path = opts.path;
         this.api = opts.api;
@@ -72,6 +74,7 @@ export class Session {
         this.hookSettingsPath = opts.hookSettingsPath;
         this.jsRuntime = opts.jsRuntime ?? 'node';
         this.rateLimitCache = opts.rateLimitCache ?? new ClaudeRateLimitCache();
+        this.hasActiveSideQuestion = opts.hasActiveSideQuestion;
 
         // Start keep alive
         this.client.keepAlive(this.thinking, this.mode);

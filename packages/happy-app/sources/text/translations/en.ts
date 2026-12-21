@@ -213,6 +213,7 @@ export const en: TranslationStructure = {
         disconnected: 'disconnected',
         error: 'error',
         online: 'online',
+        onlineHibernated: 'online · hibernated',
         loading: 'loading…',
         refreshing: 'refreshing...',
         refreshFailed: 'refresh failed',
