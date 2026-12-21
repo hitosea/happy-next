@@ -17,6 +17,7 @@ jobs:
   smoke-test-linux:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         node-version: [20, 24]
 
@@ -32,7 +33,9 @@ jobs:
         cache-dependency-path: yarn.lock
 
     - name: Install dependencies
-      run: yarn install --frozen-lockfile
+      run: |
+        yarn install --frozen-lockfile --ignore-scripts
+        node packages/happy-cli/scripts/unpack-tools.cjs
 
     - name: Build dependency (happy-wire)
       run: yarn workspace happy-wire build
@@ -80,6 +83,7 @@ jobs:
   smoke-test-windows:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         node-version: [20, 24]
 
@@ -95,7 +99,9 @@ jobs:
         cache-dependency-path: yarn.lock
 
     - name: Install dependencies
-      run: yarn install --frozen-lockfile
+      run: |
+        yarn install --frozen-lockfile --ignore-scripts
+        node packages/happy-cli/scripts/unpack-tools.cjs
 
     - name: Build dependency (happy-wire)
       run: yarn workspace happy-wire build
