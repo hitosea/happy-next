@@ -4720,6 +4720,14 @@ private final class PermissionRuntime: NSObject, NSApplicationDelegate {
         windowController?.refreshPermissions()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        windowController?.showWindow(nil)
+        windowController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        windowController?.refreshPermissions()
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         initialPermission == nil
     }
@@ -6307,6 +6315,13 @@ if arguments.contains("--stream") {
 } else if arguments.first == "--permission-status" {
     becomeSelfResponsible(required: true)
     printPermissionStatus()
+} else if arguments.contains("--stdio") {
+    runStdio()
+} else if arguments.isEmpty || arguments.allSatisfy({ $0.hasPrefix("-psn_") || $0.hasPrefix("-NS") || $0.hasPrefix("-Apple") }) {
+    // Direct launch from Finder, Spotlight, or `open -a "Happy Next Computer Use"`
+    // should open the interactive permissions window rather than blocking on stdin.
+    becomeSelfResponsible(required: false)
+    runPermissionCheck(initialPermission: nil, copy: permissionCopy)
 } else {
     runStdio()
 }

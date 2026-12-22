@@ -14,6 +14,7 @@ import {
 import {
   buildMacOSHelperInfoPlist,
   computeMacOSHelperSourceHash,
+  ensureMacOSApplicationsShortcut,
   ensureMacOSComputerBinary,
   ensureStableSigningIdentity,
   MACOS_HELPER_APP_NAME,
@@ -851,6 +852,29 @@ describe('macOS provider compilation and signing helpers', () => {
       'saved-secret-password',
       keychainPath,
     ]);
+  });
+
+  it('creates and updates ~/Applications shortcut pointing to the cached .app bundle without overwriting real bundles', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'happy-computer-shortcut-'));
+    tempDirs.push(dir);
+    const { lstatSync, mkdirSync, readlinkSync } = await import('node:fs');
+    const paths = resolveMacOSHelperPaths({ homeDir: dir, env: {} });
+    mkdirSync(paths.appBundlePath, { recursive: true });
+
+    const first = await ensureMacOSApplicationsShortcut(paths, { platform: 'darwin' });
+    expect(first.linked).toBe(true);
+    expect(first.shortcutPath).toBe(join(dir, 'Applications', MACOS_HELPER_BUNDLE_NAME));
+    expect(lstatSync(first.shortcutPath!).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(first.shortcutPath!)).toBe(paths.appBundlePath);
+
+    // Idempotent when already pointing to the same target.
+    const second = await ensureMacOSApplicationsShortcut(paths, { platform: 'darwin' });
+    expect(second.linked).toBe(true);
+    expect(readlinkSync(second.shortcutPath!)).toBe(paths.appBundlePath);
+
+    // Non-macOS skips shortcut creation.
+    const nonMac = await ensureMacOSApplicationsShortcut(paths, { platform: 'linux' });
+    expect(nonMac.linked).toBe(false);
   });
 
   it('resolves default helper paths as a standard .app bundle under ~/.happy-next/computer/', () => {

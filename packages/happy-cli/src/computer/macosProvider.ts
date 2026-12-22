@@ -15,13 +15,17 @@ import {
   copyFileSync,
   cpSync,
   existsSync as fsExistsSync,
+  lstatSync,
   mkdirSync as fsMkdirSync,
   mkdtempSync,
   readFileSync as fsReadFileSync,
   readdirSync as fsReaddirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync as fsWriteFileSync,
 } from 'node:fs';
 import net from 'node:net';
@@ -68,6 +72,8 @@ export const MACOS_PERMISSION_PROMPT_COOLDOWN_MS = 60_000;
  */
 export const MACOS_HELPER_CODE_IDENTIFIER = 'com.happy-next.computer-use';
 export const MACOS_HELPER_SOURCE_DIR_ENV = 'HAPPY_COMPUTER_MACOS_SOURCE_DIR';
+export const MACOS_LSREGISTER_PATH =
+  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 180_000;
 const MAX_HELPER_RESPONSE_CHARS = 20 * 1024 * 1024;
@@ -623,7 +629,85 @@ async function compileMacOSHelperBinary(options: MacOSHelperEnsureOptions): Prom
     }
   }
 
+  if (
+    paths.isAppBundle &&
+    !options.binaryPath &&
+    !options.appBundlePath &&
+    !options.binDir
+  ) {
+    await ensureMacOSApplicationsShortcut(paths, {
+      ...options,
+      registerWithLaunchServices: !binaryUpToDate,
+    });
+  }
+
   return paths.binaryPath;
+}
+
+/**
+ * Best-effort links `~/Applications/Happy Next Computer Use.app` to the cached `.app`
+ * bundle and registers it with LaunchServices so users can open the permissions window
+ * directly from Spotlight or Finder without changing the TCC-signed bundle path.
+ */
+export async function ensureMacOSApplicationsShortcut(
+  paths: Pick<MacOSHelperPaths, 'homeDir' | 'appBundlePath' | 'isAppBundle'>,
+  options: Pick<MacOSHelperEnsureOptions, 'platform' | 'runner' | 'env' | 'existsSync' | 'mkdirSync'> & {
+    registerWithLaunchServices?: boolean;
+  } = {},
+): Promise<{ linked: boolean; shortcutPath: string | null }> {
+  const platform = options.platform ?? osPlatform();
+  if (platform !== 'darwin' || !paths.isAppBundle) {
+    return { linked: false, shortcutPath: null };
+  }
+  const exists = options.existsSync ?? fsExistsSync;
+  if (!exists(paths.appBundlePath)) {
+    return { linked: false, shortcutPath: null };
+  }
+  const applicationsDir = join(paths.homeDir, 'Applications');
+  const shortcutPath = join(applicationsDir, MACOS_HELPER_BUNDLE_NAME);
+  let createdOrUpdated = false;
+  try {
+    const mkdir = options.mkdirSync ?? ((path: string, opts?: { recursive?: boolean }) => fsMkdirSync(path, opts));
+    mkdir(applicationsDir, { recursive: true });
+    let needsLink = true;
+    try {
+      const stat = lstatSync(shortcutPath);
+      if (stat.isSymbolicLink()) {
+        if (readlinkSync(shortcutPath) === paths.appBundlePath) {
+          needsLink = false;
+        } else {
+          unlinkSync(shortcutPath);
+        }
+      } else {
+        // Respect any real bundle or file the user placed in ~/Applications.
+        needsLink = false;
+      }
+    } catch {
+      // Shortcut does not exist yet.
+    }
+    if (needsLink) {
+      symlinkSync(paths.appBundlePath, shortcutPath);
+      createdOrUpdated = true;
+    }
+  } catch {
+    return { linked: false, shortcutPath };
+  }
+
+  if ((createdOrUpdated || options.registerWithLaunchServices) && exists(MACOS_LSREGISTER_PATH)) {
+    const runner = options.runner ?? defaultComputerProcessRunner;
+    try {
+      await runner({
+        program: MACOS_LSREGISTER_PATH,
+        args: ['-f', paths.appBundlePath],
+        env: options.env ?? process.env,
+        timeoutMs: 5_000,
+      });
+    } catch {
+      // Best effort: Spotlight/LaunchServices registration is optional.
+    }
+  }
+
+  return { linked: true, shortcutPath };
 }
 
 function fsFmkdir(path: string, opts?: { recursive?: boolean }): void {

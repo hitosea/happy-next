@@ -46,6 +46,7 @@ import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { SessionHistoryCard } from '@/components/SessionHistoryCard';
 import { MachineIcon } from '@/components/MachineAvatar';
 import { MachineAvatarPicker } from '@/components/MachineAvatarPicker';
+import { MachineComputerPermissionsItem } from '@/components/MachineComputerPermissionsItem';
 import { useSessionFork } from '@/hooks/useSessionFork';
 import { useMachineCliUpdate } from '@/hooks/useMachineCliUpdate';
 import { MachineCliGroup } from '@/components/MachineCliGroup';
@@ -207,6 +208,7 @@ export default function MachineDetailScreen() {
 
     // Have the daemon look for a new CLI if it has not in the last 10 minutes
     const machineOnline = !!machine?.active;
+    const isMacMachine = machine?.metadata?.platform === 'darwin';
     useEffect(() => {
         if (machineId && machineOnline) requestCliUpdateCheck(machineId);
     }, [machineId, machineOnline]);
@@ -977,6 +979,12 @@ export default function MachineDetailScreen() {
                 {/* Machine */}
                 <ItemGroup title={t('machine.machineGroup')}>
                         <MachineAvatarPicker machineId={machine.id} />
+                        {isMacMachine && (
+                            <MachineComputerPermissionsItem
+                                machineId={machine.id}
+                                machineOnline={machineOnline}
+                            />
+                        )}
                         <Item
                             title={t('machine.openTerminal')}
                             subtitle={t('machine.openTerminalSubtitle')}
