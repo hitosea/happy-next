@@ -651,10 +651,11 @@ describe('projectConfig inspect & mutate', () => {
           ],
         },
         {
-          relativePath: '.gemini/settings.json',
-          agents: ['gemini'],
+          relativePath: '.codex/config.toml',
+          agents: ['codex'],
           servers: [
-            { name: 'events', transport: 'sse', url: 'https://events.example.com/sse' },
+            { name: 'context7', transport: 'stdio', command: 'npx' },
+            { name: 'remote-http', transport: 'http', url: 'https://codex.example.com/mcp', disabled: true },
           ],
         },
         {
@@ -665,11 +666,10 @@ describe('projectConfig inspect & mutate', () => {
           ],
         },
         {
-          relativePath: '.codex/config.toml',
-          agents: ['codex'],
+          relativePath: '.gemini/settings.json',
+          agents: ['gemini'],
           servers: [
-            { name: 'context7', transport: 'stdio', command: 'npx' },
-            { name: 'remote-http', transport: 'http', url: 'https://codex.example.com/mcp', disabled: true },
+            { name: 'events', transport: 'sse', url: 'https://events.example.com/sse' },
           ],
         },
       ]);
@@ -725,7 +725,7 @@ describe('projectConfig inspect & mutate', () => {
           description: 'Deploy the service',
           relativePath: '.claude/skills/deploy/SKILL.md',
           sourceDir: '.claude/skills',
-          agents: ['claude', 'qoder', 'codex', 'gemini', 'antigravity', 'deepseek'],
+          agents: ['claude', 'codex', 'antigravity', 'deepseek', 'qoder', 'gemini'],
         },
         {
           name: 'dsh-review',

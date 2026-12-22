@@ -735,10 +735,6 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 onPress: () => { setReviewMenuVisible(false); doRequestReview('codex'); },
             },
             {
-                label: 'Gemini',
-                onPress: () => { setReviewMenuVisible(false); doRequestReview('gemini'); },
-            },
-            {
                 label: 'Antigravity',
                 onPress: () => { setReviewMenuVisible(false); doRequestReview('antigravity'); },
             },
@@ -753,6 +749,10 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
             {
                 label: 'Qoder CN',
                 onPress: () => { setReviewMenuVisible(false); doRequestReview('qodercn'); },
+            },
+            {
+                label: 'Gemini',
+                onPress: () => { setReviewMenuVisible(false); doRequestReview('gemini'); },
             },
     ], [doRequestReview]);
 

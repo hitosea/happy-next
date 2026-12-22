@@ -3,10 +3,10 @@ import * as z from 'zod';
 export const USAGE_PROVIDERS = [
     'claude',
     'codex',
-    'gemini',
     'antigravity',
     'deepseek',
     'qoder',
+    'gemini',
 ] as const;
 
 export const UsageProviderSchema = z.enum(USAGE_PROVIDERS);
@@ -15,10 +15,10 @@ export type UsageProvider = z.infer<typeof UsageProviderSchema>;
 export const LEGACY_USAGE_KEY_TO_PROVIDER: Record<string, UsageProvider> = {
     'claude-session': 'claude',
     'codex-session': 'codex',
-    'gemini-session': 'gemini',
     'antigravity-session': 'antigravity',
     'deepseek-session': 'deepseek',
     'qoder-session': 'qoder',
+    'gemini-session': 'gemini',
 };
 
 const nonNegativeNumber = z.number().finite().nonnegative();

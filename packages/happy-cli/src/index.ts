@@ -863,11 +863,11 @@ ${chalk.bold('Agent Sessions:')}
   happy claude [args]     Start Claude Code session (supports --yolo, --resume, etc.)
   happy codex             Start Codex session
   happy codex resume      Select a Codex session to resume in this directory
-  happy gemini            Start Gemini session (ACP)
   happy antigravity       Start Antigravity session (ACP)
   happy deepseek          Start DeepSeek Harness session (ACP)
   happy qoder             Start Qoder session (ACP)
   happy qodercn           Start Qoder CN session (ACP; alias: qoder-cn)
+  happy gemini            Start Gemini session (ACP)
 
 ${chalk.bold('Platform & Orchestration:')}
   happy status            Check session bridge, daemon, and auth status
@@ -927,11 +927,11 @@ async function printVersions(opts?: { claudeOnly?: boolean }): Promise<void> {
     checks = [
       { name: 'Claude', cmd: 'claude', args: ['--version'] },
       { name: 'Codex', cmd: 'codex', args: ['--version'] },
-      { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
       { name: 'Antigravity', cmd: resolveAntigravityCommand(), args: ['--version'] },
       { name: 'DeepSeek', cmd: resolveDeepSeekCommand(), args: ['--version'] },
       { name: 'Qoder', cmd: resolveQoderCommand(process.env, 'intl'), args: ['--version'] },
       { name: 'Qoder CN', cmd: resolveQoderCommand(process.env, 'cn'), args: ['--version'] },
+      { name: 'Gemini', cmd: 'gemini', args: ['--version'] },
     ];
   }
 

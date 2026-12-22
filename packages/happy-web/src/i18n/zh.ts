@@ -25,7 +25,7 @@ export default {
     },
     step2: {
       title: '启动会话',
-      description: '通过 happy 启动任意受支持的 Agent（happy claude、happy codex、gemini、antigravity、deepseek、qoder、qodercn）。',
+      description: '通过 happy 启动任意受支持的 Agent（happy claude、happy codex、antigravity、deepseek、qoder、qodercn、gemini）。',
       code: 'happy claude',
     },
     step3: {
@@ -40,7 +40,7 @@ export default {
     items: [
       {
         title: '多 Agent 操控',
-        description: 'Claude Code、Codex、Gemini、Antigravity、DeepSeek 与 Qoder（含中国版）皆为一等公民，支持动态模型、斜杠命令（/usage、/btw、/fork、/rename）与快捷命令库。',
+        description: 'Claude Code、Codex、Antigravity、DeepSeek、Qoder（含中国版）与 Gemini 皆为一等公民，支持动态模型、斜杠命令（/usage、/btw、/fork、/rename）与快捷命令库。',
       },
       {
         title: '子会话与多 Agent 编排',

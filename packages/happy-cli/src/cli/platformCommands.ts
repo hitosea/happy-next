@@ -88,7 +88,7 @@ Options:
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)
   --create-dir                 Create the target directory automatically if it does not exist
   --use-worktree               Create an isolated Git worktree branch for the new session
-  --agent <provider>           Optional: claude | codex | gemini | antigravity | deepseek | qoder | qodercn (omit to inherit current session's agent)
+  --agent <provider>           Optional: claude | codex | antigravity | deepseek | qoder | qodercn | gemini (omit to inherit current session's agent)
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn; inherited from current session when --agent is omitted)
   --title <title>              Optional initial session title
   --prompt <text>              Optional initial message sent as soon as the session starts (alias: --message)
@@ -145,7 +145,7 @@ Run \`happy context\` first to discover available machines, providers, and model
 
 Single-subsession options:
   --prompt <text>              Required initial task prompt (alias: --message)
-  --agent <provider>           Optional: claude | codex | gemini | antigravity | deepseek | qoder | qodercn (omit when the user did not specify an agent to inherit the parent session's agent)
+  --agent <provider>           Optional: claude | codex | antigravity | deepseek | qoder | qodercn | gemini (omit when the user did not specify an agent to inherit the parent session's agent)
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn; inherited from parent when --agent is omitted)
   --model <mode>               Optional model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode; omit unless specified)
   --permission-mode <mode>     Optional: default | yolo (or omit to inherit binary tier from parent: default/plan/read-only -> default, others -> yolo). "yolo" auto-maps to the target agent's highest mode (claude: bypassPermissions, codex: full-auto, others: yolo); other values are rejected.
@@ -315,7 +315,7 @@ Options:
   --timezone <iana>            IANA timezone (e.g. Asia/Shanghai)
   --machine <id>               ${MACHINE_ID_DEFAULT_CURRENT_HELP}
   --directory <dir>            Working directory (default: current directory on same machine; required on another machine)
-  --agent <provider>           claude | codex | gemini | antigravity | deepseek | qoder | qodercn
+  --agent <provider>           claude | codex | antigravity | deepseek | qoder | qodercn | gemini
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn)
   --model-mode <mode>          Model mode (e.g. "opus:high" or "default")
   --permission-mode <mode>     Permission mode

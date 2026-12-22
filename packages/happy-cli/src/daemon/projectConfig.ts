@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { stringify as stringifyYaml } from 'yaml';
 import {
   CLAUDE_MEMORY_INDEX_LINE_LIMIT,
+  MODEL_LISTING_AGENTS,
   PROJECT_EDITABLE_PERMISSION_SOURCE_FILES,
   type ProjectAgent,
   type ProjectClaudeMemoriesSnapshot,
@@ -38,6 +39,16 @@ import {
   type ProjectTrustAgent,
   type ProjectTrustState,
 } from 'happy-wire';
+
+const PROJECT_AGENT_ORDER = new Map<ProjectAgent, number>(
+  MODEL_LISTING_AGENTS.map((agent, index) => [agent, index]),
+);
+
+function sortProjectAgents(agents: ProjectAgent[]): ProjectAgent[] {
+  return [...agents].sort(
+    (a, b) => (PROJECT_AGENT_ORDER.get(a) ?? Number.MAX_SAFE_INTEGER) - (PROJECT_AGENT_ORDER.get(b) ?? Number.MAX_SAFE_INTEGER),
+  );
+}
 import { getCodexHomeDir } from '@/codex/utils/codexHome';
 import { parseMarkdownFrontmatter, readYamlString } from '@/utils/yaml';
 
@@ -64,9 +75,9 @@ const ROOT_INSTRUCTION_SPECS: ReadonlyArray<{
 }> = [
   { relativePath: 'CLAUDE.md', agents: ['claude'] },
   { relativePath: 'CLAUDE.local.md', agents: ['claude'] },
-  { relativePath: 'AGENTS.md', agents: ['codex', 'qoder', 'antigravity', 'deepseek'] },
+  { relativePath: 'AGENTS.md', agents: ['codex', 'antigravity', 'deepseek', 'qoder'] },
   { relativePath: 'AGENTS.override.md', agents: ['codex'] },
-  { relativePath: 'GEMINI.md', agents: ['gemini', 'antigravity'] },
+  { relativePath: 'GEMINI.md', agents: ['antigravity', 'gemini'] },
 ];
 
 const RULE_DIR_SPECS: ReadonlyArray<{
@@ -74,7 +85,7 @@ const RULE_DIR_SPECS: ReadonlyArray<{
   agents: ProjectAgent[];
 }> = [
   { dir: '.claude/rules', agents: ['claude'] },
-  { dir: '.agents/rules', agents: ['codex', 'qoder', 'antigravity', 'deepseek'] },
+  { dir: '.agents/rules', agents: ['codex', 'antigravity', 'deepseek', 'qoder'] },
   { dir: '.qoder/rules', agents: ['qoder'] },
 ];
 
@@ -94,7 +105,7 @@ const SKILL_DIR_SPECS: ReadonlyArray<{
   agents: ProjectAgent[];
 }> = [
   { sourceDir: '.claude/skills', agents: ['claude', 'qoder'] },
-  { sourceDir: '.agents/skills', agents: ['claude', 'codex', 'gemini', 'antigravity', 'qoder', 'deepseek'] },
+  { sourceDir: '.agents/skills', agents: ['claude', 'codex', 'antigravity', 'deepseek', 'qoder', 'gemini'] },
   { sourceDir: '.agent/skills', agents: ['antigravity'] },
   { sourceDir: '_agents/skills', agents: ['antigravity'] },
   { sourceDir: '_agent/skills', agents: ['antigravity'] },
@@ -1503,24 +1514,14 @@ function parseCodexTomlMcpServers(content: string): ProjectRepoMcpServerSummary[
 function inspectRepoMcpConfigs(projectRootReal: string): ProjectRepoMcpConfig[] {
   const configs: ProjectRepoMcpConfig[] = [];
 
-  const jsonSpecs: ReadonlyArray<{
-    relativePath: string;
-    agents: ProjectAgent[];
-    includeWhenEmpty: boolean;
-  }> = [
-    { relativePath: '.mcp.json', agents: ['claude'], includeWhenEmpty: true },
-    { relativePath: '.gemini/settings.json', agents: ['gemini'], includeWhenEmpty: false },
-    { relativePath: '.qoder/settings.json', agents: ['qoder'], includeWhenEmpty: false },
-  ];
-
-  for (const spec of jsonSpecs) {
+  const inspectJsonMcp = (spec: { relativePath: string; agents: ProjectAgent[]; includeWhenEmpty: boolean }) => {
     const fullPath = join(projectRootReal, ...spec.relativePath.split('/'));
-    if (!existsSync(fullPath)) continue;
+    if (!existsSync(fullPath)) return;
     try {
       const realFile = realpathSync(fullPath);
-      if (!isInsideRoot(projectRootReal, realFile)) continue;
+      if (!isInsideRoot(projectRootReal, realFile)) return;
     } catch {
-      continue;
+      return;
     }
     const doc = readJsonRecordSafe(fullPath);
     const servers = summarizeJsonMcpServers(doc);
@@ -1537,7 +1538,9 @@ function inspectRepoMcpConfigs(projectRootReal: string): ProjectRepoMcpConfig[] 
         servers: [],
       });
     }
-  }
+  };
+
+  inspectJsonMcp({ relativePath: '.mcp.json', agents: ['claude'], includeWhenEmpty: true });
 
   const codexTomlRel = '.codex/config.toml';
   const codexTomlPath = join(projectRootReal, '.codex', 'config.toml');
@@ -1559,6 +1562,9 @@ function inspectRepoMcpConfigs(projectRootReal: string): ProjectRepoMcpConfig[] 
       // Ignore unreadable file
     }
   }
+
+  inspectJsonMcp({ relativePath: '.qoder/settings.json', agents: ['qoder'], includeWhenEmpty: false });
+  inspectJsonMcp({ relativePath: '.gemini/settings.json', agents: ['gemini'], includeWhenEmpty: false });
 
   return configs;
 }
@@ -1603,6 +1609,7 @@ function inspectRepoSkills(projectRootReal: string): ProjectSkillSummary[] {
             existing.agents.push(agent);
           }
         }
+        existing.agents = sortProjectAgents(existing.agents);
         continue;
       }
 

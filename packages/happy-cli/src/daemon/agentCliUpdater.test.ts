@@ -189,16 +189,16 @@ describe('startAgentCliUpdater queue', () => {
 
         codexGate.resolve();
         await flushMicrotasks();
-        expect(stateOf('gemini')).toBe('installing');
-        expect(stateOf('deepseek')).toBe('queued');
-
-        geminiGate.resolve();
-        await flushMicrotasks();
         expect(stateOf('deepseek')).toBe('installing');
+        expect(stateOf('gemini')).toBe('queued');
 
         dshGate.resolve();
         await flushMicrotasks();
-        expect(env.installOrder).toEqual(['@openai/codex', '@google/gemini-cli', '@deepseek-ai/dsh']);
+        expect(stateOf('gemini')).toBe('installing');
+
+        geminiGate.resolve();
+        await flushMicrotasks();
+        expect(env.installOrder).toEqual(['@openai/codex', '@deepseek-ai/dsh', '@google/gemini-cli']);
         expect(env.lockAcquires).toBe(1);
         expect(env.lockReleases).toBe(1);
     });

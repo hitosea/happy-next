@@ -3,7 +3,7 @@ import { Modal } from '@/modal';
 import { showToast } from '@/components/Toast';
 import { machineUpdateAgentCli } from '@/sync/ops';
 import type { AgentCliStatus, Machine } from '@/sync/storageTypes';
-import { isAgentChoice, type AgentChoice } from '@/utils/agentChoice';
+import { AGENT_CHOICES, isAgentChoice, type AgentChoice } from '@/utils/agentChoice';
 import { agentCliHasUpdate, setMachineLocalAgentActivity } from '@/utils/cliUpdate';
 import { t } from '@/text';
 
@@ -66,7 +66,9 @@ export function useMachineAgentClis(machine: Machine | null | undefined) {
     const online = !!machine?.active;
     const reported = machine?.daemonState?.agentClis;
     const clis = React.useMemo(
-        () => (reported ?? []).filter((cli): cli is MachineAgentCli => isAgentChoice(cli.agent)),
+        () => (reported ?? [])
+            .filter((cli): cli is MachineAgentCli => isAgentChoice(cli.agent))
+            .sort((a, b) => AGENT_CHOICES.indexOf(a.agent) - AGENT_CHOICES.indexOf(b.agent)),
         [reported],
     );
 

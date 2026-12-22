@@ -23,11 +23,11 @@ export type CrossMachineCapability = z.infer<typeof CrossMachineCapabilitySchema
 export const CROSS_MACHINE_AGENTS = [
     'claude',
     'codex',
-    'gemini',
     'antigravity',
     'deepseek',
     'qoder',
     'qodercn',
+    'gemini',
 ] as const;
 export const CrossMachineAgentSchema = z.enum(CROSS_MACHINE_AGENTS);
 export type CrossMachineAgent = z.infer<typeof CrossMachineAgentSchema>;

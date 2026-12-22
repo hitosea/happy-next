@@ -10,11 +10,11 @@ import * as z from 'zod';
  * against the list the machine gave, by the machine's CLI, or only for its format.
  */
 
-export const AgentFlavorSchema = z.enum(['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder']);
+export const AgentFlavorSchema = z.enum(['claude', 'codex', 'antigravity', 'deepseek', 'qoder', 'gemini']);
 export type AgentFlavor = z.infer<typeof AgentFlavorSchema>;
 
 /** Agents whose models a machine lists; Qoder CN is Qoder signed in to its own account. */
-export const MODEL_LISTING_AGENTS = ['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder', 'qodercn'] as const;
+export const MODEL_LISTING_AGENTS = ['claude', 'codex', 'antigravity', 'deepseek', 'qoder', 'qodercn', 'gemini'] as const;
 export type ModelListingAgent = typeof MODEL_LISTING_AGENTS[number];
 
 export function isModelListingAgent(agent: string | null | undefined): agent is ModelListingAgent {
@@ -222,10 +222,10 @@ const EXTENDED_CONTEXT_WINDOW = 1_000_000;
 export const AGENT_DEFAULT_CONTEXT_WINDOWS: Record<AgentFlavor, number> = {
     claude: 200_000,
     codex: 272_000,
-    gemini: 1_000_000,
-    qoder: 200_000,
     antigravity: 1_048_576,
     deepseek: 1_000_000,
+    qoder: 200_000,
+    gemini: 1_000_000,
 };
 
 /**

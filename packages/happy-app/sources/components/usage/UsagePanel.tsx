@@ -23,10 +23,10 @@ const PROVIDER_FILTERS: readonly ProviderFilter[] = [
     'all',
     'claude',
     'codex',
-    'gemini',
     'antigravity',
     'deepseek',
     'qoder',
+    'gemini',
 ];
 
 const styles = StyleSheet.create((theme) => ({

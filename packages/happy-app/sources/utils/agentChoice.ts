@@ -9,11 +9,11 @@
 
 import { t } from '@/text';
 
-export type AgentType = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
+export type AgentType = 'claude' | 'codex' | 'antigravity' | 'deepseek' | 'qoder' | 'gemini';
 export type QoderBuild = 'intl' | 'cn';
 export type AgentChoice = AgentType | 'qodercn';
 
-export const AGENT_CHOICES: readonly AgentChoice[] = ['claude', 'codex', 'gemini', 'antigravity', 'deepseek', 'qoder', 'qodercn'];
+export const AGENT_CHOICES: readonly AgentChoice[] = ['claude', 'codex', 'antigravity', 'deepseek', 'qoder', 'qodercn', 'gemini'];
 
 export function isAgentChoice(value: unknown): value is AgentChoice {
     return AGENT_CHOICES.includes(value as AgentChoice);

@@ -38,11 +38,11 @@ const AGENT_FILTERS: { key: AgentFilter; label: () => string }[] = [
     { key: 'all', label: () => t('sessionHistory.allAgents') },
     { key: 'claude', label: () => t('agentHistory.tabClaude') },
     { key: 'codex', label: () => t('agentHistory.tabCodex') },
-    { key: 'gemini', label: () => t('agentHistory.tabGemini') },
     { key: 'antigravity', label: () => t('agentInput.agent.antigravity') },
     { key: 'deepseek', label: () => t('agentInput.agent.deepseek') },
     { key: 'qoder', label: () => t('agentHistory.tabQoder') },
     { key: 'qodercn', label: () => t('agentHistory.tabQoderCn') },
+    { key: 'gemini', label: () => t('agentHistory.tabGemini') },
 ];
 
 const agentIcons: Record<AgentType, any> = {

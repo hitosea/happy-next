@@ -25,7 +25,7 @@ export default {
     },
     step2: {
       title: 'Start a Session',
-      description: 'Launch any supported agent via happy (happy claude, happy codex, gemini, antigravity, deepseek, qoder, qodercn).',
+      description: 'Launch any supported agent via happy (happy claude, happy codex, antigravity, deepseek, qoder, qodercn, gemini).',
       code: 'happy claude',
     },
     step3: {
@@ -40,7 +40,7 @@ export default {
     items: [
       {
         title: 'Multi-Agent Control',
-        description: 'Claude Code, Codex, Gemini, Antigravity, DeepSeek, and Qoder as first-class agents — live models, slash commands (/usage, /btw, /fork, /rename), and Quick Commands.',
+        description: 'Claude Code, Codex, Antigravity, DeepSeek, Qoder, and Gemini as first-class agents — live models, slash commands (/usage, /btw, /fork, /rename), and Quick Commands.',
       },
       {
         title: 'Subsessions & Orchestrator',

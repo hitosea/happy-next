@@ -20,7 +20,7 @@ describe('getUninstalledAgentClis', () => {
             { agent: 'antigravity', version: '1.3.0', updatable: true, state: 'idle' },
             { agent: 'unknown-future-agent', version: '0.1.0', updatable: false, state: 'idle' },
         ]);
-        expect(result).toEqual(['codex', 'gemini', 'deepseek', 'qoder', 'qodercn']);
+        expect(result).toEqual(['codex', 'deepseek', 'qoder', 'qodercn', 'gemini']);
     });
 
     it('returns an empty list when every supported CLI is installed', () => {

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
-import type { PermissionMode, PermissionModeAgent, ProjectAgent } from 'happy-wire';
+import { MODEL_LISTING_AGENTS, type PermissionMode, type PermissionModeAgent, type ProjectAgent } from 'happy-wire';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 
@@ -26,8 +26,15 @@ export function formatAgentLabel(agent: ProjectAgent | string): string {
     }
 }
 
+const PROJECT_AGENT_ORDER = new Map<string, number>(
+    MODEL_LISTING_AGENTS.map((agent, index) => [agent, index]),
+);
+
 export function formatAgentsInline(agents: readonly (ProjectAgent | string)[]): string {
-    return agents.map((agent) => formatAgentLabel(agent)).join(' · ');
+    return [...agents]
+        .sort((a, b) => (PROJECT_AGENT_ORDER.get(a) ?? Number.MAX_SAFE_INTEGER) - (PROJECT_AGENT_ORDER.get(b) ?? Number.MAX_SAFE_INTEGER))
+        .map((agent) => formatAgentLabel(agent))
+        .join(' · ');
 }
 
 export function toPermissionModeAgent(agent: ProjectAgent): PermissionModeAgent {
