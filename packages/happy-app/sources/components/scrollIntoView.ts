@@ -13,14 +13,18 @@ export function computeScrollIntoView(params: {
     itemHeight: number;
     currentScrollY: number;
     viewportHeight: number;
+    /** Optional per-item top Y offsets when non-selectable section headers are interspersed. */
+    itemOffsets?: readonly number[];
 }): number | null {
-    const { selectedIndex, itemHeight, currentScrollY, viewportHeight } = params;
+    const { selectedIndex, itemHeight, currentScrollY, viewportHeight, itemOffsets } = params;
 
     if (selectedIndex < 0 || itemHeight <= 0 || viewportHeight <= 0) {
         return null;
     }
 
-    const itemTop = selectedIndex * itemHeight;
+    const itemTop = itemOffsets && selectedIndex < itemOffsets.length
+        ? itemOffsets[selectedIndex]
+        : selectedIndex * itemHeight;
     const itemBottom = itemTop + itemHeight;
 
     if (itemTop < currentScrollY) {

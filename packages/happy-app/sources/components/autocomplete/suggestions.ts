@@ -1,8 +1,10 @@
 import type { AgentModel } from 'happy-wire';
-import { CommandSuggestion, FileMentionSuggestion, QuickCommandSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
+import { CommandSuggestion, FileMentionSuggestion, QuickCommandSuggestion, SessionMentionSuggestion, SkillSuggestion } from '@/components/AgentInputSuggestionView';
 import * as React from 'react';
 import { searchFiles, FileItem } from '@/sync/suggestionFile';
 import { searchCommands, getAllCommands, getCapabilityCommands, CommandItem } from '@/sync/suggestionCommands';
+import { searchSessionMentions } from '@/sync/suggestionSession';
+import { t } from '@/text';
 import { isNonBuiltInSlashSkill } from '@/utils/clientSlashCommands';
 import { filterQuickCommands, resolveSessionRepoKeys, type QuickCommand } from '@/utils/quickCommands';
 import {
@@ -50,9 +52,10 @@ export type Suggestion = {
     component: React.ComponentType;
     /** Non-built-in skill / custom command selection should bypass client built-in slash command interception. */
     bypassClientSlashCommand?: boolean;
-    kind?: 'command' | 'skill' | 'quick-command';
+    kind?: 'command' | 'skill' | 'quick-command' | 'session';
     scope?: string;
     source?: string;
+    sectionLabel?: string;
     quickCommand?: QuickCommand;
 };
 
@@ -230,6 +233,36 @@ export async function getFileMentionSuggestions(sessionId: string, query: string
     }
 }
 
+export function getSessionMentionSuggestions(sessionId: string | null, query: string): Suggestion[] {
+    // Avoid triggering on Markdown headings like `##` or `###`
+    if (query.startsWith('##')) {
+        return [];
+    }
+
+    const searchTerm = query.slice(1);
+    const { items, hasSubsessions } = searchSessionMentions(sessionId, searchTerm);
+    const subsessionsLabel = t('agentInput.suggestion.subsessionsSection');
+    const otherSessionsLabel = t('agentInput.suggestion.otherSessionsSection');
+
+    return items.map((item) => ({
+        key: `session-${item.id}`,
+        text: item.insertText,
+        kind: 'session',
+        sectionLabel: hasSubsessions
+            ? (item.group === 'subsession' ? subsessionsLabel : otherSessionsLabel)
+            : undefined,
+        component: () => React.createElement(SessionMentionSuggestion, {
+            title: item.title,
+            sessionId: item.id,
+            group: item.group,
+            isParent: item.isParent,
+            status: item.status,
+            agentName: item.agentName,
+            directoryName: item.directoryName,
+        }),
+    }));
+}
+
 export async function getSuggestions(
     sessionId: string,
     query: string,
@@ -282,6 +315,10 @@ export async function getSuggestions(
         return getFileMentionSuggestions(sessionId, query);
     }
 
+    if (query.startsWith('#')) {
+        return getSessionMentionSuggestions(sessionId, query);
+    }
+
     return [];
 }
 
@@ -290,6 +327,10 @@ export async function getSuggestions(
  * from capabilities the daemon discovered for the chosen directory and agent.
  */
 export function getNewSessionSuggestions(capabilities: SessionCapabilities, agent: string, query: string): Suggestion[] {
+    if (query.startsWith('#')) {
+        return getSessionMentionSuggestions(null, query);
+    }
+
     const searchTerm = query.slice(1);
 
     if (query.startsWith('/')) {

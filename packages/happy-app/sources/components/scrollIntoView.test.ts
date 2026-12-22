@@ -36,4 +36,34 @@ describe('computeScrollIntoView', () => {
         expect(computeScrollIntoView({ selectedIndex: 3, itemHeight: 0, currentScrollY: 0, viewportHeight: VIEWPORT })).toBeNull();
         expect(computeScrollIntoView({ selectedIndex: 3, itemHeight: ITEM, currentScrollY: 0, viewportHeight: 0 })).toBeNull();
     });
+
+    it('uses itemOffsets when section headers are interspersed above rows', () => {
+        // Header 0 (28px) + 2 items (48px each) + Header 1 (28px) + 3 items (48px each)
+        // Offsets: [28, 76, 152, 200, 248]
+        const itemOffsets = [28, 76, 152, 200, 248];
+        // index 3: top=200, bottom=248 > 240 → scroll to 248 - 240 = 8
+        expect(computeScrollIntoView({
+            selectedIndex: 3,
+            itemHeight: ITEM,
+            currentScrollY: 0,
+            viewportHeight: VIEWPORT,
+            itemOffsets,
+        })).toBe(8);
+        // index 4: top=248, bottom=296 > 240 → scroll to 296 - 240 = 56
+        expect(computeScrollIntoView({
+            selectedIndex: 4,
+            itemHeight: ITEM,
+            currentScrollY: 0,
+            viewportHeight: VIEWPORT,
+            itemOffsets,
+        })).toBe(56);
+        // scrolling back up to index 0 from y=56 → align to itemTop=28
+        expect(computeScrollIntoView({
+            selectedIndex: 0,
+            itemHeight: ITEM,
+            currentScrollY: 56,
+            viewportHeight: VIEWPORT,
+            itemOffsets,
+        })).toBe(28);
+    });
 });

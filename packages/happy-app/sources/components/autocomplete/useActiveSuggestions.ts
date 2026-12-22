@@ -14,9 +14,10 @@ export interface ActiveSuggestionItem {
     text: string;
     component: React.ElementType;
     bypassClientSlashCommand?: boolean;
-    kind?: 'command' | 'skill' | 'quick-command';
+    kind?: 'command' | 'skill' | 'quick-command' | 'session';
     scope?: string;
     source?: string;
+    sectionLabel?: string;
     quickCommand?: QuickCommand;
 }
 
@@ -31,13 +32,20 @@ export function useActiveSuggestions<T extends ActiveSuggestionItem = ActiveSugg
         wrapAround = true 
     } = options;
 
-    // State for suggestions
+    const currentPrefix = query ? query[0] : null;
+    const latestQueryRef = React.useRef<string | null>(query);
+    latestQueryRef.current = query;
+
+    // State for suggestions, tagged with the prefix that produced them so switching between
+    // prefixes (e.g. `#` -> `@`) or reopening after close never flashes stale items or leaks selection.
     const [state, setState] = React.useState<{
         suggestions: T[];
-        selected: number,
+        selected: number;
+        prefix: string | null;
     }>({
         suggestions: [],
-        selected: -1
+        selected: -1,
+        prefix: null,
     });
 
     const moveUp = React.useCallback(() => {
@@ -80,63 +88,68 @@ export function useActiveSuggestions<T extends ActiveSuggestionItem = ActiveSugg
 
     // Sync query to suggestions
     const sync = React.useMemo(() => {
-        return new ValueSync<string | null>(async (query) => {
-            console.log('🎯 useActiveSuggestions: Processing query:', JSON.stringify(query));
-            if (!query) {
-                console.log('🎯 useActiveSuggestions: No query, skipping');
+        return new ValueSync<string | null>(async (nextQuery) => {
+            if (!nextQuery) {
                 return;
             }
-            const suggestions = await handler(query);
-            console.log('🎯 useActiveSuggestions: Got suggestions:', JSON.stringify(suggestions, (key, value) => {
-                if (key === 'component') return '[Function]';
-                return value;
-            }, 2));
+            const nextPrefix = nextQuery[0];
+            const suggestions = await handler(nextQuery);
+            // Discard stale async results if the query was cleared or switched to another prefix.
+            if (latestQueryRef.current !== nextQuery) {
+                return;
+            }
             setState((prev) => {
+                const isSamePrefix = prev.prefix === nextPrefix;
+                const prevSuggestions = isSamePrefix ? prev.suggestions : [];
+                const prevSelected = isSamePrefix ? prev.selected : -1;
+
                 if (clampSelection) {
-                    // Simply clamp the selection to valid range
-                    let newSelected = prev.selected;
+                    let newSelected = prevSelected;
                     
                     if (suggestions.length === 0) {
                         newSelected = -1;
-                    } else if (autoSelectFirst && prev.suggestions.length === 0) {
-                        // First time showing suggestions, auto-select first
+                    } else if (autoSelectFirst && prevSuggestions.length === 0) {
                         newSelected = 0;
-                    } else if (prev.selected >= suggestions.length) {
-                        // Selection is out of bounds, clamp to last item
+                    } else if (prevSelected >= suggestions.length) {
                         newSelected = suggestions.length - 1;
-                    } else if (prev.selected < 0 && suggestions.length > 0 && autoSelectFirst) {
-                        // No selection but we have suggestions
+                    } else if (prevSelected < 0 && suggestions.length > 0 && autoSelectFirst) {
                         newSelected = 0;
                     }
                     
-                    return { suggestions, selected: newSelected };
+                    return { suggestions, selected: newSelected, prefix: nextPrefix };
                 } else {
-                    // Try to preserve selection by key (old behavior)
-                    if (prev.selected >= 0 && prev.selected < prev.suggestions.length) {
-                        const previousKey = prev.suggestions[prev.selected].key;
+                    if (prevSelected >= 0 && prevSelected < prevSuggestions.length) {
+                        const previousKey = prevSuggestions[prevSelected].key;
                         const newIndex = suggestions.findIndex(s => s.key === previousKey);
                         if (newIndex !== -1) {
-                            // Found the same key, keep it selected
-                            return { suggestions, selected: newIndex };
+                            return { suggestions, selected: newIndex, prefix: nextPrefix };
                         }
                     }
 
-                    // Key not found or no previous selection, clamp the selection
-                    const clampedSelection = Math.min(prev.selected, suggestions.length - 1);
+                    const clampedSelection = Math.min(prevSelected, suggestions.length - 1);
                     return {
                         suggestions,
-                        selected: clampedSelection < 0 && suggestions.length > 0 && autoSelectFirst ? 0 : clampedSelection
+                        selected: clampedSelection < 0 && suggestions.length > 0 && autoSelectFirst ? 0 : clampedSelection,
+                        prefix: nextPrefix,
                     };
                 }
             });
         });
     }, [clampSelection, autoSelectFirst, handler]);
-    React.useEffect(() => {
-        sync.setValue(query);
-    }, [query]);
 
-    // If no query return empty suggestions
-    if (!query) {
+    // Clear stale suggestions immediately when query closes or switches prefix
+    React.useEffect(() => {
+        setState((prev) => {
+            const shouldReset = !query || (prev.prefix !== null && prev.prefix !== currentPrefix);
+            if (!shouldReset) return prev;
+            if (prev.suggestions.length === 0 && prev.selected === -1 && prev.prefix === null) return prev;
+            return { suggestions: [], selected: -1, prefix: null };
+        });
+        sync.setValue(query);
+    }, [query, currentPrefix, sync]);
+
+    // Synchronously suppress stale suggestions when query is empty or belongs to a different prefix
+    if (!query || state.prefix !== currentPrefix) {
         return [[], -1, moveUp, moveDown] as const;
     }
 

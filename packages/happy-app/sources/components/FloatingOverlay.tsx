@@ -37,6 +37,8 @@ interface FloatingOverlayProps {
     selectedIndex?: number;
     /** Fixed height of each row, required for `selectedIndex` scroll-into-view. */
     itemHeight?: number;
+    /** Optional per-item top Y offsets when section headers are present above rows. */
+    itemOffsets?: readonly number[];
 }
 
 export const FloatingOverlay = React.memo((props: FloatingOverlayProps) => {
@@ -49,6 +51,7 @@ export const FloatingOverlay = React.memo((props: FloatingOverlayProps) => {
         keyboardShouldPersistTaps = 'handled',
         selectedIndex,
         itemHeight,
+        itemOffsets,
         animateHeight = false,
     } = props;
 
@@ -65,11 +68,12 @@ export const FloatingOverlay = React.memo((props: FloatingOverlayProps) => {
             itemHeight,
             currentScrollY: scrollYRef.current,
             viewportHeight: viewportHeightRef.current || maxHeight,
+            itemOffsets,
         });
         if (nextY !== null) {
             scrollRef.current?.scrollTo({ y: nextY, animated: true });
         }
-    }, [selectedIndex, itemHeight, maxHeight]);
+    }, [selectedIndex, itemHeight, itemOffsets, maxHeight]);
 
     if (!scrollable) {
         if (animateHeight) {

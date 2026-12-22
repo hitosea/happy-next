@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { View, Text } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons, Octicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { t, type TranslationKey } from '@/text';
+import { StatusDot } from '@/components/StatusDot';
+import type { SessionMentionStatus } from '@/sync/suggestionSession';
 
 type SuggestionScope = 'REPO' | 'USER' | 'PLUGIN' | 'SYSTEM';
 
@@ -199,6 +201,88 @@ export const FileMentionSuggestion = React.memo(({ fileName, filePath, fileType 
     );
 });
 
+interface SessionMentionProps {
+    title: string;
+    sessionId: string;
+    group: 'subsession' | 'other';
+    isParent?: boolean;
+    status: SessionMentionStatus;
+    agentName?: string;
+    directoryName?: string;
+}
+
+export const SessionMentionSuggestion = React.memo(({
+    title,
+    sessionId,
+    group,
+    isParent,
+    status,
+    agentName,
+    directoryName,
+}: SessionMentionProps) => {
+    const { theme } = useUnistyles();
+    const shortId = sessionId.length > 8 ? sessionId.slice(0, 8) : sessionId;
+    const subtitle = directoryName ? `${directoryName} · ${shortId}` : shortId;
+    const badgeLabel = isParent
+        ? t('agentInput.suggestion.parentSessionLabel')
+        : agentName;
+
+    return (
+        <View style={[styles.suggestionContainer, styles.sessionSuggestionContainer]}>
+            <View style={styles.iconContainer}>
+                <Ionicons
+                    name={group === 'subsession' ? 'git-branch-outline' : 'chatbubble-ellipses-outline'}
+                    size={16}
+                    color={styles.iconColor.color}
+                />
+            </View>
+            <View style={styles.sessionTextGroup}>
+                <View style={styles.sessionTitleRow}>
+                    {status === 'permission_required' ? (
+                        <StatusDot color="#FF9500" isPulsing size={6} />
+                    ) : status === 'thinking' ? (
+                        <StatusDot color="#007AFF" isPulsing size={6} />
+                    ) : (
+                        <View
+                            style={[
+                                styles.sessionStatusDot,
+                                {
+                                    backgroundColor: status === 'online'
+                                        ? theme.colors.status.connected
+                                        : theme.colors.textSecondary,
+                                    opacity: status === 'online' ? 0.85 : 0.35,
+                                },
+                            ]}
+                        />
+                    )}
+                    <Text style={styles.sessionTitleText} numberOfLines={1}>
+                        {title}
+                    </Text>
+                </View>
+                <Text style={styles.sessionSubtitleText} numberOfLines={1}>
+                    {subtitle}
+                </Text>
+            </View>
+            {badgeLabel ? (
+                <View style={[
+                    styles.scopeBadge,
+                    isParent ? styles.badgeRepo : styles.badgeSystem,
+                ]}>
+                    <Text
+                        style={[
+                            styles.scopeBadgeText,
+                            isParent ? styles.badgeRepoText : styles.badgeSystemText,
+                        ]}
+                        numberOfLines={1}
+                    >
+                        {badgeLabel}
+                    </Text>
+                </View>
+            ) : null}
+        </View>
+    );
+});
+
 const styles = StyleSheet.create((theme, runtime) => ({
     suggestionContainer: {
         flexDirection: 'row',
@@ -253,6 +337,40 @@ const styles = StyleSheet.create((theme, runtime) => ({
         flex: 1,
         fontSize: 14,
         color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    sessionSuggestionContainer: {
+        paddingVertical: 0,
+    },
+    sessionTextGroup: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
+    },
+    sessionTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    sessionStatusDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        flexShrink: 0,
+    },
+    sessionTitleText: {
+        flex: 1,
+        fontSize: 14,
+        lineHeight: 18,
+        color: theme.colors.text,
+        fontWeight: '600',
+        ...Typography.default('semiBold'),
+    },
+    sessionSubtitleText: {
+        fontSize: 11,
+        lineHeight: 14,
+        color: theme.colors.textSecondary,
+        marginTop: 2,
         ...Typography.default(),
     },
     labelText: {

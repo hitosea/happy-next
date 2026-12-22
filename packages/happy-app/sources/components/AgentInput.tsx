@@ -2137,6 +2137,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                 const Component = s.component;
                                 return <Component key={s.key} />;
                             })}
+                            sectionLabels={suggestions.some(s => s.sectionLabel) ? suggestions.map(s => s.sectionLabel) : undefined}
                             selectedIndex={selected}
                             onSelect={handleSuggestionSelect}
                             itemHeight={48}

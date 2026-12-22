@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { searchCommands, searchSkills, getAllCommands, getSkillsFromSession, getCapabilityCommands, searchCapabilitySkills, quickCommandsList } = vi.hoisted(() => ({
+const { searchCommands, searchSkills, getAllCommands, getSkillsFromSession, getCapabilityCommands, searchCapabilitySkills, searchSessionMentions, quickCommandsList } = vi.hoisted(() => ({
     searchCommands: vi.fn(),
     searchSkills: vi.fn(),
     getAllCommands: vi.fn(),
     getSkillsFromSession: vi.fn(),
     getCapabilityCommands: vi.fn(),
     searchCapabilitySkills: vi.fn(),
+    searchSessionMentions: vi.fn(),
     quickCommandsList: [] as any[],
 }));
 
@@ -14,7 +15,17 @@ vi.mock('@/components/AgentInputSuggestionView', () => ({
     CommandSuggestion: () => null,
     FileMentionSuggestion: () => null,
     QuickCommandSuggestion: () => null,
+    SessionMentionSuggestion: () => null,
     SkillSuggestion: () => null,
+}));
+
+vi.mock('@/sync/suggestionSession', () => ({ searchSessionMentions }));
+vi.mock('@/text', () => ({
+    t: (key: string) => {
+        if (key === 'agentInput.suggestion.subsessionsSection') return 'Subsessions';
+        if (key === 'agentInput.suggestion.otherSessionsSection') return 'Other sessions';
+        return key;
+    },
 }));
 
 vi.mock('@/sync/suggestionCommands', () => ({ searchCommands, getAllCommands, getCapabilityCommands }));
@@ -54,6 +65,7 @@ describe('getSuggestions', () => {
         searchSkills.mockReturnValue([]);
         getAllCommands.mockReset().mockReturnValue([]);
         getSkillsFromSession.mockReset().mockReturnValue([]);
+        searchSessionMentions.mockReset().mockReturnValue({ items: [], hasSubsessions: false });
         quickCommandsList.length = 0;
     });
 
@@ -264,5 +276,58 @@ describe('getNewSessionSuggestions', () => {
 
         expect(getCapabilityCommands).not.toHaveBeenCalled();
         expect(suggestions.map((suggestion) => suggestion.text)).toEqual(['$imagegen']);
+    });
+
+    it('supports # session mentions in existing and new sessions with subsession section labels', async () => {
+        searchSessionMentions.mockReturnValue({
+            hasSubsessions: true,
+            items: [
+                {
+                    id: 'sub-1',
+                    title: 'Worker One',
+                    insertText: '#Worker One(sub-1)',
+                    group: 'subsession',
+                    isParent: false,
+                    status: 'online',
+                },
+                {
+                    id: 'other-1',
+                    title: 'Main Repo',
+                    insertText: '#Main Repo(other-1)',
+                    group: 'other',
+                    isParent: false,
+                    status: 'online',
+                },
+            ],
+        });
+
+        const grouped = await getSuggestions('session', '#');
+        expect(grouped.map((s) => ({ text: s.text, sectionLabel: s.sectionLabel }))).toEqual([
+            { text: '#Worker One(sub-1)', sectionLabel: 'Subsessions' },
+            { text: '#Main Repo(other-1)', sectionLabel: 'Other sessions' },
+        ]);
+
+        // Markdown headings like `##` should not trigger session suggestions
+        expect(await getSuggestions('session', '##')).toEqual([]);
+
+        // Flat list without section labels when there are no subsessions
+        searchSessionMentions.mockReturnValue({
+            hasSubsessions: false,
+            items: [
+                {
+                    id: 'other-1',
+                    title: 'Main Repo',
+                    insertText: '#Main Repo(other-1)',
+                    group: 'other',
+                    isParent: false,
+                    status: 'online',
+                },
+            ],
+        });
+        const newSessionMentions = getNewSessionSuggestions(capabilities, 'claude', '#main');
+        expect(searchSessionMentions).toHaveBeenLastCalledWith(null, 'main');
+        expect(newSessionMentions.map((s) => ({ text: s.text, sectionLabel: s.sectionLabel }))).toEqual([
+            { text: '#Main Repo(other-1)', sectionLabel: undefined },
+        ]);
     });
 });

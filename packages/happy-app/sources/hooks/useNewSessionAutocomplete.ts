@@ -1,16 +1,13 @@
 import * as React from 'react';
-import { getNewSessionSuggestions } from '@/components/autocomplete/suggestions';
+import { getNewSessionSuggestions, getSessionMentionSuggestions } from '@/components/autocomplete/suggestions';
 import { machineDiscoverCapabilities } from '@/sync/ops';
 import type { SessionCapabilities } from '@/sync/storageTypes';
 import type { QoderBuild } from '@/utils/agentChoice';
 
 /**
- * `/` and `$` autocomplete for the new-session input, where no session exists yet to report its
- * commands and skills. The daemon scans the chosen directory for the chosen agent instead.
- *
- * Capabilities are fetched whenever the machine, directory or agent (or Qoder build) changes, and the suggestion
- * handler awaits that in-flight fetch so a `/` typed right away still gets results. A failed fetch
- * (e.g. a daemon too old to have the RPC) yields no suggestions and is retried on the next query.
+ * `/`, `$`, and `#` autocomplete for the new-session input. Commands and skills come from
+ * capabilities the daemon discovered for the chosen directory and agent, while `#` mentions
+ * resolve directly from local session state without waiting on daemon discovery.
  */
 export function useNewSessionAutocomplete(
     machineId: string | null | undefined,
@@ -46,11 +43,14 @@ export function useNewSessionAutocomplete(
     }, [load]);
 
     const suggestions = React.useCallback(async (query: string) => {
+        if (query.startsWith('#')) {
+            return getSessionMentionSuggestions(null, query);
+        }
         const capabilities = await load();
         return capabilities ? getNewSessionSuggestions(capabilities, agent, query) : [];
     }, [load, agent]);
 
-    const prefixes = React.useMemo(() => agent === 'codex' ? ['/', '$'] : ['/'], [agent]);
+    const prefixes = React.useMemo(() => agent === 'codex' ? ['#', '/', '$'] : ['#', '/'], [agent]);
 
     return { prefixes, suggestions };
 }

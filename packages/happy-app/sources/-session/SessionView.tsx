@@ -2080,7 +2080,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const handleAbort = React.useCallback(() => sessionAbort(sessionId), [sessionId]);
     const handleFileViewerPress = React.useCallback(() => router.push(`/session/${sessionId}/files`), [router, sessionId]);
     const usesDollarPrefix = session.metadata?.flavor === 'codex' || !!session.metadata?.codexSessionId;
-    const autocompletePrefixes = React.useMemo(() => usesDollarPrefix ? ['@', '/', '$'] : ['@', '/'], [usesDollarPrefix]);
+    const autocompletePrefixes = React.useMemo(() => usesDollarPrefix ? ['@', '#', '/', '$'] : ['@', '#', '/'], [usesDollarPrefix]);
     const autocompleteSuggestions = React.useCallback((query: string) => getSuggestions(sessionId, query, { agentModels }), [sessionId, agentModels]);
     const contextWindowSize = session.agentState?.contextWindowSize;
     const latestUsage = session.latestUsage;
