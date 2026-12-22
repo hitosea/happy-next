@@ -3,8 +3,10 @@
  * The agent runs in the worktree and has full filesystem + tool access.
  */
 
-export function buildReviewPrompt(prUrl: string, branchName: string, agent: 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder'): string {
-    const agentLabel = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', deepseek: 'DeepSeek', qoder: 'Qoder' }[agent];
+import type { AgentChoice } from '@/utils/agentChoice';
+
+export function buildReviewPrompt(prUrl: string, branchName: string, agent: AgentChoice): string {
+    const agentLabel = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', deepseek: 'DeepSeek', qoder: 'Qoder', qodercn: 'Qoder CN' }[agent];
     return `You are performing a code review on a pull request.
 
 PR URL: ${prUrl}

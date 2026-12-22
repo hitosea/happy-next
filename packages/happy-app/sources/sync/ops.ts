@@ -2242,6 +2242,23 @@ export async function machineDuplicateAntigravitySession(
     }
 }
 
+/**
+ * List the Antigravity conversations saved on a machine
+ */
+export async function machineListAntigravitySessions(
+    machineId: string,
+    options?: { offset?: number; limit?: number; query?: string; waitForRefresh?: boolean }
+): Promise<{ sessions: AgentSessionIndexEntry[]; total: number; fromCache?: boolean }> {
+    const result = await apiSocket.machineRPC<any, { offset?: number; limit?: number; query?: string; waitForRefresh?: boolean }>(
+        machineId, 'antigravity-list-sessions', { offset: options?.offset, limit: options?.limit, query: options?.query, waitForRefresh: options?.waitForRefresh }, 30000
+    );
+    if (!result) throw new Error('RPC returned empty response');
+    if (result.error) throw new Error(result.error);
+    if (!Array.isArray(result.sessions)) return { sessions: [], total: 0 };
+    const sessions: AgentSessionIndexEntry[] = result.sessions.map((s: any) => ({ ...s, agent: 'antigravity' as const }));
+    return { sessions, total: typeof result.total === 'number' ? result.total : sessions.length, fromCache: result.fromCache };
+}
+
 /** The tail of an Antigravity conversation, read from agy's transcript on the machine. */
 export async function machineGetAntigravitySessionPreview(
     machineId: string,
@@ -2334,6 +2351,23 @@ export async function machineGetDeepSeekSessionUserMessage(machineId: string, se
     const result = await apiSocket.machineRPC<any, { sessionId: string; uuid: string }>(machineId, 'deepseek-session-user-message', { sessionId, uuid });
     if (result?.error) throw new Error(result.error);
     return result?.message ?? null;
+}
+
+/**
+ * List the DeepSeek Harness conversations saved on a machine
+ */
+export async function machineListDeepSeekSessions(
+    machineId: string,
+    options?: { offset?: number; limit?: number; query?: string; waitForRefresh?: boolean }
+): Promise<{ sessions: AgentSessionIndexEntry[]; total: number; fromCache?: boolean }> {
+    const result = await apiSocket.machineRPC<any, { offset?: number; limit?: number; query?: string; waitForRefresh?: boolean }>(
+        machineId, 'deepseek-list-sessions', { offset: options?.offset, limit: options?.limit, query: options?.query, waitForRefresh: options?.waitForRefresh }, 30000
+    );
+    if (!result) throw new Error('RPC returned empty response');
+    if (result.error) throw new Error(result.error);
+    if (!Array.isArray(result.sessions)) return { sessions: [], total: 0 };
+    const sessions: AgentSessionIndexEntry[] = result.sessions.map((s: any) => ({ ...s, agent: 'deepseek' as const }));
+    return { sessions, total: typeof result.total === 'number' ? result.total : sessions.length, fromCache: result.fromCache };
 }
 
 /** The tail of a DeepSeek Harness conversation, read from dsh's transcript on the machine. */

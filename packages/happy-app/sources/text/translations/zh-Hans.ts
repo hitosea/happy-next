@@ -3212,7 +3212,7 @@ export const zhHans: TranslationStructure = {
 
         skills: {
             sectionTitle: '项目 Skills 总览',
-            sectionFooter: '只读展示当前仓库在 .claude/skills、.agents/skills、.qoder/skills 与 .gemini/skills 中扫描到的 Skills。',
+            sectionFooter: '只读展示当前仓库在 .claude/skills、.agents/skills、.agent/skills、.dsh/skills、.qoder/skills 与 .gemini/skills 中扫描到的 Skills。',
             emptyTitle: '未发现项目 Skills',
             emptyDesc: '可在仓库的 .agents/skills 或 .claude/skills 下添加 SKILL.md 来复用工作流。',
         },

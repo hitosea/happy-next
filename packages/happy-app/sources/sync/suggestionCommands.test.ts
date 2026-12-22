@@ -266,6 +266,11 @@ describe('suggestionCommands P1 /resume, /sessions, /context, /new, and /compact
         expect(codexCompact?.argumentHint).toBeUndefined();
         expect(codexCompact?.supportsArguments).toBe(false);
 
+        setSession('s-c-deepseek-pre', { flavor: 'deepseek' });
+        const dsPreCompact = getAllCommands('s-c-deepseek-pre').find((c) => c.command === 'compact');
+        expect(dsPreCompact?.argumentHint).toBeUndefined();
+        expect(dsPreCompact?.supportsArguments).toBe(false);
+
         setSession('s-c-deepseek', { flavor: 'deepseek' }, {
             slashCommandMetadata: [{ name: 'compact', description: 'Compact history', scope: 'SYSTEM', kind: 'command' }],
         });

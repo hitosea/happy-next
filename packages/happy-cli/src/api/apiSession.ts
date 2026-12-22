@@ -1362,7 +1362,7 @@ export class ApiSessionClient extends EventEmitter {
         const modelMode = explicitModelMode !== undefined && explicitModelMode !== ''
             ? explicitModelMode
             : this.resolveDefaultScheduledModelMode(agent, qoderBuild);
-        const permissionMode = input.permissionMode ?? (agent === 'claude' ? 'bypassPermissions' : 'yolo');
+        const permissionMode = input.permissionMode ?? (agent === 'claude' ? 'bypassPermissions' : agent === 'codex' ? 'full-auto' : 'yolo');
         const timezone = input.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
         const sessionMode: ScheduledTaskSessionMode = input.reuseCurrentSession
             ? 'reuse'

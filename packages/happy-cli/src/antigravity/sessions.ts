@@ -17,11 +17,14 @@
 
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { userPromptText } from 'happy-wire';
 import { stripAcpSessionInstructions } from '@/agent/acp/sessionInstructions';
+import { normalizeSessionTitle } from '@/cache/sessionMetadataCache';
+import type { SessionPreviewMessage } from '@/gemini/utils/sessionReader';
 import { logger } from '@/ui/logger';
 import type { SessionUserMessage } from '@/utils/sessionUserMessages';
 
@@ -30,6 +33,8 @@ type Database = InstanceType<SqliteModule['DatabaseSync']>;
 
 /** `steps.step_type` of a message the user sent. */
 const USER_INPUT_STEP = 14;
+/** `steps.step_type` of a model reply step. */
+const PLANNER_RESPONSE_STEP = 15;
 /** `steps.step_type` of an executor error step, which agy can write without a turn id. */
 const ERROR_MESSAGE_STEP = 17;
 
@@ -40,9 +45,23 @@ const TURN_ID_FIELDS = [
   { table: 'executor_metadata', key: 'idx', column: 'data', field: 9 },
 ] as const;
 
+export interface AntigravitySessionIndexEntry {
+  sessionId: string;
+  originalPath: string | null;
+  title?: string | null;
+  updatedAt?: number;
+  messageCount?: number;
+  gitBranch?: string | null;
+}
+
+/** Root data directory for Antigravity CLI. */
+export function antigravityAppDataDir(home: string = homedir()): string {
+  return join(home, '.gemini', 'antigravity-cli');
+}
+
 /** Where agy keeps one SQLite file per conversation. */
 export function antigravityConversationsDir(home: string = homedir()): string {
-  return join(home, '.gemini', 'antigravity-cli', 'conversations');
+  return join(antigravityAppDataDir(home), 'conversations');
 }
 
 /** `node:sqlite` arrived in Node.js 22.5; it is loaded at call time so older Node only loses these features. */
@@ -245,6 +264,158 @@ export async function forkAntigravitySession(
 
   logger.debug(`[Antigravity] Copied session ${sessionId} into ${newSessionId}${options.truncateBeforeUuid ? ` up to turn ${options.truncateBeforeUuid}` : ''}`);
   return newSessionId;
+}
+
+function parseWorkspaceUri(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    for (const item of parsed) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('file://')) {
+        try {
+          return fileURLToPath(trimmed);
+        } catch {
+          return decodeURIComponent(trimmed.slice('file://'.length));
+        }
+      }
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parseAntigravityTimestamp(raw: string | null | undefined): number | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  // Normalize SQLite/Go space-separated timestamps (`YYYY-MM-DD HH:MM:SS...+00:00`) to ISO-8601
+  // so Go's zero time `0001-01-01 00:00:00+00:00` is not misparsed as year 2001 by V8.
+  const iso = raw.trim().replace(' ', 'T');
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) && ts > 0 ? ts : undefined;
+}
+
+/**
+ * Lists top-level, non-empty Antigravity conversations from agy's `conversation_summaries.db`.
+ * Returns `[]` when agy has not created its summary database yet.
+ */
+export async function listAntigravitySessions(
+  options: { appDataDir?: string } = {},
+): Promise<AntigravitySessionIndexEntry[]> {
+  const appDataDir = options.appDataDir ?? antigravityAppDataDir();
+  const summariesPath = join(appDataDir, 'conversation_summaries.db');
+  if (!existsSync(summariesPath)) return [];
+
+  const conversationsDir = join(appDataDir, 'conversations');
+  const existingDbFiles = new Set(
+    (await readdir(conversationsDir).catch(() => [] as string[])).filter((name) => name.endsWith('.db')),
+  );
+
+  const db = new (loadSqlite().DatabaseSync)(summariesPath, { readOnly: true });
+  let rows: {
+    conversation_id: string;
+    title: string | null;
+    preview: string | null;
+    step_count: number;
+    last_modified_time: string | null;
+    workspace_uris: string | null;
+  }[];
+  try {
+    rows = db.prepare(`
+      SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris
+      FROM conversation_summaries
+      WHERE step_count > 0
+        AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+        AND COALESCE(nesting_depth, 0) = 0
+    `).all() as typeof rows;
+  } finally {
+    db.close();
+  }
+
+  const results: AntigravitySessionIndexEntry[] = [];
+  for (const row of rows) {
+    const sessionId = typeof row.conversation_id === 'string' ? row.conversation_id.trim() : '';
+    if (!sessionId || !existingDbFiles.has(`${sessionId}.db`)) continue;
+
+    const rawTitle = typeof row.title === 'string' ? row.title.trim() : '';
+    const rawPreview = typeof row.preview === 'string' ? row.preview.trim() : '';
+    const cleanedPreview = rawPreview ? userPromptText(stripAcpSessionInstructions(rawPreview)) : '';
+    const title = rawTitle
+      ? normalizeSessionTitle(rawTitle)
+      : cleanedPreview
+        ? normalizeSessionTitle(cleanedPreview)
+        : null;
+
+    let updatedAt = parseAntigravityTimestamp(row.last_modified_time);
+    if (updatedAt === undefined) {
+      try {
+        const stats = await stat(join(conversationsDir, `${sessionId}.db`));
+        updatedAt = stats.mtimeMs;
+      } catch {
+        // leave undefined
+      }
+    }
+
+    results.push({
+      sessionId,
+      originalPath: parseWorkspaceUri(row.workspace_uris),
+      title,
+      updatedAt,
+      gitBranch: null,
+    });
+  }
+
+  results.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return results;
+}
+
+/**
+ * Fallback preview reader directly from `conversations/<id>.db` for copied or older
+ * conversations whose `brain/<id>/.system_generated/logs/transcript.jsonl` is absent.
+ */
+export function readAntigravitySessionPreviewFromDb(
+  sessionId: string,
+  limit: number,
+  conversationsDir: string = antigravityConversationsDir(),
+): SessionPreviewMessage[] {
+  const path = join(conversationsDir, `${sessionId}.db`);
+  if (!existsSync(path)) return [];
+  const sqlite = process.getBuiltinModule('node:sqlite') as SqliteModule | undefined;
+  if (!sqlite) return [];
+
+  const db = new sqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    const rows = db.prepare(
+      'SELECT step_type, metadata, step_payload FROM steps WHERE step_type IN (?, ?) ORDER BY idx',
+    ).all(USER_INPUT_STEP, PLANNER_RESPONSE_STEP) as {
+      step_type: number;
+      metadata: Uint8Array;
+      step_payload: Uint8Array;
+    }[];
+
+    const messages: SessionPreviewMessage[] = [];
+    for (const row of rows) {
+      const seconds = protoField(protoBytes(row.metadata, 1), 1);
+      const timestamp = typeof seconds === 'bigint' ? new Date(Number(seconds) * 1000).toISOString() : undefined;
+      if (row.step_type === USER_INPUT_STEP) {
+        const sent = protoBytes(row.step_payload, 19, 2)?.toString('utf8');
+        const content = sent ? userPromptText(stripAcpSessionInstructions(sent)) : '';
+        if (content) messages.push({ role: 'user', content, timestamp });
+      } else if (row.step_type === PLANNER_RESPONSE_STEP) {
+        const reply = (protoBytes(row.step_payload, 20, 8) ?? protoBytes(row.step_payload, 20, 1))?.toString('utf8')?.trim();
+        if (reply) messages.push({ role: 'assistant', content: reply, timestamp });
+      }
+    }
+    return messages.slice(-limit);
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
 }
 
 function replaceAllBytes(value: Buffer, from: Buffer, to: Buffer): Buffer {

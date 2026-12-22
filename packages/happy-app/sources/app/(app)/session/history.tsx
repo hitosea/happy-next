@@ -21,6 +21,12 @@ import {
     machineListCodexSessions,
     machineGetCodexSessionPreview,
     machineForkCodexSession,
+    machineListAntigravitySessions,
+    machineGetAntigravitySessionPreview,
+    machineForkAntigravitySession,
+    machineListDeepSeekSessions,
+    machineGetDeepSeekSessionPreview,
+    machineForkDeepSeekSession,
     machineListQoderSessions,
     machineGetQoderSessionPreview,
     machineForkQoderSession,
@@ -51,6 +57,8 @@ const AGENT_TABS: { key: AgentChoice; label: () => string }[] = [
     { key: 'claude', label: () => t('agentHistory.tabClaude') },
     { key: 'codex', label: () => t('agentHistory.tabCodex') },
     { key: 'gemini', label: () => t('agentHistory.tabGemini') },
+    { key: 'antigravity', label: () => t('agentInput.agent.antigravity') },
+    { key: 'deepseek', label: () => t('agentInput.agent.deepseek') },
     { key: 'qoder', label: () => t('agentHistory.tabQoder') },
     { key: 'qodercn', label: () => t('agentHistory.tabQoderCn') },
 ];
@@ -373,46 +381,52 @@ export default function AgentHistoryPage() {
         setPreviewMessages(null);
         lastPreviewSessionIdRef.current = null;
 
+        const fetchSessionsPage = async (options: { offset: number; limit: number; query?: string; waitForRefresh?: boolean }): Promise<{ sessions: AgentSessionIndexEntry[]; total: number; fromCache?: boolean }> => {
+            if (activeTab === 'claude') {
+                const data = await machineListClaudeSessions(selectedMachineId, options);
+                return {
+                    ...data,
+                    sessions: data.sessions.map((s) => ({
+                        sessionId: s.sessionId,
+                        agent: 'claude' as const,
+                        originalPath: s.originalPath,
+                        title: s.title,
+                        updatedAt: s.updatedAt,
+                        messageCount: s.messageCount,
+                        gitBranch: s.gitBranch,
+                        projectId: s.projectId,
+                    })),
+                };
+            }
+            if (activeTab === 'gemini') {
+                return machineListGeminiSessions(selectedMachineId, options);
+            }
+            if (activeTab === 'antigravity') {
+                return machineListAntigravitySessions(selectedMachineId, options);
+            }
+            if (activeTab === 'deepseek') {
+                return machineListDeepSeekSessions(selectedMachineId, options);
+            }
+            if (activeQoderBuild) {
+                return machineListQoderSessions(selectedMachineId, activeQoderBuild, options);
+            }
+            return machineListCodexSessions(selectedMachineId, options);
+        };
+
         const loadSessions = async () => {
             try {
-                let data: { sessions: any[]; total: number; fromCache?: boolean };
-
-                if (activeTab === 'claude') {
-                    data = await machineListClaudeSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined });
-                } else if (activeTab === 'gemini') {
-                    data = await machineListGeminiSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined });
-                } else if (activeQoderBuild) {
-                    data = await machineListQoderSessions(selectedMachineId, activeQoderBuild, { offset: 0, limit: pageSize, query: searchQuery || undefined });
-                } else {
-                    data = await machineListCodexSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined });
-                }
+                const data = await fetchSessionsPage({ offset: 0, limit: pageSize, query: searchQuery || undefined });
                 if (!isMounted) return;
 
-                // Map Claude entries to include agent field
-                const mapped: AgentSessionIndexEntry[] = activeTab === 'claude'
-                    ? data.sessions.map((s: any) => ({ ...s, agent: 'claude' as const }))
-                    : data.sessions;
-                setSessions(mapped);
+                setSessions(data.sessions);
                 setTotalCount(data.total);
                 setLoading(false);
 
                 // If data was from cache, request fresh data in background
                 if (data.fromCache) {
-                    let freshData: { sessions: any[]; total: number; fromCache?: boolean };
-                    if (activeTab === 'claude') {
-                        freshData = await machineListClaudeSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined, waitForRefresh: true });
-                    } else if (activeTab === 'gemini') {
-                        freshData = await machineListGeminiSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined, waitForRefresh: true });
-                    } else if (activeQoderBuild) {
-                        freshData = await machineListQoderSessions(selectedMachineId, activeQoderBuild, { offset: 0, limit: pageSize, query: searchQuery || undefined, waitForRefresh: true });
-                    } else {
-                        freshData = await machineListCodexSessions(selectedMachineId, { offset: 0, limit: pageSize, query: searchQuery || undefined, waitForRefresh: true });
-                    }
+                    const freshData = await fetchSessionsPage({ offset: 0, limit: pageSize, query: searchQuery || undefined, waitForRefresh: true });
                     if (!isMounted) return;
-                    const freshMapped: AgentSessionIndexEntry[] = activeTab === 'claude'
-                        ? freshData.sessions.map((s: any) => ({ ...s, agent: 'claude' as const }))
-                        : freshData.sessions;
-                    setSessions(freshMapped);
+                    setSessions(freshData.sessions);
                     setTotalCount(freshData.total);
                 }
             } catch (error) {
@@ -458,6 +472,14 @@ export default function AgentHistoryPage() {
                     setTotalCount(data.total);
                 } else if (activeTab === 'gemini') {
                     const data = await machineListGeminiSessions(selectedMachineId, { offset, limit: pageSize, query: searchQuery || undefined });
+                    setSessions(prev => prev ? prev.concat(data.sessions) : data.sessions);
+                    setTotalCount(data.total);
+                } else if (activeTab === 'antigravity') {
+                    const data = await machineListAntigravitySessions(selectedMachineId, { offset, limit: pageSize, query: searchQuery || undefined });
+                    setSessions(prev => prev ? prev.concat(data.sessions) : data.sessions);
+                    setTotalCount(data.total);
+                } else if (activeTab === 'deepseek') {
+                    const data = await machineListDeepSeekSessions(selectedMachineId, { offset, limit: pageSize, query: searchQuery || undefined });
                     setSessions(prev => prev ? prev.concat(data.sessions) : data.sessions);
                     setTotalCount(data.total);
                 } else if (activeQoderBuild) {
@@ -514,6 +536,14 @@ export default function AgentHistoryPage() {
                 );
             } else if (entry.agent === 'gemini') {
                 result = await machineGetGeminiSessionPreview(
+                    selectedMachineId, entry.sessionId, { limit: 30 }
+                );
+            } else if (entry.agent === 'antigravity') {
+                result = await machineGetAntigravitySessionPreview(
+                    selectedMachineId, entry.sessionId, { limit: 30 }
+                );
+            } else if (entry.agent === 'deepseek') {
+                result = await machineGetDeepSeekSessionPreview(
                     selectedMachineId, entry.sessionId, { limit: 30 }
                 );
             } else if (entry.agent === 'qoder') {
@@ -580,6 +610,20 @@ export default function AgentHistoryPage() {
                 resumeSessionId = forkResult.newSessionId;
             } else if (agent === 'gemini') {
                 const forkResult = await machineForkGeminiSession(selectedMachineId, entry.sessionId);
+                if (!forkResult.success || !forkResult.newSessionId) {
+                    Modal.alert(t('common.error'), forkResult.errorMessage || t('agentHistory.resumeFailed'));
+                    return;
+                }
+                resumeSessionId = forkResult.newSessionId;
+            } else if (agent === 'antigravity') {
+                const forkResult = await machineForkAntigravitySession(selectedMachineId, entry.sessionId);
+                if (!forkResult.success || !forkResult.newSessionId) {
+                    Modal.alert(t('common.error'), forkResult.errorMessage || t('agentHistory.resumeFailed'));
+                    return;
+                }
+                resumeSessionId = forkResult.newSessionId;
+            } else if (agent === 'deepseek') {
+                const forkResult = await machineForkDeepSeekSession(selectedMachineId, entry.sessionId);
                 if (!forkResult.success || !forkResult.newSessionId) {
                     Modal.alert(t('common.error'), forkResult.errorMessage || t('agentHistory.resumeFailed'));
                     return;

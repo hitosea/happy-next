@@ -90,9 +90,10 @@ import { forkGeminiSession, forkAndTruncateGeminiSession } from '@/gemini/utils/
 import { QODER_SLUGS, parseQoderBuild, qoderBuildOf, resolveQoderCommand, type QoderBuild } from '@/qoder/constants';
 import { forkQoderSession } from '@/qoder/sessions';
 import { listAgentModels } from '@/agentModels/listAgentModels';
-import { forkAntigravitySession, readAntigravitySessionUserMessages } from '@/antigravity/sessions';
-import { antigravityPreviewMessages, readAntigravityTranscript } from '@/antigravity/transcript';
+import { forkAntigravitySession, listAntigravitySessions, readAntigravitySessionUserMessages } from '@/antigravity/sessions';
+import { getAntigravitySessionPreview } from '@/antigravity/transcript';
 import { forkDeepSeekSession, readDeepSeekSessionUserMessages } from '@/deepseek/sessions';
+import { listDeepSeekSessions, saveDeepSeekSessionCacheStats } from '@/deepseek/sessionIndex';
 import { deepSeekPreviewMessages, readDeepSeekTranscript } from '@/deepseek/transcript';
 import { duplicateQoderSession, qoderTranscriptStore, readAllQoderSessionUserMessages } from '@/qoder/transcripts';
 import { fetchLatestQoderModelDescriptions, readCachedQoderModelDescriptions } from '@/qoder/modelTexts';
@@ -495,6 +496,19 @@ export class ApiMachineClient {
         onStatsChanged: createSessionCacheStatsReporter(saveCodexSessionCacheStats, 'codex'),
     });
 
+    private antigravityCache = new SessionCache({
+        loader: listAntigravitySessions,
+        staleTTL: 30_000,
+        matchFn: (s, q) => matchFields(q, [s.sessionId, s.title, s.originalPath]),
+    });
+
+    private deepseekCache = new SessionCache({
+        loader: listDeepSeekSessions,
+        staleTTL: 30_000,
+        matchFn: (s, q) => matchFields(q, [s.sessionId, s.title, s.originalPath]),
+        onStatsChanged: createSessionCacheStatsReporter(saveDeepSeekSessionCacheStats, 'deepseek'),
+    });
+
     // Qoder and Qoder CN keep their conversations apart, so the app lists each on its own tab
     private qoderCaches = { intl: createQoderSessionCache('intl'), cn: createQoderSessionCache('cn') };
 
@@ -805,6 +819,8 @@ export class ApiMachineClient {
                     this.claudeCache.invalidate();
                     this.codexCache.invalidate();
                     this.geminiCache.invalidate();
+                    this.antigravityCache.invalidate();
+                    this.deepseekCache.invalidate();
                     Object.values(this.qoderCaches).forEach((cache) => cache.invalidate());
                     logger.debug(`[API MACHINE] Spawned session ${result.sessionId}`);
                     return { type: 'success', sessionId: result.sessionId };
@@ -1036,6 +1052,8 @@ export class ApiMachineClient {
             this.claudeCache.invalidate();
             this.codexCache.invalidate();
             this.geminiCache.invalidate();
+            this.antigravityCache.invalidate();
+            this.deepseekCache.invalidate();
             Object.values(this.qoderCaches).forEach((cache) => cache.invalidate());
 
             logger.debug(`[API MACHINE] Stopped session ${sessionId}`);
@@ -1484,6 +1502,8 @@ export class ApiMachineClient {
                 return { success: true, newSessionId: await forkAntigravitySession(sessionId) };
             } catch (error) {
                 return { success: false, errorMessage: error instanceof Error ? error.message : String(error) };
+            } finally {
+                this.antigravityCache.invalidate();
             }
         });
 
@@ -1497,15 +1517,33 @@ export class ApiMachineClient {
                 return { success: true, newSessionId: await forkAntigravitySession(sessionId, { truncateBeforeUuid }) };
             } catch (error) {
                 return { success: false, errorMessage: error instanceof Error ? error.message : String(error) };
+            } finally {
+                this.antigravityCache.invalidate();
             }
         });
 
-        // The tail of an Antigravity conversation from agy's transcript, for the orchestrator's live preview
+        this.rpcHandlerManager.registerHandler('antigravity-list-sessions', async (params: any) => {
+            const offset = typeof params?.offset === 'number' && params.offset >= 0 ? Math.floor(params.offset) : 0;
+            const limit = typeof params?.limit === 'number' && params.limit > 0 ? Math.floor(params.limit) : 50;
+            const query = typeof params?.query === 'string' ? params.query : undefined;
+            const waitForRefresh = params?.waitForRefresh === true;
+            return this.antigravityCache.list({ offset, limit, query, waitForRefresh });
+        });
+
+        // The tail of an Antigravity conversation from agy's transcript (or SQLite fallback), for preview
         this.rpcHandlerManager.registerHandler('antigravity-session-preview', async (params: any) => {
             const { sessionId, limit = 10 } = params || {};
             if (!sessionId || typeof sessionId !== 'string') throw new Error('sessionId is required');
             const messageLimit = typeof limit === 'number' && limit > 0 ? Math.min(Math.floor(limit), 50) : 10;
-            return { messages: antigravityPreviewMessages(await readAntigravityTranscript(sessionId), messageLimit) };
+            return { messages: await getAntigravitySessionPreview(sessionId, messageLimit) };
+        });
+
+        this.rpcHandlerManager.registerHandler('deepseek-list-sessions', async (params: any) => {
+            const offset = typeof params?.offset === 'number' && params.offset >= 0 ? Math.floor(params.offset) : 0;
+            const limit = typeof params?.limit === 'number' && params.limit > 0 ? Math.floor(params.limit) : 50;
+            const query = typeof params?.query === 'string' ? params.query : undefined;
+            const waitForRefresh = params?.waitForRefresh === true;
+            return this.deepseekCache.list({ offset, limit, query, waitForRefresh });
         });
 
         // The tail of a DeepSeek Harness conversation from dsh's JSONL log, for the orchestrator's live preview
@@ -1524,6 +1562,8 @@ export class ApiMachineClient {
                 return { success: true, newSessionId: await forkDeepSeekSession(sessionId) };
             } catch (error) {
                 return { success: false, errorMessage: error instanceof Error ? error.message : String(error) };
+            } finally {
+                this.deepseekCache.invalidate();
             }
         });
 
@@ -1536,6 +1576,8 @@ export class ApiMachineClient {
                 return { success: true, newSessionId: await forkDeepSeekSession(sessionId, { truncateBeforeUuid }) };
             } catch (error) {
                 return { success: false, errorMessage: error instanceof Error ? error.message : String(error) };
+            } finally {
+                this.deepseekCache.invalidate();
             }
         });
 

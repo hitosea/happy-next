@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import type { ScheduleSpec } from 'happy-wire';
 import type { SpawnMcpServerConfig } from '@/sync/ops';
+import type { AgentChoice } from '@/utils/agentChoice';
 
 export interface TempDataEntry {
     data: any;
@@ -23,7 +24,7 @@ export interface NewSessionData {
     contextPrompt?: string;
     machineId?: string;
     path?: string;
-    agentType?: 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
+    agentType?: AgentChoice;
     sessionType?: 'simple' | 'worktree';
     /** @deprecated Use externalContext instead */
     taskId?: string;

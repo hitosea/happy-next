@@ -3215,7 +3215,7 @@ export const es: TranslationStructure = {
 
         skills: {
             sectionTitle: 'Skills del proyecto',
-            sectionFooter: 'Vista de solo lectura de las skills encontradas en .claude/skills, .agents/skills, .qoder/skills y .gemini/skills.',
+            sectionFooter: 'Vista de solo lectura de las skills encontradas en .claude/skills, .agents/skills, .agent/skills, .dsh/skills, .qoder/skills y .gemini/skills.',
             emptyTitle: 'No se encontraron skills del proyecto',
             emptyDesc: 'Añade carpetas con SKILL.md en .agents/skills o .claude/skills para compartir flujos.',
         },

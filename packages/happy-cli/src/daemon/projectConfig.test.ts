@@ -675,7 +675,7 @@ describe('projectConfig inspect & mutate', () => {
       ]);
     });
 
-    it('scans repo-level skills across all 4 directories and deduplicates symlinked skills', () => {
+    it('scans repo-level skills across all supported agent directories and deduplicates symlinked skills', () => {
       const deployDir = join(projectDir, '.claude', 'skills', 'deploy');
       mkdirSync(deployDir, { recursive: true });
       writeFileSync(
@@ -687,6 +687,18 @@ describe('projectConfig inspect & mutate', () => {
       // Symlink same skill into .agents/skills to verify deduplication & merged agents
       mkdirSync(join(projectDir, '.agents', 'skills'), { recursive: true });
       symlinkSync(deployDir, join(projectDir, '.agents', 'skills', 'deploy'));
+
+      const agySkillDir = join(projectDir, '.agent', 'skills', 'agy-flow');
+      mkdirSync(agySkillDir, { recursive: true });
+      writeFileSync(join(agySkillDir, 'SKILL.md'), '# AGY Flow\n', 'utf8');
+
+      const dshSkillDir = join(projectDir, '.dsh', 'skills', 'dsh-review');
+      mkdirSync(dshSkillDir, { recursive: true });
+      writeFileSync(
+        join(dshSkillDir, 'SKILL.md'),
+        '---\nname: dsh-review\ndescription: DeepSeek review helper\n---\n',
+        'utf8',
+      );
 
       const qoderSkillDir = join(projectDir, '.qoder', 'skills', 'lint-fix');
       mkdirSync(qoderSkillDir, { recursive: true });
@@ -703,11 +715,24 @@ describe('projectConfig inspect & mutate', () => {
       const snapshot = inspectProjectConfig(projectDir, hostOpts);
       expect(snapshot.skills).toEqual([
         {
+          name: 'agy-flow',
+          relativePath: '.agent/skills/agy-flow/SKILL.md',
+          sourceDir: '.agent/skills',
+          agents: ['antigravity'],
+        },
+        {
           name: 'deploy-app',
           description: 'Deploy the service',
           relativePath: '.claude/skills/deploy/SKILL.md',
           sourceDir: '.claude/skills',
           agents: ['claude', 'qoder', 'codex', 'gemini', 'antigravity', 'deepseek'],
+        },
+        {
+          name: 'dsh-review',
+          description: 'DeepSeek review helper',
+          relativePath: '.dsh/skills/dsh-review/SKILL.md',
+          sourceDir: '.dsh/skills',
+          agents: ['deepseek'],
         },
         {
           name: 'lint-fix',

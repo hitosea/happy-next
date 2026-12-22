@@ -3238,7 +3238,7 @@ export const en = {
 
         skills: {
             sectionTitle: 'Project Skills',
-            sectionFooter: 'Read-only overview of repository skills scanned from .claude/skills, .agents/skills, .qoder/skills, and .gemini/skills.',
+            sectionFooter: 'Read-only overview of repository skills scanned from .claude/skills, .agents/skills, .agent/skills, .dsh/skills, .qoder/skills, and .gemini/skills.',
             emptyTitle: 'No project skills found',
             emptyDesc: 'Add SKILL.md folders under .agents/skills or .claude/skills to share workflows in this repository.',
         },

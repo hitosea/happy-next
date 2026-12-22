@@ -3214,7 +3214,7 @@ export const ja: TranslationStructure = {
 
         skills: {
             sectionTitle: 'プロジェクト Skills',
-            sectionFooter: '.claude/skills、.agents/skills、.qoder/skills、.gemini/skills から検出されたスキルの読み取り専用一覧です。',
+            sectionFooter: '.claude/skills、.agents/skills、.agent/skills、.dsh/skills、.qoder/skills、.gemini/skills から検出されたスキルの読み取り専用一覧です。',
             emptyTitle: 'プロジェクト Skills はありません',
             emptyDesc: '.agents/skills または .claude/skills に SKILL.md を追加すると共有できます。',
         },

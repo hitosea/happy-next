@@ -134,6 +134,10 @@ export const PROJECT_EDITABLE_PERMISSION_SOURCE_FILES = [
 export const PROJECT_SKILL_SOURCE_DIRS = [
   '.claude/skills',
   '.agents/skills',
+  '.agent/skills',
+  '_agents/skills',
+  '_agent/skills',
+  '.dsh/skills',
   '.qoder/skills',
   '.gemini/skills',
 ] as const;

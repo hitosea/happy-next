@@ -3211,7 +3211,7 @@ export const zhHant: TranslationStructure = {
 
         skills: {
             sectionTitle: '專案 Skills 總覽',
-            sectionFooter: '唯讀顯示目前倉庫在 .claude/skills、.agents/skills、.qoder/skills 與 .gemini/skills 中掃描到的 Skills。',
+            sectionFooter: '唯讀顯示目前倉庫在 .claude/skills、.agents/skills、.agent/skills、.dsh/skills、.qoder/skills 與 .gemini/skills 中掃描到的 Skills。',
             emptyTitle: '未發現專案 Skills',
             emptyDesc: '可在倉庫的 .agents/skills 或 .claude/skills 下新增 SKILL.md 來重用工作流程。',
         },

@@ -95,6 +95,10 @@ const SKILL_DIR_SPECS: ReadonlyArray<{
 }> = [
   { sourceDir: '.claude/skills', agents: ['claude', 'qoder'] },
   { sourceDir: '.agents/skills', agents: ['claude', 'codex', 'gemini', 'antigravity', 'qoder', 'deepseek'] },
+  { sourceDir: '.agent/skills', agents: ['antigravity'] },
+  { sourceDir: '_agents/skills', agents: ['antigravity'] },
+  { sourceDir: '_agent/skills', agents: ['antigravity'] },
+  { sourceDir: '.dsh/skills', agents: ['deepseek'] },
   { sourceDir: '.qoder/skills', agents: ['qoder'] },
   { sourceDir: '.gemini/skills', agents: ['gemini'] },
 ];

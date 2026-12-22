@@ -41,7 +41,7 @@ import { useSessionResources } from '@/hooks/useSessionResources';
 import { useUnistyles } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
-import { agentDisplayName } from '@/utils/agentChoice';
+import { agentDisplayName, resolveAgentChoice, type AgentChoice } from '@/utils/agentChoice';
 import { CodeView } from '@/components/CodeView';
 import { Session } from '@/sync/storageTypes';
 import { useHappyAction } from '@/hooks/useHappyAction';
@@ -666,11 +666,12 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const [reviewMenuVisible, setReviewMenuVisible] = React.useState(false);
     const [requestingReview, setRequestingReview] = React.useState(false);
 
-    const doRequestReview = React.useCallback(async (agentChoice: 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder') => {
+    const doRequestReview = React.useCallback(async (agentChoice: AgentChoice) => {
         if (!worktreeMachineId || !worktreeBranch || !worktreePath) return;
         const prUrl = selectedRepo?.prUrl;
         if (!prUrl) return;
 
+        const { agent, qoderBuild } = resolveAgentChoice(agentChoice);
         setRequestingReview(true);
         try {
             // Spawn review session in same worktree
@@ -679,7 +680,8 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 machineId: worktreeMachineId,
                 directory: worktreePath,
                 approvedNewDirectoryCreation: false,
-                agent: agentChoice,
+                agent,
+                qoderBuild,
                 sessionTitle: `Review: ${originalTitle}`,
                 worktreeBasePath,
                 worktreeBranchName: worktreeBranch,
@@ -747,6 +749,10 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
             {
                 label: 'Qoder',
                 onPress: () => { setReviewMenuVisible(false); doRequestReview('qoder'); },
+            },
+            {
+                label: 'Qoder CN',
+                onPress: () => { setReviewMenuVisible(false); doRequestReview('qodercn'); },
             },
     ], [doRequestReview]);
 

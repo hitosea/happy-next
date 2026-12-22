@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { userPromptText } from 'happy-wire';
 import { stripAcpSessionInstructions } from '@/agent/acp/sessionInstructions';
+import { antigravityConversationsDir, readAntigravitySessionPreviewFromDb } from '@/antigravity/sessions';
 import type { SessionPreviewMessage } from '@/gemini/utils/sessionReader';
 
 export interface AntigravityTranscriptStep {
@@ -116,6 +117,20 @@ export function antigravityPreviewMessages(steps: AntigravityTranscriptStep[], l
     return sent ? [{ role: 'user', content: sent, timestamp: step.created_at }] : [];
   });
   return messages.slice(-limit);
+}
+
+/**
+ * Preview messages for an Antigravity conversation: prefers agy's JSONL transcript and falls back
+ * to reading SQLite steps when the transcript is missing (e.g. a freshly copied conversation).
+ */
+export async function getAntigravitySessionPreview(
+  sessionId: string,
+  limit: number = 10,
+  home: string = homedir(),
+): Promise<SessionPreviewMessage[]> {
+  const fromTranscript = antigravityPreviewMessages(await readAntigravityTranscript(sessionId, home), limit);
+  if (fromTranscript.length > 0) return fromTranscript;
+  return readAntigravitySessionPreviewFromDb(sessionId, limit, antigravityConversationsDir(home));
 }
 
 /**

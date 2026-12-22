@@ -150,6 +150,17 @@ const ANTIGRAVITY_COMMANDS: CommandItem[] = [
     },
 ];
 
+// Commands supported by DeepSeek Harness sessions (bare /compact without instructions)
+const DEEPSEEK_COMMANDS: CommandItem[] = [
+    {
+        command: 'compact',
+        description: 'Compact the conversation history',
+        supportsArguments: false,
+        scope: 'SYSTEM',
+        kind: 'command',
+    },
+];
+
 // Commands available strictly when session capabilities advertise native side questions
 const SIDE_QUESTION_COMMANDS: CommandItem[] = [
     { command: 'btw', description: 'Ask a quick side question without polluting main history', scope: 'SYSTEM', kind: 'command' },
@@ -229,6 +240,11 @@ function getCommandsFromSession(sessionId: string, options?: CommandLookupOption
     // Add Antigravity commands so /compact is available even before the lazy ACP subprocess reports capabilities.
     if (flavor === 'antigravity' || session.metadata.antigravitySessionId) {
         for (const cmd of ANTIGRAVITY_COMMANDS) addBuiltInCommand(commands, cmd);
+    }
+
+    // Add DeepSeek commands so /compact is available even before the lazy ACP subprocess reports capabilities.
+    if (flavor === 'deepseek' || session.metadata.deepseekSessionId) {
+        for (const cmd of DEEPSEEK_COMMANDS) addBuiltInCommand(commands, cmd);
     }
 
     // Add unified client-handled built-in slash commands (/fork, /duplicate, /rename, /plan, /default, /model, /effort).

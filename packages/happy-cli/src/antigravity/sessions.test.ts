@@ -1,9 +1,14 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { forkAntigravitySession, readAntigravitySessionUserMessages } from './sessions';
+import {
+  forkAntigravitySession,
+  listAntigravitySessions,
+  readAntigravitySessionPreviewFromDb,
+  readAntigravitySessionUserMessages,
+} from './sessions';
 
 const SESSION_ID = '928be517-67a7-4c75-b803-848303b34ec0';
 const TURNS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
@@ -161,5 +166,89 @@ describe('Antigravity sessions', () => {
   it('fails without leaving a file behind when the session does not exist', async () => {
     await expect(forkAntigravitySession('00000000-0000-0000-0000-000000000000', { conversationsDir: dir })).rejects.toThrow('was not found');
     expect(readdirSync(dir)).toEqual([`${SESSION_ID}.db`]);
+  });
+
+  it('reads fallback preview messages from SQLite steps when transcript.jsonl is absent', () => {
+    const db = new DatabaseSync(join(dir, `${SESSION_ID}.db`));
+    // Update planner responses to match agy's real nested field 20 -> field 8 / field 1 layout
+    db.prepare('UPDATE steps SET step_payload = ? WHERE idx = 2').run(field(20, field(8, 'answer one')));
+    db.prepare('UPDATE steps SET step_payload = ? WHERE idx = 5').run(field(20, field(1, 'answer two')));
+    db.prepare('UPDATE steps SET step_payload = ? WHERE idx = 7').run(field(20, field(8, 'answer three')));
+    db.close();
+
+    expect(readAntigravitySessionPreviewFromDb(SESSION_ID, 4, dir)).toEqual([
+      { role: 'user', content: 'second', timestamp: new Date(1_700_000_100_000).toISOString() },
+      { role: 'assistant', content: 'answer two', timestamp: new Date(1_700_000_102_000).toISOString() },
+      { role: 'user', content: 'third', timestamp: new Date(1_700_000_200_000).toISOString() },
+      { role: 'assistant', content: 'answer three', timestamp: new Date(1_700_000_201_000).toISOString() },
+    ]);
+    expect(readAntigravitySessionPreviewFromDb('missing-session', 10, dir)).toEqual([]);
+  });
+
+  it('lists top-level non-empty sessions from conversation_summaries.db', async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'agy-app-data-'));
+    try {
+      const conversationsDir = join(appDataDir, 'conversations');
+      mkdirSync(conversationsDir, { recursive: true });
+      const touchDb = (id: string) => {
+        const cdb = new DatabaseSync(join(conversationsDir, `${id}.db`));
+        cdb.close();
+      };
+      touchDb('s-newer');
+      touchDb('s-older');
+      touchDb('s-zero-time');
+      const fallbackTime = new Date('2026-12-21T00:00:00Z');
+      utimesSync(join(conversationsDir, 's-zero-time.db'), fallbackTime, fallbackTime);
+      touchDb('s-empty');
+      touchDb('s-child');
+
+      const summaryDb = new DatabaseSync(join(appDataDir, 'conversation_summaries.db'));
+      summaryDb.exec(`
+        CREATE TABLE conversation_summaries (
+          conversation_id text PRIMARY KEY,
+          title text NOT NULL DEFAULT '',
+          preview text NOT NULL DEFAULT '',
+          step_count integer NOT NULL DEFAULT 0,
+          last_modified_time datetime NOT NULL,
+          workspace_uris text NOT NULL,
+          parent_conversation_id text NOT NULL DEFAULT '',
+          nesting_depth integer NOT NULL DEFAULT 0
+        )
+      `);
+      const insert = summaryDb.prepare(`
+        INSERT INTO conversation_summaries
+          (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      insert.run('s-older', 'Older Chat', 'hi', 4, '2026-12-20 10:00:00.000+00:00', '["file:///tmp/project-a"]', '', 0);
+      insert.run('s-newer', '', 'hello\n\n<happy-session-instructions>hidden</happy-session-instructions>', 12, '2026-12-22 12:30:00.000+00:00', '["file:///tmp/project%20b"]', '', 0);
+      insert.run('s-zero-time', 'Zero Time', '', 3, '0001-01-01 00:00:00+00:00', '["file:///tmp/project-c"]', '', 0);
+      insert.run('s-empty', 'Unused', '', 0, '2026-12-22 13:00:00.000+00:00', '["file:///tmp/empty"]', '', 0);
+      insert.run('s-child', 'Subagent', 'sub', 5, '2026-12-22 14:00:00.000+00:00', '["file:///tmp/sub"]', 's-newer', 1);
+      insert.run('s-missing-db', 'Orphan', 'orphan', 5, '2026-12-22 15:00:00.000+00:00', '["file:///tmp/orphan"]', '', 0);
+      summaryDb.close();
+
+      const sessions = await listAntigravitySessions({ appDataDir });
+      expect(sessions.map((s) => s.sessionId)).toEqual(['s-newer', 's-zero-time', 's-older']);
+      expect(sessions[0]).toMatchObject({
+        sessionId: 's-newer',
+        originalPath: '/tmp/project b',
+        title: 'hello',
+      });
+      expect(sessions[1]).toMatchObject({
+        sessionId: 's-zero-time',
+        originalPath: '/tmp/project-c',
+        title: 'Zero Time',
+      });
+      // Go zero time must fall back to file mtime (recent epoch ms), not year 2001
+      expect(sessions[1].updatedAt).toBeGreaterThan(Date.parse('2020-01-01T00:00:00Z'));
+      expect(sessions[2]).toMatchObject({
+        sessionId: 's-older',
+        originalPath: '/tmp/project-a',
+        title: 'Older Chat',
+      });
+    } finally {
+      rmSync(appDataDir, { recursive: true, force: true });
+    }
   });
 });
