@@ -31,8 +31,9 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { ImageViewer } from '@/components/ImageViewer';
 import type { ImageViewerImage } from '@/components/ImageViewer';
-import { getFilePreviewType } from 'happy-wire';
+import { getFilePreviewType, getMediaFileInfo } from 'happy-wire';
 import { FilePreviewScreen } from '@/components/FilePreview/FilePreviewScreen';
+import { FileMediaPreviewScreen } from '@/components/FilePreview/FileMediaPreviewScreen';
 import { FileViewTabs, type FileViewTab } from '@/components/FilePreview/FileViewTabs';
 import { fileRouteNotice } from '@/components/FilePreview/fileNotice';
 import { ChatHeaderTitle } from '@/components/ChatHeaderTitle';
@@ -116,6 +117,8 @@ export default function FileScreen() {
     let decoded = '';
     try { decoded = new TextDecoder().decode(Uint8Array.from(atob(path || ''), char => char.charCodeAt(0))); } catch { /* Preserve legacy path error handling. */ }
     if (getFilePreviewType(decoded)) return <FilePreviewScreen key={decoded} filePath={decoded} />;
+    const media = getMediaFileInfo(decoded);
+    if (media) return <FileMediaPreviewScreen key={decoded} filePath={decoded} media={media} />;
     return <LegacyFileScreen key={decoded} />;
 }
 
