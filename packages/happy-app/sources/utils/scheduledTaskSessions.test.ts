@@ -5,6 +5,7 @@ import {
     getArchivableReuseSession,
     getArchivableScheduledTaskSessions,
     getSessionLinkedScheduledTasks,
+    hasPendingScheduledTaskForSession,
 } from './scheduledTaskSessions';
 
 const NOW = 1_700_000_000_000;
@@ -227,5 +228,40 @@ describe('getSessionLinkedScheduledTasks', () => {
 
         const linked = getSessionLinkedScheduledTasks(session, tasks);
         expect(linked.map((t) => t.id)).toEqual(['task-1']);
+    });
+});
+
+describe('hasPendingScheduledTaskForSession', () => {
+    it('returns true when a bound task is enabled with an upcoming nextRunAt', () => {
+        const tasks = [
+            makeTask({ id: 't1', reuseSessionId: 's1', enabled: true, nextRunAt: '2026-12-23T09:00:00.000Z' }),
+        ];
+        expect(hasPendingScheduledTaskForSession('s1', tasks)).toBe(true);
+    });
+
+    it('returns false when bound tasks are paused or completed', () => {
+        const tasks = [
+            makeTask({ id: 'paused', reuseSessionId: 's1', enabled: false, nextRunAt: null }),
+            makeTask({ id: 'paused-with-next', reuseSessionId: 's1', enabled: false, nextRunAt: '2026-12-23T09:00:00.000Z' }),
+            makeTask({ id: 'completed-once', reuseSessionId: 's1', enabled: false, scheduleKind: 'once', nextRunAt: null }),
+            makeTask({ id: 'enabled-no-next', reuseSessionId: 's1', enabled: true, nextRunAt: null }),
+        ];
+        expect(hasPendingScheduledTaskForSession('s1', tasks)).toBe(false);
+    });
+
+    it('returns false for unbound tasks or tasks bound to other sessions', () => {
+        const tasks = [
+            makeTask({ id: 'new-mode', sessionMode: 'new', reuseSessionId: null, enabled: true, nextRunAt: '2026-12-23T09:00:00.000Z' }),
+            makeTask({ id: 'other-session', reuseSessionId: 's2', enabled: true, nextRunAt: '2026-12-23T09:00:00.000Z' }),
+        ];
+        expect(hasPendingScheduledTaskForSession('s1', tasks)).toBe(false);
+    });
+
+    it('returns true if at least one bound task is still pending alongside inactive tasks', () => {
+        const tasks = [
+            makeTask({ id: 'paused', reuseSessionId: 's1', enabled: false, nextRunAt: null }),
+            makeTask({ id: 'active', reuseSessionId: 's1', enabled: true, nextRunAt: '2026-12-23T09:00:00.000Z' }),
+        ];
+        expect(hasPendingScheduledTaskForSession('s1', tasks)).toBe(true);
     });
 });

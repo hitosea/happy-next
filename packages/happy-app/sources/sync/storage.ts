@@ -23,6 +23,7 @@ import { UserProfile } from "./friendTypes";
 import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, loadDooTaskUserCacheAsync, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, loadDooTaskProjectsAsync, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, loadDooTaskPrioritiesAsync, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, loadDooTaskColumnsAsync, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage, loadScheduledTaskLastViewedAt, saveScheduledTaskLastViewedAt } from "./persistence";
 import { isWebCacheStoreAvailable } from "./webCacheStore";
 import { getAggregatedScheduledTaskDot, getUnreadScheduledTasks, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
+import { hasPendingScheduledTaskForSession } from '@/utils/scheduledTaskSessions';
 import { DooTaskProfile, DooTaskProject, DooTaskItem, DooTaskFilters, DooTaskPager, DooTaskPriority, DooTaskColumn } from './dootask/types';
 import { dootaskFetchProjects, dootaskFetchTasks, dootaskFetchUsersBasic, dootaskFetchPriorities, dootaskFetchProjectColumns } from './dootask/api';
 import { dootaskTasksCacheKey, DOOTASK_TASKS_CACHE_MAX_AGE_MS, DOOTASK_TASKS_CACHE_MAX_SIZE, type DooTaskTasksCacheEntry } from './dootask/tasksCache';
@@ -3090,8 +3091,8 @@ export function useScheduledTask(taskId: string): DecryptedScheduledTask | null 
     return storage((state) => state.scheduledTasks.find((t) => t.id === taskId) ?? null);
 }
 
-export function useSessionHasBoundScheduledTask(sessionId: string): boolean {
-    return storage((state) => state.scheduledTasks.some((t) => t.reuseSessionId === sessionId));
+export function useSessionHasPendingScheduledTask(sessionId: string): boolean {
+    return storage((state) => hasPendingScheduledTaskForSession(sessionId, state.scheduledTasks));
 }
 
 export function useScheduledTaskRuns(taskId: string): DecryptedScheduledTaskRun[] {

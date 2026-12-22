@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Pressable, FlatList, Platform, RefreshControl, NativeScrollEvent, NativeSyntheticEvent, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
 import { usePathname } from 'expo-router';
-import { SessionListViewItem, storage, useSessionAppearanceLoaded, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
+import { SessionListViewItem, storage, useSessionAppearanceLoaded, useSessionHasPendingScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
 import { buildSubsessionTree, isSubsessionBusy } from './subsessionTree';
 import { isSessionNotificationsMuted } from 'happy-wire';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
@@ -1322,8 +1322,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const hasPendingScheduledTask = useSessionHasPendingScheduledTask(session.id);
     const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
     const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
@@ -1369,7 +1368,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
             {!compactSessionView && (
                 <View style={styles.avatarContainer}>
                     <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
-                    {(hasDraft || showMutedIndicator || isScheduledTask || hasScheduled || forking) && (
+                    {(hasDraft || showMutedIndicator || hasPendingScheduledTask || hasScheduled || forking) && (
                         <View style={styles.avatarBadges}>
                             {hasDraft && (
                                 <View style={styles.draftIconContainer}>
@@ -1388,7 +1387,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                                     />
                                 </View>
                             )}
-                            {isScheduledTask && (
+                            {hasPendingScheduledTask && (
                                 <View style={styles.draftIconContainer}>
                                     <Ionicons
                                         name="alarm-outline"
@@ -1435,7 +1434,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                             style={styles.titleForkSpinner}
                         />
                     )}
-                    {compactSessionView && isScheduledTask && (
+                    {compactSessionView && hasPendingScheduledTask && (
                         <Ionicons
                             name="alarm-outline"
                             size={14}

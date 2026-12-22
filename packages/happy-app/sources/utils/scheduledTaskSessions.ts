@@ -88,3 +88,14 @@ export function getSessionLinkedScheduledTasks(
 
     return result;
 }
+
+/**
+ * Whether a session has at least one bound scheduled task that is currently enabled
+ * and waiting for an upcoming scheduled run (excludes paused, completed, or unbound tasks).
+ */
+export function hasPendingScheduledTaskForSession(
+    sessionId: string,
+    tasks: readonly Pick<DecryptedScheduledTask, 'reuseSessionId' | 'enabled' | 'nextRunAt'>[],
+): boolean {
+    return tasks.some((t) => t.reuseSessionId === sessionId && t.enabled && t.nextRunAt !== null);
+}

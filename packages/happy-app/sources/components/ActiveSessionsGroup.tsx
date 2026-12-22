@@ -11,7 +11,7 @@ import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { Avatar } from './Avatar';
 import { Typography } from '@/constants/Typography';
 import { StatusDot } from './StatusDot';
-import { useSetting, useSessionHasBoundScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
+import { useSetting, useSessionHasPendingScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionMarkerColor } from '@/sync/storage';
 import { SubsessionTreeBranch } from './SubsessionTreeBranch';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { isMachineOnline } from '@/utils/machineUtils';
@@ -679,8 +679,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const hasPendingScheduledTask = useSessionHasPendingScheduledTask(session.id);
     const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
     const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
@@ -789,8 +788,8 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             </View>
                         )}
 
-                        {/* Session created by a scheduled task */}
-                        {isScheduledTask && (
+                        {/* Has a pending scheduled task waiting to run in this session */}
+                        {hasPendingScheduledTask && (
                             <View style={styles.taskStatusContainer}>
                                 <Ionicons
                                     name="alarm-outline"

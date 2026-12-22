@@ -8,7 +8,7 @@ import { Typography } from '@/constants/Typography';
 import type { Session } from '@/sync/storageTypes';
 import { isSessionNotificationsMuted } from 'happy-wire';
 import {
-    useSessionHasBoundScheduledTask,
+    useSessionHasPendingScheduledTask,
     useSessionHasDraft,
     useSessionHasScheduled,
     useSessionMarkerColor,
@@ -239,8 +239,7 @@ export const CompactSessionRow = React.memo(({
     const { theme } = useUnistyles();
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
-    const hasBoundScheduledTask = useSessionHasBoundScheduledTask(session.id);
-    const isScheduledTask = Boolean(session.metadata?.scheduledTask) || hasBoundScheduledTask;
+    const hasPendingScheduledTask = useSessionHasPendingScheduledTask(session.id);
     const isSubsession = Boolean(session.parentSessionId || session.metadata?.subsession?.parentSessionId);
     const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
@@ -406,7 +405,7 @@ export const CompactSessionRow = React.memo(({
                                             style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
                                         />
                                     )}
-                                    {isScheduledTask && (
+                                    {hasPendingScheduledTask && (
                                         <Ionicons
                                             name="alarm-outline"
                                             size={14}
