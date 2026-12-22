@@ -121,6 +121,11 @@ export const it: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `Impossibile archiviare ${count} sessione/i. Riprova più tardi.`,
         addMenu: 'Aggiungi',
         search: 'Cerca',
+        markAllRead: 'Segna tutto come letto',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 sessione segnata come letta' : `${count} sessioni segnate come lette`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `1 sessione in ${name} segnata come letta` : `${count} sessioni in ${name} segnate come lette`,
     },
 
     tabs: {
@@ -2894,6 +2899,9 @@ export const it: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Segna tutto come letto",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 attività pianificata segnata come letta' : `${count} attività pianificate segnate come lette`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

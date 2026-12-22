@@ -9,10 +9,13 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
-import { useAllMachines, useScheduledTaskLastViewedAt, useScheduledTasks, useScheduledTasksLoaded } from '@/sync/storage';
+import { useAllMachines, useScheduledTaskLastViewedAt, useScheduledTasks, useScheduledTasksLoaded, useUnreadScheduledTaskCount } from '@/sync/storage';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { Modal } from '@/modal';
+import { webTitle } from '@/components/CliUpdateIndicator';
+import { markAllScheduledTasksReadWithFeedback } from '@/hooks/useMarkAllRead';
+import { MARK_ALL_READ_MIN_COUNT } from '@/utils/markAllRead';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { getScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { formatNextRunFromIso, formatScheduleSummary, getRunStatusDisplay } from '@/components/scheduledTasks/scheduleDisplay';
@@ -32,6 +35,7 @@ export default React.memo(function ScheduledTasksScreen() {
     const router = useRouter();
     const tasks = useScheduledTasks();
     const loaded = useScheduledTasksLoaded();
+    const unreadCount = useUnreadScheduledTaskCount();
     const lastViewedByTaskId = useScheduledTaskLastViewedAt();
     const machines = useAllMachines();
     const [refreshing, setRefreshing] = React.useState(false);
@@ -76,6 +80,10 @@ export default React.memo(function ScheduledTasksScreen() {
     const handleCreate = React.useCallback(() => {
         router.push('/new?mode=schedule');
     }, [router]);
+
+    const handleMarkAllRead = React.useCallback(() => {
+        markAllScheduledTasksReadWithFeedback();
+    }, []);
 
     const { enabledTasks, inactiveTasks } = React.useMemo(() => {
         const enabled: DecryptedScheduledTask[] = [];
@@ -155,14 +163,30 @@ export default React.memo(function ScheduledTasksScreen() {
                 options={{
                     headerTitle: t('scheduledTasks.title'),
                     headerRight: () => (
-                        <HeaderActionButton
-                            onPress={handleCreate}
-                            hitSlop={12}
-                            accessibilityLabel={t('scheduledTasks.newTask')}
-                            style={styles.headerAddButton}
-                        >
-                            <Ionicons name="add" size={26} color={theme.colors.header.tint} />
-                        </HeaderActionButton>
+                        <View style={styles.headerRightRow}>
+                            {unreadCount >= MARK_ALL_READ_MIN_COUNT && (
+                                <HeaderActionButton
+                                    onPress={handleMarkAllRead}
+                                    hitSlop={12}
+                                    accessibilityLabel={t('scheduledTasks.markAllRead')}
+                                    style={styles.headerAddButton}
+                                >
+                                    <View ref={webTitle(t('scheduledTasks.markAllRead'))} style={styles.headerAddButton}>
+                                        <Ionicons name="checkmark-done-outline" size={22} color={theme.colors.header.tint} />
+                                    </View>
+                                </HeaderActionButton>
+                            )}
+                            <HeaderActionButton
+                                onPress={handleCreate}
+                                hitSlop={12}
+                                accessibilityLabel={t('scheduledTasks.newTask')}
+                                style={styles.headerAddButton}
+                            >
+                                <View ref={webTitle(t('scheduledTasks.newTask'))} style={styles.headerAddButton}>
+                                    <Ionicons name="add" size={26} color={theme.colors.header.tint} />
+                                </View>
+                            </HeaderActionButton>
+                        </View>
                     ),
                 }}
             />
@@ -202,6 +226,11 @@ export default React.memo(function ScheduledTasksScreen() {
 });
 
 const stylesheet = StyleSheet.create((theme) => ({
+    headerRightRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
     headerAddButton: {
         width: 34,
         height: 34,

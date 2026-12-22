@@ -89,3 +89,24 @@ export function getScheduledTaskDotColor(dot: Exclude<ScheduledTaskDot, 'none'>)
             return '#007AFF';
     }
 }
+
+/**
+ * Whether a scheduled task currently has a dismissible unread dot (completed, warning, or error).
+ * Active/running tasks are excluded because marking read does not dismiss an in-progress run.
+ */
+export function isScheduledTaskUnread(
+    task: Pick<DecryptedScheduledTask, 'lastRunStatus' | 'lastRunAt' | 'lastViewedAt'>,
+    lastViewedAt: number = 0,
+): boolean {
+    const dot = getScheduledTaskDot(task, lastViewedAt);
+    return dot === 'completed' || dot === 'warning' || dot === 'error';
+}
+
+export function getUnreadScheduledTasks<
+    T extends Pick<DecryptedScheduledTask, 'id' | 'lastRunStatus' | 'lastRunAt' | 'lastViewedAt'>,
+>(
+    tasks: ReadonlyArray<T>,
+    lastViewedByTaskId: Readonly<Record<string, number>> = {},
+): T[] {
+    return tasks.filter((task) => isScheduledTaskUnread(task, lastViewedByTaskId[task.id] ?? 0));
+}

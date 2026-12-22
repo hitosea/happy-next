@@ -132,6 +132,9 @@ export const ru: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `Не удалось архивировать сессий: ${count}. Попробуйте позже.`,
         addMenu: 'Добавить',
         search: 'Поиск',
+        markAllRead: 'Отметить все как прочитанные',
+        markedAllSessionsRead: ({ count }: { count: number }) => `Отмечено как прочитанные: ${count}`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) => `Отмечено как прочитанные в ${name}: ${count}`,
     },
 
     tabs: {
@@ -2905,6 +2908,8 @@ export const ru: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Отметить все как прочитанные",
+        markedAllRead: ({ count }: { count: number }) => `Задач отмечено как прочитанные: ${count}`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

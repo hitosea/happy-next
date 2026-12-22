@@ -430,3 +430,17 @@ export async function markScheduledTaskViewed(
         { method: 'POST' },
     );
 }
+
+export async function markAllScheduledTasksViewed(
+    credentials: AuthCredentials,
+    taskIds?: readonly string[],
+): Promise<{ updated: Array<{ taskId: string; lastViewedAt: string }> }> {
+    return apiRequest<{ updated: Array<{ taskId: string; lastViewedAt: string }> }>(
+        credentials,
+        '/v1/scheduled-tasks/viewed-all',
+        {
+            method: 'POST',
+            body: JSON.stringify(taskIds ? { taskIds } : {}),
+        },
+    );
+}

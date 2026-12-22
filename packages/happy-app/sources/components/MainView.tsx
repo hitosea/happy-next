@@ -40,6 +40,8 @@ import { useAddMachine } from '@/hooks/useAddMachine';
 import { hapticsLight } from './haptics';
 import { useSessionsCreateItems } from '@/hooks/useSessionsCreateItems';
 import { useSelectedMachineCliUpdate } from '@/hooks/useSelectedMachineCliUpdate';
+import { useCurrentScopeMarkRead } from '@/hooks/useMarkAllRead';
+import { MARK_ALL_READ_MIN_COUNT } from '@/utils/markAllRead';
 import { CliUpdateDot, CliUpdateIcon, cliUpdateLabel, useCliUpdateColor, webTitle } from './CliUpdateIndicator';
 import { NativeMenu } from './NativeMenu';
 import type { ActionMenuItem } from './ActionMenu';
@@ -303,7 +305,7 @@ const SEARCH_IN_HEADER = Platform.OS !== 'ios';
 // Header right button - varies by tab
 // The sessions "+" starts a new session on a tap and opens its menu on a long press; a tap opens the
 // menu too while a new session cannot start (`onSessionsNewSession` unset) or a CLI update dot is on it.
-const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSession, onSessionsCreate, sessionsCreateItems, cliUpdate, onCliUpdatePress, onScanPress, onManualEntryPress, isScannerLoading }: {
+const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSession, onSessionsCreate, sessionsCreateItems, cliUpdate, onCliUpdatePress, onMarkSessionsRead, onScanPress, onManualEntryPress, isScannerLoading }: {
     activeTab: ActiveTabType;
     onDootaskCreate?: () => void;
     onSessionsNewSession?: () => void;
@@ -311,6 +313,7 @@ const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSessi
     sessionsCreateItems?: ActionMenuItem[];
     cliUpdate?: MachineUpdates;
     onCliUpdatePress?: () => void;
+    onMarkSessionsRead?: () => void;
     onScanPress: () => void;
     onManualEntryPress: () => void;
     isScannerLoading: boolean;
@@ -320,9 +323,12 @@ const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSessi
 
     if (activeTab === 'sessions') {
         const addLabel = t('sessionScope.addMenu');
-        if (CLI_UPDATE_AS_DOT || !cliUpdate || cliUpdate.state === 'none') {
+        const hasCliUpdate = !!cliUpdate && cliUpdate.state !== 'none';
+        // Only show the mark-all-read icon when "+" is otherwise alone (iOS without a CLI update icon).
+        const showMarkRead = !CLI_UPDATE_AS_DOT && !SEARCH_IN_HEADER && !hasCliUpdate && !!onMarkSessionsRead;
+        if (CLI_UPDATE_AS_DOT || (!hasCliUpdate && !showMarkRead)) {
             // While the dot shows, a tap opens the menu, where its update row is
-            const hasDot = !!cliUpdate && cliUpdate.state !== 'none';
+            const hasDot = hasCliUpdate;
             const addButton = (
                 <Pressable
                     ref={webTitle(addLabel)}
@@ -353,21 +359,35 @@ const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSessi
                 </View>
             );
         }
-        const cliLabel = cliUpdateLabel(cliUpdate);
+        const markReadLabel = t('sessionScope.markAllRead');
         return (
             <View style={styles.headerButtons}>
                 {/* A long press anywhere on the capsule opens the "+" menu, out of the button pressed */}
-                <NativeMenu
-                    items={sessionsCreateItems ?? []}
-                    activation="longPress"
-                    onPress={onCliUpdatePress}
-                    onFallbackOpen={onSessionsCreate ?? (() => {})}
-                    style={styles.capsuleLeadingButton}
-                >
-                    <View style={styles.capsuleButton} accessible accessibilityRole="button" accessibilityLabel={cliLabel}>
-                        <CliUpdateIcon update={cliUpdate} size={24} />
-                    </View>
-                </NativeMenu>
+                {hasCliUpdate && cliUpdate ? (
+                    <NativeMenu
+                        items={sessionsCreateItems ?? []}
+                        activation="longPress"
+                        onPress={onCliUpdatePress}
+                        onFallbackOpen={onSessionsCreate ?? (() => {})}
+                        style={styles.capsuleLeadingButton}
+                    >
+                        <View style={styles.capsuleButton} accessible accessibilityRole="button" accessibilityLabel={cliUpdateLabel(cliUpdate)}>
+                            <CliUpdateIcon update={cliUpdate} size={24} />
+                        </View>
+                    </NativeMenu>
+                ) : (
+                    <NativeMenu
+                        items={sessionsCreateItems ?? []}
+                        activation="longPress"
+                        onPress={onMarkSessionsRead}
+                        onFallbackOpen={onSessionsCreate ?? (() => {})}
+                        style={styles.capsuleLeadingButton}
+                    >
+                        <View style={styles.capsuleButton} accessible accessibilityRole="button" accessibilityLabel={markReadLabel}>
+                            <Ionicons name="checkmark-done-outline" size={22} color={theme.colors.header.tint} />
+                        </View>
+                    </NativeMenu>
+                )}
                 {/* The native iOS menu of the header's own "+", here opened from a custom button */}
                 <NativeMenu
                     items={sessionsCreateItems ?? []}
@@ -503,6 +523,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     const handleSessionsNewSession = newSessionItem.disabled ? undefined : newSessionItem.onPress;
     const cliUpdate = useSelectedMachineCliUpdate(sessionScope.selection);
     const cliUpdateColor = useCliUpdateColor(cliUpdate.update);
+    const { unreadCount: unreadSessionsCount, markCurrentScopeRead } = useCurrentScopeMarkRead(sessionScope);
     // While the machine's CLI has an update, the "+" menu has a row that opens it, whether the update
     // shows as a dot on the "+" or as its own icon beside it
     const sessionsMenuItems = React.useMemo(() => cliUpdate.update.state !== 'none'
@@ -516,8 +537,10 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             startsSection: true,
         } satisfies ActionMenuItem]
         : sessionsCreateItems, [sessionsCreateItems, cliUpdate.update, cliUpdate.open, cliUpdateColor]);
-    // On iOS a CLI update takes the "+" out of the native header items, into a custom view beside it
-    const sessionsHeaderMenu = cliUpdate.update.state === 'none' ? sessionsCreateItems : null;
+    // On iOS a CLI update or unread mark-all-read action takes the "+" out of the native header
+    // items, into a custom 2-button capsule beside it
+    const canMarkSessionsRead = unreadSessionsCount >= MARK_ALL_READ_MIN_COUNT;
+    const sessionsHeaderMenu = cliUpdate.update.state === 'none' && !canMarkSessionsRead ? sessionsCreateItems : null;
 
     // Web fallback content swap
     const renderTabContent = React.useCallback(() => {
@@ -680,6 +703,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                             sessionsCreateItems={sessionsMenuItems}
                             cliUpdate={cliUpdate.update}
                             onCliUpdatePress={cliUpdate.open}
+                            onMarkSessionsRead={canMarkSessionsRead ? markCurrentScopeRead : undefined}
                             onScanPress={launchScanner}
                             onManualEntryPress={enterUrlManually}
                             isScannerLoading={isScannerLoading}

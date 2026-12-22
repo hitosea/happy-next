@@ -89,6 +89,17 @@ const {
                 }
                 return result;
             }),
+            findMany: vi.fn(async (args: any) => {
+                const where = args?.where ?? {};
+                return taskStore
+                    .filter((t) => {
+                        if (where.accountId && t.accountId !== where.accountId) return false;
+                        if (where.lastRunAt?.not === null && t.lastRunAt === null) return false;
+                        if (where.id?.in && !where.id.in.includes(t.id)) return false;
+                        return true;
+                    })
+                    .map((t) => ({ ...t }));
+            }),
         },
         scheduledTaskRun: {
             findMany: vi.fn(async (args: any) => {
@@ -118,6 +129,7 @@ const {
         dbMock.scheduledTask.create.mockClear();
         dbMock.scheduledTask.update.mockClear();
         dbMock.scheduledTask.findFirst.mockClear();
+        dbMock.scheduledTask.findMany.mockClear();
         dbMock.scheduledTaskRun.findMany.mockClear();
     };
 
@@ -412,5 +424,70 @@ describe('scheduledTaskRoutes runs pagination', () => {
             url: '/v1/scheduled-tasks/task_missing/viewed',
         });
         expect(missing.statusCode).toBe(404);
+    });
+
+    it('POST /v1/scheduled-tasks/viewed-all marks unread terminal tasks viewed, skips running/already-viewed, preserves updatedAt', async () => {
+        const originalUpdatedAt = new Date('2026-12-01T00:00:00.000Z');
+        const runTime = new Date('2026-12-20T10:00:00.000Z');
+        const futureRunTime = new Date(Date.now() + 60_000);
+        taskStore.push(
+            {
+                ...makeTask('task_unread_ok'),
+                lastRunAt: runTime,
+                lastRunStatus: 'succeeded',
+                lastViewedAt: null,
+                updatedAt: originalUpdatedAt,
+            },
+            {
+                ...makeTask('task_unread_err'),
+                lastRunAt: futureRunTime,
+                lastRunStatus: 'failed',
+                lastViewedAt: new Date(runTime.getTime() - 1000),
+                updatedAt: originalUpdatedAt,
+            },
+            {
+                ...makeTask('task_running'),
+                lastRunAt: runTime,
+                lastRunStatus: 'running',
+                lastViewedAt: null,
+                updatedAt: originalUpdatedAt,
+            },
+            {
+                ...makeTask('task_already_read'),
+                lastRunAt: runTime,
+                lastRunStatus: 'succeeded',
+                lastViewedAt: runTime,
+                updatedAt: originalUpdatedAt,
+            },
+            {
+                ...makeTask('task_other_account'),
+                accountId: 'acc_2',
+                lastRunAt: runTime,
+                lastRunStatus: 'succeeded',
+                lastViewedAt: null,
+                updatedAt: originalUpdatedAt,
+            },
+        );
+
+        const { eventRouter } = await import('@/app/events/eventRouter');
+        vi.mocked(eventRouter.emitEphemeral).mockClear();
+
+        const res = await app.inject({
+            method: 'POST',
+            url: '/v1/scheduled-tasks/viewed-all',
+            payload: {},
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        expect(body.updated).toHaveLength(2);
+        expect(body.updated.map((u: any) => u.taskId)).toEqual(['task_unread_ok', 'task_unread_err']);
+        expect(body.updated[1].lastViewedAt).toBe(futureRunTime.toISOString());
+
+        // Preserves updatedAt and leaves running / other account untouched
+        expect(taskStore[0].updatedAt).toEqual(originalUpdatedAt);
+        expect(taskStore[1].updatedAt).toEqual(originalUpdatedAt);
+        expect(taskStore[2].lastViewedAt).toBeNull();
+        expect(taskStore[4].lastViewedAt).toBeNull();
+        expect(eventRouter.emitEphemeral).toHaveBeenCalledTimes(2);
     });
 });

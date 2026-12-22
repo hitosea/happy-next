@@ -124,6 +124,9 @@ export const ja: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `${count} 件のセッションをアーカイブできませんでした。後でもう一度お試しください。`,
         addMenu: '追加',
         search: '検索',
+        markAllRead: 'すべて既読にする',
+        markedAllSessionsRead: ({ count }: { count: number }) => `${count}件のセッションを既読にしました`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) => `${name}の${count}件のセッションを既読にしました`,
     },
 
     tabs: {
@@ -2897,6 +2900,8 @@ export const ja: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "すべて既読にする",
+        markedAllRead: ({ count }: { count: number }) => `${count}件のスケジュールタスクを既読にしました`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

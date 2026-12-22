@@ -355,6 +355,72 @@ export function scheduledTaskRoutes(app: Fastify) {
         return reply.send({ deleted: true });
     });
 
+    // Mark all unread scheduled tasks (or a specific subset) as viewed across devices,
+    // advancing monotonic lastViewedAt while preserving updatedAt.
+    app.post('/v1/scheduled-tasks/viewed-all', {
+        preHandler: app.authenticate,
+        schema: {
+            body: z.object({
+                taskIds: z.array(z.string().min(1)).max(500).optional(),
+            }).optional(),
+        },
+    }, async (request, reply) => {
+        const accountId = request.userId;
+        const requestedTaskIds = request.body?.taskIds;
+
+        if (requestedTaskIds && requestedTaskIds.length === 0) {
+            return reply.send({ updated: [] });
+        }
+
+        const tasks = await db.scheduledTask.findMany({
+            where: {
+                accountId,
+                lastRunAt: { not: null },
+                ...(requestedTaskIds ? { id: { in: requestedTaskIds } } : {}),
+            },
+            select: {
+                id: true,
+                lastRunAt: true,
+                lastRunStatus: true,
+                lastViewedAt: true,
+                updatedAt: true,
+            },
+        });
+
+        const activeStatuses = new Set(['running', 'dispatching', 'queued']);
+        const nowMs = Date.now();
+        const updatedItems: Array<{ taskId: string; lastViewedAt: string }> = [];
+
+        for (const existing of tasks) {
+            if (!existing.lastRunAt) continue;
+            if (existing.lastRunStatus && activeStatuses.has(existing.lastRunStatus)) continue;
+
+            const lastRunMs = existing.lastRunAt.getTime();
+            const existingViewedMs = existing.lastViewedAt ? existing.lastViewedAt.getTime() : 0;
+            if (existingViewedMs >= lastRunMs) continue;
+
+            const nextViewedAt = new Date(Math.max(nowMs, lastRunMs));
+            const updated = await db.scheduledTask.update({
+                where: { id: existing.id },
+                data: {
+                    lastViewedAt: nextViewedAt,
+                    // Preserve updatedAt so viewing a task does not re-sort it to the top of the list.
+                    updatedAt: existing.updatedAt,
+                },
+                select: {
+                    id: true,
+                    lastViewedAt: true,
+                },
+            });
+
+            const iso = (updated.lastViewedAt ?? nextViewedAt).toISOString();
+            emitScheduledTaskUpdated(accountId, existing.id, 'updated', { lastViewedAt: iso });
+            updatedItems.push({ taskId: existing.id, lastViewedAt: iso });
+        }
+
+        return reply.send({ updated: updatedItems });
+    });
+
     // Mark a scheduled task as viewed across devices (monotonic server timestamp, preserves updatedAt)
     app.post('/v1/scheduled-tasks/:id/viewed', {
         preHandler: app.authenticate,

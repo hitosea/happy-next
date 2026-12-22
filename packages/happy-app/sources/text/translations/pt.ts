@@ -121,6 +121,11 @@ export const pt: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `Não foi possível arquivar ${count} sessão(ões). Tente novamente mais tarde.`,
         addMenu: 'Adicionar',
         search: 'Pesquisar',
+        markAllRead: 'Marcar tudo como lido',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 sessão marcada como lida' : `${count} sessões marcadas como lidas`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `1 sessão em ${name} marcada como lida` : `${count} sessões em ${name} marcadas como lidas`,
     },
 
     tabs: {
@@ -2895,6 +2900,9 @@ export const pt: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Marcar tudo como lido",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 tarefa agendada marcada como lida' : `${count} tarefas agendadas marcadas como lidas`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

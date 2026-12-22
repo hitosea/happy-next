@@ -3,6 +3,8 @@ import {
     getAggregatedScheduledTaskDot,
     getScheduledTaskDot,
     getScheduledTaskDotColor,
+    getUnreadScheduledTasks,
+    isScheduledTaskUnread,
 } from './scheduledTaskDot';
 
 const T1 = '2026-12-01T10:00:00.000Z';
@@ -120,5 +122,29 @@ describe('getScheduledTaskDotColor', () => {
         expect(getScheduledTaskDotColor('completed')).toBe('#007AFF');
         expect(getScheduledTaskDotColor('warning')).toBe('#FF9500');
         expect(getScheduledTaskDotColor('error')).toBe('#FF3B30');
+    });
+});
+
+describe('isScheduledTaskUnread / getUnreadScheduledTasks', () => {
+    it('returns true for completed, warning, and error dots, and false for running or viewed tasks', () => {
+        expect(isScheduledTaskUnread({ lastRunStatus: 'succeeded', lastRunAt: T1 }, 0)).toBe(true);
+        expect(isScheduledTaskUnread({ lastRunStatus: 'failed', lastRunAt: T1 }, 0)).toBe(true);
+        expect(isScheduledTaskUnread({ lastRunStatus: 'skipped_offline', lastRunAt: T1 }, 0)).toBe(true);
+        expect(isScheduledTaskUnread({ lastRunStatus: 'running', lastRunAt: T1 }, 0)).toBe(false);
+        expect(isScheduledTaskUnread({ lastRunStatus: 'succeeded', lastRunAt: T1 }, T1_MS)).toBe(false);
+        expect(isScheduledTaskUnread({ lastRunStatus: 'succeeded', lastRunAt: T1, lastViewedAt: T1 }, 0)).toBe(false);
+    });
+
+    it('filters only unread dismissible tasks', () => {
+        const unread = getUnreadScheduledTasks(
+            [
+                { id: '1', lastRunStatus: 'succeeded', lastRunAt: T1 },
+                { id: '2', lastRunStatus: 'running', lastRunAt: T1 },
+                { id: '3', lastRunStatus: 'failed', lastRunAt: T1 },
+                { id: '4', lastRunStatus: 'succeeded', lastRunAt: T1 },
+            ],
+            { '4': T1_MS },
+        );
+        expect(unread.map((t) => t.id)).toEqual(['1', '3']);
     });
 });

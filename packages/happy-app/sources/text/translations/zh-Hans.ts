@@ -123,6 +123,9 @@ export const zhHans: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `有 ${count} 个会话归档失败，请稍后重试。`,
         addMenu: '添加',
         search: '搜索',
+        markAllRead: '全部标为已读',
+        markedAllSessionsRead: ({ count }: { count: number }) => `已将 ${count} 个会话标为已读`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) => `已将 ${name} 的 ${count} 个会话标为已读`,
     },
 
     tabs: {
@@ -2895,6 +2898,8 @@ export const zhHans: TranslationStructure = {
         dootaskPostSummary: "执行完成后将摘要发到任务讨论群",
         dootaskCreateOnIssue: "发现异常时在项目内自动建卡",
         dootaskAutoPause: "DooTask 任务完成后自动暂停",
+        markAllRead: "全部标为已读",
+        markedAllRead: ({ count }: { count: number }) => `已将 ${count} 条定时任务标为已读`,
         weekdays: {
             sun: "周日",
             mon: "周一",

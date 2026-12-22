@@ -121,6 +121,11 @@ export const ca: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `No s'han pogut arxivar ${count} sessió(ns). Torna-ho a provar més tard.`,
         addMenu: 'Afegeix',
         search: 'Cerca',
+        markAllRead: 'Marca-ho tot com a llegit',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 sessió marcada com a llegida' : `${count} sessions marcades com a llegides`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `1 sessió a ${name} marcada com a llegida` : `${count} sessions a ${name} marcades com a llegides`,
     },
 
     tabs: {
@@ -2895,6 +2900,9 @@ export const ca: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Marca-ho tot com a llegit",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 tasca programada marcada com a llegida' : `${count} tasques programades marcades com a llegides`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

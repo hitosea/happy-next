@@ -136,6 +136,11 @@ export const en: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `Could not archive ${count} session(s). Try again later.`,
         addMenu: 'Add',
         search: 'Search',
+        markAllRead: 'Mark all as read',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Marked 1 session as read' : `Marked ${count} sessions as read`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `Marked 1 session in ${name} as read` : `Marked ${count} sessions in ${name} as read`,
     },
 
     tabs: {
@@ -2912,6 +2917,9 @@ export const en: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Mark all as read",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Marked 1 scheduled task as read' : `Marked ${count} scheduled tasks as read`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

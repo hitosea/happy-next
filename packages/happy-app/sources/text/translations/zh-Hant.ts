@@ -123,6 +123,9 @@ export const zhHant: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `有 ${count} 個工作階段封存失敗，請稍後再試。`,
         addMenu: '新增',
         search: '搜尋',
+        markAllRead: '全部標為已讀',
+        markedAllSessionsRead: ({ count }: { count: number }) => `已將 ${count} 個工作階段標為已讀`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) => `已將 ${name} 的 ${count} 個工作階段標為已讀`,
     },
 
     tabs: {
@@ -2894,6 +2897,8 @@ export const zhHant: TranslationStructure = {
         dootaskPostSummary: "執行完成後將摘要發到任務討論群",
         dootaskCreateOnIssue: "發現異常時在專案內自動建卡",
         dootaskAutoPause: "DooTask 任務完成後自動暫停",
+        markAllRead: "全部標為已讀",
+        markedAllRead: ({ count }: { count: number }) => `已將 ${count} 個排程任務標為已讀`,
         weekdays: {
             sun: "週日",
             mon: "週一",

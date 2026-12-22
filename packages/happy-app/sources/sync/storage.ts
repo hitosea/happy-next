@@ -22,7 +22,7 @@ import { Profile } from "./profile";
 import { UserProfile } from "./friendTypes";
 import { loadSettings, loadLocalSettings, saveLocalSettings, saveSettings, loadProfile, saveProfile, loadSessionDrafts, saveSessionDrafts, loadAskUserQuestionDrafts, saveAskUserQuestionDrafts, normalizeDraft, loadDooTaskProfile, saveDooTaskProfile, loadDooTaskUserCache, loadDooTaskUserCacheAsync, saveDooTaskUserCache, clearDooTaskUserCache, loadDooTaskProjects, loadDooTaskProjectsAsync, saveDooTaskProjects, clearDooTaskProjects, loadDooTaskPriorities, loadDooTaskPrioritiesAsync, saveDooTaskPriorities, clearDooTaskPriorities, loadDooTaskColumns, loadDooTaskColumnsAsync, saveDooTaskColumns, clearDooTaskColumns, loadRegisteredReposLocal, saveRegisteredReposLocal, dootaskTasksCacheStorage, loadScheduledTaskLastViewedAt, saveScheduledTaskLastViewedAt } from "./persistence";
 import { isWebCacheStoreAvailable } from "./webCacheStore";
-import { getAggregatedScheduledTaskDot, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
+import { getAggregatedScheduledTaskDot, getUnreadScheduledTasks, type ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import { DooTaskProfile, DooTaskProject, DooTaskItem, DooTaskFilters, DooTaskPager, DooTaskPriority, DooTaskColumn } from './dootask/types';
 import { dootaskFetchProjects, dootaskFetchTasks, dootaskFetchUsersBasic, dootaskFetchPriorities, dootaskFetchProjectColumns } from './dootask/api';
 import { dootaskTasksCacheKey, DOOTASK_TASKS_CACHE_MAX_AGE_MS, DOOTASK_TASKS_CACHE_MAX_SIZE, type DooTaskTasksCacheEntry } from './dootask/tasksCache';
@@ -287,7 +287,9 @@ interface StorageState {
     appendScheduledTaskRuns: (taskId: string, page: ScheduledTaskRunsPage) => void;
     prependScheduledTaskRun: (taskId: string, run: DecryptedScheduledTaskRun) => void;
     markScheduledTaskViewed: (taskId: string, viewedAt?: number) => void;
+    markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number) => void;
     applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => void;
+    applyScheduledTasksViewed: (updates: ReadonlyArray<{ taskId: string; lastViewedAt: string }>) => void;
     getActiveSessions: () => Session[];
     applyCachedSessions: (sessions: Record<string, Session>, sharedSessions: Record<string, Session>) => void;
     setDraft: (sessionId: string, draft: SessionDraft | null) => void;
@@ -1719,6 +1721,26 @@ export const storage = create<StorageState>()((set, get) => {
                 scheduledTaskLastViewedAt: nextViewed,
             };
         }),
+        markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number) => set((state) => {
+            if (taskIds.length === 0) return state;
+            const ts = viewedAt ?? Date.now();
+            let changed = false;
+            const nextViewed = { ...state.scheduledTaskLastViewedAt };
+            for (const taskId of taskIds) {
+                const prev = nextViewed[taskId] ?? 0;
+                const nextTs = Math.max(prev, ts);
+                if (nextTs > prev) {
+                    nextViewed[taskId] = nextTs;
+                    changed = true;
+                }
+            }
+            if (!changed) return state;
+            saveScheduledTaskLastViewedAt(nextViewed);
+            return {
+                ...state,
+                scheduledTaskLastViewedAt: nextViewed,
+            };
+        }),
         applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => set((state) => {
             const parsedMs = Date.parse(lastViewedAt);
             if (Number.isNaN(parsedMs)) return state;
@@ -1737,6 +1759,49 @@ export const storage = create<StorageState>()((set, get) => {
             let nextViewed = state.scheduledTaskLastViewedAt;
             if (localChanged) {
                 nextViewed = { ...state.scheduledTaskLastViewedAt, [taskId]: parsedMs };
+                saveScheduledTaskLastViewedAt(nextViewed);
+            }
+
+            if (!tasksChanged && !localChanged) return state;
+            return {
+                ...state,
+                ...(tasksChanged ? { scheduledTasks: nextTasks } : {}),
+                ...(localChanged ? { scheduledTaskLastViewedAt: nextViewed } : {}),
+            };
+        }),
+        applyScheduledTasksViewed: (updates: ReadonlyArray<{ taskId: string; lastViewedAt: string }>) => set((state) => {
+            if (updates.length === 0) return state;
+            const parsedByTaskId = new Map<string, { iso: string; ms: number }>();
+            for (const item of updates) {
+                const ms = Date.parse(item.lastViewedAt);
+                if (Number.isNaN(ms)) continue;
+                const existing = parsedByTaskId.get(item.taskId);
+                if (!existing || ms > existing.ms) {
+                    parsedByTaskId.set(item.taskId, { iso: item.lastViewedAt, ms });
+                }
+            }
+            if (parsedByTaskId.size === 0) return state;
+
+            let tasksChanged = false;
+            const nextTasks = state.scheduledTasks.map((t) => {
+                const entry = parsedByTaskId.get(t.id);
+                if (!entry) return t;
+                const prevMs = t.lastViewedAt ? Date.parse(t.lastViewedAt) : 0;
+                if (!Number.isNaN(prevMs) && prevMs >= entry.ms) return t;
+                tasksChanged = true;
+                return { ...t, lastViewedAt: entry.iso };
+            });
+
+            let localChanged = false;
+            const nextViewed = { ...state.scheduledTaskLastViewedAt };
+            for (const [taskId, entry] of parsedByTaskId) {
+                const prevLocal = nextViewed[taskId] ?? 0;
+                if (entry.ms > prevLocal) {
+                    nextViewed[taskId] = entry.ms;
+                    localChanged = true;
+                }
+            }
+            if (localChanged) {
                 saveScheduledTaskLastViewedAt(nextViewed);
             }
 
@@ -3053,6 +3118,10 @@ export function useScheduledTaskLastViewedAt(): Record<string, number> {
 
 export function useScheduledTasksDot(): ScheduledTaskDot {
     return storage((state) => getAggregatedScheduledTaskDot(state.scheduledTasks, state.scheduledTaskLastViewedAt));
+}
+
+export function useUnreadScheduledTaskCount(): number {
+    return storage((state) => getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt).length);
 }
 
 export function useSessionGitStatus(sessionId: string): GitStatus | null {

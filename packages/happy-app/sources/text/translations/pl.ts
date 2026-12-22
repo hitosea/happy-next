@@ -132,6 +132,11 @@ export const pl: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `Nie udało się zarchiwizować sesji: ${count}. Spróbuj ponownie później.`,
         addMenu: 'Dodaj',
         search: 'Szukaj',
+        markAllRead: 'Oznacz wszystko jako przeczytane',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Oznaczono 1 sesję jako przeczytaną' : `Oznaczono ${count} sesji jako przeczytane`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `Oznaczono 1 sesję na ${name} jako przeczytaną` : `Oznaczono ${count} sesji na ${name} jako przeczytane`,
     },
 
     tabs: {
@@ -2905,6 +2910,9 @@ export const pl: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Oznacz wszystko jako przeczytane",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Oznaczono 1 zaplanowane zadanie jako przeczytane' : `Oznaczono ${count} zaplanowanych zadań jako przeczytane`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

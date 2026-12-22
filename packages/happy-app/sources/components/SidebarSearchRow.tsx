@@ -13,6 +13,8 @@ import { useOpenCommandPalette } from './CommandPalette/CommandPaletteProvider';
 import { DropdownMenu } from './DropdownMenu';
 import { CliUpdateIcon, cliUpdateLabel, webTitle } from './CliUpdateIndicator';
 import { useSelectedMachineCliUpdate } from '@/hooks/useSelectedMachineCliUpdate';
+import { useCurrentScopeMarkRead } from '@/hooks/useMarkAllRead';
+import { MARK_ALL_READ_MIN_COUNT } from '@/utils/markAllRead';
 
 // The command palette's shortcut, shown in the search field where a keyboard is expected.
 function getSearchShortcutLabel(): string | null {
@@ -37,6 +39,9 @@ export const SidebarSearchRow = React.memo(() => {
     const openCommandPalette = useOpenCommandPalette();
     const cliUpdate = useSelectedMachineCliUpdate(scope.selection);
     const cliLabel = cliUpdateLabel(cliUpdate.update);
+    const { unreadCount, markCurrentScopeRead } = useCurrentScopeMarkRead(scope);
+    const showMarkRead = cliLabel === '' && unreadCount >= MARK_ALL_READ_MIN_COUNT;
+    const markReadLabel = t('sessionScope.markAllRead');
 
     return (
         <View style={styles.row}>
@@ -61,6 +66,20 @@ export const SidebarSearchRow = React.memo(() => {
                             style={({ hovered, pressed }: any) => [styles.capsuleButton, (hovered || pressed) && styles.fieldHovered]}
                         >
                             <CliUpdateIcon update={cliUpdate.update} size={18} />
+                        </Pressable>
+                        <View style={styles.capsuleDivider} />
+                    </>
+                )}
+                {showMarkRead && (
+                    <>
+                        <Pressable
+                            ref={webTitle(markReadLabel)}
+                            accessibilityRole="button"
+                            accessibilityLabel={markReadLabel}
+                            onPress={markCurrentScopeRead}
+                            style={({ hovered, pressed }: any) => [styles.capsuleButton, (hovered || pressed) && styles.fieldHovered]}
+                        >
+                            <Ionicons name="checkmark-done-outline" size={18} color={theme.colors.text} />
                         </Pressable>
                         <View style={styles.capsuleDivider} />
                     </>

@@ -121,6 +121,11 @@ export const es: TranslationStructure = {
         archiveAllDisconnectedFailed: ({ count }: { count: number }) => `No se pudieron archivar ${count} sesión(es). Inténtalo más tarde.`,
         addMenu: 'Añadir',
         search: 'Buscar',
+        markAllRead: 'Marcar todo como leído',
+        markedAllSessionsRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 sesión marcada como leída' : `${count} sesiones marcadas como leídas`,
+        markedScopeSessionsRead: ({ name, count }: { name: string; count: number }) =>
+            count === 1 ? `1 sesión en ${name} marcada como leída` : `${count} sesiones en ${name} marcadas como leídas`,
     },
 
     tabs: {
@@ -2895,6 +2900,9 @@ export const es: TranslationStructure = {
         dootaskPostSummary: "Post run summary to task chat",
         dootaskCreateOnIssue: "Auto-create follow-up task on issues",
         dootaskAutoPause: "Auto-pause when DooTask task completes",
+        markAllRead: "Marcar todo como leído",
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 tarea programada marcada como leída' : `${count} tareas programadas marcadas como leídas`,
         weekdays: {
             sun: "Sun",
             mon: "Mon",

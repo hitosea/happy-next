@@ -52,6 +52,7 @@ import {
     fetchScheduledTaskDetail as apiFetchScheduledTaskDetail,
     fetchScheduledTaskRuns as apiFetchScheduledTaskRuns,
     fetchScheduledTasks as apiFetchScheduledTasks,
+    markAllScheduledTasksViewed as apiMarkAllScheduledTasksViewed,
     markScheduledTaskViewed as apiMarkScheduledTaskViewed,
     triggerScheduledTaskNow as apiTriggerScheduledTaskNow,
     updateScheduledTask as apiUpdateScheduledTask,
@@ -61,6 +62,7 @@ import {
     type ScheduledTaskInput,
     type ScheduledTaskRunsPage,
 } from './apiScheduledTasks';
+import { getUnreadScheduledTasks } from '@/utils/scheduledTaskDot';
 import { setNativeCredentials } from './nativeCredentials';
 import { clearGithubSession } from './github/client';
 import { log } from '@/log';
@@ -2551,6 +2553,67 @@ class Sync {
                     this.scheduledTaskViewedReportedRunAt.delete(taskId);
                 }
             });
+    }
+
+    public markAllScheduledTasksViewed = (): number => {
+        const state = storage.getState();
+        const unreadTasks = getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt);
+        if (unreadTasks.length === 0) return 0;
+
+        const now = Date.now();
+        let maxViewedAt = now;
+        const taskIds: string[] = [];
+        const reportedRunAt = new Map<string, number>();
+
+        for (const task of unreadTasks) {
+            taskIds.push(task.id);
+            const lastRunMs = task.lastRunAt ? Date.parse(task.lastRunAt) : NaN;
+            if (!Number.isNaN(lastRunMs)) {
+                if (lastRunMs > maxViewedAt) maxViewedAt = lastRunMs;
+                reportedRunAt.set(task.id, lastRunMs);
+            }
+        }
+
+        // Immediate local dismissal so all dots disappear with zero latency.
+        storage.getState().markScheduledTasksViewed(taskIds, maxViewedAt);
+
+        if (!this.credentials) return taskIds.length;
+
+        const credentials = this.credentials;
+        const toSyncIds: string[] = [];
+        for (const task of unreadTasks) {
+            const lastRunMs = reportedRunAt.get(task.id);
+            if (lastRunMs === undefined) continue;
+            const syncedViewedMs = task.lastViewedAt ? Date.parse(task.lastViewedAt) : 0;
+            if (!Number.isNaN(syncedViewedMs) && syncedViewedMs >= lastRunMs) continue;
+            if (this.scheduledTaskViewedReportedRunAt.get(task.id) === lastRunMs) continue;
+            this.scheduledTaskViewedReportedRunAt.set(task.id, lastRunMs);
+            toSyncIds.push(task.id);
+        }
+
+        if (toSyncIds.length === 0) return taskIds.length;
+
+        void apiMarkAllScheduledTasksViewed(credentials, toSyncIds)
+            .then((res) => {
+                storage.getState().applyScheduledTasksViewed(res.updated);
+            })
+            .catch(() => {
+                // Fall back to per-task /viewed when connected to an older server without /viewed-all.
+                for (const id of toSyncIds) {
+                    const lastRunMs = reportedRunAt.get(id);
+                    void apiMarkScheduledTaskViewed(credentials, id)
+                        .then((res) => {
+                            storage.getState().applyScheduledTaskViewed(id, res.lastViewedAt);
+                        })
+                        .catch(() => {
+                            if (lastRunMs !== undefined && this.scheduledTaskViewedReportedRunAt.get(id) === lastRunMs) {
+                                this.scheduledTaskViewedReportedRunAt.delete(id);
+                            }
+                        });
+                }
+            });
+
+        return taskIds.length;
     }
 
     public deleteScheduledTask = async (taskId: string): Promise<void> => {
