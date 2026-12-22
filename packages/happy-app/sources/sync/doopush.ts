@@ -88,6 +88,30 @@ async function configureDooPush(): Promise<{ api: DooPushApi; registrationScope:
 }
 
 /**
+ * Ensures the native DooPush SDK is configured (idempotently) when credentials are present.
+ * On Android cold starts via OEM channels (`DooPushNotificationClickActivity`), configuring the
+ * native SDK flushes any pending click event captured before JS finished booting.
+ */
+export async function configureDooPushIfSupported(): Promise<DooPushApi | null> {
+    const configured = await configureDooPush();
+    return configured?.api ?? null;
+}
+
+/**
+ * Clears OEM launcher badges via the native DooPush SDK when available (Huawei/Honor/vivo/Meizu/OPPO/Xiaomi).
+ */
+export async function clearDooPushBadgeIfSupported(): Promise<void> {
+    if (!isAndroidDevice()) {
+        return;
+    }
+    const configured = await configureDooPush();
+    if (!configured || typeof configured.api.clearBadge !== 'function') {
+        return;
+    }
+    await configured.api.clearBadge().catch(() => {});
+}
+
+/**
  * Register mobile devices through DooPush. iOS uses APNs. On Android, the
  * native SDK selects the best configured OEM channel
  * (HMS/Honor/Xiaomi/OPPO/VIVO/Meizu) and falls back to FCM.
