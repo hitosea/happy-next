@@ -602,7 +602,6 @@ async function compileMacOSHelperBinary(options: MacOSHelperEnsureOptions): Prom
     if (needsSigning) {
       const signature = await signMacOSHelperBinary(signTarget, {
         ...options,
-        homeDir: paths.homeDir,
         binaryPath: paths.binaryPath,
         appBundlePath: paths.appBundlePath,
         keychainPath: paths.keychainPath,
@@ -861,6 +860,28 @@ export async function ensureStableSigningIdentity(
     ((path: string, data: string, encoding: BufferEncoding) => fsWriteFileSync(path, data, encoding));
   const envWith = { ...env };
 
+  const readSavedPassword = (): string | null => {
+    if (!exists(passwordPath)) return null;
+    try {
+      const saved = readFile(passwordPath, 'utf8').trim();
+      return saved || null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Dedicated signing keychains are configured with `-lut 21600` (auto-lock on sleep,
+  // screen lock, or after 6 hours). Unlock before querying or signing so subsequent
+  // rebuilds never fail with errSecInteractionNotAllowed and fall back to ad-hoc.
+  const savedPassword = readSavedPassword();
+  if (exists(keychainPath) && savedPassword) {
+    await runSecurityCommand(
+      '/usr/bin/security',
+      ['unlock-keychain', '-p', savedPassword, keychainPath],
+      { runner, env: envWith, timeoutMs: options.signTimeoutMs },
+    );
+  }
+
   // The self-signed certificate is intentionally not trusted (trusting it needs an admin
   // prompt), so it never shows up under `find-identity -v`; list all identities instead and
   // sign by SHA-1, which codesign accepts for untrusted identities.
@@ -890,19 +911,7 @@ export async function ensureStableSigningIdentity(
     };
   }
 
-  let password: string;
-  if (exists(passwordPath)) {
-    try {
-      password = readFile(passwordPath, 'utf8').trim();
-    } catch {
-      password = randomBytes(24).toString('hex');
-    }
-  } else {
-    password = randomBytes(24).toString('hex');
-  }
-  if (!password) {
-    password = randomBytes(24).toString('hex');
-  }
+  const password = savedPassword || randomBytes(24).toString('hex');
 
   const workDir = mkdtempSync(join(tmpdir(), 'happy-computer-sign-'));
   try {

@@ -797,6 +797,62 @@ describe('macOS provider compilation and signing helpers', () => {
     }
   });
 
+  it('unlocks an existing dedicated signing keychain using its saved password before signing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'happy-computer-unlock-'));
+    tempDirs.push(dir);
+    const signingDir = join(dir, '.happy-next', 'computer', 'signing');
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(signingDir, { recursive: true });
+    const keychainPath = join(signingDir, 'signing.keychain-db');
+    const passwordPath = join(signingDir, 'signing.password');
+    await writeFile(keychainPath, 'keychain', 'utf8');
+    await writeFile(passwordPath, 'saved-secret-password\n', 'utf8');
+
+    const calls: string[][] = [];
+    const runner: ComputerProcessRunner = vi.fn(async (request) => {
+      calls.push([request.program, ...request.args]);
+      if (request.program === '/usr/bin/security' && request.args[0] === 'find-identity') {
+        return {
+          code: 0,
+          signal: null,
+          timedOut: false,
+          stdout: '  1) 7AC7F10D69A05A137F8808CB0548E54E019BDFA7 "Happy Computer Local Signing" (CSSMERR_TP_NOT_TRUSTED)\n',
+          stderr: '',
+        };
+      }
+      return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '' };
+    });
+
+    const result = await ensureStableSigningIdentity({
+      platform: 'darwin',
+      homeDir: dir,
+      env: {},
+      runner,
+    });
+
+    expect(result).toMatchObject({
+      available: true,
+      identity: 'Happy Computer Local Signing',
+      signingHash: '7AC7F10D69A05A137F8808CB0548E54E019BDFA7',
+      keychainPath,
+    });
+    const unlockIndex = calls.findIndex(
+      (cmd) => cmd[0] === '/usr/bin/security' && cmd[1] === 'unlock-keychain',
+    );
+    const findIndex = calls.findIndex(
+      (cmd) => cmd[0] === '/usr/bin/security' && cmd[1] === 'find-identity',
+    );
+    expect(unlockIndex).toBeGreaterThanOrEqual(0);
+    expect(findIndex).toBeGreaterThan(unlockIndex);
+    expect(calls[unlockIndex]).toEqual([
+      '/usr/bin/security',
+      'unlock-keychain',
+      '-p',
+      'saved-secret-password',
+      keychainPath,
+    ]);
+  });
+
   it('resolves default helper paths as a standard .app bundle under ~/.happy-next/computer/', () => {
     expect(MACOS_HELPER_APP_NAME).toBe('Happy Next Computer Use');
     expect(MACOS_HELPER_BUNDLE_NAME).toBe('Happy Next Computer Use.app');
