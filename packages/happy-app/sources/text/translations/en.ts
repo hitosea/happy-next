@@ -2922,6 +2922,10 @@ export const en: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Task saved, but failed to archive the previous session",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        completedLabel: "Completed",
+        inactiveToggle: ({ count }: { count: number }) => `Inactive (${count})`,
+        inactiveHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 paused or completed task hidden' : `${count} paused or completed tasks hidden`,
         notFound: "Scheduled task not found",
         promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
@@ -3108,6 +3112,10 @@ export const en: TranslationStructure = {
         parentSessionBadge: ({ name }: { name: string }) => `Parent: ${name}`,
         subsessionsTitle: 'Subsessions',
         subsessionsCount: ({ count }: { count: number }) => `Subsessions (${count})`,
+        archivedLabel: 'Archived',
+        archivedToggle: ({ count }: { count: number }) => `Archived (${count})`,
+        archivedHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 archived subsession hidden' : `${count} archived subsessions hidden`,
         callbackCompleted: ({ name }: { name: string }) => `Subsession completed: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Subsession failed: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Subsession stopped: ${name}`,

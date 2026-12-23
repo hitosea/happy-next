@@ -5,17 +5,23 @@ import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { Item } from '@/components/Item';
-import { ItemGroup } from '@/components/ItemGroup';
+import { ItemGroup, type ItemGroupHeaderAction } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
+import {
+    isScheduledTaskCompleted,
+    isScheduledTaskInactive,
+    partitionSessionScheduledTasks,
+    partitionSessionSubsessions,
+} from '@/utils/sessionInfoSections';
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
-import { canArchiveSession } from '@/utils/sessionLifecycle';
+import { canArchiveSession, isSessionArchived } from '@/utils/sessionLifecycle';
 import { promptRenameSession } from '@/utils/sessionRename';
 import * as Clipboard from 'expo-clipboard';
 import { Modal } from '@/modal';
@@ -47,7 +53,7 @@ import { Session } from '@/sync/storageTypes';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { HappyError } from '@/utils/errors';
-import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, isSessionNotificationsMuted, FAST_MODE_ICON_COLOR } from 'happy-wire';
+import { formatModelDisplay, resolveLocalModelDisplay, isModelFast, isScheduledTaskRunActive, isSessionNotificationsMuted, FAST_MODE_ICON_COLOR } from 'happy-wire';
 import { HeaderActionButton, NativeMenu } from '@/components/NativeMenu';
 import { EditSquareIcon } from '@/components/EditSquareIcon';
 import { StatusDot } from '@/components/StatusDot';
@@ -122,11 +128,16 @@ function SessionInfoContent({
         scrollToSection(section);
     }, [scrollToSection]);
 
+    const [showArchivedSubsessions, setShowArchivedSubsessions] = React.useState(false);
+    const [showInactiveScheduledTasks, setShowInactiveScheduledTasks] = React.useState(false);
+
     const lastSessionIdRef = React.useRef(session.id);
     React.useEffect(() => {
         if (lastSessionIdRef.current !== session.id) {
             lastSessionIdRef.current = session.id;
             sectionYRef.current = {};
+            setShowArchivedSubsessions(false);
+            setShowInactiveScheduledTasks(false);
         }
         if (!initialSection) {
             pendingScrollRef.current = null;
@@ -175,6 +186,13 @@ function SessionInfoContent({
             .filter((s) => getSessionParentId(s) === session.id)
             .sort(compareSubsessions);
     }, [allSessionsMap, session.id]);
+    const subsessionPartition = React.useMemo(
+        () => partitionSessionSubsessions(childSubsessions, showArchivedSubsessions),
+        [childSubsessions, showArchivedSubsessions],
+    );
+    React.useEffect(() => {
+        if (!subsessionPartition.hasArchived) setShowArchivedSubsessions(false);
+    }, [subsessionPartition.hasArchived]);
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
     const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
@@ -226,6 +244,16 @@ function SessionInfoContent({
     );
     const canCreateScheduledTask = isOwner && Boolean(session.metadata?.machineId && session.metadata?.path);
     const hasScheduledTasks = linkedScheduledTasks.length > 0 || missingOriginScheduledTask;
+    const scheduledTaskPartition = React.useMemo(
+        () => partitionSessionScheduledTasks(linkedScheduledTasks, showInactiveScheduledTasks, {
+            missingOriginTask: missingOriginScheduledTask,
+            scheduledTasksLoaded,
+        }),
+        [linkedScheduledTasks, showInactiveScheduledTasks, missingOriginScheduledTask, scheduledTasksLoaded],
+    );
+    React.useEffect(() => {
+        if (!scheduledTaskPartition.hasInactive) setShowInactiveScheduledTasks(false);
+    }, [scheduledTaskPartition.hasInactive]);
 
     React.useEffect(() => {
         if (!isOwner || scheduledTasksLoaded) return;
@@ -250,6 +278,39 @@ function SessionInfoContent({
     const handleCreateScheduledTask = useCallback(() => {
         router.push(`/new?mode=schedule&reuseSessionId=${encodeURIComponent(session.id)}`);
     }, [router, session.id]);
+
+    const scheduledTaskHeaderActions = React.useMemo<ItemGroupHeaderAction[]>(() => {
+        const actions: ItemGroupHeaderAction[] = [];
+        if (scheduledTaskPartition.hasInactive) {
+            actions.push({
+                label: t('scheduledTasks.inactiveToggle', { count: scheduledTaskPartition.inactiveCount }),
+                highlighted: showInactiveScheduledTasks,
+                onPress: () => setShowInactiveScheduledTasks((value) => !value),
+            });
+        }
+        if (hasScheduledTasks && canCreateScheduledTask) {
+            actions.push({
+                label: t('common.create'),
+                icon: (
+                    <Ionicons
+                        name="add"
+                        size={Platform.select({ ios: 15, default: 16 })}
+                        color={theme.colors.groupped.sectionTitle}
+                    />
+                ),
+                onPress: handleCreateScheduledTask,
+            });
+        }
+        return actions;
+    }, [
+        canCreateScheduledTask,
+        handleCreateScheduledTask,
+        hasScheduledTasks,
+        scheduledTaskPartition.hasInactive,
+        scheduledTaskPartition.inactiveCount,
+        showInactiveScheduledTasks,
+        theme.colors.groupped.sectionTitle,
+    ]);
 
     const handleOpenProjectSettings = useCallback(() => {
         if (!projectSettingsMachineId || !projectSettingsPath) return;
@@ -1057,22 +1118,49 @@ function SessionInfoContent({
                 {/* Subsessions owned by this session */}
                 {childSubsessions.length > 0 && (
                     <View onLayout={(event) => registerSectionY('subsessions', event.nativeEvent.layout.y)}>
-                        <ItemGroup title={t('subsession.subsessionsCount', { count: childSubsessions.length })}>
-                            {childSubsessions.map((child) => (
+                        <ItemGroup
+                            title={t('subsession.subsessionsCount', { count: subsessionPartition.visibleSubsessions.length })}
+                            headerAction={subsessionPartition.hasArchived ? {
+                                label: t('subsession.archivedToggle', { count: subsessionPartition.archivedCount }),
+                                highlighted: showArchivedSubsessions,
+                                onPress: () => setShowArchivedSubsessions((value) => !value),
+                            } : undefined}
+                        >
+                            {subsessionPartition.visibleSubsessions.map((child) => {
+                                const childArchived = isSessionArchived(child);
+                                const subtitle = childArchived
+                                    ? (child.metadata?.flavor
+                                        ? `${child.metadata.flavor} · ${t('subsession.archivedLabel')}`
+                                        : t('subsession.archivedLabel'))
+                                    : (child.metadata?.flavor || (child.active ? t('status.online') : t('status.offline')));
+                                const iconName = child.active
+                                    ? 'git-branch-outline'
+                                    : (childArchived ? 'archive-outline' : 'checkmark-circle-outline');
+                                return (
+                                    <Item
+                                        key={child.id}
+                                        title={getSessionName(child)}
+                                        subtitle={subtitle}
+                                        icon={
+                                            <Ionicons
+                                                name={iconName}
+                                                size={24}
+                                                color={child.active ? '#007AFF' : theme.colors.textSecondary}
+                                            />
+                                        }
+                                        onPress={() => pushToSession(child.id)}
+                                    />
+                                );
+                            })}
+                            {subsessionPartition.allHidden && (
                                 <Item
-                                    key={child.id}
-                                    title={getSessionName(child)}
-                                    subtitle={child.metadata?.flavor || (child.active ? t('status.online') : t('status.offline'))}
-                                    icon={
-                                        <Ionicons
-                                            name={child.active ? 'git-branch-outline' : 'checkmark-circle-outline'}
-                                            size={24}
-                                            color={child.active ? '#007AFF' : theme.colors.textSecondary}
-                                        />
-                                    }
-                                    onPress={() => pushToSession(child.id)}
+                                    title={t('subsession.archivedHiddenHint', { count: subsessionPartition.archivedCount })}
+                                    icon={<Ionicons name="archive-outline" size={24} color={theme.colors.textSecondary} />}
+                                    titleStyle={{ color: theme.colors.textSecondary }}
+                                    showChevron={false}
+                                    onPress={() => setShowArchivedSubsessions(true)}
                                 />
-                            ))}
+                            )}
                         </ItemGroup>
                     </View>
                 )}
@@ -1174,31 +1262,39 @@ function SessionInfoContent({
                     <View onLayout={(event) => registerSectionY('scheduledTasks', event.nativeEvent.layout.y)}>
                         <ItemGroup
                             title={t('scheduledTasks.title')}
-                            headerAction={hasScheduledTasks && canCreateScheduledTask ? {
-                                label: t('common.create'),
-                                onPress: handleCreateScheduledTask,
-                            } : undefined}
+                            headerActions={scheduledTaskHeaderActions}
                         >
-                            {hasScheduledTasks && linkedScheduledTasks.map((task) => {
+                            {hasScheduledTasks && scheduledTaskPartition.visibleTasks.map((task) => {
                                 const taskTitle = task.envelope?.title?.trim()
                                     || task.envelope?.prompt?.slice(0, 32)
                                     || (task.id === scheduledTaskMeta?.taskId ? scheduledTaskMeta.taskTitle : undefined)
                                     || t('scheduledTasks.untitled');
                                 const scheduleLabel = formatScheduleSummary(task.scheduleSpec);
-                                const subtitle = task.enabled
-                                    ? scheduleLabel
-                                    : `${scheduleLabel} · ${t('scheduledTasks.paused')}`;
+                                const taskInactive = isScheduledTaskInactive(task);
+                                const taskRunning = Boolean(task.lastRunStatus && isScheduledTaskRunActive(task.lastRunStatus));
+                                const statusSuffix = taskRunning
+                                    ? (!task.enabled ? t('scheduledTasks.status.running') : null)
+                                    : isScheduledTaskCompleted(task)
+                                        ? t('scheduledTasks.completedLabel')
+                                        : !task.enabled
+                                            ? t('scheduledTasks.paused')
+                                            : task.nextRunAt === null
+                                                ? t('scheduledTasks.noUpcomingRun')
+                                                : null;
+                                const subtitle = statusSuffix
+                                    ? `${scheduleLabel} · ${statusSuffix}`
+                                    : scheduleLabel;
                                 return (
                                     <Item
                                         key={task.id}
                                         title={taskTitle}
                                         subtitle={subtitle}
-                                        icon={<Ionicons name="alarm-outline" size={29} color={task.enabled ? '#007AFF' : theme.colors.textSecondary} />}
+                                        icon={<Ionicons name="alarm-outline" size={29} color={taskInactive ? theme.colors.textSecondary : '#007AFF'} />}
                                         onPress={() => router.navigate(`/scheduled-tasks/${task.id}`)}
                                     />
                                 );
                             })}
-                            {hasScheduledTasks && missingOriginScheduledTask && scheduledTaskMeta && (
+                            {hasScheduledTasks && scheduledTaskPartition.showMissingOriginTask && scheduledTaskMeta && (
                                 <Item
                                     title={scheduledTaskMeta.taskTitle || t('scheduledTasks.untitled')}
                                     subtitle={scheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
@@ -1209,6 +1305,15 @@ function SessionInfoContent({
                                             ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
                                             : undefined
                                     }
+                                />
+                            )}
+                            {hasScheduledTasks && scheduledTaskPartition.allHidden && (
+                                <Item
+                                    title={t('scheduledTasks.inactiveHiddenHint', { count: scheduledTaskPartition.inactiveCount })}
+                                    icon={<Ionicons name="alarm-outline" size={29} color={theme.colors.textSecondary} />}
+                                    titleStyle={{ color: theme.colors.textSecondary }}
+                                    showChevron={false}
+                                    onPress={() => setShowInactiveScheduledTasks(true)}
                                 />
                             )}
                             {!hasScheduledTasks && (

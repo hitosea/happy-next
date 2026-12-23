@@ -17,10 +17,19 @@ interface ItemChildProps {
     [key: string]: any;
 }
 
+export interface ItemGroupHeaderAction {
+    label: string;
+    onPress: () => void;
+    highlighted?: boolean;
+    icon?: React.ReactNode;
+}
+
 export interface ItemGroupProps {
     title?: string | React.ReactNode;
     // A text action at the right end of the title row, set like the title; highlighted while it is on.
-    headerAction?: { label: string; onPress: () => void; highlighted?: boolean };
+    headerAction?: ItemGroupHeaderAction;
+    // Multiple text actions at the right end of the title row, in left-to-right order.
+    headerActions?: readonly ItemGroupHeaderAction[];
     footer?: string;
     children: React.ReactNode;
     style?: StyleProp<ViewStyle>;
@@ -54,6 +63,21 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: 12,
+    },
+    headerTitleWithAction: {
+        flexShrink: 1,
+    },
+    headerActionsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        flexShrink: 0,
+    },
+    headerActionButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
     },
     headerActionPressed: {
         opacity: 0.6,
@@ -108,6 +132,7 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
     const {
         title,
         headerAction,
+        headerActions,
         footer,
         children,
         style,
@@ -119,30 +144,48 @@ export const ItemGroup = React.memo<ItemGroupProps>((props) => {
         isFirst = false,
     } = props;
 
+    const resolvedHeaderActions = React.useMemo(
+        () => (headerActions && headerActions.length > 0)
+            ? headerActions
+            : (headerAction ? [headerAction] : []),
+        [headerAction, headerActions],
+    );
+    const hasHeaderActions = resolvedHeaderActions.length > 0;
+
     return (
         <View style={[styles.wrapper, style]}>
             <View style={styles.container}>
                 {/* Header */}
                 {title ? (
-                    <View style={[styles.header, isFirst && styles.headerFirst, headerAction && styles.headerWithAction, headerStyle]}>
+                    <View style={[styles.header, isFirst && styles.headerFirst, hasHeaderActions && styles.headerWithAction, headerStyle]}>
                         {typeof title === 'string' ? (
-                            <Text style={[styles.headerText, titleStyle]}>
+                            <Text style={[styles.headerText, hasHeaderActions && styles.headerTitleWithAction, titleStyle]} numberOfLines={hasHeaderActions ? 1 : undefined}>
                                 {title}
                             </Text>
                         ) : (
                             title
                         )}
-                        {headerAction && (
-                            <Pressable
-                                onPress={headerAction.onPress}
-                                hitSlop={10}
-                                accessibilityRole="button"
-                                style={({ hovered, pressed }: any) => (hovered || pressed) && styles.headerActionPressed}
-                            >
-                                <Text style={[styles.headerText, headerAction.highlighted && styles.headerActionHighlighted]}>
-                                    {headerAction.label}
-                                </Text>
-                            </Pressable>
+                        {hasHeaderActions && (
+                            <View style={styles.headerActionsRow}>
+                                {resolvedHeaderActions.map((action, index) => (
+                                    <Pressable
+                                        key={`${action.label}-${index}`}
+                                        onPress={action.onPress}
+                                        hitSlop={10}
+                                        accessibilityRole="button"
+                                        accessibilityState={action.highlighted !== undefined ? { selected: action.highlighted } : undefined}
+                                        style={({ hovered, pressed }: any) => [
+                                            styles.headerActionButton,
+                                            (hovered || pressed) && styles.headerActionPressed,
+                                        ]}
+                                    >
+                                        {action.icon}
+                                        <Text style={[styles.headerText, action.highlighted && styles.headerActionHighlighted]}>
+                                            {action.label}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
                         )}
                     </View>
                 ) : (

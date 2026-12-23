@@ -2905,6 +2905,10 @@ export const es: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Tarea guardada, pero no se pudo archivar la sesión anterior",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        completedLabel: "Completada",
+        inactiveToggle: ({ count }: { count: number }) => `Inactivas (${count})`,
+        inactiveHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 tarea pausada o completada oculta' : `${count} tareas pausadas o completadas ocultas`,
         notFound: "Scheduled task not found",
         promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
@@ -3091,6 +3095,10 @@ export const es: TranslationStructure = {
         parentSessionBadge: ({ name }: { name: string }) => `Principal: ${name}`,
         subsessionsTitle: 'Subsesiones',
         subsessionsCount: ({ count }: { count: number }) => `Subsesiones (${count})`,
+        archivedLabel: 'Archivada',
+        archivedToggle: ({ count }: { count: number }) => `Archivadas (${count})`,
+        archivedHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 subsesión archivada oculta' : `${count} subsesiones archivadas ocultas`,
         callbackCompleted: ({ name }: { name: string }) => `Subsesión completada: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Subsesión fallida: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Subsesión detenida: ${name}`,

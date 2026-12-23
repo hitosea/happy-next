@@ -2904,6 +2904,10 @@ export const it: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Attività salvata, ma impossibile archiviare la sessione precedente",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        completedLabel: "Completata",
+        inactiveToggle: ({ count }: { count: number }) => `Inattive (${count})`,
+        inactiveHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 attività in pausa o completata nascosta' : `${count} attività in pausa o completate nascoste`,
         notFound: "Scheduled task not found",
         promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
@@ -3090,6 +3094,10 @@ export const it: TranslationStructure = {
         parentSessionBadge: ({ name }: { name: string }) => `Principale: ${name}`,
         subsessionsTitle: 'Sottosessioni',
         subsessionsCount: ({ count }: { count: number }) => `Sottosessioni (${count})`,
+        archivedLabel: 'Archiviata',
+        archivedToggle: ({ count }: { count: number }) => `Archiviate (${count})`,
+        archivedHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 sottosessione archiviata nascosta' : `${count} sottosessioni archiviate nascoste`,
         callbackCompleted: ({ name }: { name: string }) => `Sottosessione completata: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Sottosessione non riuscita: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Sottosessione interrotta: ${name}`,

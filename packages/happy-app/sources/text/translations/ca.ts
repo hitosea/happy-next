@@ -2905,6 +2905,10 @@ export const ca: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Tasca desada, però no s'ha pogut arxivar la sessió anterior",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        completedLabel: "Completada",
+        inactiveToggle: ({ count }: { count: number }) => `Inactives (${count})`,
+        inactiveHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 tasca en pausa o completada amagada' : `${count} tasques en pausa o completades amagades`,
         notFound: "Scheduled task not found",
         promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
@@ -3091,6 +3095,10 @@ export const ca: TranslationStructure = {
         parentSessionBadge: ({ name }: { name: string }) => `Principal: ${name}`,
         subsessionsTitle: 'Subsessions',
         subsessionsCount: ({ count }: { count: number }) => `Subsessions (${count})`,
+        archivedLabel: 'Arxivada',
+        archivedToggle: ({ count }: { count: number }) => `Arxivades (${count})`,
+        archivedHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? '1 subsessió arxivada amagada' : `${count} subsessions arxivades amagades`,
         callbackCompleted: ({ name }: { name: string }) => `Subsessió completada: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Subsessió fallida: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Subsessió aturada: ${name}`,

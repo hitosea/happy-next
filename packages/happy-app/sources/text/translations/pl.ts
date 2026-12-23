@@ -2915,6 +2915,10 @@ export const pl: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Zadanie zapisano, ale nie udało się zarchiwizować poprzedniej sesji",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        completedLabel: "Zakończone",
+        inactiveToggle: ({ count }: { count: number }) => `Nieaktywne (${count})`,
+        inactiveHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? 'Ukryto 1 wstrzymane lub zakończone zadanie' : `Ukryto ${count} wstrzymanych lub zakończonych zadań`,
         notFound: "Scheduled task not found",
         promptSection: "Prompt",
         unreadableEnvelope: "Unable to decrypt task details",
@@ -3101,6 +3105,10 @@ export const pl: TranslationStructure = {
         parentSessionBadge: ({ name }: { name: string }) => `Nadrzędna: ${name}`,
         subsessionsTitle: 'Podsesje',
         subsessionsCount: ({ count }: { count: number }) => `Podsesje (${count})`,
+        archivedLabel: 'Zarchiwizowana',
+        archivedToggle: ({ count }: { count: number }) => `Zarchiwizowane (${count})`,
+        archivedHiddenHint: ({ count }: { count: number }) =>
+            count === 1 ? 'Ukryto 1 zarchiwizowaną podsesję' : `Ukryto ${count} zarchiwizowanych podsesji`,
         callbackCompleted: ({ name }: { name: string }) => `Podsesja zakończona: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Błąd podsesji: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Podsesja zatrzymana: ${name}`,
