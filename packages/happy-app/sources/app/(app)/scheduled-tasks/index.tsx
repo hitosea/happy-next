@@ -1,12 +1,23 @@
 import * as React from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, Text, View } from 'react-native';
+import {
+    ActivityIndicator,
+    FlatList,
+    Platform,
+    Pressable,
+    RefreshControl,
+    ScrollView,
+    Text,
+    View,
+} from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { isScheduledTaskRunActive } from 'happy-wire';
 import { HeaderActionButton } from '@/components/NativeMenu';
-import { Item } from '@/components/Item';
+import { RowContextMenu } from '@/components/RowContextMenu';
+import type { ActionMenuItem } from '@/components/ActionMenu';
 import { layout } from '@/components/layout';
-import { Switch } from '@/components/Switch';
+import { showToast } from '@/components/Toast';
 import { Typography } from '@/constants/Typography';
 import {
     storage,
@@ -26,11 +37,31 @@ import { markAllScheduledTasksReadWithFeedback } from '@/hooks/useMarkAllRead';
 import { MARK_ALL_READ_MIN_COUNT } from '@/utils/markAllRead';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { getScheduledTaskDot } from '@/utils/scheduledTaskDot';
-import { formatNextRunFromIso, formatScheduleSummary, getRunStatusDisplay } from '@/components/scheduledTasks/scheduleDisplay';
+import {
+    getScheduledTaskInactiveKind,
+    getScheduledTaskListBucket,
+    isScheduledTaskResumable,
+} from '@/utils/scheduledTaskList';
+import {
+    buildEnabledTaskSections,
+    buildInactiveTaskSections,
+    flattenScheduledTaskSections,
+    isTaskScheduledToday,
+    shouldShowInactiveFilterChips,
+    type ScheduledTaskFlatRow,
+    type ScheduledTaskSectionKey,
+} from '@/utils/scheduledTaskGrouping';
+import {
+    formatCompactScheduleSummary,
+    formatCompactTimeAnchor,
+    getRunStatusDisplay,
+} from '@/components/scheduledTasks/scheduleDisplay';
 import { ScheduledTaskStatusDot } from '@/components/scheduledTasks/ScheduledTaskStatusDot';
 import {
     DEFAULT_SCHEDULED_TASKS_PAGE_SIZE,
     type DecryptedScheduledTask,
+    type ScheduledTaskInactiveFilter,
+    type ScheduledTaskListBucket,
     type ScheduledTaskTab,
 } from '@/sync/apiScheduledTasks';
 
@@ -41,13 +72,31 @@ const ABNORMAL_LAST_RUN_STATUSES = new Set([
     'skipped_overlap',
 ]);
 
+function getSectionLabel(sectionKey: Exclude<ScheduledTaskSectionKey, 'flat'>): string {
+    switch (sectionKey) {
+        case 'today':
+            return t('scheduledTasks.sectionToday');
+        case 'recurring':
+            return t('scheduledTasks.sectionRecurring');
+        case 'upcoming':
+            return t('scheduledTasks.sectionUpcoming');
+        case 'paused':
+            return t('scheduledTasks.sectionPaused');
+        case 'completed':
+            return t('scheduledTasks.sectionCompleted');
+    }
+}
+
 export default React.memo(function ScheduledTasksScreen() {
     const { theme } = useUnistyles();
     const styles = stylesheet;
     const router = useRouter();
     const [activeTab, setActiveTab] = React.useState<ScheduledTaskTab>('enabled');
-    const tasks = useScheduledTaskTabTasks(activeTab);
-    const meta = useScheduledTaskTabMeta(activeTab);
+    const [inactiveFilter, setInactiveFilter] = React.useState<ScheduledTaskInactiveFilter>('all');
+    const activeBucket: ScheduledTaskListBucket = getScheduledTaskListBucket(activeTab, inactiveFilter);
+    const tasks = useScheduledTaskTabTasks(activeBucket);
+    const inactiveAllTasks = useScheduledTaskTabTasks('inactive');
+    const meta = useScheduledTaskTabMeta(activeBucket);
     const summary = useScheduledTasksSummary();
     const enabledTabDot = useScheduledTaskTabDot('enabled');
     const inactiveTabDot = useScheduledTaskTabDot('inactive');
@@ -56,16 +105,16 @@ export default React.memo(function ScheduledTasksScreen() {
     const machines = useAllMachines();
     const [refreshing, setRefreshing] = React.useState(false);
     const [loadingMore, setLoadingMore] = React.useState(false);
-    const loadingMoreTabRef = React.useRef<ScheduledTaskTab | null>(null);
+    const loadingMoreBucketRef = React.useRef<ScheduledTaskListBucket | null>(null);
     const [togglingIds, setTogglingIds] = React.useState<Record<string, boolean>>({});
 
     React.useEffect(() => {
-        loadingMoreTabRef.current = null;
+        loadingMoreBucketRef.current = null;
         setLoadingMore(false);
         setRefreshing(false);
-        const alreadyLoaded = storage.getState().scheduledTaskTabs[activeTab].loaded;
-        void sync.refreshScheduledTasksTab(activeTab, { preserveOlder: alreadyLoaded });
-    }, [activeTab]);
+        const alreadyLoaded = storage.getState().scheduledTaskTabs[activeBucket].loaded;
+        void sync.refreshScheduledTasksTab(activeBucket, { preserveOlder: alreadyLoaded });
+    }, [activeBucket]);
 
     const machineNameById = React.useMemo(() => {
         const map = new Map<string, string>();
@@ -78,36 +127,36 @@ export default React.memo(function ScheduledTasksScreen() {
     const handleRefresh = React.useCallback(async () => {
         setRefreshing(true);
         try {
-            await sync.refreshScheduledTasksTab(activeTab, { preserveOlder: false });
+            await sync.refreshScheduledTasksTab(activeBucket, { preserveOlder: false });
         } finally {
             setRefreshing(false);
         }
-    }, [activeTab]);
+    }, [activeBucket]);
 
     const handleLoadMore = React.useCallback(() => {
-        if (loadingMoreTabRef.current === activeTab || !meta.hasMore || !meta.nextCursor) return;
-        const tabAtStart = activeTab;
-        loadingMoreTabRef.current = tabAtStart;
+        if (loadingMoreBucketRef.current === activeBucket || !meta.hasMore || !meta.nextCursor) return;
+        const bucketAtStart = activeBucket;
+        loadingMoreBucketRef.current = bucketAtStart;
         setLoadingMore(true);
-        void sync.loadMoreScheduledTasksTab(tabAtStart)
+        void sync.loadMoreScheduledTasksTab(bucketAtStart)
             .catch((error) => {
-                console.warn(`[scheduled-tasks] Failed to load more (${tabAtStart}):`, error);
+                console.warn(`[scheduled-tasks] Failed to load more (${bucketAtStart}):`, error);
             })
             .finally(() => {
-                if (loadingMoreTabRef.current === tabAtStart) {
-                    loadingMoreTabRef.current = null;
+                if (loadingMoreBucketRef.current === bucketAtStart) {
+                    loadingMoreBucketRef.current = null;
                     setLoadingMore(false);
                 }
             });
-    }, [activeTab, meta.hasMore, meta.nextCursor]);
+    }, [activeBucket, meta.hasMore, meta.nextCursor]);
 
-    // If all currently loaded items on this tab were toggled away or deleted while more pages exist,
-    // automatically pull the next page so the tab never appears falsely empty.
+    // If all currently loaded items on this bucket were toggled away or deleted while more pages exist,
+    // automatically pull the next page so the list never appears falsely empty.
     React.useEffect(() => {
-        if (meta.loaded && tasks.length === 0 && meta.hasMore && loadingMoreTabRef.current !== activeTab) {
+        if (meta.loaded && tasks.length === 0 && meta.hasMore && loadingMoreBucketRef.current !== activeBucket) {
             handleLoadMore();
         }
-    }, [activeTab, meta.loaded, meta.hasMore, tasks.length, handleLoadMore]);
+    }, [activeBucket, meta.loaded, meta.hasMore, tasks.length, handleLoadMore]);
 
     const handleToggle = React.useCallback((taskId: string, nextEnabled: boolean) => {
         setTogglingIds((prev) => ({ ...prev, [taskId]: true }));
@@ -124,6 +173,42 @@ export default React.memo(function ScheduledTasksScreen() {
             });
     }, []);
 
+    const handleRunNow = React.useCallback(async (task: DecryptedScheduledTask) => {
+        const confirmed = await Modal.confirm(
+            t('scheduledTasks.runNowConfirmTitle'),
+            t('scheduledTasks.runNowConfirmMessage'),
+            {
+                cancelText: t('common.cancel'),
+                confirmText: t('scheduledTasks.runNow'),
+            },
+        );
+        if (!confirmed) return;
+        try {
+            await sync.triggerScheduledTaskNow(task.id, task.machineId);
+            showToast(t('scheduledTasks.triggeredToast'));
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        }
+    }, []);
+
+    const handleDeleteTask = React.useCallback(async (task: DecryptedScheduledTask) => {
+        const confirmed = await Modal.confirm(
+            t('scheduledTasks.deleteTitle'),
+            t('scheduledTasks.deleteConfirm'),
+            {
+                cancelText: t('common.cancel'),
+                confirmText: t('common.delete'),
+                destructive: true,
+            },
+        );
+        if (!confirmed) return;
+        try {
+            await sync.deleteScheduledTask(task.id);
+        } catch (error) {
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+        }
+    }, []);
+
     const handleCreate = React.useCallback(() => {
         router.push('/new?mode=schedule');
     }, [router]);
@@ -132,9 +217,83 @@ export default React.memo(function ScheduledTasksScreen() {
         markAllScheduledTasksReadWithFeedback();
     }, []);
 
+    const buildTaskMenuItems = React.useCallback((task: DecryptedScheduledTask): ActionMenuItem[] => {
+        const items: ActionMenuItem[] = [];
+        const isResumable = isScheduledTaskResumable(task);
+
+        if (task.enabled) {
+            items.push({
+                label: t('scheduledTasks.runNow'),
+                icon: { ionicon: 'play-outline', sfSymbol: 'play' },
+                onPress: () => { void handleRunNow(task); },
+            });
+            items.push({
+                label: t('scheduledTasks.pauseAction'),
+                icon: { ionicon: 'pause-outline', sfSymbol: 'pause' },
+                onPress: () => handleToggle(task.id, false),
+            });
+        } else if (isResumable) {
+            items.push({
+                label: t('scheduledTasks.resumeTaskAction'),
+                icon: { ionicon: 'play-outline', sfSymbol: 'play' },
+                onPress: () => handleToggle(task.id, true),
+            });
+        }
+
+        items.push({
+            label: t('common.delete'),
+            icon: { ionicon: 'trash-outline', sfSymbol: 'trash' },
+            destructive: true,
+            startsSection: items.length > 0,
+            onPress: () => { void handleDeleteTask(task); },
+        });
+        return items;
+    }, [handleDeleteTask, handleRunNow, handleToggle]);
+
     const totalCount = summary
         ? summary.enabledCount + summary.inactiveCount
         : null;
+
+    // Derive inactive sub-counts from server summary when available, or fall back to loaded tasks.
+    const inactiveSubCounts = React.useMemo(() => {
+        if (
+            typeof summary?.inactiveCompletedCount === 'number'
+            && typeof summary?.inactivePausedCount === 'number'
+        ) {
+            return {
+                all: summary.inactiveCount,
+                completed: summary.inactiveCompletedCount,
+                paused: summary.inactivePausedCount,
+            };
+        }
+        let completed = 0;
+        let paused = 0;
+        const nowMs = Date.now();
+        for (const task of inactiveAllTasks) {
+            if (task.enabled) continue;
+            if (getScheduledTaskInactiveKind(task, nowMs) === 'completed') completed += 1;
+            else paused += 1;
+        }
+        return {
+            all: summary?.inactiveCount ?? inactiveAllTasks.length,
+            completed,
+            paused,
+        };
+    }, [inactiveAllTasks, summary?.inactiveCompletedCount, summary?.inactiveCount, summary?.inactivePausedCount]);
+
+    const showInactiveFilters = activeTab === 'inactive' && shouldShowInactiveFilterChips({
+        completedCount: inactiveSubCounts.completed,
+        pausedCount: inactiveSubCounts.paused,
+        activeFilter: inactiveFilter,
+    });
+
+    const flatRows = React.useMemo<ScheduledTaskFlatRow[]>(() => {
+        if (tasks.length === 0) return [];
+        const sections = activeTab === 'enabled'
+            ? buildEnabledTaskSections(tasks)
+            : buildInactiveTaskSections(tasks, inactiveFilter);
+        return flattenScheduledTaskSections(sections);
+    }, [activeTab, inactiveFilter, tasks]);
 
     const enabledTabLabel = summary
         ? t('scheduledTasks.enabledSection', { count: summary.enabledCount })
@@ -180,27 +339,110 @@ export default React.memo(function ScheduledTasksScreen() {
                         </View>
                     </Pressable>
                 </View>
+
+                {showInactiveFilters && (
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.filterChipsRow}
+                    >
+                        {(
+                            [
+                                { key: 'all', label: t('scheduledTasks.filterAll', { count: inactiveSubCounts.all }) },
+                                { key: 'completed', label: t('scheduledTasks.filterCompleted', { count: inactiveSubCounts.completed }) },
+                                { key: 'paused', label: t('scheduledTasks.filterPaused', { count: inactiveSubCounts.paused }) },
+                            ] as const
+                        ).map((chip) => {
+                            const selected = inactiveFilter === chip.key;
+                            return (
+                                <Pressable
+                                    key={chip.key}
+                                    onPress={() => setInactiveFilter(chip.key)}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected }}
+                                    style={[
+                                        styles.filterChip,
+                                        selected && styles.filterChipActive,
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.filterChipText,
+                                            selected && styles.filterChipTextActive,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
+                                        {chip.label}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                )}
             </View>
         </View>
-    ), [activeTab, enabledTabDot, enabledTabLabel, inactiveTabDot, inactiveTabLabel, styles]);
+    ), [
+        activeTab,
+        enabledTabDot,
+        enabledTabLabel,
+        inactiveFilter,
+        inactiveSubCounts.all,
+        inactiveSubCounts.completed,
+        inactiveSubCounts.paused,
+        inactiveTabDot,
+        inactiveTabLabel,
+        showInactiveFilters,
+        styles,
+    ]);
 
-    const renderItem = React.useCallback(({ item: task, index }: { item: DecryptedScheduledTask; index: number }) => {
+    const renderRow = React.useCallback(({ item, index }: { item: ScheduledTaskFlatRow; index: number }) => {
+        if (item.type === 'section') {
+            return (
+                <View style={styles.rowWrapper}>
+                    <View style={styles.rowContainer}>
+                        <View style={[styles.sectionHeader, index === 0 && styles.sectionHeaderFirst]}>
+                            <Text style={styles.sectionHeaderTitle} numberOfLines={1}>
+                                {getSectionLabel(item.sectionKey)}
+                            </Text>
+                            <Text style={styles.sectionHeaderCount}>
+                                {item.count}
+                            </Text>
+                        </View>
+                    </View>
+                </View>
+            );
+        }
+
+        const { task, isFirst, isLast, sectionKey } = item;
         const env = task.envelope;
         const title = env?.title?.trim() || env?.prompt?.slice(0, 32) || t('scheduledTasks.untitled');
         const machineName = machineNameById.get(task.machineId) ?? task.machineId.slice(0, 8);
         const agentLabel = env ? agentDisplayName(env.agent, env.qoderBuild) : '';
-        const schedLabel = formatScheduleSummary(task.scheduleSpec);
-        const nextLabel = formatNextRunFromIso(task.nextRunAt, task.enabled);
-        const subtitle = [schedLabel, machineName, agentLabel, nextLabel].filter(Boolean).join(' · ');
+        const hostMeta = [machineName, agentLabel].filter(Boolean).join(' · ');
+
+        const isRunning = Boolean(task.lastRunStatus && isScheduledTaskRunActive(task.lastRunStatus));
         const statusDot = getScheduledTaskDot(task, lastViewedByTaskId[task.id] ?? 0);
         const abnormalStatus = task.lastRunStatus && ABNORMAL_LAST_RUN_STATUSES.has(task.lastRunStatus)
             ? getRunStatusDisplay(task.lastRunStatus)
             : null;
-        const badgeColor = abnormalStatus?.tone === 'error'
-            ? theme.colors.textDestructive
-            : theme.colors.warning;
-        const isFirst = index === 0;
-        const isLast = index === tasks.length - 1;
+        const isResumable = isScheduledTaskResumable(task);
+        const isCompletedOnce = !task.enabled && !isResumable;
+        const isFailedRun = task.lastRunStatus === 'failed' || task.lastRunStatus === 'timed_out';
+        const isDueToday = task.enabled && isTaskScheduledToday(task);
+        const isToggling = Boolean(togglingIds[task.id]);
+
+        const scheduleTag = formatCompactScheduleSummary(task.scheduleSpec);
+        const timeAnchor = task.enabled
+            ? (isRunning
+                ? t('scheduledTasks.status.running')
+                : formatCompactTimeAnchor(task.nextRunAt, { omitTodayPrefix: sectionKey === 'today' || isDueToday }))
+            : formatCompactTimeAnchor(task.lastRunAt);
+
+        const isErrorBadge = abnormalStatus?.tone === 'error';
+        const badgeBg = isErrorBadge ? theme.colors.box.error.background : theme.colors.box.warning.background;
+        const badgeTextColor = isErrorBadge ? theme.colors.box.error.text : theme.colors.box.warning.text;
+
+        const menuItems = buildTaskMenuItems(task);
 
         return (
             <View style={styles.rowWrapper}>
@@ -212,67 +454,165 @@ export default React.memo(function ScheduledTasksScreen() {
                             isLast && styles.rowCardLast,
                         ]}
                     >
-                        <Item
-                            title={title}
-                            subtitle={subtitle}
-                            icon={
-                                <View style={styles.iconBox}>
-                                    <Ionicons
-                                        name="alarm-outline"
-                                        size={24}
-                                        color={task.enabled ? theme.colors.text : theme.colors.textSecondary}
-                                    />
-                                    {statusDot !== 'none' && (
-                                        <View style={styles.statusDotSlot}>
+                        <RowContextMenu items={menuItems} title={title}>
+                            {(longPressProps) => (
+                                <Pressable
+                                    onPress={() => router.push(`/scheduled-tasks/${task.id}`)}
+                                    {...longPressProps}
+                                    style={({ pressed }) => [
+                                        styles.taskRow,
+                                        pressed && styles.taskRowPressed,
+                                    ]}
+                                >
+                                    <View style={styles.dotColumn}>
+                                        {statusDot !== 'none' ? (
                                             <ScheduledTaskStatusDot dot={statusDot} size={7} />
-                                        </View>
-                                    )}
-                                </View>
-                            }
-                            rightElement={
-                                <View style={styles.rightRow}>
-                                    {abnormalStatus && (
-                                        <View style={[styles.statusBadge, { borderColor: badgeColor }]}>
-                                            <Text style={[styles.statusBadgeText, { color: badgeColor }]} numberOfLines={1}>
-                                                {abnormalStatus.label}
+                                        ) : (
+                                            <View
+                                                style={[
+                                                    styles.neutralDot,
+                                                    !task.enabled && styles.neutralDotInactive,
+                                                ]}
+                                            />
+                                        )}
+                                    </View>
+
+                                    <View style={styles.taskContent}>
+                                        <View style={styles.taskTopRow}>
+                                            <Text
+                                                style={[
+                                                    styles.taskTitle,
+                                                    !task.enabled && !isFailedRun && styles.taskTitleMuted,
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {title}
                                             </Text>
+
+                                            {isResumable ? (
+                                                <Pressable
+                                                    onPress={(e) => {
+                                                        e.stopPropagation();
+                                                        handleToggle(task.id, true);
+                                                    }}
+                                                    disabled={isToggling}
+                                                    hitSlop={8}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={t('scheduledTasks.resumeAction')}
+                                                    style={({ pressed }) => [
+                                                        styles.resumeButton,
+                                                        pressed && !isToggling && styles.resumeButtonPressed,
+                                                    ]}
+                                                >
+                                                    {isToggling ? (
+                                                        <ActivityIndicator size="small" color={theme.colors.text} />
+                                                    ) : (
+                                                        <Text style={styles.resumeButtonText} numberOfLines={1}>
+                                                            {t('scheduledTasks.resumeAction')}
+                                                        </Text>
+                                                    )}
+                                                </Pressable>
+                                            ) : timeAnchor ? (
+                                                <Text
+                                                    style={[
+                                                        styles.timeAnchor,
+                                                        isRunning && styles.timeAnchorRunning,
+                                                        !isRunning && isDueToday && styles.timeAnchorToday,
+                                                        !task.enabled && styles.timeAnchorMuted,
+                                                    ]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {timeAnchor}
+                                                </Text>
+                                            ) : null}
                                         </View>
-                                    )}
-                                    {task.externalSource === 'dootask' && (
-                                        <View style={styles.dtBadge}>
-                                            <Text style={styles.dtBadgeText}>DT</Text>
+
+                                        <View style={styles.taskBottomRow}>
+                                            <View style={styles.tagsRow}>
+                                                {isCompletedOnce ? (
+                                                    isFailedRun && abnormalStatus ? (
+                                                        <View style={[styles.softPill, { backgroundColor: badgeBg }]}>
+                                                            <Text
+                                                                style={[styles.softPillTextBold, { color: badgeTextColor }]}
+                                                                numberOfLines={1}
+                                                            >
+                                                                {abnormalStatus.label}
+                                                            </Text>
+                                                        </View>
+                                                    ) : (
+                                                        <View style={styles.softPill}>
+                                                            <Text style={styles.softPillText} numberOfLines={1}>
+                                                                {`✓ ${t('scheduledTasks.completedLabel')}`}
+                                                            </Text>
+                                                        </View>
+                                                    )
+                                                ) : (
+                                                    <View style={styles.softPill}>
+                                                        <Text style={styles.softPillText} numberOfLines={1}>
+                                                            {scheduleTag}
+                                                        </Text>
+                                                    </View>
+                                                )}
+
+                                                {task.enabled && abnormalStatus && (
+                                                    <View style={[styles.softPill, { backgroundColor: badgeBg }]}>
+                                                        <Text
+                                                            style={[styles.softPillTextBold, { color: badgeTextColor }]}
+                                                            numberOfLines={1}
+                                                        >
+                                                            {abnormalStatus.label}
+                                                        </Text>
+                                                    </View>
+                                                )}
+
+                                                {task.externalSource === 'dootask' && (
+                                                    <View style={styles.dtBadge}>
+                                                        <Text style={styles.dtBadgeText}>DT</Text>
+                                                    </View>
+                                                )}
+
+                                                {hostMeta ? (
+                                                    <Text style={styles.hostText} numberOfLines={1}>
+                                                        {hostMeta}
+                                                    </Text>
+                                                ) : null}
+                                            </View>
+
+                                            {!isResumable && (
+                                                <Ionicons
+                                                    name="chevron-forward"
+                                                    size={14}
+                                                    color={theme.colors.groupped.chevron}
+                                                />
+                                            )}
                                         </View>
-                                    )}
-                                    <Switch
-                                        value={task.enabled}
-                                        disabled={!!togglingIds[task.id]}
-                                        onValueChange={(val) => handleToggle(task.id, val)}
-                                    />
-                                </View>
-                            }
-                            showChevron={false}
-                            showDivider={!isLast}
-                            onPress={() => router.push(`/scheduled-tasks/${task.id}`)}
-                        />
+                                    </View>
+                                </Pressable>
+                            )}
+                        </RowContextMenu>
+
+                        {!isLast && <View style={styles.rowDivider} />}
                     </View>
                 </View>
             </View>
         );
     }, [
+        buildTaskMenuItems,
         handleToggle,
         lastViewedByTaskId,
         machineNameById,
         router,
         styles,
-        tasks.length,
+        theme.colors.box.error.background,
+        theme.colors.box.error.text,
+        theme.colors.box.warning.background,
+        theme.colors.box.warning.text,
+        theme.colors.groupped.chevron,
         theme.colors.text,
-        theme.colors.textDestructive,
-        theme.colors.textSecondary,
-        theme.colors.warning,
         togglingIds,
     ]);
 
-    const keyExtractor = React.useCallback((item: DecryptedScheduledTask) => item.id, []);
+    const keyExtractor = React.useCallback((item: ScheduledTaskFlatRow) => item.key, []);
 
     const listEmpty = React.useMemo(() => {
         if (!meta.loaded) {
@@ -283,11 +623,18 @@ export default React.memo(function ScheduledTasksScreen() {
             );
         }
         const isGloballyEmpty = totalCount === 0;
-        const emptyTitle = isGloballyEmpty
-            ? t('scheduledTasks.emptyTitle')
-            : activeTab === 'enabled'
-                ? t('scheduledTasks.emptyEnabledTitle')
-                : t('scheduledTasks.emptyInactiveTitle');
+        let emptyTitle: string;
+        if (isGloballyEmpty) {
+            emptyTitle = t('scheduledTasks.emptyTitle');
+        } else if (activeTab === 'enabled') {
+            emptyTitle = t('scheduledTasks.emptyEnabledTitle');
+        } else if (inactiveFilter === 'paused') {
+            emptyTitle = t('scheduledTasks.emptyPausedTitle');
+        } else if (inactiveFilter === 'completed') {
+            emptyTitle = t('scheduledTasks.emptyCompletedTitle');
+        } else {
+            emptyTitle = t('scheduledTasks.emptyInactiveTitle');
+        }
         return (
             <View style={styles.center}>
                 <Ionicons name="alarm-outline" size={44} color={theme.colors.textSecondary} style={{ marginBottom: 12 }} />
@@ -302,7 +649,7 @@ export default React.memo(function ScheduledTasksScreen() {
                 )}
             </View>
         );
-    }, [activeTab, handleCreate, meta.loaded, styles, theme.colors.textSecondary, totalCount]);
+    }, [activeTab, handleCreate, inactiveFilter, meta.loaded, styles, theme.colors.textSecondary, totalCount]);
 
     const listFooter = React.useMemo(() => {
         if (loadingMore) {
@@ -356,15 +703,15 @@ export default React.memo(function ScheduledTasksScreen() {
                 }}
             />
             <FlatList
-                key={activeTab}
-                data={tasks}
-                renderItem={renderItem}
+                key={activeBucket}
+                data={flatRows}
+                renderItem={renderRow}
                 keyExtractor={keyExtractor}
                 style={styles.list}
                 contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
                 contentContainerStyle={[
                     styles.listContentContainer,
-                    tasks.length === 0 && styles.listContentEmpty,
+                    flatRows.length === 0 && styles.listContentEmpty,
                 ]}
                 ListHeaderComponent={listHeader}
                 ListEmptyComponent={listEmpty}
@@ -383,7 +730,7 @@ export default React.memo(function ScheduledTasksScreen() {
     );
 });
 
-const CARD_RADIUS = Platform.select({ ios: 10, default: 16 });
+const CARD_RADIUS = Platform.select({ ios: 12, default: 16 });
 
 const stylesheet = StyleSheet.create((theme) => ({
     headerRightRow: {
@@ -409,8 +756,8 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     tabWrapper: {
         alignItems: 'center',
-        paddingTop: 16,
-        paddingBottom: 16,
+        paddingTop: 14,
+        paddingBottom: 12,
     },
     tabInner: {
         width: '100%',
@@ -450,6 +797,30 @@ const stylesheet = StyleSheet.create((theme) => ({
         color: theme.colors.text,
         ...Typography.default('semiBold'),
     },
+    filterChipsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingTop: 10,
+    },
+    filterChip: {
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+        borderRadius: 999,
+        backgroundColor: theme.colors.floatingOverlay.segmentedBackground,
+    },
+    filterChipActive: {
+        backgroundColor: theme.colors.button.primary.background,
+    },
+    filterChipText: {
+        fontSize: 12,
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    filterChipTextActive: {
+        color: theme.colors.button.primary.tint,
+        ...Typography.default('semiBold'),
+    },
     rowWrapper: {
         alignItems: 'center',
     },
@@ -457,6 +828,29 @@ const stylesheet = StyleSheet.create((theme) => ({
         width: '100%',
         maxWidth: layout.maxWidth,
         paddingHorizontal: Platform.select({ ios: 0, default: 4 }),
+    },
+    sectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: Platform.select({ ios: 22, default: 18 }),
+        paddingTop: 16,
+        paddingBottom: 6,
+    },
+    sectionHeaderFirst: {
+        paddingTop: 2,
+    },
+    sectionHeaderTitle: {
+        fontSize: 12,
+        color: theme.colors.groupped.sectionTitle,
+        ...Typography.default('semiBold'),
+    },
+    sectionHeaderCount: {
+        fontSize: 12,
+        color: theme.colors.groupped.sectionTitle,
+        opacity: 0.72,
+        fontVariant: ['tabular-nums'],
+        ...Typography.default(),
     },
     rowCard: {
         backgroundColor: theme.colors.surface,
@@ -470,6 +864,142 @@ const stylesheet = StyleSheet.create((theme) => ({
     rowCardLast: {
         borderBottomLeftRadius: CARD_RADIUS,
         borderBottomRightRadius: CARD_RADIUS,
+    },
+    taskRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        gap: 10,
+    },
+    taskRowPressed: {
+        backgroundColor: theme.colors.surfacePressed,
+    },
+    dotColumn: {
+        width: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 7,
+    },
+    neutralDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: theme.colors.textSecondary,
+        opacity: 0.36,
+    },
+    neutralDotInactive: {
+        opacity: 0.22,
+    },
+    taskContent: {
+        flex: 1,
+        minWidth: 0,
+    },
+    taskTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+    },
+    taskTitle: {
+        flex: 1,
+        fontSize: 15,
+        lineHeight: 20,
+        color: theme.colors.text,
+        ...Typography.default('semiBold'),
+    },
+    taskTitleMuted: {
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    timeAnchor: {
+        fontSize: 12.5,
+        color: theme.colors.textSecondary,
+        fontVariant: ['tabular-nums'],
+        ...Typography.default('semiBold'),
+    },
+    timeAnchorToday: {
+        color: theme.colors.textLink,
+    },
+    timeAnchorRunning: {
+        color: theme.colors.success,
+    },
+    timeAnchorMuted: {
+        ...Typography.default(),
+    },
+    resumeButton: {
+        paddingHorizontal: 11,
+        paddingVertical: 4,
+        borderRadius: 999,
+        backgroundColor: theme.colors.surfaceHigh,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.colors.divider,
+        minWidth: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    resumeButtonPressed: {
+        opacity: 0.7,
+    },
+    resumeButtonText: {
+        fontSize: 12,
+        color: theme.colors.text,
+        ...Typography.default('semiBold'),
+    },
+    taskBottomRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        marginTop: 6,
+    },
+    tagsRow: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        minWidth: 0,
+        overflow: 'hidden',
+    },
+    softPill: {
+        backgroundColor: theme.colors.floatingOverlay.segmentedBackground,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 5,
+        flexShrink: 0,
+    },
+    softPillText: {
+        fontSize: 11,
+        color: theme.colors.textSecondary,
+        ...Typography.default(),
+    },
+    softPillTextBold: {
+        fontSize: 11,
+        ...Typography.default('semiBold'),
+    },
+    dtBadge: {
+        backgroundColor: theme.colors.textLink,
+        borderRadius: 4,
+        paddingHorizontal: 5,
+        paddingVertical: 2,
+        flexShrink: 0,
+    },
+    dtBadgeText: {
+        color: '#FFFFFF',
+        fontSize: 10,
+        ...Typography.default('semiBold'),
+    },
+    hostText: {
+        flexShrink: 1,
+        fontSize: 11.5,
+        color: theme.colors.textSecondary,
+        opacity: 0.78,
+        ...Typography.default(),
+    },
+    rowDivider: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: theme.colors.divider,
+        marginLeft: 34,
     },
     footerContainer: {
         paddingVertical: 16,
@@ -511,44 +1041,6 @@ const stylesheet = StyleSheet.create((theme) => ({
     createButtonText: {
         color: theme.colors.button.primary.tint,
         fontSize: 14,
-        ...Typography.default('semiBold'),
-    },
-    iconBox: {
-        width: 28,
-        height: 28,
-        alignItems: 'center',
-        justifyContent: 'center',
-        position: 'relative',
-    },
-    statusDotSlot: {
-        position: 'absolute',
-        top: -4,
-        right: -4,
-    },
-    rightRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    dtBadge: {
-        backgroundColor: theme.colors.textLink,
-        borderRadius: 4,
-        paddingHorizontal: 5,
-        paddingVertical: 2,
-    },
-    dtBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 10,
-        ...Typography.default('semiBold'),
-    },
-    statusBadge: {
-        borderWidth: 1,
-        borderRadius: 6,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-    },
-    statusBadgeText: {
-        fontSize: 11,
         ...Typography.default('semiBold'),
     },
 }));

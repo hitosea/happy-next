@@ -1,6 +1,9 @@
-import { isScheduledTaskRunActive } from 'happy-wire';
+import { classifyInactiveScheduledTask, isScheduledTaskRunActive } from 'happy-wire';
 import type {
     DecryptedScheduledTask,
+    ScheduledTaskInactiveFilter,
+    ScheduledTaskInactiveKind,
+    ScheduledTaskListBucket,
     ScheduledTaskTab,
     ScheduledTasksPage,
     ScheduledTasksSummary,
@@ -17,13 +20,77 @@ export interface ScheduledTaskTabState {
     nextCursor: string | null;
 }
 
-export type ScheduledTaskTabsState = Record<ScheduledTaskTab, ScheduledTaskTabState>;
+export type ScheduledTaskTabsState = Record<ScheduledTaskListBucket, ScheduledTaskTabState>;
+
+export const ALL_SCHEDULED_TASK_BUCKETS: readonly ScheduledTaskListBucket[] = [
+    'enabled',
+    'inactive',
+    'inactive_completed',
+    'inactive_paused',
+];
+
+function createEmptyBucket(): ScheduledTaskTabState {
+    return { taskIds: [], loaded: false, hasMore: false, nextCursor: null };
+}
 
 export function createInitialScheduledTaskTabs(): ScheduledTaskTabsState {
     return {
-        enabled: { taskIds: [], loaded: false, hasMore: false, nextCursor: null },
-        inactive: { taskIds: [], loaded: false, hasMore: false, nextCursor: null },
+        enabled: createEmptyBucket(),
+        inactive: createEmptyBucket(),
+        inactive_completed: createEmptyBucket(),
+        inactive_paused: createEmptyBucket(),
     };
+}
+
+export const getScheduledTaskInactiveKind = classifyInactiveScheduledTask;
+
+export function isScheduledTaskResumable(
+    task: Pick<DecryptedScheduledTask, 'enabled' | 'scheduleKind' | 'scheduleSpec'>,
+    nowMs: number = Date.now(),
+): boolean {
+    return !task.enabled && getScheduledTaskInactiveKind(task, nowMs) === 'paused';
+}
+
+export function getScheduledTaskListBucket(
+    tab: ScheduledTaskTab,
+    inactiveFilter: ScheduledTaskInactiveFilter = 'all',
+): ScheduledTaskListBucket {
+    if (tab === 'enabled') return 'enabled';
+    if (inactiveFilter === 'completed') return 'inactive_completed';
+    if (inactiveFilter === 'paused') return 'inactive_paused';
+    return 'inactive';
+}
+
+export function getScheduledTaskBucketQuery(
+    bucket: ScheduledTaskListBucket,
+): { enabled: boolean; inactiveKind?: ScheduledTaskInactiveKind } {
+    switch (bucket) {
+        case 'enabled':
+            return { enabled: true };
+        case 'inactive':
+            return { enabled: false };
+        case 'inactive_completed':
+            return { enabled: false, inactiveKind: 'completed' };
+        case 'inactive_paused':
+            return { enabled: false, inactiveKind: 'paused' };
+    }
+}
+
+export function taskMatchesScheduledTaskBucket(
+    task: Pick<DecryptedScheduledTask, 'enabled' | 'scheduleKind' | 'scheduleSpec'>,
+    bucket: ScheduledTaskListBucket,
+    nowMs: number = Date.now(),
+): boolean {
+    switch (bucket) {
+        case 'enabled':
+            return task.enabled;
+        case 'inactive':
+            return !task.enabled;
+        case 'inactive_completed':
+            return !task.enabled && getScheduledTaskInactiveKind(task, nowMs) === 'completed';
+        case 'inactive_paused':
+            return !task.enabled && getScheduledTaskInactiveKind(task, nowMs) === 'paused';
+    }
 }
 
 function compareScheduledTasksDesc(
@@ -120,56 +187,71 @@ export function upsertTaskIntoScheduledTaskTabs(
     tabs: ScheduledTaskTabsState,
     task: DecryptedScheduledTask,
     prevTask: DecryptedScheduledTask | undefined,
+    nowMs: number = Date.now(),
 ): ScheduledTaskTabsState {
-    const targetKey: ScheduledTaskTab = task.enabled ? 'enabled' : 'inactive';
-    const otherKey: ScheduledTaskTab = task.enabled ? 'inactive' : 'enabled';
+    let changed = false;
+    const nextTabs: ScheduledTaskTabsState = { ...tabs };
 
-    let nextOther = tabs[otherKey];
-    if (nextOther.taskIds.includes(task.id)) {
-        nextOther = { ...nextOther, taskIds: nextOther.taskIds.filter((id) => id !== task.id) };
-    }
+    for (const bucket of ALL_SCHEDULED_TASK_BUCKETS) {
+        const current = tabs[bucket];
+        const belongs = taskMatchesScheduledTaskBucket(task, bucket, nowMs);
+        const alreadyPresent = current.taskIds.includes(task.id);
 
-    let nextTarget = tabs[targetKey];
-    if (nextTarget.loaded) {
-        const alreadyPresent = nextTarget.taskIds.includes(task.id);
-        if (!alreadyPresent || prevTask?.updatedAt !== task.updatedAt) {
+        if (!belongs) {
+            if (alreadyPresent) {
+                nextTabs[bucket] = {
+                    ...current,
+                    taskIds: current.taskIds.filter((id) => id !== task.id),
+                };
+                changed = true;
+            }
+            continue;
+        }
+
+        if (current.loaded && (!alreadyPresent || prevTask?.updatedAt !== task.updatedAt)) {
             const without = alreadyPresent
-                ? nextTarget.taskIds.filter((id) => id !== task.id)
-                : nextTarget.taskIds;
-            nextTarget = { ...nextTarget, taskIds: [task.id, ...without] };
+                ? current.taskIds.filter((id) => id !== task.id)
+                : current.taskIds;
+            nextTabs[bucket] = {
+                ...current,
+                taskIds: [task.id, ...without],
+            };
+            changed = true;
         }
     }
 
-    if (nextTarget === tabs[targetKey] && nextOther === tabs[otherKey]) {
-        return tabs;
-    }
-    return { ...tabs, [targetKey]: nextTarget, [otherKey]: nextOther };
+    return changed ? nextTabs : tabs;
 }
 
 export function removeTaskFromScheduledTaskTabs(
     tabs: ScheduledTaskTabsState,
     taskId: string,
 ): ScheduledTaskTabsState {
-    const inEnabled = tabs.enabled.taskIds.includes(taskId);
-    const inInactive = tabs.inactive.taskIds.includes(taskId);
-    if (!inEnabled && !inInactive) return tabs;
-    return {
-        enabled: inEnabled
-            ? { ...tabs.enabled, taskIds: tabs.enabled.taskIds.filter((id) => id !== taskId) }
-            : tabs.enabled,
-        inactive: inInactive
-            ? { ...tabs.inactive, taskIds: tabs.inactive.taskIds.filter((id) => id !== taskId) }
-            : tabs.inactive,
-    };
+    let changed = false;
+    const nextTabs: ScheduledTaskTabsState = { ...tabs };
+    for (const bucket of ALL_SCHEDULED_TASK_BUCKETS) {
+        const current = tabs[bucket];
+        if (current.taskIds.includes(taskId)) {
+            nextTabs[bucket] = {
+                ...current,
+                taskIds: current.taskIds.filter((id) => id !== taskId),
+            };
+            changed = true;
+        }
+    }
+    return changed ? nextTabs : tabs;
 }
 
 /** Fallback summary derivation when connected to an older server without `/v1/scheduled-tasks/summary`. */
 export function deriveScheduledTasksSummary(
     tasks: readonly DecryptedScheduledTask[],
     lastViewedByTaskId: Readonly<Record<string, number>> = {},
+    nowMs: number = Date.now(),
 ): ScheduledTasksSummary {
     const enabledTasks: DecryptedScheduledTask[] = [];
     const inactiveTasks: DecryptedScheduledTask[] = [];
+    let inactiveCompletedCount = 0;
+    let inactivePausedCount = 0;
     const pendingReuseSessionIdSet = new Set<string>();
     let hasRunning = false;
 
@@ -181,6 +263,11 @@ export function deriveScheduledTasksSummary(
             }
         } else {
             inactiveTasks.push(task);
+            if (getScheduledTaskInactiveKind(task, nowMs) === 'completed') {
+                inactiveCompletedCount += 1;
+            } else {
+                inactivePausedCount += 1;
+            }
         }
         if (task.lastRunStatus && isScheduledTaskRunActive(task.lastRunStatus)) {
             hasRunning = true;
@@ -190,6 +277,8 @@ export function deriveScheduledTasksSummary(
     return {
         enabledCount: enabledTasks.length,
         inactiveCount: inactiveTasks.length,
+        inactiveCompletedCount,
+        inactivePausedCount,
         unreadCount: getUnreadScheduledTasks(tasks, lastViewedByTaskId).length,
         dot: getAggregatedScheduledTaskDot(tasks, lastViewedByTaskId),
         enabledDot: getAggregatedScheduledTaskDot(enabledTasks, lastViewedByTaskId),

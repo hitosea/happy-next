@@ -116,6 +116,8 @@ describe('scheduledTaskList utilities', () => {
         expect(summary).toEqual({
             enabledCount: 1,
             inactiveCount: 1,
+            inactiveCompletedCount: 0,
+            inactivePausedCount: 1,
             unreadCount: 1,
             dot: 'error',
             enabledDot: 'running',
@@ -131,5 +133,42 @@ describe('scheduledTaskList utilities', () => {
             enabledDot: 'running',
             inactiveDot: 'none',
         });
+    });
+
+    it('routes inactive tasks between paused and completed buckets accurately', () => {
+        const pastRunAt = new Date(Date.now() - 3_600_000).toISOString();
+        const doneTask = makeTask('done_1', {
+            enabled: false,
+            scheduleKind: 'once',
+            scheduleSpec: { kind: 'once', runAt: pastRunAt },
+            updatedAt: '2026-12-10T06:00:00.000Z',
+        });
+        const pausedTask = makeTask('paused_1', {
+            enabled: false,
+            scheduleKind: 'daily',
+            scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+            updatedAt: '2026-12-10T07:00:00.000Z',
+        });
+
+        let tabs = createInitialScheduledTaskTabs();
+        tabs.enabled.loaded = true;
+        tabs.inactive.loaded = true;
+        tabs.inactive_completed.loaded = true;
+        tabs.inactive_paused.loaded = true;
+
+        tabs = upsertTaskIntoScheduledTaskTabs(tabs, doneTask, undefined);
+        tabs = upsertTaskIntoScheduledTaskTabs(tabs, pausedTask, undefined);
+
+        expect(tabs.inactive.taskIds).toEqual(['paused_1', 'done_1']);
+        expect(tabs.inactive_completed.taskIds).toEqual(['done_1']);
+        expect(tabs.inactive_paused.taskIds).toEqual(['paused_1']);
+
+        // Resuming pausedTask moves it out of inactive and inactive_paused into enabled
+        const resumed = { ...pausedTask, enabled: true, updatedAt: '2026-12-10T08:00:00.000Z' };
+        tabs = upsertTaskIntoScheduledTaskTabs(tabs, resumed, pausedTask);
+        expect(tabs.enabled.taskIds).toEqual(['paused_1']);
+        expect(tabs.inactive.taskIds).toEqual(['done_1']);
+        expect(tabs.inactive_paused.taskIds).toEqual([]);
+        expect(tabs.inactive_completed.taskIds).toEqual(['done_1']);
     });
 });

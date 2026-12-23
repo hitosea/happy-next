@@ -98,6 +98,7 @@ const {
                     if (where.externalResourceId && t.externalResourceId !== where.externalResourceId) return false;
                     if (where.reuseSessionId && t.reuseSessionId !== where.reuseSessionId) return false;
                     if (typeof where.enabled === 'boolean' && t.enabled !== where.enabled) return false;
+                    if (where.scheduleKind && t.scheduleKind !== where.scheduleKind) return false;
                     if (where.lastRunAt?.not === null && t.lastRunAt === null) return false;
                     if (where.id?.in && !where.id.in.includes(t.id)) return false;
                     if (Array.isArray(where.OR)) {
@@ -635,6 +636,8 @@ describe('scheduledTaskRoutes runs pagination', () => {
         expect(res.json()).toEqual({
             enabledCount: 2,
             inactiveCount: 2,
+            inactiveCompletedCount: 0,
+            inactivePausedCount: 2,
             unreadCount: 2,
             dot: 'warning',
             enabledDot: 'running',
@@ -642,5 +645,83 @@ describe('scheduledTaskRoutes runs pagination', () => {
             hasRunning: true,
             pendingReuseSessionIds: ['sess_pending'],
         });
+    });
+
+    it('GET /v1/scheduled-tasks/summary and GET /v1/scheduled-tasks separate inactive completed vs paused tasks', async () => {
+        const pastRunAt = new Date(Date.now() - 3_600_000).toISOString();
+        const futureRunAt = new Date(Date.now() + 86_400_000).toISOString();
+        taskStore.push(
+            {
+                ...makeTask('t_once_done_1'),
+                enabled: false,
+                scheduleKind: 'once',
+                scheduleSpec: { kind: 'once', runAt: pastRunAt },
+                updatedAt: new Date('2026-12-10T10:00:00.000Z'),
+            },
+            {
+                ...makeTask('t_once_done_2'),
+                enabled: false,
+                scheduleKind: 'once',
+                scheduleSpec: { kind: 'once', runAt: pastRunAt },
+                updatedAt: new Date('2026-12-09T10:00:00.000Z'),
+            },
+            {
+                ...makeTask('t_once_paused_future'),
+                enabled: false,
+                scheduleKind: 'once',
+                scheduleSpec: { kind: 'once', runAt: futureRunAt },
+                updatedAt: new Date('2026-12-08T10:00:00.000Z'),
+            },
+            {
+                ...makeTask('t_recurring_paused'),
+                enabled: false,
+                scheduleKind: 'daily',
+                scheduleSpec: { kind: 'daily', hour: 9, minute: 0 },
+                updatedAt: new Date('2026-12-07T10:00:00.000Z'),
+            },
+            {
+                ...makeTask('t_active'),
+                enabled: true,
+                scheduleKind: 'daily',
+                scheduleSpec: { kind: 'daily', hour: 10, minute: 0 },
+                updatedAt: new Date('2026-12-11T10:00:00.000Z'),
+            },
+        );
+
+        const summaryRes = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks/summary',
+        });
+        expect(summaryRes.statusCode).toBe(200);
+        expect(summaryRes.json()).toMatchObject({
+            enabledCount: 1,
+            inactiveCount: 4,
+            inactiveCompletedCount: 2,
+            inactivePausedCount: 2,
+        });
+
+        const completedPage1 = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?enabled=false&inactiveKind=completed&limit=1',
+        });
+        expect(completedPage1.statusCode).toBe(200);
+        expect(completedPage1.json().tasks.map((t: any) => t.id)).toEqual(['t_once_done_1']);
+        expect(completedPage1.json().hasMore).toBe(true);
+
+        const completedPage2 = await app.inject({
+            method: 'GET',
+            url: `/v1/scheduled-tasks?enabled=false&inactiveKind=completed&limit=1&beforeCursor=${encodeURIComponent(completedPage1.json().nextCursor)}`,
+        });
+        expect(completedPage2.statusCode).toBe(200);
+        expect(completedPage2.json().tasks.map((t: any) => t.id)).toEqual(['t_once_done_2']);
+        expect(completedPage2.json().hasMore).toBe(false);
+
+        const pausedRes = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?enabled=false&inactiveKind=paused&limit=10',
+        });
+        expect(pausedRes.statusCode).toBe(200);
+        expect(pausedRes.json().tasks.map((t: any) => t.id)).toEqual(['t_once_paused_future', 't_recurring_paused']);
+        expect(pausedRes.json().hasMore).toBe(false);
     });
 });

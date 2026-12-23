@@ -5,6 +5,7 @@ import { areSessionsShallowEqual } from "./sessionShallowEqual";
 import type {
     DecryptedScheduledTask,
     DecryptedScheduledTaskRun,
+    ScheduledTaskListBucket,
     ScheduledTaskRunsPage,
     ScheduledTaskTab,
     ScheduledTasksPage,
@@ -23,6 +24,7 @@ import {
     clearSummaryUnread,
     createInitialScheduledTaskTabs,
     deriveScheduledTasksSummary,
+    getScheduledTaskInactiveKind,
     mergeScheduledTasksCache,
     removeTaskFromScheduledTaskTabs,
     upsertTaskIntoScheduledTaskTabs,
@@ -303,8 +305,8 @@ interface StorageState {
     setOrchestratorActivityBatch: (activity: Record<string, Record<string, string[]>>, totalRunCounts?: Record<string, number>) => void;
     setScheduledTasks: (tasks: DecryptedScheduledTask[]) => void;
     setScheduledTasksSummary: (summary: ScheduledTasksSummary) => void;
-    setScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => void;
-    appendScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage) => void;
+    setScheduledTaskTabPage: (tab: ScheduledTaskListBucket, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => void;
+    appendScheduledTaskTabPage: (tab: ScheduledTaskListBucket, page: ScheduledTasksPage) => void;
     mergeScheduledTasksCache: (tasks: DecryptedScheduledTask[]) => void;
     upsertScheduledTask: (task: DecryptedScheduledTask) => void;
     removeScheduledTask: (taskId: string) => void;
@@ -1632,11 +1634,22 @@ export const storage = create<StorageState>()((set, get) => {
             if (pruned) {
                 saveScheduledTaskLastViewedAt(nextViewed);
             }
+            const nowMs = Date.now();
             const enabledIds: string[] = [];
             const inactiveIds: string[] = [];
+            const inactiveCompletedIds: string[] = [];
+            const inactivePausedIds: string[] = [];
             for (const task of tasks) {
-                if (task.enabled) enabledIds.push(task.id);
-                else inactiveIds.push(task.id);
+                if (task.enabled) {
+                    enabledIds.push(task.id);
+                } else {
+                    inactiveIds.push(task.id);
+                    if (getScheduledTaskInactiveKind(task, nowMs) === 'completed') {
+                        inactiveCompletedIds.push(task.id);
+                    } else {
+                        inactivePausedIds.push(task.id);
+                    }
+                }
             }
             return {
                 ...state,
@@ -1645,8 +1658,10 @@ export const storage = create<StorageState>()((set, get) => {
                 scheduledTaskTabs: {
                     enabled: { taskIds: enabledIds, loaded: true, hasMore: false, nextCursor: null },
                     inactive: { taskIds: inactiveIds, loaded: true, hasMore: false, nextCursor: null },
+                    inactive_completed: { taskIds: inactiveCompletedIds, loaded: true, hasMore: false, nextCursor: null },
+                    inactive_paused: { taskIds: inactivePausedIds, loaded: true, hasMore: false, nextCursor: null },
                 },
-                scheduledTasksSummary: deriveScheduledTasksSummary(tasks, nextViewed),
+                scheduledTasksSummary: deriveScheduledTasksSummary(tasks, nextViewed, nowMs),
                 ...(pruned ? { scheduledTaskLastViewedAt: nextViewed } : {}),
             };
         }),
@@ -1654,7 +1669,7 @@ export const storage = create<StorageState>()((set, get) => {
             ...state,
             scheduledTasksSummary: summary,
         })),
-        setScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => set((state) => {
+        setScheduledTaskTabPage: (tab: ScheduledTaskListBucket, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => set((state) => {
             const nextTasks = mergeScheduledTasksCache(state.scheduledTasks, page.tasks);
             const tasksById = new Map<string, DecryptedScheduledTask>(nextTasks.map((t) => [t.id, t]));
             const nextTabState = applyScheduledTaskTabHead(
@@ -1673,7 +1688,7 @@ export const storage = create<StorageState>()((set, get) => {
                 },
             };
         }),
-        appendScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage) => set((state) => {
+        appendScheduledTaskTabPage: (tab: ScheduledTaskListBucket, page: ScheduledTasksPage) => set((state) => {
             const nextTasks = mergeScheduledTasksCache(state.scheduledTasks, page.tasks);
             const nextTabState = appendScheduledTaskTabPage(state.scheduledTaskTabs[tab], page);
             return {
@@ -3178,7 +3193,7 @@ export function useScheduledTasksLoaded(): boolean {
     return storage((state) => state.scheduledTasksLoaded);
 }
 
-export function useScheduledTaskTabTasks(tab: ScheduledTaskTab): DecryptedScheduledTask[] {
+export function useScheduledTaskTabTasks(tab: ScheduledTaskListBucket): DecryptedScheduledTask[] {
     const taskIds = storage((state) => state.scheduledTaskTabs[tab].taskIds);
     const scheduledTasks = storage((state) => state.scheduledTasks);
     return React.useMemo(() => {
@@ -3196,7 +3211,7 @@ export function useScheduledTaskTabTasks(tab: ScheduledTaskTab): DecryptedSchedu
     }, [taskIds, scheduledTasks]);
 }
 
-export function useScheduledTaskTabMeta(tab: ScheduledTaskTab): ScheduledTaskTabState {
+export function useScheduledTaskTabMeta(tab: ScheduledTaskListBucket): ScheduledTaskTabState {
     return storage((state) => state.scheduledTaskTabs[tab]);
 }
 

@@ -691,3 +691,26 @@ export function matchesScheduledSlot(spec: ScheduleSpec, timezone: string, sched
         }
     }
 }
+
+export const ScheduledTaskInactiveKindSchema = z.enum(['completed', 'paused']);
+export type ScheduledTaskInactiveKind = z.infer<typeof ScheduledTaskInactiveKindSchema>;
+
+/**
+ * Classifies a disabled task as either `completed` (a one-time task whose trigger time has passed
+ * and can no longer be re-enabled) or `paused` (a recurring task or a future one-time task that
+ * can be resumed directly).
+ */
+export function classifyInactiveScheduledTask(
+    task: { scheduleKind: string; scheduleSpec: unknown },
+    nowMs: number = Date.now(),
+): ScheduledTaskInactiveKind {
+    if (task.scheduleKind !== 'once') {
+        return 'paused';
+    }
+    const spec = task.scheduleSpec as { runAt?: unknown } | null;
+    const runAtMs = typeof spec?.runAt === 'string' ? Date.parse(spec.runAt) : Number.NaN;
+    if (Number.isFinite(runAtMs) && runAtMs > nowMs) {
+        return 'paused';
+    }
+    return 'completed';
+}

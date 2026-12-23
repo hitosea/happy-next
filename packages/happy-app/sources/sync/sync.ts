@@ -64,11 +64,16 @@ import {
     type DecryptedScheduledTaskRun,
     type ScheduledTaskDetailResponse,
     type ScheduledTaskInput,
+    type ScheduledTaskListBucket,
     type ScheduledTaskRunsPage,
-    type ScheduledTaskTab,
     type ScheduledTasksPage,
     type ScheduledTasksSummary,
 } from './apiScheduledTasks';
+import {
+    ALL_SCHEDULED_TASK_BUCKETS,
+    getScheduledTaskBucketQuery,
+    taskMatchesScheduledTaskBucket,
+} from '@/utils/scheduledTaskList';
 import { getUnreadScheduledTasks } from '@/utils/scheduledTaskDot';
 import { setNativeCredentials } from './nativeCredentials';
 import { clearGithubSession } from './github/client';
@@ -2502,19 +2507,27 @@ class Sync {
     }
 
     public refreshScheduledTasksTab = async (
-        tab: ScheduledTaskTab,
+        tab: ScheduledTaskListBucket,
         options?: { preserveOlder?: boolean; limit?: number; includeSummary?: boolean },
     ): Promise<ScheduledTasksPage | null> => {
         if (!this.credentials || !this.encryption) return null;
         const limit = options?.limit ?? DEFAULT_SCHEDULED_TASKS_PAGE_SIZE;
+        const query = getScheduledTaskBucketQuery(tab);
         try {
-            const [page] = await Promise.all([
+            const [rawPage] = await Promise.all([
                 apiFetchScheduledTasksPage(this.credentials, this.encryption, {
-                    enabled: tab === 'enabled',
+                    ...query,
                     limit,
                 }),
                 options?.includeSummary === false ? Promise.resolve(null) : this.refreshScheduledTasksSummary(),
             ]);
+            // Guard against older servers that ignore `inactiveKind` by filtering returned items locally.
+            const page: ScheduledTasksPage = query.inactiveKind
+                ? {
+                    ...rawPage,
+                    tasks: rawPage.tasks.filter((task) => taskMatchesScheduledTaskBucket(task, tab)),
+                }
+                : rawPage;
             storage.getState().setScheduledTaskTabPage(tab, page, {
                 preserveOlder: options?.preserveOlder,
             });
@@ -2526,17 +2539,24 @@ class Sync {
     }
 
     public loadMoreScheduledTasksTab = async (
-        tab: ScheduledTaskTab,
+        tab: ScheduledTaskListBucket,
         limit = DEFAULT_SCHEDULED_TASKS_PAGE_SIZE,
     ): Promise<ScheduledTasksPage | null> => {
         if (!this.credentials || !this.encryption) return null;
         const meta = storage.getState().scheduledTaskTabs[tab];
         if (!meta.hasMore || !meta.nextCursor) return null;
-        const page = await apiFetchScheduledTasksPage(this.credentials, this.encryption, {
-            enabled: tab === 'enabled',
+        const query = getScheduledTaskBucketQuery(tab);
+        const rawPage = await apiFetchScheduledTasksPage(this.credentials, this.encryption, {
+            ...query,
             limit,
             beforeCursor: meta.nextCursor,
         });
+        const page: ScheduledTasksPage = query.inactiveKind
+            ? {
+                ...rawPage,
+                tasks: rawPage.tasks.filter((task) => taskMatchesScheduledTaskBucket(task, tab)),
+            }
+            : rawPage;
         storage.getState().appendScheduledTaskTabPage(tab, page);
         return page;
     }
@@ -2597,11 +2617,10 @@ class Sync {
         if (!this.credentials || !this.encryption) return [];
         const tabs = storage.getState().scheduledTaskTabs;
         const refreshes: Array<Promise<unknown>> = [this.refreshScheduledTasksSummary()];
-        if (tabs.enabled.loaded) {
-            refreshes.push(this.refreshScheduledTasksTab('enabled', { preserveOlder: true, includeSummary: false }));
-        }
-        if (tabs.inactive.loaded) {
-            refreshes.push(this.refreshScheduledTasksTab('inactive', { preserveOlder: true, includeSummary: false }));
+        for (const bucket of ALL_SCHEDULED_TASK_BUCKETS) {
+            if (tabs[bucket].loaded) {
+                refreshes.push(this.refreshScheduledTasksTab(bucket, { preserveOlder: true, includeSummary: false }));
+            }
         }
         await Promise.all(refreshes);
         return storage.getState().scheduledTasks;

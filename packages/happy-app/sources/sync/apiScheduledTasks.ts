@@ -12,6 +12,7 @@ import {
     type ScheduledTaskDooTaskActions,
     type ScheduledTaskEnvelope,
     type ScheduledTaskExternalContext,
+    type ScheduledTaskInactiveKind,
     type ScheduledTaskNotifyPolicy,
     type ScheduledTaskOfflinePolicy,
     type ScheduledTaskOverlapPolicy,
@@ -200,7 +201,14 @@ async function apiRequest<T>(
 
 export const DEFAULT_SCHEDULED_TASKS_PAGE_SIZE = 30;
 
+export type { ScheduledTaskInactiveKind };
 export type ScheduledTaskTab = 'enabled' | 'inactive';
+export type ScheduledTaskInactiveFilter = 'all' | ScheduledTaskInactiveKind;
+export type ScheduledTaskListBucket =
+    | 'enabled'
+    | 'inactive'
+    | 'inactive_completed'
+    | 'inactive_paused';
 
 export interface ScheduledTasksPage {
     tasks: DecryptedScheduledTask[];
@@ -211,6 +219,8 @@ export interface ScheduledTasksPage {
 export interface ScheduledTasksSummary {
     enabledCount: number;
     inactiveCount: number;
+    inactiveCompletedCount?: number;
+    inactivePausedCount?: number;
     unreadCount: number;
     dot: ScheduledTaskDot;
     enabledDot?: ScheduledTaskDot;
@@ -249,6 +259,7 @@ export async function fetchScheduledTasksPage(
     encryption: Encryption,
     options: {
         enabled: boolean;
+        inactiveKind?: ScheduledTaskInactiveKind;
         limit?: number;
         beforeCursor?: string;
         machineId?: string;
@@ -257,6 +268,9 @@ export async function fetchScheduledTasksPage(
     const limit = options.limit ?? DEFAULT_SCHEDULED_TASKS_PAGE_SIZE;
     const qs = new URLSearchParams();
     qs.set('enabled', options.enabled ? 'true' : 'false');
+    if (!options.enabled && options.inactiveKind) {
+        qs.set('inactiveKind', options.inactiveKind);
+    }
     qs.set('limit', String(limit));
     if (options.beforeCursor) {
         qs.set('beforeCursor', options.beforeCursor);

@@ -4,6 +4,7 @@ import { type Fastify } from "../types";
 import { db } from "@/storage/db";
 import { hasUserRpcMethod } from "@/app/api/socket/rpcRegistry";
 import {
+    classifyInactiveScheduledTask,
     computeNextRunAt,
     isScheduledTaskRunActive,
     isScheduledTaskRunTerminal,
@@ -11,6 +12,7 @@ import {
     isValidTimezone,
     parseCronExpression,
     ScheduleSpecSchema,
+    ScheduledTaskInactiveKindSchema,
     ScheduledTaskNotifyPolicySchema,
     ScheduledTaskOfflinePolicySchema,
     ScheduledTaskOverlapPolicySchema,
@@ -75,6 +77,16 @@ const SCHEDULED_TASK_DOT_SEVERITY: Record<ScheduledTaskDot, number> = {
     error: 4,
 };
 
+function buildScheduledTaskCursorWhere(cursor: { updatedAt: Date; id: string } | null) {
+    if (!cursor) return {};
+    return {
+        OR: [
+            { updatedAt: { lt: cursor.updatedAt } },
+            { updatedAt: cursor.updatedAt, id: { lt: cursor.id } },
+        ],
+    };
+}
+
 function encodeScheduledTaskCursor(task: { updatedAt: Date; id: string }): string {
     return `${task.updatedAt.toISOString()}|${task.id}`;
 }
@@ -100,6 +112,8 @@ export function scheduledTaskRoutes(app: Fastify) {
             where: { accountId },
             select: {
                 enabled: true,
+                scheduleKind: true,
+                scheduleSpec: true,
                 nextRunAt: true,
                 lastRunAt: true,
                 lastRunStatus: true,
@@ -108,8 +122,11 @@ export function scheduledTaskRoutes(app: Fastify) {
             },
         });
 
+        const nowMs = Date.now();
         let enabledCount = 0;
         let inactiveCount = 0;
+        let inactiveCompletedCount = 0;
+        let inactivePausedCount = 0;
         let unreadCount = 0;
         let hasRunning = false;
         let dot: ScheduledTaskDot = 'none';
@@ -140,6 +157,11 @@ export function scheduledTaskRoutes(app: Fastify) {
                 }
             } else {
                 inactiveCount += 1;
+                if (classifyInactiveScheduledTask(row, nowMs) === 'completed') {
+                    inactiveCompletedCount += 1;
+                } else {
+                    inactivePausedCount += 1;
+                }
             }
 
             const status = row.lastRunStatus;
@@ -171,6 +193,8 @@ export function scheduledTaskRoutes(app: Fastify) {
         return reply.send({
             enabledCount,
             inactiveCount,
+            inactiveCompletedCount,
+            inactivePausedCount,
             unreadCount,
             dot,
             enabledDot,
@@ -190,6 +214,7 @@ export function scheduledTaskRoutes(app: Fastify) {
                 externalResourceId: z.string().min(1).optional(),
                 reuseSessionId: z.string().min(1).optional(),
                 enabled: z.enum(['true', 'false']).optional(),
+                inactiveKind: ScheduledTaskInactiveKindSchema.optional(),
                 limit: z.coerce.number().int().min(1).max(100).optional(),
                 beforeCursor: z.string().min(1).optional(),
             }),
@@ -202,6 +227,7 @@ export function scheduledTaskRoutes(app: Fastify) {
             externalResourceId,
             reuseSessionId,
             enabled,
+            inactiveKind,
             limit,
             beforeCursor,
         } = request.query;
@@ -211,27 +237,55 @@ export function scheduledTaskRoutes(app: Fastify) {
             return reply.code(400).send({ error: 'Invalid beforeCursor' });
         }
 
-        const tasks = await db.scheduledTask.findMany({
-            where: {
-                accountId,
-                ...(machineId ? { machineId } : {}),
-                ...(externalSource ? { externalSource } : {}),
-                ...(externalResourceId ? { externalResourceId } : {}),
-                ...(reuseSessionId ? { reuseSessionId } : {}),
-                ...(enabled !== undefined ? { enabled: enabled === 'true' } : {}),
-                ...(parsedCursor ? {
-                    OR: [
-                        { updatedAt: { lt: parsedCursor.updatedAt } },
-                        { updatedAt: parsedCursor.updatedAt, id: { lt: parsedCursor.id } },
-                    ],
-                } : {}),
-            },
-            orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-            ...(limit !== undefined ? { take: limit + 1 } : {}),
-        });
+        const effectiveEnabled = inactiveKind ? false : (enabled !== undefined ? enabled === 'true' : undefined);
+        const baseWhere = {
+            accountId,
+            ...(machineId ? { machineId } : {}),
+            ...(externalSource ? { externalSource } : {}),
+            ...(externalResourceId ? { externalResourceId } : {}),
+            ...(reuseSessionId ? { reuseSessionId } : {}),
+            ...(effectiveEnabled !== undefined ? { enabled: effectiveEnabled } : {}),
+            ...(inactiveKind === 'completed' ? { scheduleKind: 'once' } : {}),
+        };
+        const fetchBatch = (cursor: { updatedAt: Date; id: string } | null, take?: number) =>
+            db.scheduledTask.findMany({
+                where: {
+                    ...baseWhere,
+                    ...buildScheduledTaskCursorWhere(cursor),
+                },
+                orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+                ...(take !== undefined ? { take } : {}),
+            });
 
-        const hasMore = limit !== undefined && tasks.length > limit;
-        const page = hasMore ? tasks.slice(0, limit) : tasks;
+        let matched: Awaited<ReturnType<typeof db.scheduledTask.findMany>>;
+        if (!inactiveKind) {
+            matched = await fetchBatch(parsedCursor, limit !== undefined ? limit + 1 : undefined);
+        } else if (limit === undefined) {
+            const nowMs = Date.now();
+            const rows = await fetchBatch(parsedCursor);
+            matched = rows.filter((row) => classifyInactiveScheduledTask(row, nowMs) === inactiveKind);
+        } else {
+            const nowMs = Date.now();
+            const targetCount = limit + 1;
+            const batchSize = Math.max(targetCount, 50);
+            matched = [];
+            let scanCursor = parsedCursor;
+            while (matched.length < targetCount) {
+                const batch = await fetchBatch(scanCursor, batchSize);
+                for (const row of batch) {
+                    if (classifyInactiveScheduledTask(row, nowMs) === inactiveKind) {
+                        matched.push(row);
+                        if (matched.length >= targetCount) break;
+                    }
+                }
+                if (batch.length < batchSize) break;
+                const tail = batch[batch.length - 1];
+                scanCursor = { updatedAt: tail.updatedAt, id: tail.id };
+            }
+        }
+
+        const hasMore = limit !== undefined && matched.length > limit;
+        const page = hasMore ? matched.slice(0, limit) : matched;
         const last = page[page.length - 1];
 
         return reply.send({
