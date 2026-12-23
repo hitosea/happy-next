@@ -2,7 +2,14 @@ import { create } from "zustand";
 import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
 import { areSessionsShallowEqual } from "./sessionShallowEqual";
-import type { DecryptedScheduledTask, DecryptedScheduledTaskRun, ScheduledTaskRunsPage } from "./apiScheduledTasks";
+import type {
+    DecryptedScheduledTask,
+    DecryptedScheduledTaskRun,
+    ScheduledTaskRunsPage,
+    ScheduledTaskTab,
+    ScheduledTasksPage,
+    ScheduledTasksSummary,
+} from "./apiScheduledTasks";
 import {
     appendScheduledTaskRunsPage,
     EMPTY_SCHEDULED_TASK_RUNS_PAGINATION,
@@ -10,6 +17,18 @@ import {
     prependScheduledTaskRun,
     type ScheduledTaskRunsPagination,
 } from '@/utils/scheduledTaskRuns';
+import {
+    appendScheduledTaskTabPage,
+    applyScheduledTaskTabHead,
+    clearSummaryUnread,
+    createInitialScheduledTaskTabs,
+    deriveScheduledTasksSummary,
+    mergeScheduledTasksCache,
+    removeTaskFromScheduledTaskTabs,
+    upsertTaskIntoScheduledTaskTabs,
+    type ScheduledTaskTabState,
+    type ScheduledTaskTabsState,
+} from '@/utils/scheduledTaskList';
 import { AskUserQuestionDraftMap, writeAskUserQuestionDraft } from "./askUserQuestionDraft";
 import { createReducer, reducer, ReducerState } from "./reducer/reducer";
 import { Message } from "./typesMessage";
@@ -217,6 +236,8 @@ interface StorageState {
     orchestratorTotalRunCount: Record<string, number>;
     scheduledTasks: DecryptedScheduledTask[];
     scheduledTasksLoaded: boolean;
+    scheduledTaskTabs: ScheduledTaskTabsState;
+    scheduledTasksSummary: ScheduledTasksSummary | null;
     scheduledTaskRunsByTaskId: Record<string, DecryptedScheduledTaskRun[]>;
     scheduledTaskRunsMetaByTaskId: Record<string, ScheduledTaskRunsPagination>;
     scheduledTaskLastViewedAt: Record<string, number>;
@@ -281,6 +302,10 @@ interface StorageState {
     setOrchestratorActivity: (controllerSessionId: string, activity: Record<string, string[]>, totalRunCount?: number) => void;
     setOrchestratorActivityBatch: (activity: Record<string, Record<string, string[]>>, totalRunCounts?: Record<string, number>) => void;
     setScheduledTasks: (tasks: DecryptedScheduledTask[]) => void;
+    setScheduledTasksSummary: (summary: ScheduledTasksSummary) => void;
+    setScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => void;
+    appendScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage) => void;
+    mergeScheduledTasksCache: (tasks: DecryptedScheduledTask[]) => void;
     upsertScheduledTask: (task: DecryptedScheduledTask) => void;
     removeScheduledTask: (taskId: string) => void;
     setScheduledTaskRuns: (taskId: string, runs: DecryptedScheduledTaskRun[], meta?: ScheduledTaskRunsPagination) => void;
@@ -288,7 +313,7 @@ interface StorageState {
     appendScheduledTaskRuns: (taskId: string, page: ScheduledTaskRunsPage) => void;
     prependScheduledTaskRun: (taskId: string, run: DecryptedScheduledTaskRun) => void;
     markScheduledTaskViewed: (taskId: string, viewedAt?: number) => void;
-    markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number) => void;
+    markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number, options?: { dismissAll?: boolean }) => void;
     applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => void;
     applyScheduledTasksViewed: (updates: ReadonlyArray<{ taskId: string; lastViewedAt: string }>) => void;
     getActiveSessions: () => Session[];
@@ -566,6 +591,8 @@ export const storage = create<StorageState>()((set, get) => {
         orchestratorTotalRunCount: {},
         scheduledTasks: [],
         scheduledTasksLoaded: false,
+        scheduledTaskTabs: createInitialScheduledTaskTabs(),
+        scheduledTasksSummary: null,
         scheduledTaskRunsByTaskId: {},
         scheduledTaskRunsMetaByTaskId: {},
         scheduledTaskLastViewedAt: loadScheduledTaskLastViewedAt(),
@@ -1590,7 +1617,6 @@ export const storage = create<StorageState>()((set, get) => {
             }),
         })),
         setScheduledTasks: (tasks: DecryptedScheduledTask[]) => set((state) => {
-            // Prune local viewed timestamps for tasks that no longer exist on the server.
             const liveIds = new Set(tasks.map((t) => t.id));
             let nextViewed = state.scheduledTaskLastViewedAt;
             let pruned = false;
@@ -1606,22 +1632,79 @@ export const storage = create<StorageState>()((set, get) => {
             if (pruned) {
                 saveScheduledTaskLastViewedAt(nextViewed);
             }
+            const enabledIds: string[] = [];
+            const inactiveIds: string[] = [];
+            for (const task of tasks) {
+                if (task.enabled) enabledIds.push(task.id);
+                else inactiveIds.push(task.id);
+            }
             return {
                 ...state,
                 scheduledTasks: tasks,
                 scheduledTasksLoaded: true,
+                scheduledTaskTabs: {
+                    enabled: { taskIds: enabledIds, loaded: true, hasMore: false, nextCursor: null },
+                    inactive: { taskIds: inactiveIds, loaded: true, hasMore: false, nextCursor: null },
+                },
+                scheduledTasksSummary: deriveScheduledTasksSummary(tasks, nextViewed),
                 ...(pruned ? { scheduledTaskLastViewedAt: nextViewed } : {}),
+            };
+        }),
+        setScheduledTasksSummary: (summary: ScheduledTasksSummary) => set((state) => ({
+            ...state,
+            scheduledTasksSummary: summary,
+        })),
+        setScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage, options?: { preserveOlder?: boolean }) => set((state) => {
+            const nextTasks = mergeScheduledTasksCache(state.scheduledTasks, page.tasks);
+            const tasksById = new Map<string, DecryptedScheduledTask>(nextTasks.map((t) => [t.id, t]));
+            const nextTabState = applyScheduledTaskTabHead(
+                state.scheduledTaskTabs[tab],
+                page,
+                tasksById,
+                Boolean(options?.preserveOlder),
+            );
+            return {
+                ...state,
+                scheduledTasks: nextTasks,
+                scheduledTasksLoaded: true,
+                scheduledTaskTabs: {
+                    ...state.scheduledTaskTabs,
+                    [tab]: nextTabState,
+                },
+            };
+        }),
+        appendScheduledTaskTabPage: (tab: ScheduledTaskTab, page: ScheduledTasksPage) => set((state) => {
+            const nextTasks = mergeScheduledTasksCache(state.scheduledTasks, page.tasks);
+            const nextTabState = appendScheduledTaskTabPage(state.scheduledTaskTabs[tab], page);
+            return {
+                ...state,
+                scheduledTasks: nextTasks,
+                scheduledTasksLoaded: true,
+                scheduledTaskTabs: {
+                    ...state.scheduledTaskTabs,
+                    [tab]: nextTabState,
+                },
+            };
+        }),
+        mergeScheduledTasksCache: (tasks: DecryptedScheduledTask[]) => set((state) => {
+            if (tasks.length === 0) return state;
+            return {
+                ...state,
+                scheduledTasks: mergeScheduledTasksCache(state.scheduledTasks, tasks),
             };
         }),
         upsertScheduledTask: (task: DecryptedScheduledTask) => set((state) => {
             const existingIdx = state.scheduledTasks.findIndex((t) => t.id === task.id);
+            const prevTask = existingIdx >= 0 ? state.scheduledTasks[existingIdx] : undefined;
             const next = existingIdx >= 0
                 ? state.scheduledTasks.map((t, i) => (i === existingIdx ? task : t))
                 : [task, ...state.scheduledTasks];
+            const nextTabs = upsertTaskIntoScheduledTaskTabs(state.scheduledTaskTabs, task, prevTask);
             return {
                 ...state,
                 scheduledTasks: next,
                 scheduledTasksLoaded: true,
+                scheduledTaskTabs: nextTabs,
             };
         }),
         removeScheduledTask: (taskId: string) => set((state) => {
@@ -1638,6 +1721,7 @@ export const storage = create<StorageState>()((set, get) => {
             return {
                 ...state,
                 scheduledTasks: state.scheduledTasks.filter((t) => t.id !== taskId),
+                scheduledTaskTabs: removeTaskFromScheduledTaskTabs(state.scheduledTaskTabs, taskId),
                 scheduledTaskRunsByTaskId: nextRuns,
                 scheduledTaskRunsMetaByTaskId: nextMeta,
                 scheduledTaskLastViewedAt: nextViewed,
@@ -1722,8 +1806,9 @@ export const storage = create<StorageState>()((set, get) => {
                 scheduledTaskLastViewedAt: nextViewed,
             };
         }),
-        markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number) => set((state) => {
-            if (taskIds.length === 0) return state;
+        markScheduledTasksViewed: (taskIds: readonly string[], viewedAt?: number, options?: { dismissAll?: boolean }) => set((state) => {
+            const dismissAll = Boolean(options?.dismissAll);
+            if (taskIds.length === 0 && !dismissAll) return state;
             const ts = viewedAt ?? Date.now();
             let changed = false;
             const nextViewed = { ...state.scheduledTaskLastViewedAt };
@@ -1735,11 +1820,15 @@ export const storage = create<StorageState>()((set, get) => {
                     changed = true;
                 }
             }
-            if (!changed) return state;
-            saveScheduledTaskLastViewedAt(nextViewed);
+            if (changed) {
+                saveScheduledTaskLastViewedAt(nextViewed);
+            }
+            const nextSummary = dismissAll ? clearSummaryUnread(state.scheduledTasksSummary) : state.scheduledTasksSummary;
+            if (!changed && nextSummary === state.scheduledTasksSummary) return state;
             return {
                 ...state,
-                scheduledTaskLastViewedAt: nextViewed,
+                ...(changed ? { scheduledTaskLastViewedAt: nextViewed } : {}),
+                ...(nextSummary !== state.scheduledTasksSummary ? { scheduledTasksSummary: nextSummary } : {}),
             };
         }),
         applyScheduledTaskViewed: (taskId: string, lastViewedAt: string) => set((state) => {
@@ -3079,6 +3168,8 @@ export function useOrchestratorActiveRunIds(sessionId: string): string[] {
     return storage(useShallow((state) => Object.keys(state.orchestratorActivity[sessionId] ?? {})));
 }
 
+const EMPTY_SCHEDULED_TASKS: DecryptedScheduledTask[] = [];
+
 export function useScheduledTasks(): DecryptedScheduledTask[] {
     return storage((state) => state.scheduledTasks);
 }
@@ -3087,12 +3178,43 @@ export function useScheduledTasksLoaded(): boolean {
     return storage((state) => state.scheduledTasksLoaded);
 }
 
+export function useScheduledTaskTabTasks(tab: ScheduledTaskTab): DecryptedScheduledTask[] {
+    const taskIds = storage((state) => state.scheduledTaskTabs[tab].taskIds);
+    const scheduledTasks = storage((state) => state.scheduledTasks);
+    return React.useMemo(() => {
+        if (taskIds.length === 0) return EMPTY_SCHEDULED_TASKS;
+        const byId = new Map<string, DecryptedScheduledTask>();
+        for (const task of scheduledTasks) {
+            byId.set(task.id, task);
+        }
+        const list: DecryptedScheduledTask[] = [];
+        for (const id of taskIds) {
+            const task = byId.get(id);
+            if (task) list.push(task);
+        }
+        return list;
+    }, [taskIds, scheduledTasks]);
+}
+
+export function useScheduledTaskTabMeta(tab: ScheduledTaskTab): ScheduledTaskTabState {
+    return storage((state) => state.scheduledTaskTabs[tab]);
+}
+
+export function useScheduledTasksSummary(): ScheduledTasksSummary | null {
+    return storage((state) => state.scheduledTasksSummary);
+}
+
 export function useScheduledTask(taskId: string): DecryptedScheduledTask | null {
     return storage((state) => state.scheduledTasks.find((t) => t.id === taskId) ?? null);
 }
 
 export function useSessionHasPendingScheduledTask(sessionId: string): boolean {
-    return storage((state) => hasPendingScheduledTaskForSession(sessionId, state.scheduledTasks));
+    return storage((state) => {
+        if (state.scheduledTasksSummary) {
+            return state.scheduledTasksSummary.pendingReuseSessionIds.includes(sessionId);
+        }
+        return hasPendingScheduledTaskForSession(sessionId, state.scheduledTasks);
+    });
 }
 
 export function useScheduledTaskRuns(taskId: string): DecryptedScheduledTaskRun[] {
@@ -3106,11 +3228,19 @@ export function useScheduledTaskRunsMeta(taskId: string): ScheduledTaskRunsPagin
 const EMPTY_SCHEDULED_RUNS: DecryptedScheduledTaskRun[] = [];
 
 export function useEnabledScheduledTaskCount(): number {
-    return storage((state) => state.scheduledTasks.filter((t) => t.enabled).length);
+    return storage((state) => (
+        state.scheduledTasksSummary
+            ? state.scheduledTasksSummary.enabledCount
+            : state.scheduledTasks.filter((t) => t.enabled).length
+    ));
 }
 
 export function useHasRunningScheduledTask(): boolean {
-    return storage((state) => state.scheduledTasks.some((t) => t.lastRunStatus === 'running' || t.lastRunStatus === 'dispatching' || t.lastRunStatus === 'queued'));
+    return storage((state) => (
+        state.scheduledTasksSummary
+            ? state.scheduledTasksSummary.hasRunning
+            : state.scheduledTasks.some((t) => t.lastRunStatus === 'running' || t.lastRunStatus === 'dispatching' || t.lastRunStatus === 'queued')
+    ));
 }
 
 export function useScheduledTaskLastViewedAt(): Record<string, number> {
@@ -3118,11 +3248,36 @@ export function useScheduledTaskLastViewedAt(): Record<string, number> {
 }
 
 export function useScheduledTasksDot(): ScheduledTaskDot {
-    return storage((state) => getAggregatedScheduledTaskDot(state.scheduledTasks, state.scheduledTaskLastViewedAt));
+    return storage((state) => {
+        if (state.scheduledTasksSummary) {
+            return state.scheduledTasksSummary.dot;
+        }
+        return getAggregatedScheduledTaskDot(state.scheduledTasks, state.scheduledTaskLastViewedAt);
+    });
+}
+
+export function useScheduledTaskTabDot(tab: ScheduledTaskTab): ScheduledTaskDot {
+    return storage((state) => {
+        const summary = state.scheduledTasksSummary;
+        const summaryDot = tab === 'enabled' ? summary?.enabledDot : summary?.inactiveDot;
+        if (summaryDot !== undefined) {
+            return summaryDot;
+        }
+        const wantEnabled = tab === 'enabled';
+        return getAggregatedScheduledTaskDot(
+            state.scheduledTasks.filter((t) => t.enabled === wantEnabled),
+            state.scheduledTaskLastViewedAt,
+        );
+    });
 }
 
 export function useUnreadScheduledTaskCount(): number {
-    return storage((state) => getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt).length);
+    return storage((state) => {
+        if (state.scheduledTasksSummary) {
+            return state.scheduledTasksSummary.unreadCount;
+        }
+        return getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt).length;
+    });
 }
 
 export function useSessionGitStatus(sessionId: string): GitStatus | null {

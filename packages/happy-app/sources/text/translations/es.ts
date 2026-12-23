@@ -2906,6 +2906,11 @@ export const es: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Tarea guardada, pero no se pudo archivar la sesión anterior",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        tabEnabled: "Active",
+        tabInactive: "Inactive",
+        emptyEnabledTitle: "No active scheduled tasks",
+        emptyInactiveTitle: "No paused or completed tasks",
+        allLoaded: "All tasks loaded",
         completedLabel: "Completada",
         inactiveToggle: ({ count }: { count: number }) => `Inactivas (${count})`,
         inactiveHiddenHint: ({ count }: { count: number }) =>

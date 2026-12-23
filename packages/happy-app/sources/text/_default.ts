@@ -2929,6 +2929,11 @@ export const en = {
         editUnbindReuseSessionArchiveFailed: "Task saved, but failed to archive the previous session",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        tabEnabled: "Active",
+        tabInactive: "Inactive",
+        emptyEnabledTitle: "No active scheduled tasks",
+        emptyInactiveTitle: "No paused or completed tasks",
+        allLoaded: "All tasks loaded",
         completedLabel: "Completed",
         inactiveToggle: ({ count }: { count: number }) => `Inactive (${count})`,
         inactiveHiddenHint: ({ count }: { count: number }) =>

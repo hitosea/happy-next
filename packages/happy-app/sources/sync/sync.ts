@@ -48,12 +48,16 @@ import {
     cancelScheduledTaskRun as apiCancelScheduledTaskRun,
     createScheduledTask as apiCreateScheduledTask,
     DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE,
+    DEFAULT_SCHEDULED_TASKS_PAGE_SIZE,
     deleteScheduledTask as apiDeleteScheduledTask,
     fetchScheduledTaskDetail as apiFetchScheduledTaskDetail,
     fetchScheduledTaskRuns as apiFetchScheduledTaskRuns,
     fetchScheduledTasks as apiFetchScheduledTasks,
+    fetchScheduledTasksPage as apiFetchScheduledTasksPage,
+    fetchScheduledTasksSummary as apiFetchScheduledTasksSummary,
     markAllScheduledTasksViewed as apiMarkAllScheduledTasksViewed,
     markScheduledTaskViewed as apiMarkScheduledTaskViewed,
+    ScheduledTaskApiError,
     triggerScheduledTaskNow as apiTriggerScheduledTaskNow,
     updateScheduledTask as apiUpdateScheduledTask,
     type DecryptedScheduledTask,
@@ -61,6 +65,9 @@ import {
     type ScheduledTaskDetailResponse,
     type ScheduledTaskInput,
     type ScheduledTaskRunsPage,
+    type ScheduledTaskTab,
+    type ScheduledTasksPage,
+    type ScheduledTasksSummary,
 } from './apiScheduledTasks';
 import { getUnreadScheduledTasks } from '@/utils/scheduledTaskDot';
 import { setNativeCredentials } from './nativeCredentials';
@@ -2456,16 +2463,148 @@ class Sync {
         return this.fetchMachines();
     }
 
-    public refreshScheduledTasks = async (): Promise<DecryptedScheduledTask[]> => {
+    private scheduledTasksSummaryInFlight: Promise<ScheduledTasksSummary | null> | null = null;
+
+    public refreshScheduledTasksSummary = async (): Promise<ScheduledTasksSummary | null> => {
+        if (!this.credentials || !this.encryption) return null;
+        if (this.scheduledTasksSummaryInFlight) {
+            return this.scheduledTasksSummaryInFlight;
+        }
+        const credentials = this.credentials;
+        const encryption = this.encryption;
+        let request: Promise<ScheduledTasksSummary | null> | null = null;
+        request = (async () => {
+            try {
+                const summary = await apiFetchScheduledTasksSummary(credentials);
+                storage.getState().setScheduledTasksSummary(summary);
+                return summary;
+            } catch (error) {
+                if (error instanceof ScheduledTaskApiError && error.status === 404) {
+                    try {
+                        const tasks = await apiFetchScheduledTasks(credentials, encryption);
+                        storage.getState().setScheduledTasks(tasks);
+                        return storage.getState().scheduledTasksSummary;
+                    } catch (fallbackError) {
+                        console.warn('[sync] Failed to fetch scheduled tasks (legacy fallback):', fallbackError);
+                        return storage.getState().scheduledTasksSummary;
+                    }
+                }
+                console.warn('[sync] Failed to fetch scheduled tasks summary:', error);
+                return storage.getState().scheduledTasksSummary;
+            } finally {
+                if (this.scheduledTasksSummaryInFlight === request) {
+                    this.scheduledTasksSummaryInFlight = null;
+                }
+            }
+        })();
+        this.scheduledTasksSummaryInFlight = request;
+        return request;
+    }
+
+    public refreshScheduledTasksTab = async (
+        tab: ScheduledTaskTab,
+        options?: { preserveOlder?: boolean; limit?: number; includeSummary?: boolean },
+    ): Promise<ScheduledTasksPage | null> => {
+        if (!this.credentials || !this.encryption) return null;
+        const limit = options?.limit ?? DEFAULT_SCHEDULED_TASKS_PAGE_SIZE;
+        try {
+            const [page] = await Promise.all([
+                apiFetchScheduledTasksPage(this.credentials, this.encryption, {
+                    enabled: tab === 'enabled',
+                    limit,
+                }),
+                options?.includeSummary === false ? Promise.resolve(null) : this.refreshScheduledTasksSummary(),
+            ]);
+            storage.getState().setScheduledTaskTabPage(tab, page, {
+                preserveOlder: options?.preserveOlder,
+            });
+            return page;
+        } catch (error) {
+            console.warn(`[sync] Failed to fetch scheduled tasks tab (${tab}):`, error);
+            return null;
+        }
+    }
+
+    public loadMoreScheduledTasksTab = async (
+        tab: ScheduledTaskTab,
+        limit = DEFAULT_SCHEDULED_TASKS_PAGE_SIZE,
+    ): Promise<ScheduledTasksPage | null> => {
+        if (!this.credentials || !this.encryption) return null;
+        const meta = storage.getState().scheduledTaskTabs[tab];
+        if (!meta.hasMore || !meta.nextCursor) return null;
+        const page = await apiFetchScheduledTasksPage(this.credentials, this.encryption, {
+            enabled: tab === 'enabled',
+            limit,
+            beforeCursor: meta.nextCursor,
+        });
+        storage.getState().appendScheduledTaskTabPage(tab, page);
+        return page;
+    }
+
+    public refreshScheduledTasksForSession = async (
+        sessionId: string,
+        originTaskId?: string | null,
+    ): Promise<DecryptedScheduledTask[]> => {
         if (!this.credentials || !this.encryption) return [];
         try {
-            const tasks = await apiFetchScheduledTasks(this.credentials, this.encryption);
-            storage.getState().setScheduledTasks(tasks);
+            const boundTasks = await apiFetchScheduledTasks(this.credentials, this.encryption, {
+                reuseSessionId: sessionId,
+            });
+            if (boundTasks.length > 0) {
+                storage.getState().mergeScheduledTasksCache(boundTasks);
+            }
+            if (
+                originTaskId
+                && !boundTasks.some((t) => t.id === originTaskId)
+                && !storage.getState().scheduledTasks.some((t) => t.id === originTaskId)
+            ) {
+                try {
+                    const detail = await apiFetchScheduledTaskDetail(this.credentials, this.encryption, originTaskId, 1);
+                    storage.getState().mergeScheduledTasksCache([detail.task]);
+                    return [...boundTasks, detail.task];
+                } catch {
+                    // Origin task may have been deleted; ignore 404.
+                }
+            }
+            return boundTasks;
+        } catch (error) {
+            console.warn('[sync] Failed to fetch session scheduled tasks:', error);
+            return [];
+        }
+    }
+
+    public refreshScheduledTasksForExternal = async (
+        externalSource: 'dootask' | 'github',
+        externalResourceId: string,
+    ): Promise<DecryptedScheduledTask[]> => {
+        if (!this.credentials || !this.encryption) return [];
+        try {
+            const tasks = await apiFetchScheduledTasks(this.credentials, this.encryption, {
+                externalSource,
+                externalResourceId,
+            });
+            if (tasks.length > 0) {
+                storage.getState().mergeScheduledTasksCache(tasks);
+            }
             return tasks;
         } catch (error) {
-            console.warn('[sync] Failed to fetch scheduled tasks:', error);
-            return storage.getState().scheduledTasks;
+            console.warn('[sync] Failed to fetch external scheduled tasks:', error);
+            return [];
         }
+    }
+
+    public refreshScheduledTasks = async (): Promise<DecryptedScheduledTask[]> => {
+        if (!this.credentials || !this.encryption) return [];
+        const tabs = storage.getState().scheduledTaskTabs;
+        const refreshes: Array<Promise<unknown>> = [this.refreshScheduledTasksSummary()];
+        if (tabs.enabled.loaded) {
+            refreshes.push(this.refreshScheduledTasksTab('enabled', { preserveOlder: true, includeSummary: false }));
+        }
+        if (tabs.inactive.loaded) {
+            refreshes.push(this.refreshScheduledTasksTab('inactive', { preserveOlder: true, includeSummary: false }));
+        }
+        await Promise.all(refreshes);
+        return storage.getState().scheduledTasks;
     }
 
     public refreshScheduledTaskDetail = async (
@@ -2484,7 +2623,7 @@ class Sync {
             nextCursor: detail.runsNextCursor,
             totalCount: detail.runsTotalCount,
         };
-        storage.getState().upsertScheduledTask(detail.task);
+        storage.getState().mergeScheduledTasksCache([detail.task]);
         if (options?.preserveOlderRuns) {
             storage.getState().mergeScheduledTaskRunsHead(taskId, detail.runs, meta);
         } else {
@@ -2512,6 +2651,7 @@ class Sync {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const created = await apiCreateScheduledTask(this.credentials, this.encryption, input);
         storage.getState().upsertScheduledTask(created);
+        void this.refreshScheduledTasksSummary();
         return created;
     }
 
@@ -2522,13 +2662,13 @@ class Sync {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const updated = await apiUpdateScheduledTask(this.credentials, this.encryption, taskId, patch);
         storage.getState().upsertScheduledTask(updated);
+        void this.refreshScheduledTasksSummary();
         return updated;
     }
 
     private scheduledTaskViewedReportedRunAt = new Map<string, number>();
 
     public markScheduledTaskViewed = (taskId: string, viewedAt?: number): void => {
-        // Immediate local dismissal so the dot disappears with zero latency.
         storage.getState().markScheduledTaskViewed(taskId, viewedAt);
 
         if (!this.credentials) return;
@@ -2545,10 +2685,9 @@ class Sync {
         void apiMarkScheduledTaskViewed(this.credentials, taskId)
             .then((res) => {
                 storage.getState().applyScheduledTaskViewed(taskId, res.lastViewedAt);
+                void this.refreshScheduledTasksSummary();
             })
             .catch(() => {
-                // Local state is already dismissed; clear dedupe key so the next view can retry,
-                // and silently fall back to local-only when connected to an older server.
                 if (this.scheduledTaskViewedReportedRunAt.get(taskId) === lastRunMs) {
                     this.scheduledTaskViewedReportedRunAt.delete(taskId);
                 }
@@ -2558,7 +2697,9 @@ class Sync {
     public markAllScheduledTasksViewed = (): number => {
         const state = storage.getState();
         const unreadTasks = getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt);
-        if (unreadTasks.length === 0) return 0;
+        const summaryUnread = state.scheduledTasksSummary?.unreadCount ?? 0;
+        const totalUnread = Math.max(unreadTasks.length, summaryUnread);
+        if (totalUnread === 0) return 0;
 
         const now = Date.now();
         let maxViewedAt = now;
@@ -2574,10 +2715,9 @@ class Sync {
             }
         }
 
-        // Immediate local dismissal so all dots disappear with zero latency.
-        storage.getState().markScheduledTasksViewed(taskIds, maxViewedAt);
+        storage.getState().markScheduledTasksViewed(taskIds, maxViewedAt, { dismissAll: true });
 
-        if (!this.credentials) return taskIds.length;
+        if (!this.credentials) return totalUnread;
 
         const credentials = this.credentials;
         const toSyncIds: string[] = [];
@@ -2591,14 +2731,12 @@ class Sync {
             toSyncIds.push(task.id);
         }
 
-        if (toSyncIds.length === 0) return taskIds.length;
-
-        void apiMarkAllScheduledTasksViewed(credentials, toSyncIds)
+        void apiMarkAllScheduledTasksViewed(credentials)
             .then((res) => {
                 storage.getState().applyScheduledTasksViewed(res.updated);
+                void this.refreshScheduledTasksSummary();
             })
             .catch(() => {
-                // Fall back to per-task /viewed when connected to an older server without /viewed-all.
                 for (const id of toSyncIds) {
                     const lastRunMs = reportedRunAt.get(id);
                     void apiMarkScheduledTaskViewed(credentials, id)
@@ -2613,7 +2751,7 @@ class Sync {
                 }
             });
 
-        return taskIds.length;
+        return totalUnread;
     }
 
     public deleteScheduledTask = async (taskId: string): Promise<void> => {
@@ -2621,6 +2759,7 @@ class Sync {
         await apiDeleteScheduledTask(this.credentials, taskId);
         this.scheduledTaskViewedReportedRunAt.delete(taskId);
         storage.getState().removeScheduledTask(taskId);
+        void this.refreshScheduledTasksSummary();
     }
 
     public triggerScheduledTaskNow = async (taskId: string, machineId: string): Promise<DecryptedScheduledTaskRun> => {
@@ -6091,8 +6230,10 @@ class Sync {
             if (updateData.action === 'deleted') {
                 this.scheduledTaskViewedReportedRunAt.delete(updateData.taskId);
                 storage.getState().removeScheduledTask(updateData.taskId);
+                void this.refreshScheduledTasksSummary();
             } else if (updateData.action === 'updated' && updateData.lastViewedAt) {
                 storage.getState().applyScheduledTaskViewed(updateData.taskId, updateData.lastViewedAt);
+                void this.refreshScheduledTasksSummary();
             } else {
                 void this.refreshScheduledTasks();
             }

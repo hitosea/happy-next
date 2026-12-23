@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import type { AuthCredentials } from '@/auth/tokenStorage';
 import { getServerUrl } from './serverConfig';
 import type { Encryption } from './encryption/encryption';
+import type { ScheduledTaskDot } from '@/utils/scheduledTaskDot';
 import {
     ManualTriggerEnvelopeSchema,
     ScheduledRunResultEnvelopeSchema,
@@ -165,6 +166,16 @@ function buildEnvelope(taskId: string, version: number, input: ScheduledTaskInpu
     });
 }
 
+export class ScheduledTaskApiError extends Error {
+    readonly status: number;
+
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = 'ScheduledTaskApiError';
+        this.status = status;
+    }
+}
+
 async function apiRequest<T>(
     credentials: AuthCredentials,
     path: string,
@@ -182,26 +193,112 @@ async function apiRequest<T>(
     const text = await response.text();
     const json = text ? JSON.parse(text) : {};
     if (!response.ok) {
-        throw new Error(json?.error || `Request failed (${response.status})`);
+        throw new ScheduledTaskApiError(json?.error || `Request failed (${response.status})`, response.status);
     }
     return json as T;
+}
+
+export const DEFAULT_SCHEDULED_TASKS_PAGE_SIZE = 30;
+
+export type ScheduledTaskTab = 'enabled' | 'inactive';
+
+export interface ScheduledTasksPage {
+    tasks: DecryptedScheduledTask[];
+    hasMore: boolean;
+    nextCursor: string | null;
+}
+
+export interface ScheduledTasksSummary {
+    enabledCount: number;
+    inactiveCount: number;
+    unreadCount: number;
+    dot: ScheduledTaskDot;
+    enabledDot?: ScheduledTaskDot;
+    inactiveDot?: ScheduledTaskDot;
+    hasRunning: boolean;
+    pendingReuseSessionIds: string[];
 }
 
 export async function fetchScheduledTasks(
     credentials: AuthCredentials,
     encryption: Encryption,
-    filter?: { machineId?: string; externalSource?: 'dootask' | 'github'; externalResourceId?: string },
+    filter?: {
+        machineId?: string;
+        externalSource?: 'dootask' | 'github';
+        externalResourceId?: string;
+        reuseSessionId?: string;
+        enabled?: boolean;
+    },
 ): Promise<DecryptedScheduledTask[]> {
     const qs = new URLSearchParams();
     if (filter?.machineId) qs.set('machineId', filter.machineId);
     if (filter?.externalSource) qs.set('externalSource', filter.externalSource);
     if (filter?.externalResourceId) qs.set('externalResourceId', filter.externalResourceId);
+    if (filter?.reuseSessionId) qs.set('reuseSessionId', filter.reuseSessionId);
+    if (filter?.enabled !== undefined) qs.set('enabled', filter.enabled ? 'true' : 'false');
     const query = qs.toString();
     const data = await apiRequest<{ tasks: RawScheduledTask[] }>(
         credentials,
         `/v1/scheduled-tasks${query ? `?${query}` : ''}`,
     );
     return openTaskList(data.tasks ?? [], encryption);
+}
+
+export async function fetchScheduledTasksPage(
+    credentials: AuthCredentials,
+    encryption: Encryption,
+    options: {
+        enabled: boolean;
+        limit?: number;
+        beforeCursor?: string;
+        machineId?: string;
+    },
+): Promise<ScheduledTasksPage> {
+    const limit = options.limit ?? DEFAULT_SCHEDULED_TASKS_PAGE_SIZE;
+    const qs = new URLSearchParams();
+    qs.set('enabled', options.enabled ? 'true' : 'false');
+    qs.set('limit', String(limit));
+    if (options.beforeCursor) {
+        qs.set('beforeCursor', options.beforeCursor);
+    }
+    if (options.machineId) {
+        qs.set('machineId', options.machineId);
+    }
+    const data = await apiRequest<{
+        tasks: RawScheduledTask[];
+        hasMore?: boolean;
+        nextCursor?: string | null;
+    }>(
+        credentials,
+        `/v1/scheduled-tasks?${qs.toString()}`,
+    );
+    const decrypted = await openTaskList(data.tasks ?? [], encryption);
+    if (typeof data.hasMore !== 'boolean') {
+        const filtered = decrypted.filter((t) => t.enabled === options.enabled);
+        return {
+            tasks: filtered,
+            hasMore: false,
+            nextCursor: null,
+        };
+    }
+    const hasMore = data.hasMore;
+    const nextCursor = hasMore && typeof data.nextCursor === 'string'
+        ? data.nextCursor
+        : null;
+    return {
+        tasks: decrypted,
+        hasMore,
+        nextCursor,
+    };
+}
+
+export async function fetchScheduledTasksSummary(
+    credentials: AuthCredentials,
+): Promise<ScheduledTasksSummary> {
+    return apiRequest<ScheduledTasksSummary>(
+        credentials,
+        '/v1/scheduled-tasks/summary',
+    );
 }
 
 export const DEFAULT_SCHEDULED_TASK_RUNS_PAGE_SIZE = 10;

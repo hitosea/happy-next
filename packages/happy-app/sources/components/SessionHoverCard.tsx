@@ -596,10 +596,20 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const canOpenRepository = isAdmin && Boolean(session.metadata?.path) && status.isConnected;
     const encodedSessionId = encodeURIComponent(session.id);
 
+    const [sessionScheduledLoadedId, setSessionScheduledLoadedId] = React.useState<string | null>(null);
+    const originScheduledTaskId = session.metadata?.scheduledTask?.taskId;
     React.useEffect(() => {
-        if (!isOwner || scheduledTasksLoaded) return;
-        void sync.refreshScheduledTasks().catch(() => {});
-    }, [isOwner, scheduledTasksLoaded]);
+        if (!isOwner) return;
+        let cancelled = false;
+        void sync.refreshScheduledTasksForSession(session.id, originScheduledTaskId)
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setSessionScheduledLoadedId(session.id);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOwner, session.id, originScheduledTaskId]);
 
     // Re-render every second while a countdown is shown; the card only lives while hovered.
     const [now, setNow] = React.useState(() => Date.now());
@@ -683,8 +693,12 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const contextUsage = getHoverCardContextUsage(session);
     const gitSummary = getHoverCardGitSummary(session, gitStatus);
     const scheduledTaskSummary = React.useMemo(
-        () => getHoverCardScheduledTasksSummary(session, allScheduledTasks, scheduledTasksLoaded),
-        [session, allScheduledTasks, scheduledTasksLoaded],
+        () => getHoverCardScheduledTasksSummary(
+            session,
+            allScheduledTasks,
+            sessionScheduledLoadedId === session.id || scheduledTasksLoaded,
+        ),
+        [session, allScheduledTasks, sessionScheduledLoadedId, scheduledTasksLoaded],
     );
     const pendingQueueSummary = React.useMemo(
         () => getHoverCardPendingQueueSummary(pendingMessages),

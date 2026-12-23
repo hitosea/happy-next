@@ -5,6 +5,7 @@ import { db } from "@/storage/db";
 import { hasUserRpcMethod } from "@/app/api/socket/rpcRegistry";
 import {
     computeNextRunAt,
+    isScheduledTaskRunActive,
     isScheduledTaskRunTerminal,
     SCHEDULED_TASK_TERMINAL_RUN_STATUSES,
     isValidTimezone,
@@ -64,8 +65,122 @@ function validateScheduleOrError(spec: z.infer<typeof ScheduleSpecSchema>, timez
     return null;
 }
 
+type ScheduledTaskDot = 'none' | 'completed' | 'running' | 'warning' | 'error';
+
+const SCHEDULED_TASK_DOT_SEVERITY: Record<ScheduledTaskDot, number> = {
+    none: 0,
+    completed: 1,
+    running: 2,
+    warning: 3,
+    error: 4,
+};
+
+function encodeScheduledTaskCursor(task: { updatedAt: Date; id: string }): string {
+    return `${task.updatedAt.toISOString()}|${task.id}`;
+}
+
+function parseScheduledTaskCursor(cursor: string): { updatedAt: Date; id: string } | null {
+    const sepIndex = cursor.indexOf('|');
+    if (sepIndex <= 0 || sepIndex >= cursor.length - 1) return null;
+    const iso = cursor.slice(0, sepIndex);
+    const id = cursor.slice(sepIndex + 1);
+    if (!id) return null;
+    const updatedAt = new Date(iso);
+    if (Number.isNaN(updatedAt.getTime())) return null;
+    return { updatedAt, id };
+}
+
 export function scheduledTaskRoutes(app: Fastify) {
-    // List scheduled tasks for the authenticated account
+    // Lightweight account-level summary for tabs, unread dots, and session badges
+    app.get('/v1/scheduled-tasks/summary', {
+        preHandler: app.authenticate,
+    }, async (request, reply) => {
+        const accountId = request.userId;
+        const rows = await db.scheduledTask.findMany({
+            where: { accountId },
+            select: {
+                enabled: true,
+                nextRunAt: true,
+                lastRunAt: true,
+                lastRunStatus: true,
+                lastViewedAt: true,
+                reuseSessionId: true,
+            },
+        });
+
+        let enabledCount = 0;
+        let inactiveCount = 0;
+        let unreadCount = 0;
+        let hasRunning = false;
+        let dot: ScheduledTaskDot = 'none';
+        let enabledDot: ScheduledTaskDot = 'none';
+        let inactiveDot: ScheduledTaskDot = 'none';
+        const pendingReuseSessionIdSet = new Set<string>();
+
+        const pickStronger = (current: ScheduledTaskDot, candidate: ScheduledTaskDot): ScheduledTaskDot => (
+            SCHEDULED_TASK_DOT_SEVERITY[candidate] > SCHEDULED_TASK_DOT_SEVERITY[current]
+                ? candidate
+                : current
+        );
+
+        const promoteDot = (candidate: ScheduledTaskDot, enabled: boolean) => {
+            dot = pickStronger(dot, candidate);
+            if (enabled) {
+                enabledDot = pickStronger(enabledDot, candidate);
+            } else {
+                inactiveDot = pickStronger(inactiveDot, candidate);
+            }
+        };
+
+        for (const row of rows) {
+            if (row.enabled) {
+                enabledCount += 1;
+                if (row.reuseSessionId && row.nextRunAt !== null) {
+                    pendingReuseSessionIdSet.add(row.reuseSessionId);
+                }
+            } else {
+                inactiveCount += 1;
+            }
+
+            const status = row.lastRunStatus;
+            if (!status) continue;
+
+            if (isScheduledTaskRunActive(status)) {
+                hasRunning = true;
+                promoteDot('running', row.enabled);
+                continue;
+            }
+
+            if (!row.lastRunAt) continue;
+            const lastRunMs = row.lastRunAt.getTime();
+            const viewedMs = row.lastViewedAt ? row.lastViewedAt.getTime() : 0;
+            if (lastRunMs <= viewedMs) continue;
+
+            if (status === 'failed' || status === 'timed_out') {
+                unreadCount += 1;
+                promoteDot('error', row.enabled);
+            } else if (status === 'skipped_offline' || status === 'skipped_overlap') {
+                unreadCount += 1;
+                promoteDot('warning', row.enabled);
+            } else if (status === 'succeeded') {
+                unreadCount += 1;
+                promoteDot('completed', row.enabled);
+            }
+        }
+
+        return reply.send({
+            enabledCount,
+            inactiveCount,
+            unreadCount,
+            dot,
+            enabledDot,
+            inactiveDot,
+            hasRunning,
+            pendingReuseSessionIds: Array.from(pendingReuseSessionIdSet),
+        });
+    });
+
+    // List scheduled tasks for the authenticated account (optionally paginated via limit + beforeCursor)
     app.get('/v1/scheduled-tasks', {
         preHandler: app.authenticate,
         schema: {
@@ -73,11 +188,28 @@ export function scheduledTaskRoutes(app: Fastify) {
                 machineId: z.string().min(1).optional(),
                 externalSource: z.enum(['dootask', 'github']).optional(),
                 externalResourceId: z.string().min(1).optional(),
+                reuseSessionId: z.string().min(1).optional(),
+                enabled: z.enum(['true', 'false']).optional(),
+                limit: z.coerce.number().int().min(1).max(100).optional(),
+                beforeCursor: z.string().min(1).optional(),
             }),
         },
     }, async (request, reply) => {
         const accountId = request.userId;
-        const { machineId, externalSource, externalResourceId } = request.query;
+        const {
+            machineId,
+            externalSource,
+            externalResourceId,
+            reuseSessionId,
+            enabled,
+            limit,
+            beforeCursor,
+        } = request.query;
+
+        const parsedCursor = beforeCursor ? parseScheduledTaskCursor(beforeCursor) : null;
+        if (beforeCursor && !parsedCursor) {
+            return reply.code(400).send({ error: 'Invalid beforeCursor' });
+        }
 
         const tasks = await db.scheduledTask.findMany({
             where: {
@@ -85,12 +217,27 @@ export function scheduledTaskRoutes(app: Fastify) {
                 ...(machineId ? { machineId } : {}),
                 ...(externalSource ? { externalSource } : {}),
                 ...(externalResourceId ? { externalResourceId } : {}),
+                ...(reuseSessionId ? { reuseSessionId } : {}),
+                ...(enabled !== undefined ? { enabled: enabled === 'true' } : {}),
+                ...(parsedCursor ? {
+                    OR: [
+                        { updatedAt: { lt: parsedCursor.updatedAt } },
+                        { updatedAt: parsedCursor.updatedAt, id: { lt: parsedCursor.id } },
+                    ],
+                } : {}),
             },
-            orderBy: { updatedAt: 'desc' },
+            orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+            ...(limit !== undefined ? { take: limit + 1 } : {}),
         });
 
+        const hasMore = limit !== undefined && tasks.length > limit;
+        const page = hasMore ? tasks.slice(0, limit) : tasks;
+        const last = page[page.length - 1];
+
         return reply.send({
-            tasks: tasks.map(serializeScheduledTask),
+            tasks: page.map(serializeScheduledTask),
+            hasMore,
+            nextCursor: hasMore && last ? encodeScheduledTaskCursor(last) : null,
         });
     });
 

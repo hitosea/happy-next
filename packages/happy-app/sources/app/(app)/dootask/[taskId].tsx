@@ -196,8 +196,9 @@ export default function DooTaskDetail() {
     }, [id, profile?.serverUrl, profile?.token]);
 
     React.useEffect(() => {
-        void sync.refreshScheduledTasks();
-    }, []);
+        if (!Number.isFinite(id) || id <= 0) return;
+        void sync.refreshScheduledTasksForExternal('dootask', String(id));
+    }, [id]);
 
     React.useEffect(() => {
         if (!profile || !taskId) return;

@@ -91,14 +91,34 @@ const {
             }),
             findMany: vi.fn(async (args: any) => {
                 const where = args?.where ?? {};
-                return taskStore
-                    .filter((t) => {
-                        if (where.accountId && t.accountId !== where.accountId) return false;
-                        if (where.lastRunAt?.not === null && t.lastRunAt === null) return false;
-                        if (where.id?.in && !where.id.in.includes(t.id)) return false;
-                        return true;
-                    })
-                    .map((t) => ({ ...t }));
+                let list = taskStore.filter((t) => {
+                    if (where.accountId && t.accountId !== where.accountId) return false;
+                    if (where.machineId && t.machineId !== where.machineId) return false;
+                    if (where.externalSource && t.externalSource !== where.externalSource) return false;
+                    if (where.externalResourceId && t.externalResourceId !== where.externalResourceId) return false;
+                    if (where.reuseSessionId && t.reuseSessionId !== where.reuseSessionId) return false;
+                    if (typeof where.enabled === 'boolean' && t.enabled !== where.enabled) return false;
+                    if (where.lastRunAt?.not === null && t.lastRunAt === null) return false;
+                    if (where.id?.in && !where.id.in.includes(t.id)) return false;
+                    if (Array.isArray(where.OR)) {
+                        const matched = where.OR.some((clause: any) => {
+                            if (clause.updatedAt?.lt instanceof Date) {
+                                return t.updatedAt.getTime() < clause.updatedAt.lt.getTime();
+                            }
+                            if (clause.updatedAt instanceof Date && typeof clause.id?.lt === 'string') {
+                                return t.updatedAt.getTime() === clause.updatedAt.getTime() && t.id < clause.id.lt;
+                            }
+                            return false;
+                        });
+                        if (!matched) return false;
+                    }
+                    return true;
+                });
+                list = sortRuns(list, args?.orderBy);
+                if (args?.take !== undefined) {
+                    list = list.slice(0, args.take);
+                }
+                return list.map((t) => ({ ...t }));
             }),
         },
         scheduledTaskRun: {
@@ -489,5 +509,138 @@ describe('scheduledTaskRoutes runs pagination', () => {
         expect(taskStore[2].lastViewedAt).toBeNull();
         expect(taskStore[4].lastViewedAt).toBeNull();
         expect(eventRouter.emitEphemeral).toHaveBeenCalledTimes(2);
+    });
+
+    it('GET /v1/scheduled-tasks paginates by enabled flag with stable updatedAt + id keyset cursor', async () => {
+        const t1 = new Date('2026-12-01T10:00:00.000Z');
+        const t2 = new Date('2026-12-02T10:00:00.000Z');
+        taskStore.push(
+            { ...makeTask('task_e1'), enabled: true, updatedAt: t1 },
+            { ...makeTask('task_e2'), enabled: true, updatedAt: t2 },
+            { ...makeTask('task_e3'), enabled: true, updatedAt: t2 },
+            { ...makeTask('task_e4'), enabled: true, updatedAt: new Date('2026-12-03T10:00:00.000Z') },
+            { ...makeTask('task_i1'), enabled: false, updatedAt: new Date('2026-12-04T10:00:00.000Z') },
+            { ...makeTask('task_other'), accountId: 'acc_2', enabled: true, updatedAt: new Date('2026-12-05T10:00:00.000Z') },
+        );
+
+        const page1 = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?enabled=true&limit=2',
+        });
+        expect(page1.statusCode).toBe(200);
+        const body1 = page1.json();
+        expect(body1.tasks.map((t: any) => t.id)).toEqual(['task_e4', 'task_e3']);
+        expect(body1.hasMore).toBe(true);
+        expect(typeof body1.nextCursor).toBe('string');
+
+        const page2 = await app.inject({
+            method: 'GET',
+            url: `/v1/scheduled-tasks?enabled=true&limit=2&beforeCursor=${encodeURIComponent(body1.nextCursor)}`,
+        });
+        expect(page2.statusCode).toBe(200);
+        const body2 = page2.json();
+        expect(body2.tasks.map((t: any) => t.id)).toEqual(['task_e2', 'task_e1']);
+        expect(body2.hasMore).toBe(false);
+        expect(body2.nextCursor).toBeNull();
+
+        const inactive = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?enabled=false&limit=30',
+        });
+        expect(inactive.statusCode).toBe(200);
+        expect(inactive.json().tasks.map((t: any) => t.id)).toEqual(['task_i1']);
+        expect(inactive.json().hasMore).toBe(false);
+
+        const invalid = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?enabled=true&limit=2&beforeCursor=not-a-cursor',
+        });
+        expect(invalid.statusCode).toBe(400);
+
+        const all = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks',
+        });
+        expect(all.statusCode).toBe(200);
+        expect(all.json().tasks).toHaveLength(5);
+        expect(all.json().hasMore).toBe(false);
+    });
+
+    it('GET /v1/scheduled-tasks supports reuseSessionId filter', async () => {
+        taskStore.push(
+            { ...makeTask('task_bound'), sessionMode: 'reuse', reuseSessionId: 'sess_1' },
+            { ...makeTask('task_other_sess'), sessionMode: 'reuse', reuseSessionId: 'sess_2' },
+        );
+
+        const res = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks?reuseSessionId=sess_1',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json().tasks.map((t: any) => t.id)).toEqual(['task_bound']);
+    });
+
+    it('GET /v1/scheduled-tasks/summary aggregates counts, dot severity, unreadCount, and pendingReuseSessionIds', async () => {
+        const runTime = new Date('2026-12-20T10:00:00.000Z');
+        taskStore.push(
+            {
+                ...makeTask('t_ok_unread'),
+                enabled: true,
+                nextRunAt: new Date('2026-12-21T10:00:00.000Z'),
+                reuseSessionId: 'sess_pending',
+                lastRunAt: runTime,
+                lastRunStatus: 'succeeded',
+                lastViewedAt: null,
+            },
+            {
+                ...makeTask('t_running'),
+                enabled: true,
+                nextRunAt: null,
+                reuseSessionId: 'sess_no_next',
+                lastRunAt: runTime,
+                lastRunStatus: 'running',
+                lastViewedAt: null,
+            },
+            {
+                ...makeTask('t_warn_unread'),
+                enabled: false,
+                nextRunAt: null,
+                lastRunAt: runTime,
+                lastRunStatus: 'skipped_offline',
+                lastViewedAt: new Date(runTime.getTime() - 1000),
+            },
+            {
+                ...makeTask('t_read_err'),
+                enabled: false,
+                nextRunAt: null,
+                lastRunAt: runTime,
+                lastRunStatus: 'failed',
+                lastViewedAt: runTime,
+            },
+            {
+                ...makeTask('t_other_account'),
+                accountId: 'acc_2',
+                enabled: true,
+                lastRunAt: runTime,
+                lastRunStatus: 'failed',
+                lastViewedAt: null,
+            },
+        );
+
+        const res = await app.inject({
+            method: 'GET',
+            url: '/v1/scheduled-tasks/summary',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({
+            enabledCount: 2,
+            inactiveCount: 2,
+            unreadCount: 2,
+            dot: 'warning',
+            enabledDot: 'running',
+            inactiveDot: 'warning',
+            hasRunning: true,
+            pendingReuseSessionIds: ['sess_pending'],
+        });
     });
 });

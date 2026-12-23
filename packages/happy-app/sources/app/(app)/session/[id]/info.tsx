@@ -8,7 +8,7 @@ import { Item } from '@/components/Item';
 import { ItemGroup, type ItemGroupHeaderAction } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, useScheduledTasksLoaded, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, storage } from '@/sync/storage';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
@@ -233,7 +233,7 @@ function SessionInfoContent({
     const isUpgradeAvailable = !!getSessionCliUpgrade(session.metadata?.version, machine);
     const scheduledTaskMeta = session.metadata?.scheduledTask;
     const allScheduledTasks = useScheduledTasks();
-    const scheduledTasksLoaded = useScheduledTasksLoaded();
+    const [sessionScheduledTasksLoaded, setSessionScheduledTasksLoaded] = React.useState(false);
     const linkedScheduledTasks = React.useMemo(
         () => getSessionLinkedScheduledTasks(session, allScheduledTasks),
         [session, allScheduledTasks],
@@ -247,18 +247,27 @@ function SessionInfoContent({
     const scheduledTaskPartition = React.useMemo(
         () => partitionSessionScheduledTasks(linkedScheduledTasks, showInactiveScheduledTasks, {
             missingOriginTask: missingOriginScheduledTask,
-            scheduledTasksLoaded,
+            scheduledTasksLoaded: sessionScheduledTasksLoaded,
         }),
-        [linkedScheduledTasks, showInactiveScheduledTasks, missingOriginScheduledTask, scheduledTasksLoaded],
+        [linkedScheduledTasks, showInactiveScheduledTasks, missingOriginScheduledTask, sessionScheduledTasksLoaded],
     );
     React.useEffect(() => {
         if (!scheduledTaskPartition.hasInactive) setShowInactiveScheduledTasks(false);
     }, [scheduledTaskPartition.hasInactive]);
 
     React.useEffect(() => {
-        if (!isOwner || scheduledTasksLoaded) return;
-        void sync.refreshScheduledTasks().catch(() => {});
-    }, [isOwner, scheduledTasksLoaded]);
+        if (!isOwner) return;
+        let cancelled = false;
+        setSessionScheduledTasksLoaded(false);
+        void sync.refreshScheduledTasksForSession(session.id, scheduledTaskMeta?.taskId)
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setSessionScheduledTasksLoaded(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOwner, session.id, scheduledTaskMeta?.taskId]);
 
     const copyValue = useCallback(async (value: string) => {
         await Clipboard.setStringAsync(value);
@@ -1297,11 +1306,11 @@ function SessionInfoContent({
                             {hasScheduledTasks && scheduledTaskPartition.showMissingOriginTask && scheduledTaskMeta && (
                                 <Item
                                     title={scheduledTaskMeta.taskTitle || t('scheduledTasks.untitled')}
-                                    subtitle={scheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
+                                    subtitle={sessionScheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
                                     icon={<Ionicons name="alarm-outline" size={29} color={theme.colors.textSecondary} />}
-                                    showChevron={!scheduledTasksLoaded}
+                                    showChevron={!sessionScheduledTasksLoaded}
                                     onPress={
-                                        !scheduledTasksLoaded
+                                        !sessionScheduledTasksLoaded
                                             ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
                                             : undefined
                                     }

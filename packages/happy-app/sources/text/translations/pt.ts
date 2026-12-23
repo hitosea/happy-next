@@ -2906,6 +2906,11 @@ export const pt: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Tarefa salva, mas não foi possível arquivar a sessão anterior",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        tabEnabled: "Active",
+        tabInactive: "Inactive",
+        emptyEnabledTitle: "No active scheduled tasks",
+        emptyInactiveTitle: "No paused or completed tasks",
+        allLoaded: "All tasks loaded",
         completedLabel: "Concluída",
         inactiveToggle: ({ count }: { count: number }) => `Inativas (${count})`,
         inactiveHiddenHint: ({ count }: { count: number }) =>

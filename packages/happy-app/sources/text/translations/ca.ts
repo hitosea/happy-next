@@ -2906,6 +2906,11 @@ export const ca: TranslationStructure = {
         editUnbindReuseSessionArchiveFailed: "Tasca desada, però no s'ha pogut arxivar la sessió anterior",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
+        tabEnabled: "Active",
+        tabInactive: "Inactive",
+        emptyEnabledTitle: "No active scheduled tasks",
+        emptyInactiveTitle: "No paused or completed tasks",
+        allLoaded: "All tasks loaded",
         completedLabel: "Completada",
         inactiveToggle: ({ count }: { count: number }) => `Inactives (${count})`,
         inactiveHiddenHint: ({ count }: { count: number }) =>

@@ -1104,7 +1104,7 @@ function NewSessionWizard() {
         if (!editScheduledTaskId || hydratedEditTaskRef.current === editScheduledTaskId) return;
         const env = editingScheduledTask?.envelope;
         if (!editingScheduledTask || !env) {
-            void sync.refreshScheduledTasks();
+            void sync.refreshScheduledTaskDetail(editScheduledTaskId).catch(() => {});
             return;
         }
         hydratedEditTaskRef.current = editScheduledTaskId;
