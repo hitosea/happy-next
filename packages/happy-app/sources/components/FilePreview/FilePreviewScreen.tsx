@@ -40,6 +40,12 @@ import {
 } from '@/sync/ops';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
 import { formatDisplayFilePath, resolveFileReadTarget } from '@/utils/sessionFileAccess';
+import { buildSessionBrowserHref } from '@/components/markdown/markdownLinkUtils';
+import {
+    listSessionOrExternalDirectory,
+    rememberLocalPathKind,
+    stashPrefetchedDirectory,
+} from '@/utils/sessionDirectoryNavigation';
 import { shellEscape } from '@/utils/shellEscape';
 import { showCopiedToast } from '@/components/Toast';
 import { hapticsLight } from '@/components/haptics';
@@ -180,6 +186,9 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         )
             .then((result) => {
                 if (controller.signal.aborted) return;
+                if (effectiveVersion === 'worktree') {
+                    rememberLocalPathKind(sessionId, filePath, 'file');
+                }
                 setLoaded(result);
                 setMode(
                     selectPreviewMode(
@@ -190,12 +199,27 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                     )
                 );
             })
-            .catch((cause) => {
+            .catch(async (cause) => {
                 if (controller.signal.aborted) return;
                 const code =
                     cause instanceof FilePreviewLoadError
                         ? cause.code
                         : 'unavailable';
+                if (code === 'unavailable' && effectiveVersion === 'worktree') {
+                    const probe = await listSessionOrExternalDirectory(sessionId, filePath);
+                    if (controller.signal.aborted) return;
+                    if (probe.success && Array.isArray(probe.entries)) {
+                        rememberLocalPathKind(sessionId, filePath, 'directory');
+                        stashPrefetchedDirectory(sessionId, filePath, probe.entries);
+                        router.replace(
+                            buildSessionBrowserHref({
+                                sessionId,
+                                directoryPath: filePath,
+                            }) as any
+                        );
+                        return;
+                    }
+                }
                 setError(
                     code === 'too_large'
                         ? t('files.preview.tooLarge')
@@ -218,6 +242,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
         view,
         params.line,
         attempt,
+        router,
     ]);
 
     const canModify = canMutateFile(session,

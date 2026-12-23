@@ -24,6 +24,11 @@ import { formatPathRelativeToHome } from '@/utils/sessionUtils';
 import { shellEscape } from '@/utils/shellEscape';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
 import { resolveFileReadTarget } from '@/utils/sessionFileAccess';
+import { buildSessionBrowserHref } from '@/components/markdown/markdownLinkUtils';
+import {
+    isDirectoryReadError,
+    rememberLocalPathKind,
+} from '@/utils/sessionDirectoryNavigation';
 import { getExtensionFromMimeType, getImageMimeType, isPreviewableImage } from '@/utils/fileViewer';
 import { Image } from 'expo-image';
 import { selectFileViewerSharePayload } from '@/utils/fileViewerShare';
@@ -425,6 +430,7 @@ function LegacyFileScreen() {
                     const response = await readCurrentFile();
                     if (!isCancelled) {
                         if (response && response.success && response.content) {
+                            rememberLocalPathKind(sessionId!, filePath, 'file');
                             setWorktreeExists(true);
                             const mimeType = getImageMimeType(filePath) || 'image/png';
                             setFileContent({
@@ -434,6 +440,13 @@ function LegacyFileScreen() {
                             });
                             setImageBase64(response.content);
                             setImageMimeType(mimeType);
+                        } else if (!ref && !isStaged && isDirectoryReadError(response?.error)) {
+                            rememberLocalPathKind(sessionId!, filePath, 'directory');
+                            router.replace(buildSessionBrowserHref({
+                                sessionId: sessionId!,
+                                directoryPath: filePath,
+                            }) as any);
+                            return;
                         } else {
                             setError(response?.error || 'Failed to read file');
                         }
@@ -515,6 +528,7 @@ function LegacyFileScreen() {
 
                     if (!isCancelled) {
                         if (response && response.success && response.content !== undefined) {
+                            rememberLocalPathKind(sessionId!, filePath, 'file');
                             setWorktreeExists(true);
                             // Decode base64 content to UTF-8 string
                             let decodedContent: string;
@@ -548,6 +562,13 @@ function LegacyFileScreen() {
                                 encoding: 'utf8',
                                 isBinary
                             });
+                        } else if (!ref && !isStaged && isDirectoryReadError(response?.error)) {
+                            rememberLocalPathKind(sessionId!, filePath, 'directory');
+                            router.replace(buildSessionBrowserHref({
+                                sessionId: sessionId!,
+                                directoryPath: filePath,
+                            }) as any);
+                            return;
                         } else {
                             setError(response?.error || 'Failed to read file');
                         }
@@ -570,7 +591,7 @@ function LegacyFileScreen() {
         return () => {
             isCancelled = true;
         };
-    }, [sessionId, filePath, ref, isStaged, isBinaryFile, gitCwd, sessionPath, isPreviewImageFile, fileName, isExternalFile, externalMachineId]);
+    }, [sessionId, filePath, ref, isStaged, isBinaryFile, gitCwd, sessionPath, isPreviewImageFile, fileName, isExternalFile, externalMachineId, router]);
 
     // Show error modal if there's an error
     React.useEffect(() => {

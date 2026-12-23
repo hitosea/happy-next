@@ -8,7 +8,9 @@ import {
     isPathInsideDirectory,
     isLikelyAbsoluteFilePath,
     joinPosixPath,
+    buildSessionBrowserHref,
     buildSessionFileHref,
+    classifyLocalPathKind,
     resolveMarkdownLink,
     encodeFilePathForRoute,
 } from './markdownLinkUtils';
@@ -538,5 +540,41 @@ describe('resolveMarkdownLink', () => {
             sessionHomeDirectory: '/home/coder',
         });
         expect(result).toEqual({ href: '/home/coder/project/file.ts' });
+    });
+
+    it('routes trailing-slash paths directly to the directory browser', () => {
+        const result = resolveMarkdownLink({
+            rawUrl: 'file:///home/coder/workspaces/dootask/tests/playwright-results/timesheet-v020/',
+            ...ctx,
+        });
+        expect(result.href).toMatch(/^\/session\/session-123\/browser\?path=/);
+        expect(result.localPath?.kind).toBe('directory');
+        const encodedPath = decodeURIComponent(result.href.split('path=')[1]);
+        expect(atob(encodedPath)).toBe('/home/coder/workspaces/dootask/tests/playwright-results/timesheet-v020');
+    });
+
+    it('marks extensionless and dot-prefixed paths as ambiguous while keeping known extensions as files', () => {
+        const dirCandidate = resolveMarkdownLink({
+            rawUrl: '/home/coder/workspaces/dootask/tests/playwright-results/timesheet-v020',
+            ...ctx,
+        });
+        expect(dirCandidate.localPath?.kind).toBe('ambiguous');
+        expect(dirCandidate.localPath?.browserHref).toBe(
+            buildSessionBrowserHref({
+                sessionId: 'session-123',
+                directoryPath: '/home/coder/workspaces/dootask/tests/playwright-results/timesheet-v020',
+            })
+        );
+
+        const tsFile = resolveMarkdownLink({
+            rawUrl: 'file:///home/coder/workspaces/happy-next/packages/happy-app/sources/text/_default.ts',
+            ...ctx,
+        });
+        expect(tsFile.localPath?.kind).toBe('file');
+
+        expect(classifyLocalPathKind({ rawPath: '/work/release-v0.2.0' })).toBe('ambiguous');
+        expect(classifyLocalPathKind({ rawPath: '/work/.github' })).toBe('ambiguous');
+        expect(classifyLocalPathKind({ rawPath: '/work/Makefile', line: 10 })).toBe('file');
+        expect(classifyLocalPathKind({ rawPath: 'src/dir/' })).toBe('directory');
     });
 });

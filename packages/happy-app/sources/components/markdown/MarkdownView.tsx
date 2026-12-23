@@ -1,5 +1,9 @@
 import { MarkdownSpan, OptionItem as OptionItemData, parseMarkdown } from './parseMarkdown';
-import { resolveMarkdownLink } from './markdownLinkUtils';
+import { resolveMarkdownLink, type ResolvedLocalLinkTarget } from './markdownLinkUtils';
+import {
+    getCachedLocalPathKind,
+    resolveAmbiguousLocalLinkRoute,
+} from '@/utils/sessionDirectoryNavigation';
 import { useWebHorizontalScroll } from '@/hooks/useWebHorizontalScroll';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { Link } from 'expo-router';
@@ -98,11 +102,30 @@ export const MarkdownView = React.memo((props: {
 
     const selectable = Platform.OS === 'web';
     const router = useRouter();
+    const pendingLocalLinkRef = React.useRef<string | null>(null);
+    const onAmbiguousLocalLinkPress = React.useCallback((target: ResolvedLocalLinkTarget) => {
+        const key = `${target.sessionId}:${target.path}`;
+        if (pendingLocalLinkRef.current === key) {
+            return;
+        }
+        pendingLocalLinkRef.current = key;
+        void resolveAmbiguousLocalLinkRoute(target).then((href) => {
+            if (pendingLocalLinkRef.current === key) {
+                pendingLocalLinkRef.current = null;
+            }
+            router.push(href as any);
+        });
+    }, [router]);
+    const onLocalLinkNavigate = React.useCallback((href: string) => {
+        router.push(href as any);
+    }, [router]);
     const linkContext = React.useMemo(() => ({
         sessionId: props.sessionId,
         sessionWorkingDirectory: props.sessionWorkingDirectory ?? null,
         sessionHomeDirectory: props.sessionHomeDirectory ?? null,
-    }), [props.sessionId, props.sessionWorkingDirectory, props.sessionHomeDirectory]);
+        onAmbiguousLocalLinkPress,
+        onLocalLinkNavigate,
+    }), [props.sessionId, props.sessionWorkingDirectory, props.sessionHomeDirectory, onAmbiguousLocalLinkPress, onLocalLinkNavigate]);
 
     const handleLongPress = React.useCallback(() => {
         try {
@@ -233,6 +256,8 @@ const MarkdownLinkContext = React.createContext<{
     sessionId?: string;
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
+    onAmbiguousLocalLinkPress?: (target: ResolvedLocalLinkTarget) => void;
+    onLocalLinkNavigate?: (href: string) => void;
 }>({});
 
 const MarkdownImageContext = React.createContext<(url: string, slot: string, alt?: string) => void>(() => {});
@@ -729,12 +754,60 @@ function RenderSpans(props: { spans: MarkdownSpan[], baseStyle?: any, isHeader?:
                     sessionWorkingDirectory: linkContext.sessionWorkingDirectory,
                     sessionHomeDirectory: linkContext.sessionHomeDirectory,
                 });
+                const cacheableLocalTarget =
+                    link.localPath && !link.localPath.hasLineRef && link.localPath.kind !== 'directory'
+                        ? link.localPath
+                        : null;
+                const cachedRenderKind = cacheableLocalTarget
+                    ? getCachedLocalPathKind(cacheableLocalTarget.sessionId, cacheableLocalTarget.path)
+                    : null;
+                const effectiveHref =
+                    cacheableLocalTarget && cachedRenderKind === 'directory'
+                        ? cacheableLocalTarget.browserHref
+                        : link.href;
                 return (
                     <Link
                         key={index}
-                        href={link.href as any}
+                        href={effectiveHref as any}
                         target={link.target}
                         style={style.linkWrapper}
+                        onPress={cacheableLocalTarget
+                            ? (event: any) => {
+                                const nativeEvent = event?.nativeEvent ?? event;
+                                if (
+                                    nativeEvent?.metaKey ||
+                                    nativeEvent?.ctrlKey ||
+                                    nativeEvent?.shiftKey ||
+                                    nativeEvent?.altKey ||
+                                    (typeof nativeEvent?.button === 'number' && nativeEvent.button !== 0)
+                                ) {
+                                    return;
+                                }
+                                // Read fresh cache on press so corrected targets take effect even if MarkdownView did not re-render.
+                                const latestCachedKind = getCachedLocalPathKind(
+                                    cacheableLocalTarget.sessionId,
+                                    cacheableLocalTarget.path,
+                                );
+                                if (latestCachedKind === 'directory') {
+                                    if (effectiveHref !== cacheableLocalTarget.browserHref) {
+                                        event?.preventDefault?.();
+                                        linkContext.onLocalLinkNavigate?.(cacheableLocalTarget.browserHref);
+                                    }
+                                    return;
+                                }
+                                if (latestCachedKind === 'file') {
+                                    if (effectiveHref !== cacheableLocalTarget.fileHref) {
+                                        event?.preventDefault?.();
+                                        linkContext.onLocalLinkNavigate?.(cacheableLocalTarget.fileHref);
+                                    }
+                                    return;
+                                }
+                                if (cacheableLocalTarget.kind === 'ambiguous' && linkContext.onAmbiguousLocalLinkPress) {
+                                    event?.preventDefault?.();
+                                    linkContext.onAmbiguousLocalLinkPress(cacheableLocalTarget);
+                                }
+                            }
+                            : undefined}
                     >
                         <Text style={[style.link, spanStyles]}>{span.text}</Text>
                     </Link>

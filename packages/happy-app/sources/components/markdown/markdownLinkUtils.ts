@@ -177,6 +177,61 @@ export function joinPosixPath(basePath: string, relativePath: string): string {
     return `/${combined.join('/')}`;
 }
 
+export type LocalPathKind = 'directory' | 'file' | 'ambiguous';
+
+export interface ResolvedLocalLinkTarget {
+    sessionId: string;
+    path: string;
+    kind: LocalPathKind;
+    hasLineRef: boolean;
+    browserHref: string;
+    fileHref: string;
+}
+
+const LIKELY_FILE_EXTENSION = /^[a-zA-Z][a-zA-Z0-9]{0,9}$/;
+
+export function normalizeLocalTargetPath(path: string): string {
+    const normalized = normalizeDirectoryPath(path);
+    if (normalized) return normalized;
+    const trimmed = path.trim();
+    return trimmed.replace(/\/+$/, '') || trimmed;
+}
+
+export function classifyLocalPathKind(args: {
+    rawPath: string;
+    line?: number;
+    column?: number;
+}): LocalPathKind {
+    if (args.line || args.column) {
+        return 'file';
+    }
+    const trimmed = args.rawPath.trim();
+    if (/[\\/]$/.test(trimmed)) {
+        return 'directory';
+    }
+    const normalized = normalizeSlashes(trimmed);
+    const basename = normalized.split('/').pop() || '';
+    if (!basename) {
+        return 'directory';
+    }
+    // Dotfiles / dotdirs like `.github` or `.env` are ambiguous because both are common.
+    const dotIndex = basename.lastIndexOf('.');
+    if (dotIndex <= 0) {
+        return 'ambiguous';
+    }
+    const ext = basename.slice(dotIndex + 1);
+    return LIKELY_FILE_EXTENSION.test(ext) ? 'file' : 'ambiguous';
+}
+
+export function buildSessionBrowserHref(args: {
+    sessionId: string;
+    directoryPath: string;
+}): string {
+    const normalized = normalizeLocalTargetPath(args.directoryPath);
+    const encodedPath = encodeURIComponent(encodeFilePathForRoute(normalized));
+    return `/session/${args.sessionId}/browser?path=${encodedPath}`;
+}
+
 export function buildSessionFileHref(args: {
     sessionId: string;
     filePath: string;
@@ -190,12 +245,48 @@ export function buildSessionFileHref(args: {
     return `/session/${args.sessionId}/file?${queryParams.join('&')}`;
 }
 
+function buildResolvedLocalLink(args: {
+    sessionId: string;
+    rawPath: string;
+    resolvedPath: string;
+    line?: number;
+    column?: number;
+}): { href: string; localPath: ResolvedLocalLinkTarget } {
+    const kind = classifyLocalPathKind({
+        rawPath: args.rawPath,
+        line: args.line,
+        column: args.column,
+    });
+    const normalizedDirPath = normalizeLocalTargetPath(args.resolvedPath);
+    const browserHref = buildSessionBrowserHref({
+        sessionId: args.sessionId,
+        directoryPath: normalizedDirPath,
+    });
+    const fileHref = buildSessionFileHref({
+        sessionId: args.sessionId,
+        filePath: args.resolvedPath,
+        line: args.line,
+        column: args.column,
+    });
+    return {
+        href: kind === 'directory' ? browserHref : fileHref,
+        localPath: {
+            sessionId: args.sessionId,
+            path: normalizedDirPath,
+            kind,
+            hasLineRef: Boolean(args.line || args.column),
+            browserHref,
+            fileHref,
+        },
+    };
+}
+
 export function resolveMarkdownLink(args: {
     rawUrl: string;
     sessionId?: string;
     sessionWorkingDirectory?: string | null;
     sessionHomeDirectory?: string | null;
-}): { href: string; target?: '_blank' } {
+}): { href: string; target?: '_blank'; localPath?: ResolvedLocalLinkTarget } {
     const trimmed = args.rawUrl.trim();
     if (!trimmed) {
         return { href: args.rawUrl };
@@ -215,14 +306,13 @@ export function resolveMarkdownLink(args: {
                 sessionHomeDirectory: args.sessionHomeDirectory,
                 isFileUrl,
             })) {
-                return {
-                    href: buildSessionFileHref({
-                        sessionId: args.sessionId,
-                        filePath: parsed.filePath,
-                        line: parsed.line,
-                        column: parsed.column,
-                    }),
-                };
+                return buildResolvedLocalLink({
+                    sessionId: args.sessionId,
+                    rawPath: parsed.filePath,
+                    resolvedPath: parsed.filePath,
+                    line: parsed.line,
+                    column: parsed.column,
+                });
             }
         }
         return { href: trimmed };
@@ -235,28 +325,26 @@ export function resolveMarkdownLink(args: {
             sessionWorkingDirectory: args.sessionWorkingDirectory,
             sessionHomeDirectory: args.sessionHomeDirectory,
         })) {
-            return {
-                href: buildSessionFileHref({
-                    sessionId: args.sessionId,
-                    filePath: expanded,
-                    line: parsed.line,
-                    column: parsed.column,
-                }),
-            };
+            return buildResolvedLocalLink({
+                sessionId: args.sessionId,
+                rawPath: parsed.filePath,
+                resolvedPath: expanded,
+                line: parsed.line,
+                column: parsed.column,
+            });
         }
     }
 
     if (args.sessionId && args.sessionWorkingDirectory && isLikelyRelativeFilePath(trimmed)) {
         const parsed = parseLocalFileReference(trimmed);
         const absolutePath = joinPosixPath(args.sessionWorkingDirectory, parsed.filePath);
-        return {
-            href: buildSessionFileHref({
-                sessionId: args.sessionId,
-                filePath: absolutePath,
-                line: parsed.line,
-                column: parsed.column,
-            }),
-        };
+        return buildResolvedLocalLink({
+            sessionId: args.sessionId,
+            rawPath: parsed.filePath,
+            resolvedPath: absolutePath,
+            line: parsed.line,
+            column: parsed.column,
+        });
     }
 
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {

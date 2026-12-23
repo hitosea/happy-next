@@ -121,6 +121,10 @@ export function mermaidSizeCacheStorage(): PersistedCacheStorage {
     return mmkvCacheStorage('mermaid-size-cache-v1');
 }
 
+export function localPathKindCacheStorage(): PersistedCacheStorage {
+    return mmkvCacheStorage('local-path-kind-cache-v1');
+}
+
 export type NewSessionAgentType = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'deepseek' | 'qoder';
 export type NewSessionSessionType = 'simple' | 'worktree';
 

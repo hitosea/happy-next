@@ -1,15 +1,15 @@
 import * as React from 'react';
 import { View, ActivityIndicator, Platform, Pressable, ScrollView, TextInput } from 'react-native';
-import { useRoute, useFocusEffect } from '@react-navigation/native';
-import { useRouter, Stack } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
+import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '@/components/StyledText';
 import { Item } from '@/components/Item';
 import { ItemList } from '@/components/ItemList';
 import { Typography } from '@/constants/Typography';
 import { SearchField } from '@/components/SearchField';
-import { sessionListDirectory, sessionBash } from '@/sync/ops';
-import { getSession } from '@/sync/storage';
+import { machineBash, sessionBash, type DirectoryEntry } from '@/sync/ops';
+import { useSession } from '@/sync/storage';
 import { useUnistyles, StyleSheet } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
 import { FileIcon } from '@/components/FileIcon';
@@ -21,13 +21,25 @@ import { showCopiedToast } from '@/components/Toast';
 import { softHeaderOptions, useSoftHeaderInset } from '@/components/navigation/softHeader';
 import { HeaderActionButton } from '@/components/NativeMenu';
 import { isRunningOnMac } from '@/utils/platform';
-
-interface DirectoryEntry {
-    name: string;
-    type: 'file' | 'directory' | 'other';
-    size?: number;
-    modified?: number;
-}
+import {
+    buildSessionFileHref,
+    encodeFilePathForRoute,
+    isPathInsideDirectory,
+    normalizeLocalTargetPath,
+} from '@/components/markdown/markdownLinkUtils';
+import {
+    buildDirectoryBreadcrumbs,
+    consumePrefetchedDirectory,
+    decodeRoutePathParam,
+    getParentDirectoryPath,
+    isNotDirectoryError,
+    joinDirectoryEntryPath,
+    listSessionOrExternalDirectory,
+    rememberLocalPathKind,
+} from '@/utils/sessionDirectoryNavigation';
+import { isFileOutsideSessionWorkspace, resolveFileReadTarget } from '@/utils/sessionFileAccess';
+import { getWorkspaceRepos } from '@/utils/workspaceRepos';
+import { shellEscape } from '@/utils/shellEscape';
 
 interface SearchResult {
     relativePath: string;
@@ -56,18 +68,30 @@ function parseGlobalResults(stdout: string): SearchResult[] {
 export default function BrowserScreen() {
     const softHeaderInset = useSoftHeaderInset();
     const useNativeSoftHeader = Platform.OS === 'ios' && !isRunningOnMac();
-    const route = useRoute();
+    const params = useLocalSearchParams<{ id: string; path?: string }>();
     const router = useRouter();
-    const sessionId = (route.params! as any).id as string;
+    const sessionId = Array.isArray(params.id) ? params.id[0] : params.id;
     const { theme } = useUnistyles();
 
-    const session = getSession(sessionId);
-    const rootPath = session?.metadata?.path || '';
+    const session = useSession(sessionId);
+    const rootPath = session?.metadata?.path ? normalizeLocalTargetPath(session.metadata.path) : '';
+    const homeDir = session?.metadata?.homeDir ?? null;
+    const workspaceRepos = React.useMemo(() => getWorkspaceRepos(session?.metadata), [session?.metadata]);
+    const requestedPath = React.useMemo(() => {
+        const decoded = decodeRoutePathParam(params.path);
+        return decoded ? normalizeLocalTargetPath(decoded) : '';
+    }, [params.path]);
+    const startedExternal = React.useMemo(
+        () => Boolean(requestedPath) && isFileOutsideSessionWorkspace(requestedPath, rootPath, workspaceRepos),
+        [requestedPath, rootPath, workspaceRepos]
+    );
+    const preferWorkspaceRoot = !startedExternal;
 
-    const [currentPath, setCurrentPath] = React.useState(rootPath);
+    const [currentPath, setCurrentPath] = React.useState(requestedPath || rootPath);
     const [entries, setEntries] = React.useState<DirectoryEntry[]>([]);
     const [isLoading, setIsLoading] = React.useState(true);
     const [error, setError] = React.useState<string | null>(null);
+    const hasLoadedOnceRef = React.useRef(false);
 
     // Search state
     const [searchActive, setSearchActive] = React.useState(false);
@@ -77,17 +101,27 @@ export default function BrowserScreen() {
     const searchInputRef = React.useRef<TextInput>(null);
 
     const loadDirectory = React.useCallback(async (path: string, silent?: boolean): Promise<boolean> => {
+        const normalizedPath = normalizeLocalTargetPath(path);
         if (!silent) setIsLoading(true);
         setError(null);
         try {
-            const response = await sessionListDirectory(sessionId, path);
+            const response = await listSessionOrExternalDirectory(sessionId, normalizedPath);
             if (response.success && response.entries) {
+                rememberLocalPathKind(sessionId, normalizedPath, 'directory');
                 setEntries(response.entries);
-                setCurrentPath(path);
-                if (rootPath && path.startsWith(rootPath)) {
-                    saveBrowserLastPath(rootPath, path);
+                setCurrentPath(normalizedPath);
+                hasLoadedOnceRef.current = true;
+                if (preferWorkspaceRoot && rootPath && isPathInsideDirectory(normalizedPath, rootPath)) {
+                    saveBrowserLastPath(rootPath, normalizedPath);
                 }
                 return true;
+            } else if (isNotDirectoryError(response.error)) {
+                rememberLocalPathKind(sessionId, normalizedPath, 'file');
+                router.replace(buildSessionFileHref({
+                    sessionId,
+                    filePath: normalizedPath,
+                }) as any);
+                return false;
             } else {
                 setError(response.error || t('browser.failedToLoad'));
                 return false;
@@ -98,16 +132,33 @@ export default function BrowserScreen() {
         } finally {
             if (!silent) setIsLoading(false);
         }
-    }, [sessionId, rootPath]);
+    }, [sessionId, rootPath, preferWorkspaceRoot, router]);
 
     React.useEffect(() => {
         let cancelled = false;
 
         const loadInitialDirectory = async () => {
+            if (requestedPath) {
+                const prefetched = consumePrefetchedDirectory(sessionId, requestedPath);
+                if (prefetched) {
+                    setEntries(prefetched);
+                    setCurrentPath(requestedPath);
+                    setError(null);
+                    setIsLoading(false);
+                    hasLoadedOnceRef.current = true;
+                    if (preferWorkspaceRoot && rootPath && isPathInsideDirectory(requestedPath, rootPath)) {
+                        saveBrowserLastPath(rootPath, requestedPath);
+                    }
+                    return;
+                }
+                await loadDirectory(requestedPath);
+                return;
+            }
+
             if (!rootPath) return;
 
             const cachedPath = loadBrowserLastPath(rootPath);
-            const initialPath = cachedPath && cachedPath.startsWith(rootPath) ? cachedPath : rootPath;
+            const initialPath = cachedPath && isPathInsideDirectory(cachedPath, rootPath) ? cachedPath : rootPath;
             const ok = await loadDirectory(initialPath);
             if (!ok && !cancelled && initialPath !== rootPath) {
                 await loadDirectory(rootPath);
@@ -119,20 +170,30 @@ export default function BrowserScreen() {
         return () => {
             cancelled = true;
         };
-    }, [rootPath, loadDirectory]);
+    }, [sessionId, requestedPath, rootPath, preferWorkspaceRoot, loadDirectory]);
 
     // Refresh silently when screen is focused (after returning from file view)
     useFocusEffect(
         React.useCallback(() => {
-            if (entries.length > 0) {
+            if (hasLoadedOnceRef.current && currentPath) {
                 loadDirectory(currentPath, true);
             }
-        }, [entries.length, currentPath, loadDirectory])
+        }, [currentPath, loadDirectory])
+    );
+
+    const searchBasePath = preferWorkspaceRoot ? (rootPath || currentPath) : currentPath;
+    const searchReadTarget = React.useMemo(
+        () => resolveFileReadTarget({
+            filePath: searchBasePath,
+            session: session ? { accessLevel: session.accessLevel, metadata: session.metadata } : null,
+            workspaceRepos,
+        }),
+        [searchBasePath, session?.accessLevel, session?.metadata, workspaceRepos]
     );
 
     // Global file search with debounce
     React.useEffect(() => {
-        if (!searchQuery || searchQuery.length < 2 || !rootPath) {
+        if (!searchQuery || searchQuery.length < 2 || !searchBasePath) {
             setGlobalResults([]);
             setIsSearching(false);
             return;
@@ -141,11 +202,16 @@ export default function BrowserScreen() {
         setIsSearching(true);
         const timer = setTimeout(async () => {
             try {
-                const response = await sessionBash(sessionId, {
-                    command: `find . -type f -iname "*${searchQuery.replace(/"/g, '')}*" -not -path "*/node_modules/*" -not -path "*/.git/*" 2>/dev/null | head -100`,
-                    cwd: rootPath,
-                    timeout: 10000,
-                });
+                const command = `find . -type f -iname ${shellEscape(`*${searchQuery}*`)} -not -path "*/node_modules/*" -not -path "*/.git/*" 2>/dev/null | head -100`;
+                const response = searchReadTarget.isExternal
+                    ? (searchReadTarget.machineId
+                        ? await machineBash(searchReadTarget.machineId, command, searchBasePath)
+                        : { success: false, stdout: '' })
+                    : await sessionBash(sessionId, {
+                        command,
+                        cwd: searchBasePath,
+                        timeout: 10000,
+                    });
                 if (response.success && response.stdout) {
                     setGlobalResults(parseGlobalResults(response.stdout));
                 } else {
@@ -159,37 +225,41 @@ export default function BrowserScreen() {
         }, 300);
 
         return () => clearTimeout(timer);
-    }, [searchQuery, sessionId, rootPath]);
+    }, [searchQuery, sessionId, searchBasePath, searchReadTarget]);
 
     const navigateTo = React.useCallback((path: string) => {
         loadDirectory(path);
     }, [loadDirectory]);
 
     const handleEntryPress = React.useCallback((entry: DirectoryEntry) => {
-        const fullPath = `${currentPath}/${entry.name}`;
+        const fullPath = joinDirectoryEntryPath(currentPath, entry.name);
         if (entry.type === 'directory') {
             navigateTo(fullPath);
         } else {
-            const encodedPath = btoa(
-                new TextEncoder().encode(fullPath).reduce((s, b) => s + String.fromCharCode(b), '')
-            );
+            const encodedPath = encodeFilePathForRoute(fullPath);
             router.push(`/session/${sessionId}/file?path=${encodeURIComponent(encodedPath)}`);
         }
     }, [currentPath, navigateTo, router, sessionId]);
 
     const handleSearchResultPress = React.useCallback((result: SearchResult) => {
-        const fullPath = `${rootPath}/${result.relativePath}`;
-        const encodedPath = btoa(
-            new TextEncoder().encode(fullPath).reduce((s, b) => s + String.fromCharCode(b), '')
-        );
+        const fullPath = joinDirectoryEntryPath(searchBasePath, result.relativePath);
+        const encodedPath = encodeFilePathForRoute(fullPath);
         router.push(`/session/${sessionId}/file?path=${encodeURIComponent(encodedPath)}`);
-    }, [rootPath, router, sessionId]);
+    }, [searchBasePath, router, sessionId]);
+
+    const parentPath = React.useMemo(() => {
+        const parent = getParentDirectoryPath(currentPath);
+        if (!parent) return null;
+        if (preferWorkspaceRoot && rootPath && !isPathInsideDirectory(parent, rootPath)) {
+            return null;
+        }
+        return parent;
+    }, [currentPath, preferWorkspaceRoot, rootPath]);
 
     const handleNavigateUp = React.useCallback(() => {
-        if (currentPath === rootPath) return;
-        const parentPath = currentPath.substring(0, currentPath.lastIndexOf('/')) || rootPath;
+        if (!parentPath) return;
         navigateTo(parentPath);
-    }, [currentPath, rootPath, navigateTo]);
+    }, [parentPath, navigateTo]);
 
     const handleCopyCurrentPath = React.useCallback(async () => {
         if (!currentPath) return;
@@ -218,25 +288,17 @@ export default function BrowserScreen() {
     }, [entries, searchQuery]);
 
     // Breadcrumb segments
-    const breadcrumbs = React.useMemo(() => {
-        if (!rootPath || !currentPath.startsWith(rootPath)) return [];
-        const relativePath = currentPath.substring(rootPath.length);
-        const projectName = rootPath.split('/').pop() || rootPath;
-        const segments: { label: string; path: string }[] = [
-            { label: projectName, path: rootPath },
-        ];
-        if (relativePath) {
-            const parts = relativePath.split('/').filter(Boolean);
-            let accumulated = rootPath;
-            for (const part of parts) {
-                accumulated += '/' + part;
-                segments.push({ label: part, path: accumulated });
-            }
-        }
-        return segments;
-    }, [currentPath, rootPath]);
+    const breadcrumbs = React.useMemo(
+        () => buildDirectoryBreadcrumbs({
+            currentPath,
+            rootPath,
+            homeDir,
+            preferWorkspaceRoot,
+        }),
+        [currentPath, rootPath, homeDir, preferWorkspaceRoot]
+    );
 
-    const isAtRoot = currentPath === rootPath;
+    const canNavigateUp = parentPath !== null;
     const breadcrumbRef = React.useRef<ScrollView>(null);
 
     // Auto-scroll breadcrumb to end when path changes
@@ -293,7 +355,7 @@ export default function BrowserScreen() {
                     >
                         {breadcrumbs.map((segment, index) => (
                             <React.Fragment key={segment.path}>
-                            {index > 0 && (
+                            {index > 0 && breadcrumbs[index - 1].label !== '/' && (
                                 <Text
                                     style={{
                                         fontSize: 14,
@@ -444,16 +506,26 @@ export default function BrowserScreen() {
                         )}
                     </>
                 ) : entries.length === 0 ? (
-                    <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 40 }}>
-                        <Ionicons name="folder-open-outline" size={48} color={theme.colors.textSecondary} />
-                        <Text style={{ fontSize: 16, color: theme.colors.textSecondary, textAlign: 'center', marginTop: 16, ...Typography.default() }}>
-                            {t('browser.emptyDirectory')}
-                        </Text>
-                    </View>
+                    <>
+                        {canNavigateUp && (
+                            <Item
+                                title=""
+                                icon={<Text style={{ fontSize: 22, color: theme.colors.textSecondary, fontWeight: '800', width: 29, textAlign: 'center' }}>..</Text>}
+                                onPress={handleNavigateUp}
+                                showDivider={false}
+                            />
+                        )}
+                        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 40 }}>
+                            <Ionicons name="folder-open-outline" size={48} color={theme.colors.textSecondary} />
+                            <Text style={{ fontSize: 16, color: theme.colors.textSecondary, textAlign: 'center', marginTop: 16, ...Typography.default() }}>
+                                {t('browser.emptyDirectory')}
+                            </Text>
+                        </View>
+                    </>
                 ) : (
                     <>
                         {/* Parent directory entry */}
-                        {!isAtRoot && (
+                        {canNavigateUp && (
                             <Item
                                 title=""
                                 icon={<Text style={{ fontSize: 22, color: theme.colors.textSecondary, fontWeight: '800', width: 29, textAlign: 'center' }}>..</Text>}
