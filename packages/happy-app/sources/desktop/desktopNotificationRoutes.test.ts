@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
     clearDesktopNotificationRoutes,
+    encodeDesktopNoticeRoute,
+    parseDesktopNotificationTarget,
     rememberDesktopNotificationRoute,
     resolveDesktopNotificationRoute,
+    resolveDesktopNotificationTarget,
 } from './desktopNotificationRoutes';
 
 function createMemoryStorage(initialValues: Record<string, string> = {}) {
@@ -50,5 +53,16 @@ describe('desktop notification routes', () => {
 
         expect(() => rememberDesktopNotificationRoute(42, 'session-42', unavailableStorage)).not.toThrow();
         expect(() => clearDesktopNotificationRoutes(unavailableStorage)).not.toThrow();
+    });
+
+    it('encodes and resolves inbox notice routes separately from session routes', () => {
+        const storage = createMemoryStorage();
+        const encoded = encodeDesktopNoticeRoute('notice-99');
+
+        rememberDesktopNotificationRoute(99, encoded, storage);
+
+        expect(parseDesktopNotificationTarget(encoded)).toEqual({ kind: 'notice', noticeId: 'notice-99' });
+        expect(resolveDesktopNotificationTarget(99, storage)).toEqual({ kind: 'notice', noticeId: 'notice-99' });
+        expect(parseDesktopNotificationTarget('session-7')).toEqual({ kind: 'session', sessionId: 'session-7' });
     });
 });

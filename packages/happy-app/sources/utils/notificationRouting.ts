@@ -1,5 +1,7 @@
 import {
+    getExpoNotificationNoticeId,
     getExpoNotificationSessionId,
+    getNotificationNoticeId,
     getNotificationSessionId,
     type ExpoNotificationLike,
 } from './notificationData';
@@ -20,10 +22,9 @@ export interface DooPushClickMessageLike {
     data?: unknown;
 }
 
-export interface NotificationNavigationTarget {
-    sessionId: string;
-    dedupeId: string | null;
-}
+export type NotificationNavigationTarget =
+    | { kind: 'session'; sessionId: string; dedupeId: string | null }
+    | { kind: 'notice'; noticeId: string; dedupeId: string | null };
 
 export interface NotificationNavigationTracker {
     claim(sessionId: string, dedupeId?: string | null, now?: number): boolean;
@@ -89,8 +90,9 @@ export function extractExpoNotificationTarget(
         return null;
     }
 
-    const sessionId = getExpoNotificationSessionId(response.notification);
-    if (!sessionId) {
+    const noticeId = getExpoNotificationNoticeId(response.notification);
+    const sessionId = noticeId ? null : getExpoNotificationSessionId(response.notification);
+    if (!noticeId && !sessionId) {
         return null;
     }
 
@@ -99,7 +101,10 @@ export function extractExpoNotificationTarget(
         ? `expo:${requestId}:${response.actionIdentifier}`
         : null;
 
-    return { sessionId, dedupeId };
+    if (noticeId) {
+        return { kind: 'notice', noticeId, dedupeId };
+    }
+    return { kind: 'session', sessionId: sessionId!, dedupeId };
 }
 
 export function extractDooPushNotificationTarget(
@@ -109,16 +114,54 @@ export function extractDooPushNotificationTarget(
         return null;
     }
 
-    const sessionId = getNotificationSessionId(message.data ?? message);
-    if (!sessionId) {
+    const source = message.data ?? message;
+    const noticeId = getNotificationNoticeId(source);
+    const sessionId = noticeId ? null : getNotificationSessionId(source);
+    if (!noticeId && !sessionId) {
         return null;
     }
 
     const rawId = message.messageId || message.pushLogId || message.dedupKey || null;
-    return {
-        sessionId,
-        dedupeId: rawId ? `doopush:${rawId}` : null,
-    };
+    const dedupeId = rawId ? `doopush:${rawId}` : null;
+    if (noticeId) {
+        return { kind: 'notice', noticeId, dedupeId };
+    }
+    return { kind: 'session', sessionId: sessionId!, dedupeId };
+}
+
+export function getNoticeIdFromPath(pathname: string | null | undefined): string | null {
+    if (!pathname) {
+        return null;
+    }
+    const match = pathname.match(/\/inbox\/notice\/([^/?#]+)/);
+    if (!match) {
+        return null;
+    }
+    try {
+        const candidate = decodeURIComponent(match[1]);
+        return candidate || null;
+    } catch {
+        return null;
+    }
+}
+
+export function isViewingNotice(
+    pathname: string | null | undefined,
+    noticeId: string,
+): boolean {
+    if (!pathname || !noticeId) {
+        return false;
+    }
+    const cleanPath = pathname.split(/[?#]/)[0]?.replace(/\/+$/, '') ?? '';
+    const match = cleanPath.match(/^\/inbox\/notice\/([^/]+)$/);
+    if (!match) {
+        return false;
+    }
+    try {
+        return decodeURIComponent(match[1]) === noticeId;
+    } catch {
+        return false;
+    }
 }
 
 export function getSessionIdFromPath(pathname: string | null | undefined): string | null {

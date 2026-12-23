@@ -165,7 +165,7 @@ export const it: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Posta vuota',
         emptyDescription: 'Connettiti con amici per iniziare a condividere sessioni',
-        updates: 'Aggiornamenti',
+        notifications: 'Notifiche',
         deleteNotification: 'Elimina notifica',
     },
 
@@ -2782,6 +2782,7 @@ export const it: TranslationStructure = {
         friendAcceptedGeneric: 'Richiesta di amicizia accettata',
         noticeDetail: 'Avviso',
         noticeNotFound: 'Avviso non trovato',
+        openSession: 'Apri sessione',
     },
 
     duplicate: {

@@ -3,7 +3,9 @@ import {
     createNotificationNavigationTracker,
     extractDooPushNotificationTarget,
     extractExpoNotificationTarget,
+    getNoticeIdFromPath,
     getSessionIdFromPath,
+    isViewingNotice,
     isViewingSessionChat,
 } from './notificationRouting';
 
@@ -29,8 +31,38 @@ describe('extractExpoNotificationTarget', () => {
         }, DEFAULT_ACTION);
 
         expect(target).toEqual({
+            kind: 'session',
             sessionId: 'sess-ios-1',
             dedupeId: `expo:apns-req-1:${DEFAULT_ACTION}`,
+        });
+    });
+
+    it('prefers noticeId over sessionId for inbox_notice notifications', () => {
+        const target = extractExpoNotificationTarget({
+            actionIdentifier: DEFAULT_ACTION,
+            notification: {
+                request: {
+                    identifier: 'apns-notice-1',
+                    content: { data: null },
+                    trigger: {
+                        type: 'push',
+                        payload: {
+                            action: 'open_page',
+                            data: JSON.stringify({
+                                type: 'inbox_notice',
+                                noticeId: 'notice-42',
+                                sessionId: 'sess-ignored',
+                            }),
+                        },
+                    },
+                },
+            },
+        }, DEFAULT_ACTION);
+
+        expect(target).toEqual({
+            kind: 'notice',
+            noticeId: 'notice-42',
+            dedupeId: `expo:apns-notice-1:${DEFAULT_ACTION}`,
         });
     });
 
@@ -65,6 +97,7 @@ describe('extractDooPushNotificationTarget', () => {
                 data: JSON.stringify({ sessionId: 'sess-oem-1' }),
             },
         })).toEqual({
+            kind: 'session',
             sessionId: 'sess-oem-1',
             dedupeId: 'doopush:log-100',
         });
@@ -75,8 +108,20 @@ describe('extractDooPushNotificationTarget', () => {
                 data: JSON.stringify({ sessionId: 'sess-oem-2' }),
             },
         })).toEqual({
+            kind: 'session',
             sessionId: 'sess-oem-2',
             dedupeId: 'doopush:dedup-only',
+        });
+
+        expect(extractDooPushNotificationTarget({
+            pushLogId: 'log-notice',
+            data: {
+                data: JSON.stringify({ type: 'inbox_notice', noticeId: 'notice-oem-1', sessionId: 'sess-1' }),
+            },
+        })).toEqual({
+            kind: 'notice',
+            noticeId: 'notice-oem-1',
+            dedupeId: 'doopush:log-notice',
         });
     });
 });
@@ -117,5 +162,14 @@ describe('getSessionIdFromPath & isViewingSessionChat', () => {
         expect(isViewingSessionChat('/session/sess-123/files', 'sess-123')).toBe(false);
         expect(isViewingSessionChat('/session/other', 'sess-123')).toBe(false);
         expect(isViewingSessionChat('/', 'sess-123')).toBe(false);
+    });
+
+    it('extracts and matches notice routes', () => {
+        expect(getNoticeIdFromPath('/inbox/notice/notice-1')).toBe('notice-1');
+        expect(getNoticeIdFromPath('/inbox/notice/notice%3A1?foo=1')).toBe('notice:1');
+        expect(getNoticeIdFromPath('/inbox')).toBeNull();
+        expect(isViewingNotice('/inbox/notice/notice-1', 'notice-1')).toBe(true);
+        expect(isViewingNotice('/inbox/notice/notice%3A1', 'notice:1')).toBe(true);
+        expect(isViewingNotice('/inbox/notice/notice-2', 'notice-1')).toBe(false);
     });
 });

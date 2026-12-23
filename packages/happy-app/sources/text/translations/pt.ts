@@ -165,7 +165,7 @@ export const pt: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Caixa de entrada vazia',
         emptyDescription: 'Conecte-se com amigos para começar a compartilhar sessões',
-        updates: 'Atualizações',
+        notifications: 'Notificações',
         deleteNotification: 'Excluir notificação',
     },
 
@@ -2800,6 +2800,7 @@ export const pt: TranslationStructure = {
         friendAcceptedGeneric: 'Pedido de amizade aceito',
         noticeDetail: 'Aviso',
         noticeNotFound: 'Aviso no encontrado',
+        openSession: 'Abrir sessão',
     },
 
     wizard: {

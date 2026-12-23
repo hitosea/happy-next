@@ -11,11 +11,21 @@ export type DesktopPermissionRequestEvent = {
     toolName: string;
 };
 
+export type DesktopFeedNoticeEvent = {
+    id: string;
+    title: string;
+    body: string;
+    sessionId?: string | null;
+    urgency?: 'normal' | 'urgent';
+};
+
 type DesktopMessageListener = (event: DesktopMessageEvent) => void;
 type DesktopPermissionRequestListener = (event: DesktopPermissionRequestEvent) => void;
+type DesktopFeedNoticeListener = (event: DesktopFeedNoticeEvent) => void;
 
 const messageListeners = new Set<DesktopMessageListener>();
 const permissionRequestListeners = new Set<DesktopPermissionRequestListener>();
+const feedNoticeListeners = new Set<DesktopFeedNoticeListener>();
 
 export function emitDesktopMessages(event: DesktopMessageEvent): void {
     for (const listener of messageListeners) {
@@ -37,4 +47,15 @@ export function emitDesktopPermissionRequest(event: DesktopPermissionRequestEven
 export function subscribeToDesktopPermissionRequests(listener: DesktopPermissionRequestListener): () => void {
     permissionRequestListeners.add(listener);
     return () => permissionRequestListeners.delete(listener);
+}
+
+export function emitDesktopFeedNotice(event: DesktopFeedNoticeEvent): void {
+    for (const listener of feedNoticeListeners) {
+        listener(event);
+    }
+}
+
+export function subscribeToDesktopFeedNotices(listener: DesktopFeedNoticeListener): () => void {
+    feedNoticeListeners.add(listener);
+    return () => feedNoticeListeners.delete(listener);
 }

@@ -73,6 +73,40 @@ interface DooPushSendResult {
     status?: number
 }
 
+export interface PushSendOptions {
+    /** Bypass per-session Do Not Disturb mute checks (e.g. explicit `happy notify` alerts). */
+    bypassMute?: boolean
+}
+
+export interface PushSendResult {
+    attempted: boolean
+    suppressed: boolean
+    expoCount: number
+    dooPushDeviceCount: number
+    dooPushAccepted: boolean | null
+}
+
+export interface InboxNoticeRequest {
+    title?: string
+    message: string
+    urgency?: 'normal' | 'urgent'
+    repeatKey?: string
+    push?: boolean
+    sessionId?: string
+    sessionName?: string
+    allowMissingFeedEndpoint?: boolean
+}
+
+export interface InboxNoticeResult {
+    noticeId: string | null
+    sessionId?: string
+    title: string
+    message: string
+    urgency: 'normal' | 'urgent'
+    pushSent: boolean
+    createdAt: number
+}
+
 
 export class PushNotificationClient {
     private readonly token: string
@@ -304,79 +338,216 @@ export class PushNotificationClient {
     }
 
     /**
+     * Send a push notification to all registered devices for the user and await delivery.
+     */
+    async sendToAllDevicesAsync(
+        title: string,
+        body: string,
+        data?: Record<string, any>,
+        opts?: PushSendOptions,
+    ): Promise<PushSendResult> {
+        const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : null
+        const bypassMute = opts?.bypassMute === true || data?.bypassMute === true
+        if (!bypassMute && this.isSessionMuted(sessionId)) {
+            logger.debug(`[PUSH] Suppressing push notification for muted session ${sessionId}`)
+            return {
+                attempted: false,
+                suppressed: true,
+                expoCount: 0,
+                dooPushDeviceCount: 0,
+                dooPushAccepted: null,
+            }
+        }
+        logger.debug(`[PUSH] sendToAllDevices called with title: "${title}", body: "${body}"`)
+
+        try {
+            // Fetch push tokens and increment badge count in parallel
+            logger.debug('[PUSH] Fetching push tokens and incrementing badge...')
+            const [tokens, badgeCount] = await Promise.all([
+                this.fetchPushTokens(),
+                this.incrementBadgeCount()
+            ])
+            logger.debug(`[PUSH] Fetched ${tokens.length} push tokens, badge: ${badgeCount}`)
+
+            // Log token details for debugging
+            tokens.forEach((token, index) => {
+                logger.debug(`[PUSH] Using token ${index + 1}: id=${token.id}`)
+            })
+
+            if (tokens.length === 0) {
+                logger.debug('No push tokens found for user')
+                return {
+                    attempted: true,
+                    suppressed: false,
+                    expoCount: 0,
+                    dooPushDeviceCount: 0,
+                    dooPushAccepted: null,
+                }
+            }
+
+            const { expoTokens, dooPushTokens } = partitionPushTokens(tokens)
+            const category = pushCategoryOf(data)
+
+            const expoMessages: ExpoPushMessage[] = expoTokens.map((token, index) => {
+                logger.debug(`[PUSH] Creating Expo message ${index + 1}`)
+                return {
+                    to: token.token,
+                    title,
+                    body,
+                    data,
+                    channelId: 'default',
+                    sound: 'default',
+                    priority: 'high',
+                    badge: badgeCount,
+                    ...(category && { categoryId: category })
+                }
+            })
+
+            logger.debug(`[PUSH] Sending ${expoMessages.length} Expo and ${dooPushTokens.length} DooPush notifications...`)
+            const [, dooPushResult] = await Promise.all([
+                this.sendPushNotifications(expoMessages),
+                dooPushTokens.length > 0
+                    ? this.sendDooPushNotifications(title, body, data, badgeCount, category)
+                    : Promise.resolve(null)
+            ])
+            if (dooPushResult && !dooPushResult.accepted) {
+                const status = dooPushResult.status ? ` (HTTP ${dooPushResult.status})` : ''
+                if (expoTokens.length > 0) {
+                    logger.debug(`[PUSH] Push notifications completed with DooPush relay failure${status}`)
+                } else {
+                    logger.debug(`[PUSH] Push notifications failed: DooPush relay unavailable${status}`)
+                }
+            } else {
+                logger.debug('[PUSH] Push notifications sent successfully')
+            }
+
+            return {
+                attempted: true,
+                suppressed: false,
+                expoCount: expoMessages.length,
+                dooPushDeviceCount: dooPushResult?.deviceCount ?? 0,
+                dooPushAccepted: dooPushResult ? dooPushResult.accepted : null,
+            }
+        } catch (error) {
+            logger.debug('[PUSH] Error sending to all devices:', error)
+            return {
+                attempted: true,
+                suppressed: false,
+                expoCount: 0,
+                dooPushDeviceCount: 0,
+                dooPushAccepted: false,
+            }
+        }
+    }
+
+    /**
      * Send a push notification to all registered devices for the user
      * @param title - Notification title
      * @param body - Notification body
      * @param data - Additional data to send with the notification
      */
-    sendToAllDevices(title: string, body: string, data?: Record<string, any>): void {
-        const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : null
-        if (this.isSessionMuted(sessionId)) {
-            logger.debug(`[PUSH] Suppressing push notification for muted session ${sessionId}`)
-            return
-        }
-        logger.debug(`[PUSH] sendToAllDevices called with title: "${title}", body: "${body}"`);
+    sendToAllDevices(
+        title: string,
+        body: string,
+        data?: Record<string, any>,
+        opts?: PushSendOptions,
+    ): void {
+        void this.sendToAllDevicesAsync(title, body, data, opts)
+    }
 
-        // Execute async operations without awaiting
-        (async () => {
-            try {
-                // Fetch push tokens and increment badge count in parallel
-                logger.debug('[PUSH] Fetching push tokens and incrementing badge...')
-                const [tokens, badgeCount] = await Promise.all([
-                    this.fetchPushTokens(),
-                    this.incrementBadgeCount()
-                ])
-                logger.debug(`[PUSH] Fetched ${tokens.length} push tokens, badge: ${badgeCount}`)
+    /**
+     * Post an explicit Inbox notice and optionally send a penetrating push alert
+     * that bypasses per-session Do Not Disturb.
+     */
+    async sendInboxNotice(req: InboxNoticeRequest): Promise<InboxNoticeResult> {
+        const urgency: 'normal' | 'urgent' = req.urgency === 'urgent' ? 'urgent' : 'normal'
+        const sessionName = req.sessionName?.trim() || undefined
+        const title = (req.title?.trim() || sessionName || 'Happy Next').slice(0, 200)
+        const message = req.message.trim().slice(0, 4000)
+        const push = req.push !== false
+        const repeatKey = req.repeatKey?.trim() || undefined
 
-                // Log token details for debugging
-                tokens.forEach((token, index) => {
-                    logger.debug(`[PUSH] Using token ${index + 1}: id=${token.id}`)
-                })
+        let noticeId: string | null = null
+        let createdAt = Date.now()
 
-                if (tokens.length === 0) {
-                    logger.debug('No push tokens found for user')
-                    return
-                }
-
-                const { expoTokens, dooPushTokens } = partitionPushTokens(tokens)
-                const category = pushCategoryOf(data)
-
-                const expoMessages: ExpoPushMessage[] = expoTokens.map((token, index) => {
-                    logger.debug(`[PUSH] Creating Expo message ${index + 1}`)
-                    return {
-                        to: token.token,
-                        title,
-                        body,
-                        data,
-                        channelId: 'default',
-                        sound: 'default',
-                        priority: 'high',
-                        badge: badgeCount,
-                        ...(category && { categoryId: category })
-                    }
-                })
-
-                logger.debug(`[PUSH] Sending ${expoMessages.length} Expo and ${dooPushTokens.length} DooPush notifications...`)
-                const [, dooPushResult] = await Promise.all([
-                    this.sendPushNotifications(expoMessages),
-                    dooPushTokens.length > 0
-                        ? this.sendDooPushNotifications(title, body, data, badgeCount, category)
-                        : Promise.resolve(null)
-                ])
-                if (dooPushResult && !dooPushResult.accepted) {
-                    const status = dooPushResult.status ? ` (HTTP ${dooPushResult.status})` : ''
-                    if (expoTokens.length > 0) {
-                        logger.debug(`[PUSH] Push notifications completed with DooPush relay failure${status}`)
-                    } else {
-                        logger.debug(`[PUSH] Push notifications failed: DooPush relay unavailable${status}`)
-                    }
-                } else {
-                    logger.debug('[PUSH] Push notifications sent successfully')
-                }
-            } catch (error) {
-                logger.debug('[PUSH] Error sending to all devices:', error)
+        try {
+            const response = await axios.post<{ item?: { id: string; createdAt: number } }>(
+                `${this.baseUrl}/v1/feed/notice`,
+                {
+                    title,
+                    text: message,
+                    ...(repeatKey ? { repeatKey } : {}),
+                    badge: true,
+                    meta: {
+                        source: 'cli',
+                        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+                        ...(sessionName ? { sessionName } : {}),
+                        urgency,
+                        notifyDesktop: push,
+                        ...(req.sessionId
+                            ? {
+                                links: [{
+                                    label: sessionName ? `Open session: ${sessionName}` : 'Open session',
+                                    url: `/session/${encodeURIComponent(req.sessionId)}`,
+                                }],
+                            }
+                            : {}),
+                    },
+                },
+                {
+                    headers: {
+                        'Authorization': `Bearer ${this.token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    timeout: 15_000,
+                },
+            )
+            noticeId = response.data?.item?.id ?? null
+            createdAt = response.data?.item?.createdAt ?? createdAt
+            if (!noticeId && !req.allowMissingFeedEndpoint) {
+                throw new Error('Server did not return a created notice ID.')
             }
-        })()
+        } catch (error) {
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined
+            if (!(req.allowMissingFeedEndpoint && status === 404)) {
+                throw error
+            }
+        }
+
+        let pushSent = false
+        if (push) {
+            try {
+                const pushResult = await this.sendToAllDevicesAsync(
+                    title,
+                    message.slice(0, 2000),
+                    {
+                        type: noticeId ? 'inbox_notice' : 'cli_notify',
+                        ...(noticeId ? { noticeId } : {}),
+                        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+                        bypassMute: true,
+                        urgency,
+                        source: 'cli',
+                        timestamp: createdAt,
+                    },
+                    { bypassMute: true },
+                )
+                pushSent = pushResult.attempted
+                    && !pushResult.suppressed
+                    && (pushResult.expoCount > 0 || pushResult.dooPushAccepted === true)
+            } catch (error) {
+                logger.debug('[NOTIFY] Best-effort mobile push failed after creating inbox notice:', error)
+            }
+        }
+
+        return {
+            noticeId,
+            ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+            title,
+            message,
+            urgency,
+            pushSent,
+            createdAt,
+        }
     }
 
     /**

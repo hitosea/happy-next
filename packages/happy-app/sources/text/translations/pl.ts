@@ -176,7 +176,7 @@ export const pl: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Pusta skrzynka',
         emptyDescription: 'Połącz się z przyjaciółmi, aby zacząć udostępniać sesje',
-        updates: 'Aktualizacje',
+        notifications: 'Powiadomienia',
         deleteNotification: 'Usuń powiadomienie',
     },
 
@@ -2793,6 +2793,7 @@ export const pl: TranslationStructure = {
         friendAcceptedGeneric: 'Zaproszenie do znajomych zaakceptowane',
         noticeDetail: 'Powiadomienie',
         noticeNotFound: 'Powiadomienie nie znalezione',
+        openSession: 'Otwórz sesję',
     },
 
     duplicate: {

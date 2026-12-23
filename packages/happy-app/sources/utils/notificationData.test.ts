@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getExpoNotificationSessionId, getNotificationSessionId } from './notificationData';
+import {
+    getExpoNotificationNoticeId,
+    getExpoNotificationSessionId,
+    getNotificationNoticeId,
+    getNotificationSessionId,
+    shouldBypassExpoNotificationMute,
+    shouldBypassNotificationMute,
+} from './notificationData';
 
 describe('getNotificationSessionId', () => {
     it('reads Expo notification data', () => {
@@ -91,5 +98,52 @@ describe('getExpoNotificationSessionId', () => {
                 },
             },
         })).toBe('session-ios-fallback');
+    });
+});
+
+describe('getNotificationNoticeId and shouldBypassNotificationMute', () => {
+    it('reads noticeId and bypassMute from Expo and DooPush payloads', () => {
+        expect(getNotificationNoticeId({ noticeId: 'notice-1', type: 'inbox_notice' })).toBe('notice-1');
+        expect(shouldBypassNotificationMute({ noticeId: 'notice-1', type: 'inbox_notice' })).toBe(true);
+
+        const dooPayload = {
+            action: 'open_page',
+            data: JSON.stringify({
+                type: 'inbox_notice',
+                noticeId: 'notice-2',
+                sessionId: 'session-9',
+                bypassMute: true,
+            }),
+        };
+        expect(getNotificationNoticeId(dooPayload)).toBe('notice-2');
+        expect(getNotificationSessionId(dooPayload)).toBe('session-9');
+        expect(shouldBypassNotificationMute(dooPayload)).toBe(true);
+    });
+
+    it('reads noticeId and bypassMute from iOS APNs trigger.payload fallback', () => {
+        const iosNotification = {
+            request: {
+                content: { data: null },
+                trigger: {
+                    type: 'push',
+                    payload: {
+                        action: 'open_page',
+                        data: JSON.stringify({
+                            type: 'inbox_notice',
+                            noticeId: 'notice-ios-1',
+                            bypassMute: true,
+                        }),
+                    },
+                },
+            },
+        };
+        expect(getExpoNotificationNoticeId(iosNotification)).toBe('notice-ios-1');
+        expect(shouldBypassExpoNotificationMute(iosNotification)).toBe(true);
+    });
+
+    it('returns false for ordinary session notifications', () => {
+        expect(getNotificationNoticeId({ sessionId: 'session-1', type: 'ready' })).toBeNull();
+        expect(shouldBypassNotificationMute({ sessionId: 'session-1', type: 'ready' })).toBe(false);
+        expect(shouldBypassNotificationMute(null)).toBe(false);
     });
 });

@@ -1,5 +1,10 @@
 const DESKTOP_NOTIFICATION_ROUTES_KEY = 'desktop-notification-routes-v1';
 const MAX_PERSISTED_ROUTES = 256;
+export const DESKTOP_NOTICE_ROUTE_PREFIX = 'notice:';
+
+export type DesktopNotificationTarget =
+    | { kind: 'session'; sessionId: string }
+    | { kind: 'notice'; noticeId: string };
 
 type DesktopNotificationRoute = {
     sessionId: string;
@@ -10,6 +15,21 @@ type DesktopNotificationRouteStorage = Pick<Storage, 'getItem' | 'setItem' | 're
 
 function defaultStorage(): DesktopNotificationRouteStorage | null {
     return typeof localStorage === 'undefined' ? null : localStorage;
+}
+
+export function encodeDesktopNoticeRoute(noticeId: string): string {
+    return `${DESKTOP_NOTICE_ROUTE_PREFIX}${noticeId}`;
+}
+
+export function parseDesktopNotificationTarget(raw: string | null | undefined): DesktopNotificationTarget | null {
+    if (!raw) {
+        return null;
+    }
+    if (raw.startsWith(DESKTOP_NOTICE_ROUTE_PREFIX)) {
+        const noticeId = raw.slice(DESKTOP_NOTICE_ROUTE_PREFIX.length);
+        return noticeId ? { kind: 'notice', noticeId } : null;
+    }
+    return { kind: 'session', sessionId: raw };
 }
 
 function readRoutes(storage: DesktopNotificationRouteStorage): Record<string, DesktopNotificationRoute> {
@@ -68,6 +88,13 @@ export function resolveDesktopNotificationRoute(
         return null;
     }
     return readRoutes(storage)[String(notificationId)]?.sessionId ?? null;
+}
+
+export function resolveDesktopNotificationTarget(
+    notificationId: number,
+    storage: DesktopNotificationRouteStorage | null = defaultStorage(),
+): DesktopNotificationTarget | null {
+    return parseDesktopNotificationTarget(resolveDesktopNotificationRoute(notificationId, storage));
 }
 
 export function clearDesktopNotificationRoutes(

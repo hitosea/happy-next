@@ -180,7 +180,7 @@ export const en: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Empty Inbox',
         emptyDescription: 'Connect with friends to start sharing sessions',
-        updates: 'Updates',
+        notifications: 'Notifications',
         deleteNotification: 'Delete Notification',
     },
 
@@ -2800,6 +2800,7 @@ export const en: TranslationStructure = {
         friendAcceptedGeneric: 'Friend request accepted',
         noticeDetail: 'Notice',
         noticeNotFound: 'Notice not found',
+        openSession: 'Open Session',
     },
 
     duplicate: {

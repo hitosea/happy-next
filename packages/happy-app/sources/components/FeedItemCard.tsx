@@ -67,14 +67,13 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
     const renderContent = (longPressProps: RowLongPressProps) => {
         switch (item.body.kind) {
             case 'friend_request': {
-                const avatarElement = user!.avatar ? (
+                const avatarElement = (
                     <Avatar
                         id={user!.id}
-                        imageUrl={user!.avatar.url}
+                        imageUrl={user!.avatar?.url || user!.avatar?.path}
+                        thumbhash={user!.avatar?.thumbhash}
                         size={flat ? FLAT_ROW_AVATAR_SIZE : 40}
                     />
-                ) : (
-                    <Ionicons name="person" size={20} color={theme.colors.textSecondary} />
                 );
 
                 return (
@@ -95,14 +94,13 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
             }
 
             case 'friend_accepted': {
-                const avatarElement = user!.avatar ? (
+                const avatarElement = (
                     <Avatar
                         id={user!.id}
-                        imageUrl={user!.avatar.url}
+                        imageUrl={user!.avatar?.url || user!.avatar?.path}
+                        thumbhash={user!.avatar?.thumbhash}
                         size={flat ? FLAT_ROW_AVATAR_SIZE : 40}
                     />
-                ) : (
-                    <Ionicons name="checkmark-circle" size={20} color={theme.colors.status.connected} />
                 );
 
                 return (
@@ -127,7 +125,11 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
                     <Item
                         title={item.body.text}
                         subtitle={getTimeAgo(item.createdAt)}
-                        icon={<Ionicons name="information-circle" size={20} color={theme.colors.textSecondary} />}
+                        leftElement={
+                            <View style={[styles.iconCircle, styles.iconCircleNeutral]}>
+                                <Ionicons name="information-circle" size={20} color={theme.colors.textSecondary} />
+                            </View>
+                        }
                         style={flat ? flatRowItemStyle : undefined}
                         titleStyle={flat ? flatRowTitleStyle : undefined}
                         subtitleStyle={flat ? flatRowSubtitleStyle : undefined}
@@ -138,14 +140,21 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
                     />
                 );
 
-            case 'notice':
+            case 'notice': {
+                const isUrgent = item.meta?.urgency === 'urgent';
                 return (
                     <Item
                         title={item.body.title}
                         subtitle={getTimeAgo(item.createdAt)}
-                        icon={
-                            <View>
-                                <Ionicons name="notifications" size={20} color={theme.colors.textLink} />
+                        leftElement={
+                            <View style={styles.iconCircleWrapper}>
+                                <View style={[styles.iconCircle, isUrgent ? styles.iconCircleUrgent : styles.iconCircleInfo]}>
+                                    <Ionicons
+                                        name="notifications"
+                                        size={20}
+                                        color={isUrgent ? theme.colors.status.error : theme.colors.textLink}
+                                    />
+                                </View>
                                 {item.badge && <View style={styles.badgeDot} />}
                             </View>
                         }
@@ -159,6 +168,7 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
                         {...longPressProps}
                     />
                 );
+            }
 
             default:
                 return null;
@@ -173,13 +183,35 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
 });
 
 const styles = StyleSheet.create((theme) => ({
+    iconCircleWrapper: {
+        width: FLAT_ROW_AVATAR_SIZE,
+        height: FLAT_ROW_AVATAR_SIZE,
+    },
+    iconCircle: {
+        width: FLAT_ROW_AVATAR_SIZE,
+        height: FLAT_ROW_AVATAR_SIZE,
+        borderRadius: FLAT_ROW_AVATAR_SIZE / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    iconCircleInfo: {
+        backgroundColor: 'rgba(0, 122, 255, 0.16)',
+    },
+    iconCircleUrgent: {
+        backgroundColor: 'rgba(255, 59, 48, 0.16)',
+    },
+    iconCircleNeutral: {
+        backgroundColor: theme.colors.surfaceHigh,
+    },
     badgeDot: {
         position: 'absolute',
-        top: -2,
-        right: -2,
-        width: 8,
-        height: 8,
-        borderRadius: 4,
+        top: 0,
+        right: 0,
+        width: 10,
+        height: 10,
+        borderRadius: 5,
         backgroundColor: theme.colors.status.error,
+        borderWidth: 2,
+        borderColor: theme.colors.groupped.background,
     },
 }));

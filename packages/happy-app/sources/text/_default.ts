@@ -165,7 +165,7 @@ export const en = {
         // Inbox screen
         emptyTitle: 'Empty Inbox',
         emptyDescription: 'Connect with friends to start sharing sessions',
-        updates: 'Updates',
+        notifications: 'Notifications',
         deleteNotification: 'Delete Notification',
     },
 
@@ -2799,6 +2799,7 @@ export const en = {
         friendAcceptedGeneric: 'Friend request accepted',
         noticeDetail: 'Notice',
         noticeNotFound: 'Notice not found',
+        openSession: 'Open Session',
     },
 
     duplicate: {

@@ -351,4 +351,42 @@ describe('PushNotificationClient completion notifications', () => {
         expect(mockPost).toHaveBeenCalledTimes(2)
         client.unregisterSessionMuteChecker('muted-session-1')
     })
+
+    it('bypasses session mute when bypassMute is enabled', async () => {
+        send.mockRestore()
+        client.registerSessionMuteChecker('muted-session-2', () => true)
+
+        mockGet.mockResolvedValue({
+            data: {
+                tokens: [
+                    { id: '1', token: 'native-token', provider: 'doopush', createdAt: 1, updatedAt: 1 },
+                ],
+            },
+        })
+        mockPost
+            .mockResolvedValueOnce({ data: { badgeCount: 2 } })
+            .mockResolvedValueOnce({ data: { accepted: true, duplicate: false, deviceCount: 1 } })
+
+        const result = await client.sendToAllDevicesAsync(
+            'Urgent Alert',
+            'Production migration failed',
+            {
+                type: 'inbox_notice',
+                noticeId: 'notice-42',
+                sessionId: 'muted-session-2',
+                bypassMute: true,
+            },
+            { bypassMute: true },
+        )
+
+        expect(result).toEqual({
+            attempted: true,
+            suppressed: false,
+            expoCount: 0,
+            dooPushDeviceCount: 1,
+            dooPushAccepted: true,
+        })
+        expect(mockPost).toHaveBeenCalledTimes(2)
+        client.unregisterSessionMuteChecker('muted-session-2')
+    })
 })

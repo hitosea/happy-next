@@ -166,7 +166,7 @@ export const ja: TranslationStructure = {
         // Inbox screen
         emptyTitle: '受信トレイは空です',
         emptyDescription: '友達と接続してセッションを共有しましょう',
-        updates: '更新',
+        notifications: '通知',
         deleteNotification: '通知を削除',
     },
 
@@ -2783,6 +2783,7 @@ export const ja: TranslationStructure = {
         friendAcceptedGeneric: '友達リクエストが承認されました',
         noticeDetail: 'お知らせ',
         noticeNotFound: 'お知らせが見つかりません',
+        openSession: 'セッションを開く',
     },
 
     duplicate: {

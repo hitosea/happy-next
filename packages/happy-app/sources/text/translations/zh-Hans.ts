@@ -165,7 +165,7 @@ export const zhHans: TranslationStructure = {
         // Inbox screen
         emptyTitle: '收件箱为空',
         emptyDescription: '与好友建立连接，开始共享会话',
-        updates: '更新',
+        notifications: '通知',
         deleteNotification: '删除通知',
     },
 
@@ -2800,6 +2800,7 @@ export const zhHans: TranslationStructure = {
         friendAcceptedGeneric: '好友请求已接受',
         noticeDetail: '通知',
         noticeNotFound: '通知未找到',
+        openSession: '打开会话',
     },
 
     wizard: {

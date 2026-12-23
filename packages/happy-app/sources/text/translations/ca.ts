@@ -165,7 +165,7 @@ export const ca: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Safata buida',
         emptyDescription: 'Connecta\'t amb amics per començar a compartir sessions',
-        updates: 'Actualitzacions',
+        notifications: 'Notificacions',
         deleteNotification: 'Elimina la notificació',
     },
 
@@ -2800,6 +2800,7 @@ export const ca: TranslationStructure = {
         friendAcceptedGeneric: 'Sol·licitud d\'amistat acceptada',
         noticeDetail: 'Avís',
         noticeNotFound: 'Avís no trobat',
+        openSession: 'Obrir sessió',
     },
 
     wizard: {

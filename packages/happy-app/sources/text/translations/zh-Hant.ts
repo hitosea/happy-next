@@ -165,7 +165,7 @@ export const zhHant: TranslationStructure = {
         // Inbox screen
         emptyTitle: '收件匣是空的',
         emptyDescription: '與好友建立連結，開始共享工作階段',
-        updates: '更新',
+        notifications: '通知',
         deleteNotification: '刪除通知',
     },
 
@@ -2782,6 +2782,7 @@ export const zhHant: TranslationStructure = {
         friendAcceptedGeneric: '好友請求已接受',
         noticeDetail: '通知',
         noticeNotFound: '通知未找到',
+        openSession: '開啟會話',
     },
 
     duplicate: {

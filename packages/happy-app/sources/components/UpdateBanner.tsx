@@ -13,8 +13,10 @@ import { openExternalUrl } from '@/utils/tauri';
 
 // As far from the inbox's first section title as one section's last row is from the next's.
 const BANNER_STYLE = { marginBottom: 12 };
-// The inbox already pads its top, so the group's space for a missing title is dropped.
-const NO_HEADER_SPACE = { paddingTop: 0 };
+// InboxView pads its top by 5pt on iOS (6pt elsewhere) to align a 32pt section header's text at 12pt.
+// Add the remaining gap here so the banner card sits at 12pt on iOS/Android (matching SessionsSearchField)
+// and 20px on Web for comfortable breathing room below the solid desktop/web header.
+const BANNER_HEADER_SPACE = { paddingTop: Platform.select({ ios: 7, web: 14, default: 6 }) };
 
 export const UpdateBanner = React.memo(() => {
     const { theme } = useUnistyles();
@@ -34,7 +36,7 @@ export const UpdateBanner = React.memo(() => {
         };
 
         return (
-            <ItemGroup style={BANNER_STYLE} headerStyle={NO_HEADER_SPACE}>
+            <ItemGroup style={BANNER_STYLE} headerStyle={BANNER_HEADER_SPACE}>
                 <Item
                     title={t('updateBanner.nativeUpdateAvailable')}
                     subtitle={Platform.OS === 'ios' ? t('updateBanner.tapToUpdateAppStore') : t('updateBanner.tapToUpdatePlayStore')}
@@ -49,7 +51,7 @@ export const UpdateBanner = React.memo(() => {
     // Show OTA update banner if available (second priority)
     if (updateAvailable) {
         return (
-            <ItemGroup style={BANNER_STYLE} headerStyle={NO_HEADER_SPACE}>
+            <ItemGroup style={BANNER_STYLE} headerStyle={BANNER_HEADER_SPACE}>
                 <Item
                     title={t('updateBanner.updateAvailable')}
                     subtitle={t('updateBanner.pressToApply')}
@@ -64,7 +66,7 @@ export const UpdateBanner = React.memo(() => {
     // Show changelog banner if there are unread changelog entries (lowest priority)
     if (hasUnread) {
         return (
-            <ItemGroup style={BANNER_STYLE} headerStyle={NO_HEADER_SPACE}>
+            <ItemGroup style={BANNER_STYLE} headerStyle={BANNER_HEADER_SPACE}>
                 <Item
                     title={t('updateBanner.whatsNew')}
                     subtitle={t('updateBanner.seeLatest')}

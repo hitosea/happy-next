@@ -11,10 +11,15 @@ import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { getSessionName } from '@/utils/sessionUtils';
 import { isTauriDesktop } from '@/utils/tauri';
-import { subscribeToDesktopMessages, subscribeToDesktopPermissionRequests } from './desktopEvents';
+import {
+    subscribeToDesktopFeedNotices,
+    subscribeToDesktopMessages,
+    subscribeToDesktopPermissionRequests,
+} from './desktopEvents';
 import { subscribeToDesktopAuthentication } from './desktopAuthEvents';
 import {
     agentMessagePreview,
+    countDesktopAttentionNotices,
     countDesktopAttentionSessions,
     isReadyEvent,
     notificationId,
@@ -24,6 +29,8 @@ import { sessionLastViewedAt, sync } from '@/sync/sync';
 import { truncateMessagePreviewText } from '@/utils/messagePreviewText';
 import {
     clearDesktopNotificationRoutes,
+    encodeDesktopNoticeRoute,
+    parseDesktopNotificationTarget,
     rememberDesktopNotificationRoute,
     resolveDesktopNotificationRoute,
 } from './desktopNotificationRoutes';
@@ -50,6 +57,7 @@ export function DesktopBridge() {
     const desktopAttentionCountRef = React.useRef(-1);
     const seenMessageIdsRef = React.useRef(new Set<string>());
     const seenPermissionRequestIdsRef = React.useRef(new Set<string>());
+    const seenFeedNoticeIdsRef = React.useRef(new Set<string>());
     const latestAgentPreviewBySessionRef = React.useRef(new Map<string, string>());
     const notificationTimersRef = React.useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const notificationPayloadRef = React.useRef(new Map<string, { title: string; body: string }>());
@@ -139,6 +147,7 @@ export function DesktopBridge() {
             clearDesktopNotificationRoutes();
             seenMessageIdsRef.current.clear();
             seenPermissionRequestIdsRef.current.clear();
+            seenFeedNoticeIdsRef.current.clear();
             latestAgentPreviewBySessionRef.current.clear();
             notificationPayloadRef.current.clear();
             notificationSessionsRef.current.clear();
@@ -161,7 +170,7 @@ export function DesktopBridge() {
                 state.sessions,
                 state.sharedSessions,
                 sessionLastViewedAt,
-            );
+            ) + countDesktopAttentionNotices(state.feedItems);
             if (desktopAttentionCountRef.current === count) {
                 return;
             }
@@ -265,7 +274,21 @@ export function DesktopBridge() {
         let lastNativeNotificationOpen: { id: number; openedAt: number } | undefined;
         let cancelled = false;
 
-        const openNotificationSession = (sessionId: string) => {
+        const openNotificationTarget = (rawTarget: string) => {
+            const target = parseDesktopNotificationTarget(rawTarget);
+            if (!target) {
+                return;
+            }
+            if (target.kind === 'notice') {
+                const routeKey = encodeDesktopNoticeRoute(target.noticeId);
+                notificationSessionsRef.current.delete(notificationId(routeKey));
+                void invoke('show_desktop_window')
+                    .catch((error) => console.warn('Failed to show desktop window from notification:', error));
+                router.replace(`/inbox/notice/${encodeURIComponent(target.noticeId)}`);
+                return;
+            }
+
+            const { sessionId } = target;
             const pendingTimer = notificationTimersRef.current.get(sessionId);
             if (pendingTimer) {
                 clearTimeout(pendingTimer);
@@ -302,7 +325,7 @@ export function DesktopBridge() {
                 : sessionIdForNotification(id);
             if (sessionId) {
                 lastNativeNotificationOpen = { id, openedAt: now };
-                openNotificationSession(sessionId);
+                openNotificationTarget(sessionId);
             }
         };
 
@@ -326,7 +349,7 @@ export function DesktopBridge() {
                     ? sessionIdForNotification(payload.notificationId)
                     : null;
             if (sessionId) {
-                openNotificationSession(sessionId);
+                openNotificationTarget(sessionId);
             }
         }).then((unlisten) => {
             if (cancelled) {
@@ -342,7 +365,7 @@ export function DesktopBridge() {
                             for (const id of pendingIds) {
                                 const sessionId = sessionIdForNotification(id);
                                 if (sessionId) {
-                                    openNotificationSession(sessionId);
+                                    openNotificationTarget(sessionId);
                                 }
                             }
                         })
@@ -507,10 +530,39 @@ export function DesktopBridge() {
             }).catch((error) => console.warn('Failed to send desktop permission notification:', error));
         });
 
+        const unsubscribeFeedNotices = subscribeToDesktopFeedNotices(({ id: noticeId, title, body }) => {
+            if (seenFeedNoticeIdsRef.current.has(noticeId)) {
+                return;
+            }
+            seenFeedNoticeIdsRef.current.add(noticeId);
+            if (seenFeedNoticeIdsRef.current.size > 1000) {
+                seenFeedNoticeIdsRef.current.clear();
+                seenFeedNoticeIdsRef.current.add(noticeId);
+            }
+
+            const shouldNotify = notificationsEnabled
+                && !(windowFocusedRef.current && hideNotificationsWhenActive);
+            if (!shouldNotify) {
+                return;
+            }
+
+            const routeKey = encodeDesktopNoticeRoute(noticeId);
+            const notifId = notificationId(routeKey);
+            notificationSessionsRef.current.set(notifId, routeKey);
+            rememberDesktopNotificationRoute(notifId, routeKey);
+            void invoke('show_desktop_notification', {
+                notificationId: notifId,
+                title: title || 'Happy Next',
+                body: truncateMessagePreviewText(body, 240),
+                sessionId: routeKey,
+            }).catch((error) => console.warn('Failed to send desktop inbox notice notification:', error));
+        });
+
         return () => {
             cancelled = true;
             unsubscribeMessages();
             unsubscribePermissionRequests();
+            unsubscribeFeedNotices();
             unlistenFocus?.();
             unlistenNotificationClick?.();
             if (IS_WINDOWS_DESKTOP || IS_MACOS_DESKTOP) {

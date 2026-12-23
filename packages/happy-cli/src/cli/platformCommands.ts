@@ -9,6 +9,7 @@
 import { readCredentials, readDaemonState } from '@/persistence';
 import packageJson from '../../package.json';
 import { fetchSessionBridgeStatus, HappyCliError, invokeSessionBridgeAction } from './bridgeClient';
+import { HAPPY_SESSION_BRIDGE_URL_ENV, HAPPY_SESSION_ID_ENV } from './sessionBridge';
 import {
     parsePlatformArgs,
     readStructuredJsonInput,
@@ -33,6 +34,29 @@ Options:
   --pretty    Pretty-print JSON output
   --human     Output human-readable text
   -h, --help  Show this help`;
+
+const NOTIFY_HELP = `Usage: happy notify --message <text> [--title <title>] [--urgent] [--no-push] [--repeat-key <key>] [--pretty]
+   or: happy notify -p <text> [-t <title>]
+   or: happy notify (--input '<json>' | --input - | --input-file <path>)
+
+Send an explicit notification to the user's Inbox (with a link back to the current session),
+plus mobile push and desktop alerts that bypass session Do Not Disturb.
+
+Options:
+  -m, -p, --message <text>     Notification body (required; also accepts positional text)
+  -t, --title <title>          Notification title (optional; defaults to current session name or "Happy Next")
+  --urgency <normal|urgent>    Urgency level (default: normal)
+  --urgent                     Shorthand for --urgency urgent (highlights the notice as urgent in Inbox)
+  --no-push                    Write to Inbox only without sending mobile push or desktop popup
+  --repeat-key <key>           Optional key to replace an existing Inbox notice in-place
+  --json                       Output structured JSON
+  --pretty                     Pretty-print JSON output
+  --human                      Output human-readable text
+  -h, --help                   Show this help
+
+Guidelines:
+  - Use only when the user asks or something genuinely urgent/blocking happens.
+  - Keep messages concise and never include secrets, tokens, or credentials.`;
 
 const SESSION_HELP = `Usage: happy session <subcommand> [options]
 
@@ -1254,8 +1278,138 @@ export async function handleRunCommand(argv: readonly string[]): Promise<number>
     }
 }
 
+function hasActiveSessionBridgeEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+    return Boolean(env[HAPPY_SESSION_ID_ENV]?.trim() || env[HAPPY_SESSION_BRIDGE_URL_ENV]?.trim());
+}
+
+export async function handleNotifyCommand(argv: readonly string[]): Promise<number> {
+    const inSession = hasActiveSessionBridgeEnv();
+    let preferJson = inSession;
+    try {
+        const parsed = parsePlatformArgs(argv, {
+            booleanFlags: new Set(['urgent', 'no-push', 'push']),
+        });
+        if (wantsHelp(parsed)) {
+            process.stdout.write(`${NOTIFY_HELP}\n`);
+            return 0;
+        }
+        const pretty = parsed.flags.pretty === true;
+        const explicitJson = parsed.flags.json === true || pretty;
+        const explicitHuman = parsed.flags.human === true;
+        preferJson = explicitHuman ? false : (explicitJson || inSession);
+
+        const jsonInput = await readStructuredJsonInput(parsed.flags);
+        const positionalMessage = parsed.positionals.length > 0 ? parsed.positionals.join(' ') : undefined;
+        const message = getStringFlag(parsed.flags, 'message', 'msg', 'p', 'm')
+            ?? (typeof jsonInput?.message === 'string' ? jsonInput.message : undefined)
+            ?? (typeof jsonInput?.text === 'string' ? jsonInput.text : undefined)
+            ?? positionalMessage;
+        if (!message || !message.trim()) {
+            throw new HappyCliError(
+                'invalid_arguments',
+                'Notification message is required. Pass --message "<text>" (or -p "<text>").',
+                {
+                    exitCode: 2,
+                    nextSteps: ['Run `happy notify --help` for usage examples.'],
+                },
+            );
+        }
+
+        const title = getStringFlag(parsed.flags, 'title', 't')
+            ?? (typeof jsonInput?.title === 'string' ? jsonInput.title : undefined);
+        const repeatKey = getStringFlag(parsed.flags, 'repeat-key', 'repeatKey')
+            ?? (typeof jsonInput?.repeatKey === 'string' ? jsonInput.repeatKey : undefined);
+        const rawUrgency = getStringFlag(parsed.flags, 'urgency')
+            ?? (parsed.flags.urgent === true ? 'urgent' : undefined)
+            ?? (typeof jsonInput?.urgency === 'string' ? jsonInput.urgency : undefined)
+            ?? (jsonInput?.urgent === true ? 'urgent' : undefined);
+        if (rawUrgency !== undefined && rawUrgency !== 'normal' && rawUrgency !== 'urgent') {
+            throw new HappyCliError(
+                'invalid_arguments',
+                `Flag "--urgency" must be "normal" or "urgent" (got "${rawUrgency}").`,
+                { exitCode: 2 },
+            );
+        }
+        const urgency: 'normal' | 'urgent' = rawUrgency ?? 'normal';
+
+        const noPush = parsed.flags['no-push'] === true;
+        const pushFlag = getBoolFlag(parsed.flags, 'push');
+        if (noPush && pushFlag === true) {
+            throw new HappyCliError('invalid_arguments', 'Cannot combine --no-push with --push.', { exitCode: 2 });
+        }
+        const push = noPush
+            ? false
+            : (pushFlag ?? (typeof jsonInput?.push === 'boolean' ? jsonInput.push : true));
+
+        if (inSession) {
+            const args = {
+                ...(jsonInput ?? {}),
+                ...pickDefined({
+                    title,
+                    message: message.trim(),
+                    urgency,
+                    repeatKey,
+                    push,
+                }),
+            };
+            const data = await invokeSessionBridgeAction<{
+                noticeId: string;
+                sessionId: string;
+                title: string;
+                message: string;
+                urgency: 'normal' | 'urgent';
+                pushSent: boolean;
+                createdAt: number;
+            }>('notify.send', args, { timeoutMs: 25_000 });
+            if (preferJson) {
+                writeCliJsonSuccess(data, { pretty });
+            } else {
+                process.stdout.write(`Notification sent to Inbox (${data.noticeId})\n  Title: ${data.title}\n  Message: ${data.message}\n`);
+            }
+            return 0;
+        }
+
+        // Standalone CLI invocation (outside an active session bridge)
+        const credentials = await readCredentials();
+        if (!credentials) {
+            throw new HappyCliError(
+                'not_authenticated',
+                'Not authenticated. Please run "happy auth login" first.',
+                { exitCode: 1 },
+            );
+        }
+
+        const { ApiClient } = await import('@/api/api');
+        const api = await ApiClient.create(credentials);
+        const sent = await api.push().sendInboxNotice({
+            title,
+            message,
+            urgency,
+            repeatKey,
+            push,
+            allowMissingFeedEndpoint: true,
+        });
+        const result = {
+            ...(sent.noticeId ? { noticeId: sent.noticeId } : {}),
+            title: sent.title,
+            message: sent.message,
+            urgency: sent.urgency,
+            pushSent: sent.pushSent,
+            createdAt: sent.createdAt,
+        };
+        if (preferJson) {
+            writeCliJsonSuccess(result, { pretty });
+        } else {
+            process.stdout.write(`✓ Notification sent${sent.noticeId ? ` (Inbox #${sent.noticeId})` : ''}\n  Title: ${sent.title}\n  Message: ${sent.message}\n`);
+        }
+        return 0;
+    } catch (error) {
+        return writeCliError(error, { json: preferJson });
+    }
+}
+
 export async function handlePlatformCommand(
-    command: 'status' | 'context' | 'exec' | 'transfer' | 'run' | 'session' | 'subsession' | 'schedule',
+    command: 'status' | 'context' | 'exec' | 'transfer' | 'run' | 'session' | 'subsession' | 'schedule' | 'notify',
     argv: readonly string[],
 ): Promise<number> {
     switch (command) {
@@ -1275,5 +1429,7 @@ export async function handlePlatformCommand(
             return handleSessionCommand(argv);
         case 'subsession':
             return handleSubsessionCommand(argv);
+        case 'notify':
+            return handleNotifyCommand(argv);
     }
 }

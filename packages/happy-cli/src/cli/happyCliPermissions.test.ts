@@ -179,4 +179,26 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
         expect(classifyHappyCliCommand('happy computer screenshot Safari --save-path shot.png').kind).toBe('write');
         expect(classifyHappyCliCommand('happy computer permissions').kind).toBe('write');
     });
+
+    it('auto-approves safe happy notify invocations while blocking --input-file and shell operators', () => {
+        expect(classifyHappyCliCommand('happy notify --help').kind).toBe('read-only');
+        expect(isAutoApprovedHappyCliCommand('happy notify --help')).toBe(true);
+
+        const safeNotifyCommands = [
+            'happy notify --message "Production migration failed" --title "Deploy Alert" --urgent',
+            'happy notify -p "Need manual approval" -t "Blocked"',
+            'happy notify --message "Summary only" --no-push',
+            ['happy', 'notify', '--message', 'Service down', '--urgent'],
+            ['/bin/bash', '-lc', 'happy notify --message "DB unreachable" --urgent'],
+        ];
+        for (const cmd of safeNotifyCommands) {
+            expect(classifyHappyCliCommand(cmd).kind).toBe('notify');
+            expect(isAutoApprovedHappyCliCommand(cmd)).toBe(true);
+        }
+
+        expect(classifyHappyCliCommand('happy notify --input-file /etc/passwd').kind).toBe('write');
+        expect(isAutoApprovedHappyCliCommand('happy notify --input-file /etc/passwd')).toBe(false);
+        expect(isAutoApprovedHappyCliCommand('happy notify --input-file=/etc/passwd')).toBe(false);
+        expect(isAutoApprovedHappyCliCommand('happy notify -p "hi" && rm -rf /')).toBe(false);
+    });
 });

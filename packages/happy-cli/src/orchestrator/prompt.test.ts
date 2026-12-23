@@ -14,6 +14,7 @@ describe('base system prompt', () => {
     expect(base).toContain('# Happy Platform CLI');
     expect(base).toContain('happy subsession');
     expect(base).toContain('happy emulator');
+    expect(base).toContain('happy notify --help');
     expect(base).not.toContain('# Delegation & Multi-Machine Ops');
   });
 

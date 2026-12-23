@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { FeedItem } from '@/sync/feedTypes';
 import type { NormalizedMessage } from '@/sync/typesRaw';
 import type { Session } from '@/sync/storageTypes';
 import {
     agentMessagePreview,
+    countDesktopAttentionNotices,
     countDesktopAttentionSessions,
     hasPendingDesktopPermissionRequest,
     isReadyEvent,
@@ -252,6 +254,42 @@ describe('DesktopBridge helpers', () => {
             new Map(),
             300,
         )).toBe(1);
+    });
+
+    it('counts only unread notice items for desktop attention badge', () => {
+        const feedItems: FeedItem[] = [
+            {
+                id: 'n1',
+                repeatKey: null,
+                body: { kind: 'notice', title: 'Alert', text: 'Failed' },
+                badge: true,
+                meta: null,
+                createdAt: 100,
+                cursor: '0-1',
+                counter: 1,
+            },
+            {
+                id: 'n2',
+                repeatKey: null,
+                body: { kind: 'notice', title: 'Read', text: 'Old' },
+                badge: false,
+                meta: null,
+                createdAt: 100,
+                cursor: '0-2',
+                counter: 2,
+            },
+            {
+                id: 'n3',
+                repeatKey: null,
+                body: { kind: 'text', text: 'Info' },
+                badge: true,
+                meta: null,
+                createdAt: 100,
+                cursor: '0-3',
+                counter: 3,
+            },
+        ];
+        expect(countDesktopAttentionNotices(feedItems)).toBe(1);
     });
 
 });

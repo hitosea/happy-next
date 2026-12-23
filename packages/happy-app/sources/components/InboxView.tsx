@@ -326,7 +326,7 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
             <View style={styles.container}>
                 <ScrollView
                     contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
-                    contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBottomPadding }}
+                    contentContainerStyle={{ flexGrow: 1, paddingTop: INBOX_TOP_PADDING, paddingBottom: tabBottomPadding }}
                     refreshControl={refreshControl}
                 >
                     <UpdateBanner />
@@ -362,16 +362,14 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
                 <UpdateBanner />
 
                 {feedItems.length > 0 && (
-                    <>
-                        <InboxSection title={t('inbox.updates')}>
-                            {feedItems.map((item) => (
-                                <FeedItemCard
-                                    key={item.id}
-                                    item={item}
-                                />
-                            ))}
-                        </InboxSection>
-                    </>
+                    <InboxSection title={t('inbox.notifications')}>
+                        {feedItems.map((item) => (
+                            <FeedItemCard
+                                key={item.id}
+                                item={item}
+                            />
+                        ))}
+                    </InboxSection>
                 )}
 
                 {friendRequests.length > 0 && (

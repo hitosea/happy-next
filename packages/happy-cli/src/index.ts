@@ -79,6 +79,7 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
     || subcommand === 'session'
     || subcommand === 'subsession'
     || subcommand === 'schedule'
+    || subcommand === 'notify'
   ) {
     const { handlePlatformCommand } = await import('@/cli/platformCommands');
     const exitCode = await handlePlatformCommand(subcommand, args.slice(1));
@@ -538,18 +539,6 @@ process.title = ['happy-next-cli', ...process.argv.slice(2)].join(' ');
       process.exit(1)
     }
     return;
-  } else if (subcommand === 'notify') {
-    // Handle notification command
-    try {
-      await handleNotifyCommand(args.slice(1));
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
-      if (isDebug()) {
-        console.error(error)
-      }
-      process.exit(1)
-    }
-    return;
   } else if (subcommand === 'daemon') {
     // Show daemon management help
     const daemonSubcommand = args[1]
@@ -947,97 +936,5 @@ async function printVersions(opts?: { claudeOnly?: boolean }): Promise<void> {
   const maxName = Math.max(...versions.map(v => v.name.length))
   for (const { name, version } of versions) {
     console.log(`${chalk.bold(name.padEnd(maxName))}  ${chalk.cyan(version)}`)
-  }
-}
-
-/**
- * Handle notification command
- */
-async function handleNotifyCommand(args: string[]): Promise<void> {
-  let message = ''
-  let title = ''
-  let showHelp = false
-
-  // Parse arguments
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-
-    if (arg === '-p' && i + 1 < args.length) {
-      message = args[++i]
-    } else if (arg === '-t' && i + 1 < args.length) {
-      title = args[++i]
-    } else if (arg === '-h' || arg === '--help') {
-      showHelp = true
-    } else {
-      console.error(chalk.red(`Unknown argument for notify command: ${arg}`))
-      process.exit(1)
-    }
-  }
-
-  if (showHelp) {
-    console.log(`
-${chalk.bold('happy notify')} - Send notification
-
-${chalk.bold('Usage:')}
-  happy notify -p <message> [-t <title>]    Send notification with custom message and optional title
-  happy notify -h, --help                   Show this help
-
-${chalk.bold('Options:')}
-  -p <message>    Notification message (required)
-  -t <title>      Notification title (optional, defaults to "Happy Next")
-
-${chalk.bold('Examples:')}
-  happy notify -p "Deployment complete!"
-  happy notify -p "System update complete" -t "Server Status"
-  happy notify -t "Alert" -p "Database connection restored"
-`)
-    return
-  }
-
-  if (!message) {
-    console.error(chalk.red('Error: Message is required. Use -p "your message" to specify the notification text.'))
-    console.log(chalk.gray('Run "happy notify --help" for usage information.'))
-    process.exit(1)
-  }
-
-  // Load credentials
-  const { readCredentials } = await import('./persistence')
-  let credentials = await readCredentials()
-  if (!credentials) {
-    console.error(chalk.red('Error: Not authenticated. Please run "happy auth login" first.'))
-    process.exit(1)
-  }
-
-  console.log(chalk.blue('📱 Sending push notification...'))
-
-  try {
-    // Create API client and send push notification
-    const { ApiClient } = await import('./api/api')
-    const api = await ApiClient.create(credentials);
-
-    // Use custom title or default to "Happy"
-    const notificationTitle = title || 'Happy Next'
-
-    // Send the push notification
-    api.push().sendToAllDevices(
-      notificationTitle,
-      message,
-      {
-        source: 'cli',
-        timestamp: Date.now()
-      }
-    )
-
-    console.log(chalk.green('✓ Push notification sent successfully!'))
-    console.log(chalk.gray(`  Title: ${notificationTitle}`))
-    console.log(chalk.gray(`  Message: ${message}`))
-    console.log(chalk.gray('  Check your mobile device for the notification.'))
-
-    // Give a moment for the async operation to start
-    await new Promise(resolve => setTimeout(resolve, 1000))
-
-  } catch (error) {
-    console.error(chalk.red('✗ Failed to send push notification'))
-    throw error
   }
 }

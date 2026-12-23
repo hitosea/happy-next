@@ -106,6 +106,7 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'session_private'
         || explicitCode === 'self_call_not_allowed'
         || explicitCode === 'peer_call_limit_reached'
+        || explicitCode === 'notify_rate_limited'
         || explicitCode === 'directory_not_found'
         || explicitCode === 'subsession_depth_limit_reached'
         || explicitCode === 'subsession_not_found'
@@ -117,7 +118,11 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         explicitCode,
         isClientRefusal ? describeRequestError(error) : `${prefix}: ${describeRequestError(error)}`,
         {
-            statusCode: explicitCode === 'invalid_arguments' ? 400 : (isClientRefusal ? 409 : 500),
+            statusCode: explicitCode === 'invalid_arguments'
+                ? 400
+                : explicitCode === 'notify_rate_limited'
+                    ? 429
+                    : (isClientRefusal ? 409 : 500),
             ...(details !== undefined ? { details } : {}),
         },
     );
@@ -145,6 +150,7 @@ export function registerPlatformSessionBridgeActions(
                 currentAgent,
                 machineId: metadata?.machineId ?? null,
                 workingDirectory: metadata?.path ?? null,
+                notificationsMuted: client.isNotificationsMuted(),
                 defaults: {
                     mode: 'async',
                     maxConcurrency: 2,
@@ -996,6 +1002,36 @@ export function registerPlatformSessionBridgeActions(
             };
         } catch (error) {
             wrapActionError('subsession_mute_failed', 'Failed to update subsession notification mute state', error);
+        }
+    });
+
+    actions.set('notify.send', async (rawArgs, { client }) => {
+        const normalizedRaw: Record<string, unknown> = {
+            ...rawArgs,
+            ...(rawArgs.message === undefined && typeof rawArgs.text === 'string'
+                ? { message: rawArgs.text }
+                : {}),
+            ...(rawArgs.urgency === undefined && rawArgs.urgent === true
+                ? { urgency: 'urgent' }
+                : {}),
+        };
+        const args = parseActionArgs({
+            title: z.string().trim().min(1).max(200).optional(),
+            message: z.string().trim().min(1).max(4000),
+            urgency: z.enum(['normal', 'urgent']).optional(),
+            repeatKey: z.string().trim().min(1).max(128).optional(),
+            push: z.boolean().optional(),
+        }, normalizedRaw);
+        try {
+            return await client.sendInboxNotice({
+                title: args.title,
+                message: args.message,
+                urgency: args.urgency,
+                repeatKey: args.repeatKey,
+                push: args.push,
+            });
+        } catch (error) {
+            wrapActionError('notify_send_failed', 'Failed to send inbox notification', error);
         }
     });
 }

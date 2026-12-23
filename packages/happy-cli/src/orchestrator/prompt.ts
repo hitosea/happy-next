@@ -26,6 +26,7 @@ export const PLATFORM_CLI_INSTRUCTION = trimIdent(`
   - Multi-machine shell & file ops: \`happy exec --help\`, \`happy transfer --help\`, and \`happy run --help\` (read/list/cancel async exec/transfer runs)
   - Mobile emulators & devices: \`happy emulator --help\` (control local or remote Android/iOS emulators)
   - Desktop GUI control: \`happy computer --help\` (control local or remote macOS/Windows/Linux desktop apps and live-stream)
+  - Inbox notifications: \`happy notify --help\` (send an Inbox notice + push/desktop alert bypassing session Do Not Disturb)
   - Scheduled tasks & diagnostics: \`happy schedule --help\`, \`happy status\`
 
   Run \`happy <command> --help\` before using unfamiliar flags, and pass complex JSON payloads via \`--input -\` (stdin) or \`--input-file <path>\`.

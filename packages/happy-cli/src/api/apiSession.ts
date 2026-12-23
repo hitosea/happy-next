@@ -360,8 +360,13 @@ export class ApiSessionClient extends EventEmitter {
         resolve: (outcome: { approved: boolean; decision?: string; reason?: string }) => void;
     }>();
     private crossMachinePushClient: PushNotificationClient | null = null;
+    private inboxNoticeTimestamps: number[] = [];
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
     private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 64_000;
+    private static readonly INBOX_NOTICE_SHORT_WINDOW_MS = 5 * 60_000;
+    private static readonly INBOX_NOTICE_SHORT_LIMIT = 3;
+    private static readonly INBOX_NOTICE_LONG_WINDOW_MS = 60 * 60_000;
+    private static readonly INBOX_NOTICE_LONG_LIMIT = 12;
 
     constructor(token: string, session: Session, loadOrchestratorKey: () => Promise<Uint8Array>) {
         super()
@@ -2913,6 +2918,92 @@ export class ApiSessionClient extends EventEmitter {
         } finally {
             this.notificationsMutedOverride = null;
         }
+    }
+
+    /**
+     * Send an explicit inbox notice for the user (and optionally bypass session
+     * Do Not Disturb to deliver mobile push & desktop system notifications).
+     */
+    async sendInboxNotice(opts: {
+        title?: string;
+        message: string;
+        urgency?: 'normal' | 'urgent';
+        repeatKey?: string;
+        push?: boolean;
+    }): Promise<{
+        noticeId: string;
+        sessionId: string;
+        title: string;
+        message: string;
+        urgency: 'normal' | 'urgent';
+        pushSent: boolean;
+        createdAt: number;
+    }> {
+        const message = opts.message.trim();
+        if (!message) {
+            throw Object.assign(new Error('Notification message must not be empty.'), {
+                code: 'invalid_arguments',
+            });
+        }
+        const now = Date.now();
+        this.inboxNoticeTimestamps = this.inboxNoticeTimestamps.filter(
+            (ts) => now - ts < ApiSessionClient.INBOX_NOTICE_LONG_WINDOW_MS,
+        );
+        const recentShort = this.inboxNoticeTimestamps.filter(
+            (ts) => now - ts < ApiSessionClient.INBOX_NOTICE_SHORT_WINDOW_MS,
+        );
+        if (recentShort.length >= ApiSessionClient.INBOX_NOTICE_SHORT_LIMIT) {
+            const retryAfterSeconds = Math.max(
+                1,
+                Math.ceil((ApiSessionClient.INBOX_NOTICE_SHORT_WINDOW_MS - (now - recentShort[0])) / 1000),
+            );
+            throw Object.assign(
+                new Error(
+                    `Notification rate limit exceeded (${ApiSessionClient.INBOX_NOTICE_SHORT_LIMIT} per 5 minutes for this session). Wait ${retryAfterSeconds}s or consolidate updates before notifying again.`,
+                ),
+                { code: 'notify_rate_limited', details: { retryAfterSeconds } },
+            );
+        }
+        if (this.inboxNoticeTimestamps.length >= ApiSessionClient.INBOX_NOTICE_LONG_LIMIT) {
+            const retryAfterSeconds = Math.max(
+                1,
+                Math.ceil((ApiSessionClient.INBOX_NOTICE_LONG_WINDOW_MS - (now - this.inboxNoticeTimestamps[0])) / 1000),
+            );
+            throw Object.assign(
+                new Error(
+                    `Hourly notification rate limit exceeded (${ApiSessionClient.INBOX_NOTICE_LONG_LIMIT} per hour for this session). Wait ${retryAfterSeconds}s before notifying again.`,
+                ),
+                { code: 'notify_rate_limited', details: { retryAfterSeconds } },
+            );
+        }
+
+        if (!this.crossMachinePushClient) {
+            this.crossMachinePushClient = new PushNotificationClient(this.token, configuration.serverUrl);
+        }
+        const sessionName = this.metadata?.name?.trim()
+            || this.metadata?.summary?.text?.trim()
+            || undefined;
+
+        const result = await this.crossMachinePushClient.sendInboxNotice({
+            title: opts.title,
+            message,
+            urgency: opts.urgency,
+            repeatKey: opts.repeatKey,
+            push: opts.push,
+            sessionId: this.sessionId,
+            sessionName,
+        });
+        this.inboxNoticeTimestamps.push(Date.now());
+
+        return {
+            noticeId: result.noticeId!,
+            sessionId: this.sessionId,
+            title: result.title,
+            message: result.message,
+            urgency: result.urgency,
+            pushSent: result.pushSent,
+            createdAt: result.createdAt,
+        };
     }
 
     getPeerCallChain(): PeerCallChainState | null {

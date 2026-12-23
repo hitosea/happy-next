@@ -1,4 +1,5 @@
 import { isSessionNotificationsMuted } from 'happy-wire';
+import type { FeedItem } from '@/sync/feedTypes';
 import type { NormalizedMessage } from '@/sync/typesRaw';
 import type { Session } from '@/sync/storageTypes';
 import { formatMessagePreviewText } from '@/utils/messagePreviewText';
@@ -77,6 +78,16 @@ export function countDesktopAttentionSessions(
     let count = 0;
     for (const session of uniqueSessions.values()) {
         if (sessionNeedsDesktopAttention(session, lastViewedAt.get(session.id) ?? 0, now)) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+export function countDesktopAttentionNotices(feedItems: readonly FeedItem[]): number {
+    let count = 0;
+    for (const item of feedItems) {
+        if (item.badge && item.body.kind === 'notice') {
             count += 1;
         }
     }

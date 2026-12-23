@@ -167,7 +167,7 @@ import {
     type CachedMessageSearchEntry,
     type CachedMessageSearchMatch,
 } from './messagesStore/cachedMessageSearch';
-import { emitDesktopMessages } from '@/desktop/desktopEvents';
+import { emitDesktopFeedNotice, emitDesktopMessages } from '@/desktop/desktopEvents';
 
 type PermissionMode = NonNullable<Session['permissionMode']>;
 
@@ -5625,6 +5625,20 @@ class Sync {
             
             // Apply to storage (will handle repeatKey replacement)
             storage.getState().applyFeedItems([feedItem]);
+
+            // Surface explicit CLI/urgent inbox notices as penetrating desktop notifications.
+            if (
+                feedItem.body?.kind === 'notice'
+                && (feedItem.meta?.notifyDesktop === true || (feedItem.meta?.source === 'cli' && feedItem.meta?.notifyDesktop !== false))
+            ) {
+                emitDesktopFeedNotice({
+                    id: feedItem.id,
+                    title: feedItem.body.title,
+                    body: feedItem.body.text,
+                    sessionId: typeof feedItem.meta?.sessionId === 'string' ? feedItem.meta.sessionId : null,
+                    urgency: feedItem.meta?.urgency === 'urgent' ? 'urgent' : 'normal',
+                });
+            }
         }
     }
 

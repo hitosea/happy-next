@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { usePathname, useRootNavigationState } from 'expo-router';
+import { usePathname, useRootNavigationState, useRouter } from 'expo-router';
 import { useAuth } from '@/auth/AuthContext';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { configureDooPushIfSupported } from '@/sync/doopush';
@@ -10,6 +10,7 @@ import {
     createNotificationNavigationTracker,
     extractDooPushNotificationTarget,
     extractExpoNotificationTarget,
+    isViewingNotice,
     isViewingSessionChat,
     type NotificationNavigationTarget,
 } from '@/utils/notificationRouting';
@@ -41,6 +42,7 @@ function clearLastExpoNotificationResponse(): void {
  */
 export const NotificationResponseReceiver = React.memo(() => {
     const { isAuthenticated } = useAuth();
+    const router = useRouter();
     const navigateToSession = useNavigateToSession();
     const pathname = usePathname();
     const navigationReady = !!useRootNavigationState()?.key;
@@ -49,16 +51,19 @@ export const NotificationResponseReceiver = React.memo(() => {
     pathnameRef.current = pathname;
 
     const trackerRef = React.useRef(createNotificationNavigationTracker());
-    const [pendingSessionId, setPendingSessionId] = React.useState<string | null>(null);
+    const [pendingTarget, setPendingTarget] = React.useState<NotificationNavigationTarget | null>(null);
 
     const enqueueTarget = React.useCallback((target: NotificationNavigationTarget | null): boolean => {
         if (!target) {
             return false;
         }
-        if (!trackerRef.current.claim(target.sessionId, target.dedupeId)) {
+        const claimKey = target.kind === 'notice'
+            ? `notice:${target.noticeId}`
+            : `session:${target.sessionId}`;
+        if (!trackerRef.current.claim(claimKey, target.dedupeId)) {
             return false;
         }
-        setPendingSessionId(target.sessionId);
+        setPendingTarget(target);
         return true;
     }, []);
 
@@ -135,17 +140,24 @@ export const NotificationResponseReceiver = React.memo(() => {
     }, [enqueueTarget]);
 
     React.useEffect(() => {
-        if (!pendingSessionId || !navigationReady || !isAuthenticated) {
+        if (!pendingTarget || !navigationReady || !isAuthenticated) {
             return;
         }
 
-        const targetSessionId = pendingSessionId;
-        setPendingSessionId(null);
+        const target = pendingTarget;
+        setPendingTarget(null);
 
-        if (!isViewingSessionChat(pathnameRef.current, targetSessionId)) {
-            navigateToSession(targetSessionId);
+        if (target.kind === 'notice') {
+            if (!isViewingNotice(pathnameRef.current, target.noticeId)) {
+                router.push(`/inbox/notice/${encodeURIComponent(target.noticeId)}`);
+            }
+            return;
         }
-    }, [pendingSessionId, navigationReady, isAuthenticated, navigateToSession]);
+
+        if (!isViewingSessionChat(pathnameRef.current, target.sessionId)) {
+            navigateToSession(target.sessionId);
+        }
+    }, [pendingTarget, navigationReady, isAuthenticated, navigateToSession, router]);
 
     return null;
 });

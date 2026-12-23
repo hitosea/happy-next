@@ -1,11 +1,12 @@
 /**
- * Strict, fail-closed allowlist for read-only Happy platform CLI commands.
+ * Strict, fail-closed allowlist for auto-approved Happy platform CLI commands
+ * (read-only queries and safe `happy notify` alerts without file reads).
  *
  * Used by all 6 agent permission handlers (Claude, Codex, Gemini, Antigravity,
- * DeepSeek, Qoder) so safe read-only `happy` commands — including when Codex or
- * DeepSeek requests sandbox escalation to reach the local session bridge — are
- * auto-approved without interrupting the user, while write/mutating commands and
- * any shell chaining, redirection, substitution, or env override always ask.
+ * DeepSeek, Qoder) so safe `happy` commands — including when Codex or DeepSeek
+ * requests sandbox escalation to reach the local session bridge — are auto-approved
+ * without interrupting the user, while mutating commands and any shell chaining,
+ * redirection, substitution, or env override always ask.
  */
 
 import { basename } from 'node:path';
@@ -20,7 +21,7 @@ export const HAPPY_CLI_SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
     'run_shell_command',
 ]);
 
-export type HappyCliCommandKind = 'not-happy' | 'read-only' | 'write' | 'unsafe';
+export type HappyCliCommandKind = 'not-happy' | 'read-only' | 'notify' | 'write' | 'unsafe';
 
 export interface HappyCliCommandClassification {
     kind: HappyCliCommandKind;
@@ -28,7 +29,7 @@ export interface HappyCliCommandClassification {
     reason?: string;
 }
 
-const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule', 'emulator', 'computer']);
+const KNOWN_PLATFORM_GROUPS = new Set(['status', 'context', 'exec', 'transfer', 'run', 'session', 'subsession', 'schedule', 'emulator', 'computer', 'notify']);
 
 const COMPUTER_LEADING_VALUE_FLAGS = new Set(['-m', '--machine', '--machine-id']);
 const COMPUTER_READ_ONLY_SUBCOMMANDS = new Set([
@@ -426,6 +427,16 @@ export function classifyHappyCliCommand(
         return { kind: 'unsafe', reason: `Unrecognized emulator subcommand: ${sub}` };
     }
 
+    // `happy notify` sends an explicit inbox notice + penetrating push/desktop alert.
+    // Auto-approved so muted sessions can escalate urgent issues without deadlocking on approval,
+    // except when `--input-file` is used (which reads arbitrary files from disk).
+    if (args[0] === 'notify') {
+        const readsFile = args.slice(1).some((arg) =>
+            arg === '--input-file' || arg.startsWith('--input-file='),
+        );
+        return { kind: readsFile ? 'write' : 'notify', subcommand: ['notify'] };
+    }
+
     // `happy session privacy` without mutating flags (--private / --public / --input*) is a pure read-only query.
     if (matchesSubcommandPrefix(args, ['session', 'privacy'])) {
         const rest = args.slice(2);
@@ -461,7 +472,8 @@ export function isAutoApprovedHappyCliCommand(
     rawCommand: string | readonly string[],
     env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-    return classifyHappyCliCommand(rawCommand, env).kind === 'read-only';
+    const kind = classifyHappyCliCommand(rawCommand, env).kind;
+    return kind === 'read-only' || kind === 'notify';
 }
 
 function extractRawCommandFromToolInput(input: unknown): string | readonly string[] | null {
@@ -480,8 +492,8 @@ function extractRawCommandFromToolInput(input: unknown): string | readonly strin
 }
 
 /**
- * Returns true if a tool call is a shell invocation running a strictly read-only
- * Happy platform CLI command (safe to auto-approve across all engines & sandboxes).
+ * Returns true if a tool call is a shell invocation running an auto-approved
+ * Happy platform CLI command (read-only queries or safe `happy notify` alerts).
  */
 export function isAutoApprovedHappyCliToolCall(
     toolName: string,

@@ -174,7 +174,7 @@ export const ru: TranslationStructure = {
         // Inbox screen
         emptyTitle: 'Входящие пусты',
         emptyDescription: 'Подключитесь к друзьям, чтобы начать делиться сессиями',
-        updates: 'Обновления',
+        notifications: 'Уведомления',
         deleteNotification: 'Удалить уведомление',
     },
 
@@ -2791,6 +2791,7 @@ export const ru: TranslationStructure = {
         friendAcceptedGeneric: 'Запрос в друзья принят',
         noticeDetail: 'Уведомление',
         noticeNotFound: 'Уведомление не найдено',
+        openSession: 'Открыть сессию',
     },
 
     duplicate: {

@@ -50,8 +50,12 @@ import { DesktopTerminalWindowRedirect } from '@/desktop/DesktopTerminalWindowRe
 import { ThemePreferenceSync } from '@/components/ThemePreferenceSync';
 import { SessionHoverCardHost } from '@/components/SessionHoverCard';
 import { ActionMenuOverlayProvider } from '@/components/ActionMenuOverlayProvider';
-import { getExpoNotificationSessionId } from '@/utils/notificationData';
-import { getSessionIdFromPath } from '@/utils/notificationRouting';
+import {
+    getExpoNotificationNoticeId,
+    getExpoNotificationSessionId,
+    shouldBypassExpoNotificationMute,
+} from '@/utils/notificationData';
+import { getNoticeIdFromPath, getSessionIdFromPath } from '@/utils/notificationRouting';
 import { featureFlags } from 'react-native-screens';
 // Installs the press log hook for iOS touch diagnostics when the switch was left on.
 import '@/utils/touchDiagnostics';
@@ -64,10 +68,14 @@ featureFlags.experiment.iosPreventReattachmentOfDismissedScreens = true;
 
 let currentAppState: string = AppState.currentState;
 let currentSessionId: string | null = null;
+let currentNoticeId: string | null = null;
 
 function shouldHideForegroundNotification(notification: Notifications.Notification): boolean {
+    const bypassMute = shouldBypassExpoNotificationMute(notification);
+    const notificationNoticeId = getExpoNotificationNoticeId(notification);
     const notificationSessionId = getExpoNotificationSessionId(notification);
-    if (notificationSessionId) {
+
+    if (!bypassMute && notificationSessionId) {
         const state = storage.getState();
         const session = state.sessions[notificationSessionId] ?? state.sharedSessions[notificationSessionId];
         if (isSessionNotificationsMuted(session)) {
@@ -83,6 +91,14 @@ function shouldHideForegroundNotification(notification: Notifications.Notificati
 
     if (localSettings.hideNotificationsWhenActive) {
         return true;
+    }
+
+    if (notificationNoticeId) {
+        return currentNoticeId === notificationNoticeId;
+    }
+
+    if (bypassMute) {
+        return false;
     }
 
     if (!localSettings.hideSessionNotificationsWhenActive) {
@@ -261,6 +277,7 @@ export default function RootLayout() {
             sync.onSessionHidden();
         }
         currentSessionId = newSessionId;
+        currentNoticeId = getNoticeIdFromPath(pathname);
     }, [pathname]);
     const { theme } = useUnistyles();
     const navigationTheme = React.useMemo(() => {
