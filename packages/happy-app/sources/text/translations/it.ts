@@ -104,6 +104,7 @@ export const it: TranslationStructure = {
         cliUpgradeAvailable: 'Aggiornamento CLI',
         locate: 'Trova',
         archive: 'Archivia',
+        confirmArchive: 'Conferma',
     },
     sessionScope: {
         // Machine scope of the session list: sidebar machine rail and phone machine switcher

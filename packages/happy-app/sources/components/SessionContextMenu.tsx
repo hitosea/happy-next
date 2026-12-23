@@ -209,6 +209,7 @@ function useSessionQuickActions(session: Session) {
     // archiving it would reflow that screen for the whole archive round trip before it pops.
     const {
         archive: handleArchive,
+        archiveConfirmed: handleArchiveConfirmed,
         archiveSubsessions: handleArchiveSubsessions,
         archiveMenu,
     } = useSessionArchive(session, { beforeArchive: dismissIfViewingAny });
@@ -525,7 +526,7 @@ function useSessionQuickActions(session: Session) {
 
     return {
         actions,
-        archive: handleArchive,
+        archiveConfirmed: handleArchiveConfirmed,
         archiveMenu,
     };
 }
@@ -553,8 +554,8 @@ export function SessionContextMenu({ session, children, highlightShape }: {
         anchorRef.current = (node as ScrollTarget) ?? null;
     }, []);
     const lastLongPressAtRef = React.useRef(0);
-    const { actions, archiveMenu, archive } = useSessionQuickActions(session);
-    const hoverCard = useSessionHoverCard(session.id, anchorRef, archive);
+    const { actions, archiveMenu, archiveConfirmed } = useSessionQuickActions(session);
+    const hoverCard = useSessionHoverCard(session.id, anchorRef, archiveConfirmed);
     const markerColor = useSessionMarkerColor(session.id);
     const nativeQuickActionsMaxHeight = Math.max(
         240,

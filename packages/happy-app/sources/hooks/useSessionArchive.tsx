@@ -107,7 +107,7 @@ export function useSessionArchive(session: Session | null | undefined, options: 
         ]);
     }, [performArchiveParentOnly, performArchiveWithChildren]);
 
-    const archive = React.useCallback(() => {
+    const startArchive = React.useCallback((skipPlainConfirm: boolean) => {
         const session = latestRef.current.session;
         if (!session) return;
         const metadata = session.metadata;
@@ -139,8 +139,11 @@ export function useSessionArchive(session: Session | null | undefined, options: 
             setWorktreeMenuVisible(true);
             return;
         }
-        confirmAndArchive();
+        confirmAndArchive({ skipPlainConfirm });
     }, [confirmAndArchive]);
+
+    const archive = React.useCallback(() => startArchive(false), [startArchive]);
+    const archiveConfirmed = React.useCallback(() => startArchive(true), [startArchive]);
 
     const archiveSubsessions = React.useCallback(() => {
         const session = latestRef.current.session;
@@ -179,7 +182,7 @@ export function useSessionArchive(session: Session | null | undefined, options: 
         </>
     );
 
-    return { archiving, archive, archiveSubsessions, archiveMenu };
+    return { archiving, archive, archiveConfirmed, archiveSubsessions, archiveMenu };
 }
 
 const styles = StyleSheet.create((theme) => ({

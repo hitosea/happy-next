@@ -104,6 +104,7 @@ export const pt: TranslationStructure = {
         cliUpgradeAvailable: 'Atualização CLI',
         locate: 'Localizar',
         archive: 'Arquivar',
+        confirmArchive: 'Confirmar',
     },
     sessionScope: {
         // Machine scope of the session list: sidebar machine rail and phone machine switcher

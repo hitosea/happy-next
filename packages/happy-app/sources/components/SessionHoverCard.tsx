@@ -339,15 +339,18 @@ function EditableTitle({
 }
 
 /** A link-styled action along the card's foot, underlined while hovered via CSS. */
-function CardAction({ icon, label, onPress, destructive, disabled }: {
+function CardAction({ icon, label, onPress, destructive, emphasized, disabled, actionRef }: {
     icon: React.ReactElement;
     label: string;
     onPress: () => void;
     destructive?: boolean;
+    emphasized?: boolean;
     disabled?: boolean;
+    actionRef?: React.RefCallback<unknown>;
 }) {
     return (
         <View
+            ref={actionRef}
             {...(!disabled ? ({ dataSet: { hcAction: 'true' } } as any) : null)}
             {...makeWebClickProps(onPress, disabled)}
             accessibilityRole="button"
@@ -356,7 +359,11 @@ function CardAction({ icon, label, onPress, destructive, disabled }: {
             <View style={styles.actionIcon}>{icon}</View>
             <Text
                 {...({ dataSet: { hcActionText: 'true' } } as any)}
-                style={[styles.actionText, destructive && styles.actionTextDestructive]}
+                style={[
+                    styles.actionText,
+                    destructive && styles.actionTextDestructive,
+                    emphasized && styles.actionTextEmphasized,
+                ]}
             >
                 {label}
             </Text>
@@ -489,9 +496,12 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const { width, height } = useWindowDimensions();
     const [togglingMuteSessionId, setTogglingMuteSessionId] = React.useState<string | null>(null);
     const togglingMute = togglingMuteSessionId === session.id;
+    const [confirmingArchiveSessionId, setConfirmingArchiveSessionId] = React.useState<string | null>(null);
+    const confirmingArchive = confirmingArchiveSessionId === session.id;
 
     const frameElRef = React.useRef<HTMLElement | null>(null);
     const cardElRef = React.useRef<HTMLElement | null>(null);
+    const archiveActionElRef = React.useRef<HTMLElement | null>(null);
     const hasPositionedRef = React.useRef(false);
     const transitionEnabledRef = React.useRef(false);
     const transitionRafRef = React.useRef<number | null>(null);
@@ -512,6 +522,9 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     }, []);
     const setCardRef = React.useCallback((node: unknown) => {
         cardElRef.current = (node as HTMLElement | null) ?? null;
+    }, []);
+    const setArchiveActionRef = React.useCallback((node: unknown) => {
+        archiveActionElRef.current = (node as HTMLElement | null) ?? null;
     }, []);
 
     // Update CSS hover variables only on mount / theme toggle — never inside the positioning effect
@@ -600,6 +613,38 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     // A pinned session is out of the list below; this finds where it would sit there.
     const locatable = canLocateSessionProject(session.id);
     const archivable = canArchiveSession(session, status.isConnected);
+
+    React.useEffect(() => {
+        setConfirmingArchiveSessionId(null);
+    }, [session.id, archivable]);
+
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !confirmingArchive || typeof window === 'undefined') return;
+        const handlePointerDown = (event: PointerEvent) => {
+            if (event.target instanceof Node && archiveActionElRef.current?.contains(event.target)) return;
+            setConfirmingArchiveSessionId(null);
+        };
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setConfirmingArchiveSessionId(null);
+            }
+        };
+        window.addEventListener('pointerdown', handlePointerDown, true);
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            window.removeEventListener('pointerdown', handlePointerDown, true);
+            window.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [confirmingArchive]);
+
+    const handleArchivePress = React.useCallback(() => {
+        if (!confirmingArchive) {
+            setConfirmingArchiveSessionId(session.id);
+            return;
+        }
+        setConfirmingArchiveSessionId(null);
+        sessionHoverCard.archive();
+    }, [confirmingArchive, session.id]);
 
     const metadata = session.metadata;
     const isMuted = isSessionNotificationsMuted(session);
@@ -1136,10 +1181,12 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                     )}
                     {archivable && (
                         <CardAction
+                            actionRef={setArchiveActionRef}
                             icon={<Ionicons name="archive-outline" size={14} color={theme.colors.textDestructive} />}
-                            label={t('sessionHoverCard.archive')}
-                            onPress={sessionHoverCard.archive}
+                            label={confirmingArchive ? t('sessionHoverCard.confirmArchive') : t('sessionHoverCard.archive')}
+                            onPress={handleArchivePress}
                             destructive
+                            emphasized={confirmingArchive}
                         />
                     )}
                 </View>
@@ -1302,6 +1349,9 @@ const styles = StyleSheet.create((theme) => ({
     },
     actionTextDestructive: {
         color: theme.colors.textDestructive,
+    },
+    actionTextEmphasized: {
+        ...Typography.default('semiBold'),
     },
     badges: {
         flexDirection: 'row',

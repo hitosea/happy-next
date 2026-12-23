@@ -20,7 +20,7 @@ type HoveredRow = {
     owner: object;
     sessionId: string;
     getElement: () => ScrollTarget | null;
-    // The row's own archive flow: its confirmation outlives the card, which closes on the way.
+    // The row's own archive flow, invoked after the card's inline confirmation.
     archive: () => void;
 };
 
@@ -178,7 +178,7 @@ export const sessionHoverCard = {
         if (value) close();
     },
 
-    // Hands off to the row, whose dialog takes the card's place.
+    // Closes the card and hands off to the row's archive flow.
     archive() {
         const archive = shown?.archive;
         close();

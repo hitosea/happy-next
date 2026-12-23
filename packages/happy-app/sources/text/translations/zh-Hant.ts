@@ -106,6 +106,7 @@ export const zhHant: TranslationStructure = {
         cliUpgradeAvailable: '可升級 CLI',
         locate: '定位',
         archive: '封存',
+        confirmArchive: '確認',
     },
     sessionScope: {
         // Machine scope of the session list: sidebar machine rail and phone machine switcher

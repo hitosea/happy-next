@@ -107,6 +107,7 @@ export const ja: TranslationStructure = {
         cliUpgradeAvailable: 'CLI 更新あり',
         locate: '位置を表示',
         archive: 'アーカイブ',
+        confirmArchive: '確認',
     },
     sessionScope: {
         // Machine scope of the session list: sidebar machine rail and phone machine switcher
