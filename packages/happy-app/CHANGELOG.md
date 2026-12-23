@@ -2,399 +2,259 @@
 
 ## Version 53 - 2026-12-21
 
-Happy Next v2.41.1 closes hibernation lifecycle gaps across auto-wake, archiving, Apple Watch visibility, and snapshot fidelity, lets you inspect tool diffs and tool outputs on hibernated, offline, or archived sessions directly over the machine daemon without waking them, and fixes Antigravity `/compact` turn state rendering. It also includes automatic idle session hibernation with transparent in-place wake, seamless in-place session CLI upgrades, and in-place revival for disconnected and archived sessions introduced in v2.41.0.
+Happy Next v2.41.1 — Idle session hibernation, zero-wake tool inspection, and seamless in-place upgrades.
 
-- Hibernation status & archive lifecycle: hibernated sessions stay listed with a green online dot while showing "Online · Hibernated" in session info and hover cards; archiving a hibernated session cleanly ends it on the server and clears its snapshot; Apple Watch active lists keep hibernated sessions visible; scheduled messages, scheduled tasks, subsession callbacks, and cross-session reads all auto-wake reliably
-- Zero-wake diff & tool output viewing: opening tool diff details or tool output details on hibernated, offline, or archived sessions reads disk-persisted outputs directly via the machine daemon without waking the session (falling back to session RPC for shared sessions or older daemons)
-- Snapshot fidelity & Antigravity `/compact` fix: waking a hibernated session preserves user-renamed titles, model, reasoning effort, permission mode, and OAuth credentials, avoids unintended worktree cleanup or interrupting active `/btw` side questions, and fixes duplicate "Compaction started" / delayed summary rendering during Antigravity `/compact`
-- Idle session hibernation & transparent wake: daemon-managed remote sessions release their outer CLI process after extended inactivity (60 min agent subprocess stop + 30 min additional idle) to reclaim memory down to 0 MB, while staying listed as online and waking transparently in place under the same session ID when you send a new message
-- Seamless in-place CLI upgrade: upgrading a running session to a newer Happy CLI restarts it in place via the hibernation wake flow — preserving the original session ID, conversation history, and active Codex/Claude session state without archiving, forking, or navigating away (with automatic fallback for older CLIs)
-- In-place session revival: resuming a disconnected or archived session restores it in place under the original session ID (including automatic Codex unarchive), while Duplicate/Copy continues to fork a new session
-- Slimmer CLI startup: lazy-loading unused runtime modules reduces idle session process baseline memory
-- Subsession tree UI: refined collapsed subsession fold pills with live status dots and compact 1px thread connector lines
+- Idle hibernation & transparent wake: inactive remote sessions release their CLI process to save memory and wake seamlessly in place on your next message
+- Zero-wake diff & output viewing: inspect tool diffs and outputs on hibernated, offline, or archived sessions without waking them
+- In-place CLI upgrade & revival: upgrade a running session's CLI or resume disconnected/archived sessions while keeping the same session ID and history
+- Hibernation lifecycle: improved status indicators, archive cleanup, Apple Watch visibility, and reliable auto-wake for schedules and subsessions
+- UI & fixes: refined subsession tree pills, preserved session settings on wake, and fixed Antigravity `/compact` rendering
 - CLI: Happy CLI v0.33.1
 
 ## Version 52 - 2026-12-19
 
-Happy Next v2.40.1 adds inline audio and fullscreen video playback for shared files, unifies shared file cards with save progress and bidirectional cache reuse, and shows the machine name before the project name in the session header subtitle. It also includes cross-machine remote desktop control (`happy computer`), H.264 streaming, locked multi-step `batch` execution, and faster CLI startup introduced in v2.40.0.
+Happy Next v2.40.1 — Cross-machine remote desktop, inline media playback, and a unified Remote Devices panel.
 
-- Shared media playback: audio files play inline and video files open in a fullscreen player across native and web, with shared MIME and extension detection across CLI and app
-- Shared files UX & caching: unified shared file card styles, live save progress, and bidirectional cache reuse between preview and save
-- Session header: shows the machine name before the project name in the session header subtitle for clearer multi-machine context
-- Remote desktop & unified workbench: renamed the panel to Remote Devices, combining mobile devices, remote desktop (macOS / Windows / Linux) and remote terminal in one panel with full-display mouse and keyboard interaction, hover cursor tracking, physical keyboard mapping, and macOS permission guidance
-- Real-time desktop streaming: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS and FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows and Linux, plus JPEG fallback
-- CLI (`happy computer` & startup speed): new `happy computer` command (`doctor`, `capabilities`, `list-apps`, `list-windows`, `launch`, `state`, `screenshot`, `click`, `secondary-action`, `set-value`, `type`, `key`, `hotkey`, `paste`, `scroll`, `drag`, `wait`, `batch`, `permissions`) — screenshots are skipped by default and opted-in `--screenshot` saves to disk; `batch` runs up to 20 steps under one lock; lazy module loading speeds up CLI startup
-- Workbench UX refinements: platform-aware empty states, non-jittering refresh button, scrollable machine tabs, and cleaner copy
+- Remote Devices workbench: manage mobile devices, remote desktops (macOS, Windows, Linux), and terminals in one panel with full mouse and keyboard control
+- Real-time desktop streaming: low-latency H.264 streaming over LAN direct, WebRTC P2P, or cloud relay
+- Shared media playback: play shared audio inline and videos fullscreen with unified file cards and cache reuse
+- Desktop control CLI: added `happy computer` for remote desktop automation and multi-step batching, plus faster CLI startup
+- UX polish: show machine name first in the session header subtitle, with cleaner empty states and scrollable machine tabs
 - CLI: Happy CLI v0.32.1
 
 ## Version 51 - 2026-12-18
 
-Happy Next v2.39.0 brings a multi-machine mobile device workbench for Android emulators, iOS Simulators and physical iOS devices with direct P2P/LAN streaming, ordered cross-machine authorization rules with in-app approval, per-project agent and session settings, per-session Do Not Disturb, and WebRTC direct terminal streaming.
+Happy Next v2.39.0 — Mobile device workbench, cross-machine permissions, project settings, and session Do Not Disturb.
 
-- Mobile device workbench: attach Android AVDs, iOS Simulators and USB iOS devices from any online Mac or Linux machine in an independent panel — tap/drag/scroll/type input, Home/Back/Recents, rotate and screenshot with copy or save, an activity log, device lifecycle controls, five stream quality tiers (Smooth/Standard/HD/Ultra/Native), and a JPEG fallback when H.264/WebCodecs is unavailable
-- Direct streaming: device and terminal streams try LAN direct or WebRTC P2P first and fall back to the encrypted cloud relay automatically, with a route badge (LAN Direct / P2P Direct / Cloud Relay)
-- CLI: the new `happy emulator` command drives emulators and physical devices locally or remotely (`--machine`) — status, devices, start, attach, stop, shutdown, quality, screenshot, input, rotate, app, permissions, open-url, clipboard, logs, crashes and exec; `happy session mute` and `happy subsession mute` toggle notification Do Not Disturb
-- Cross-machine authorization: ordered firewall-style rules by source/target machine, agent and capability (exec, transfer, session, schedule) with allow/ask/deny actions, a default action, and interactive in-app approval for "ask" requests; managed in Settings → Cross-machine permissions
-- Project settings: a per-project hub for agent-native files on the host (Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills) and end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) auto-applied to new sessions, reachable from the session list, session info, new session and Settings
-- Projects: custom project display names synced across devices, with unified project naming
-- Notifications: per-session Do Not Disturb mutes push and desktop notifications; newly created subsessions default to muted
-- Subsessions and scheduled tasks: deeper nesting folds into "+more" counts, expanded branches persist locally, the session context menu can mark subsessions read or archive subsessions, and scheduled task viewed state syncs across devices
-- Fixes and polish: iOS header buttons no longer scroll lists to top; bottom-sheet inputs no longer duplicate under the IME; the desktop badge count ignores archived or offline permission requests and refreshes shared read state; the desktop updater reads `currentVersion` from diagnostics; mobile all-machines project sorting matches machine order; unified 12pt spacing below headers and cleaner project settings and settings layout; Usage settings no longer duplicate live account quotas
+- Mobile device workbench: control remote Android emulators, iOS Simulators, and USB iOS devices with touch input, screenshots, and five quality tiers
+- Direct streaming: device and terminal streams prefer LAN direct or WebRTC P2P with automatic encrypted cloud relay fallback
+- Cross-machine authorization: ordered allow/ask/deny rules by machine, agent, and capability with interactive in-app approval
+- Project settings & naming: configure per-project agent files, MCP overrides, and session defaults, plus synced custom project names
+- Do Not Disturb & subsessions: mute notifications per session (new subsessions default muted) with cleaner nested folding and batch actions
+- Emulator CLI & fixes: added `happy emulator` to drive mobile devices remotely, plus iOS, desktop, and layout fixes
 - CLI: Happy CLI v0.31.0
 
 ## Version 50 - 2026-12-14
 
-Happy Next v2.38.0 brings client slash commands and a Quick Commands library, upgrades Voice to Doubao 3.0 with 244 voices and a unified floating audio dock, elevates orchestrator child runs into first-class subsessions with a unified `happy` platform CLI, and adds session avatars, fullscreen markdown tables and message stashing.
+Happy Next v2.38.0 — Client slash commands, Quick Commands library, Doubao 3.0 voice, and first-class subsessions.
 
-- Slash commands & Quick Commands: use `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude and DeepSeek) and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, terminal, Workspace and Settings
-- Voice & Audio: upgraded to Doubao Seeduplex 3.0 and Seed-TTS 3.0 with 244 voices and a language filter, a unified floating audio dock, and a voice timeline view
-- Subsessions & unified CLI: orchestrator delegations now run as first-class subsessions in a collapsible tree with optional parent auto-report, cascade archiving and offline read/resume, backed by the unified `happy` CLI (`happy subsession`, `happy session`, `happy exec`, `happy transfer`, `happy schedule`, `happy context`, plus `happy claude`, `happy qodercn`, `happy login` / `happy logout`)
-- Session naming & navigation: manual renames are pinned and synchronized across CLI/ACP titles and `happy session rename`, in-session jumps stack and pop back on revisit, and notification taps deep-link straight to the target session
-- Chat & sessions: customizable session avatars, fullscreen markdown table viewer without streaming row-height jitter, message stashing from the composer menu, web conversation minimap pagination, native `/compact` for DeepSeek and Qoder, streaming per-step context usage in ACP sessions, `new_archive` mode for scheduled tasks, and optional Claude idle pre-compaction (54 min) and subprocess release (60 min) controls
+- Slash commands & Quick Commands: added `/fork`, `/usage`, `/btw`, and more, plus a reusable global and repo Quick Commands library
+- Voice & Audio: upgraded to Doubao 3.0 with 244 voices, a unified floating audio dock, and a voice timeline view
+- Subsessions & unified CLI: orchestrator delegations now run as collapsible first-class subsessions powered by the unified `happy` CLI
+- Chat & sessions: custom session avatars, fullscreen markdown table viewer, message stashing, and pinned renames
+- Navigation & agents: notification deep-linking, native `/compact` for DeepSeek and Qoder, and Claude idle release controls
 - CLI: Happy CLI v0.30.0
 
 ## Version 49 - 2026-12-08
 
-Happy Next v2.37.2 sizes every chat image to the conversation width at its true proportions, so shared, agent-sent and markdown images are no longer cropped or stretched. It also includes the image gallery, minimap click and web cache changes introduced in v2.37.1.
+Happy Next v2.37.2 — True-proportion chat images, full-conversation image gallery, and web storage improvements.
 
-- Images: shared, agent-sent and markdown images in the chat fit the conversation width at their own proportions — never cropped, never stretched — and a very thin or small image keeps a comfortable tap target
-- Images: opening the gallery from a tapped image starts on that image, and only the pages around the one you are on render, so a long conversation's gallery opens faster
-- Web: a faded-out conversation minimap hover card no longer catches clicks, so the scroll-to-bottom button works whether or not the card has been shown
-- Web & desktop: large reconstructible caches (session cache, GitHub and DooTask data, orchestrator runs and titles) live in IndexedDB, and a write that would exceed the browser's ~5 MB localStorage quota evicts expendable caches instead of breaking the app
-- Images: tapping any uploaded image, agent-sent image, or markdown image in a session opens the viewer across every loaded image in the conversation so you can swipe straight through them
-- Files: session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
-- CLI updates: "Update all" on the machine page now includes Happy CLI, queueing it to install and restart the daemon after any agent CLI updates finish
-- Sharing & touch: public share pages fold tool runs like active sessions, and tool/diff action buttons stay visible on touch devices instead of relying on hover
-- Settings & copy: language settings now use the same device-locale detection as app startup (handling Simplified and Traditional Chinese cleanly with shorter `简体中文` / `繁體中文` labels), and welcome and help copy reflects all supported AI coding agents
-- DeepSeek: clears any pending permission or interactive prompt as soon as a tool call finishes or times out so the session does not stay stuck waiting
+- True-proportion images: shared, agent-sent, and markdown images fit the chat width without cropping or stretching
+- Conversation image gallery: tap any image to swipe smoothly through every image in the conversation
+- Read-only external files: session owners can view host files outside the workspace with shortened `~/` paths
+- Update all includes Happy CLI: the machine page's "Update all" now upgrades Happy CLI and restarts the daemon too
+- Performance & fixes: moved large web caches to IndexedDB and fixed minimap click blocking, locale detection, and DeepSeek prompt cleanup
 - CLI: Happy CLI v0.29.0
 
 ## Version 48 - 2026-12-04
 
-Happy Next v2.36.0 adds an MCP tools selector to the new-session flow, starts read-aloud sooner and reads replies more naturally, and keeps a folded turn's summary in view.
+Happy Next v2.36.0 — New-session MCP tools selector and faster, more natural read-aloud.
 
-- MCP: the new-session flow gets an MCP tools selector — DooTask over its dedicated `dtp_` personal access token, GitHub's MCP server, 33 curated templates (Context7, DeepWiki, Playwright, Chrome DevTools, Supabase, Figma and more), custom HTTP or STDIO servers, and a paste-a-JSON import; the choice travels with the session and is remembered for the next one
-- Voice: reading a reply aloud starts sooner — the audio route switches while the speech stream is prepared rather than before it, the voice gateway token is cached and reused instead of fetched for every message, and an expired token is refreshed and retried once
-- Voice: the speech-cleanup prompt reads more naturally — it keeps the meaning and speaks `<options>` choices in plain words, and leaves out file paths, line numbers, commit hashes, UUIDs, URLs, raw code and large tables instead of spelling them out
-- Chat: a reply being read aloud shows three bouncing equalizer bars in place of the pause mark; on web, hovering the button turns it into a stop button
-- Chat: a settled turn's summary stays unfolded when the agent ends on a checklist tick, a title change or a reasoning step, so the report and any closing note remain visible
-- DeepSeek: questions and permission prompts run through the native bridge rather than MCP, so a DeepSeek session no longer stalls for 60 seconds on an interactive tool, and a request the agent abandons is marked canceled
+- MCP tools selector: pick DooTask, GitHub, 33 curated templates, or custom JSON MCP servers when starting a session
+- Faster read-aloud: switches audio routes in parallel and reuses cached voice tokens so playback starts sooner
+- Natural speech cleanup: speaks `<options>` in plain words while skipping file paths, hashes, URLs, and large code blocks
+- Chat polish: equalizer bars indicate active playback, and settled turn summaries stay unfolded when ending on checklists or titles
+- DeepSeek bridge: interactive questions and permissions run natively instead of stalling on MCP
 - CLI: Happy CLI v0.28.0
 
 ## Version 47 - 2026-12-03
 
-Happy Next v2.34.0 closes the scheduled task run loop with bound sessions and grouped lists, groups models by provider with a silent refresh, and lets Antigravity and DeepSeek take a steer into the running turn.
+Happy Next v2.34.0 — Bound sessions for scheduled tasks, grouped model lists, and steering for all agents.
 
-- Scheduled tasks: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and an offline one is resumed; the detail page shows the bound session with a Reset, and changing the machine, agent, directory or session mode releases it
-- Scheduled tasks: scheduled sessions show an alarm badge in the session list and open their task; the task list splits into Active and Paused / Completed; deleting a task offers to archive its sessions
-- Scheduled tasks: each task chooses its notifications — Always, On error or Never; run history loads ten at a time with "Load more", and a task keeps at most 200 finished runs (older than 90 days dropped, newest 20 kept)
-- Scheduled tasks: create one from a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
-- Scheduled tasks: the detail page names the model as the agent does, with its reasoning effort and context window
-- Models: the model picker groups a CLI's models under their provider when it reports more than one — a single official DeepSeek route stays flat — and refreshes the list when you open it, so a newly offered model shows up without a reload
-- Queue: steering a queued message into the running turn now works for Antigravity and DeepSeek too
-- DeepSeek: the `$` menu lists the skills a DeepSeek session can use from the project and your home directory, marked project or user
-- Sidebar: the machine rail's footer uses the scheduled-task alarm mark on a flat footer
-- Fixes: long install commands wrap inside the modal; a forked history title's ellipsis no longer overlaps its rule; session row status marks sit clear of the edge
+- Bound scheduled sessions: keep recurring task runs inside a single session with one-tap Reset on the task detail page
+- Scheduled tasks polish: create tasks directly from session info, choose per-task notifications, and paginate run history
+- Grouped model picker: groups models by provider when multiple are available and silently refreshes the list on open
+- Steering & DeepSeek skills: steer queued messages into running Antigravity and DeepSeek turns, plus `$` skills for DeepSeek
+- UI & fixes: refined sidebar footer and status marks, and fixed modal command wrapping and title truncation
 - CLI: Happy CLI v0.27.0
 
 ## Version 46 - 2026-12-02
 
-Happy Next v2.33.0 refines scheduled tasks, unifies date and time pickers with an iOS wheel, brings multi-color tab badges, and makes zoomed images pan smoothly.
+Happy Next v2.33.0 — Inactivity timeouts for scheduled tasks, unified iOS pickers, multi-color badges, and smoother image pan.
 
-- Scheduled tasks: runs time out after a period of inactivity (60 minutes by default) instead of a fixed duration; tasks that start new sessions hide idle runs from the Active list by default, and the detail page shows the offline policy, session mode and hide setting
-- Scheduled tasks: status dots reflect the latest run state, with clearer detail tips, header actions and edit navigation
-- Pickers: every date and time picker uses one circular wheel on iOS
-- Tabs: bottom tab badges come in multiple colors, Sessions shows a status dot, and VoiceOver reads badge counts
-- Sidebar: the machine rail uses circular tiles with a floating footer
-- Image viewer: zoomed images pan in any direction with momentum and edge resistance, and pinching stays under your fingers
-- File previews: markdown tables align, `<br>` line breaks work, and Mermaid diagrams zoom offline
-- Fixes: HTML previews from session resources open on the web; a crowded input status row truncates instead of overlapping; the DooTask system prompt carries over when copying, resuming or forking, so Antigravity, Qoder and DeepSeek no longer restart on the first message
+- Scheduled tasks: runs now time out on inactivity instead of a fixed duration, with clearer status dots and optional idle-run hiding
+- UI & pickers: unified iOS wheel date/time pickers, multi-color tab badges, and circular machine tiles in the sidebar
+- Image & file previews: smooth momentum pan and pinch zoom for images, better markdown tables, and offline Mermaid zoom
+- Fixes: fixed web HTML resource previews, crowded status bar truncation, and preserving DooTask prompts on copy or fork
 - CLI: Happy CLI v0.26.0
 
 ## Version 45 - 2026-12-01
 
-Happy Next v2.32.0 adds end-to-end encrypted scheduled tasks and a Workspace tab, rebuilds usage statistics from each agent's local logs, renders Mermaid diagrams offline, and stages up to 20 images per message.
+Happy Next v2.32.0 — Encrypted scheduled tasks, Workspace tab, offline Mermaid diagrams, and rebuilt usage stats.
 
-- Scheduled tasks: create recurring or one-off tasks (cron with timezone) that start an agent session on a machine — end-to-end encrypted, with a list and run history, a schedule toggle on the new session screen, optional Git worktree isolation, follow-ups into an existing session, and in-chat `scheduled_task_*` tools for every agent
-- Workspace: the phone's bottom tabs gather Tools, Records & Stats and Integrations into one Workspace tab; DooTask and GitHub share one context card, and disconnecting moves to each list's header
-- Usage: statistics are rebuilt from each agent's local logs on the machine in hourly buckets, so totals stay correct after reconnects and re-syncs; the agent filter scrolls horizontally
-- Chat: Mermaid diagrams render offline, open full screen with zoom, and keep their size when you scroll back
-- Chat: up to 20 images can be staged per message, and the iOS picker exports large selections without stalling
-- Chat: `file://` links and line-range anchors open the file at those lines, and links whose text contains brackets render correctly
-- Chat: folded turns and segments show running todo progress (e.g. 3/7) and tool or thinking icons; Antigravity's task list shows as a checklist, with skipped and failed steps marked
-- Chat: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent
-- Machines: uninstalled agent CLIs are listed with install guides, and further CLI updates queue while one is installing
-- Agents: Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively, and Antigravity reports context compaction with a summary and reset context usage
-- Orchestrator: one `orchestrator` skill and `/orchestrator` command across all agents
-- Terminal: actions move into the header, and the tab strip hides when only one tab is open
-- Voice: iOS read-aloud streams as HLS, so a reconnect mid-playback resumes instead of restarting
-- Fixes: Android no longer hangs at startup from oversized update logs; new session stays enabled when idle machines are hidden, and hiding idle machines applies only to the sidebar; file previews follow the app theme with better markdown tables; the web text shimmer no longer stalls in WebKit; large ACP edit diffs no longer bloat the session
+- Scheduled tasks: create end-to-end encrypted recurring or one-off agent tasks with optional Git worktree isolation and in-chat tools
+- Workspace tab: brings Tools, Records & Stats, and DooTask/GitHub integrations together in one phone tab
+- Rebuilt usage stats: computes accurate hourly totals directly from each agent's local logs on the machine
+- Chat upgrades: offline Mermaid diagrams with fullscreen zoom, up to 20 staged images per message, and clickable `file://` line links
+- Agents & autocomplete: scope badges for `/` commands and `$` skills, install guides for missing CLIs, and unified `/orchestrator`
+- Voice & fixes: HLS read-aloud resume on iOS, plus Android startup, theme preview, and idle-machine visibility fixes
 - CLI: Happy CLI v0.25.0
 
 ## Version 44 - 2026-11-29
 
-Happy Next v2.31.0 adds a session resources page, lets agents show images and send files in chat, and answers AskUserQuestion in a panel docked over the composer.
+Happy Next v2.31.0 — Session resources page, in-chat agent images and files, and docked question panel.
 
-- Session resources: the session info page has a "Session resources" row listing every image, file, HTML preview and failed tool result in the session, with a count; the app reads the history once and the server tags the rows holding resources, so later visits read only the tagged rows plus anything newer
-- Session info: short values (host, versions, model, path, times) sit on the right, and long-pressing either session ID opens a menu to copy the Happy ID, the agent ID, or both with labels
-- Chat: agents can show images and send files — an image opens full screen from its thumbnail, the viewer pages through pictures still loading, and a file arrives as a row you can open or download, kept for offline use
-- Chat: a pending AskUserQuestion opens in a panel docked over the composer (collapsible to a pill) with keyboard answering on web — digits pick options, arrows move and page, Enter advances or submits — and answers from agents using Happy's MCP tool show up correctly
-- Chat: `send_file` rows stay out of folded tool runs
+- Session resources: browse every image, file, HTML preview, and failed tool result from a single row in session info
+- Agent images & files: agents can display fullscreen-viewable images and send downloadable offline files directly in chat
+- Docked AskUserQuestion panel: answer agent questions right above the composer with full keyboard shortcuts on web
+- Session info polish: cleaner aligned values with long-press copy for Happy ID and agent ID
 - CLI: Happy CLI v0.24.0
 
 ## Version 43 - 2026-11-26
 
-Happy Next v2.30.0 adds DeepSeek Harness (`dsh`) as a sixth agent, brings Antigravity's Auto permission mode, orders every multi-agent list consistently, and folds ACP edits and unknown tools cleanly into one line.
+Happy Next v2.30.0 — DeepSeek agent support, Antigravity Auto mode, and unified multi-agent lists.
 
-- DeepSeek: DeepSeek Harness (`happy deepseek`) is a sixth agent over ACP — the models and thought levels `dsh` lists, its permission modes, image attachments, usage stats, review, resume, copy, duplicate, fork (also from a message), and CLI updates
-- Orchestrator: a task can run on DeepSeek (`deepseek`), alongside the other agents
-- Antigravity: adds `agy`'s Auto permission mode where the CLI's terminal sandbox is available, falling back to Default with a one-time notice when unavailable, with dedicated Antigravity mode labels and descriptions
-- Agents: every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output now follows one consistent order — Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN
-- Chat: Antigravity, DeepSeek, Qoder and Gemini file edits fold into the same one-line file row as Claude's Edit/Write (tap to open the diff), ACP tool rows keep their step descriptions on folded lines, and unrecognized tools (plus Claude's NotebookEdit) fold cleanly to one line across every agent
+- DeepSeek agent: added DeepSeek Harness (`happy deepseek`) as a sixth agent with models, images, forking, usage, and orchestrator support
+- Antigravity Auto mode: enables `agy` Auto permission mode where sandboxing is available, with dedicated mode descriptions
+- Consistent agent order: unified ordering across pickers, history tabs, usage views, orchestrator, Apple Watch, and CLI
+- Cleaner tool folding: file edits and unrecognized tools fold cleanly into one-line tappable rows across every agent
 - CLI: Happy CLI v0.23.0
 
 ## Version 42 - 2026-11-25
 
-Happy Next v2.29.1 adds Antigravity as a fifth agent, lists every agent's models straight from its CLI on the machine, and updates Claude Code, Codex, Gemini, Qoder and Antigravity from the app alongside Happy CLI.
+Happy Next v2.29.1 — Antigravity agent, live CLI model discovery, and in-app agent CLI updates.
 
-- Antigravity: the Antigravity CLI (`happy antigravity`) is a fifth agent over ACP — the account's models and thinking levels, permission modes and plan mode, resume, copy, fork (also from a message) and upgrade, with its usage in the usage panel
-- Orchestrator: a task can run on Antigravity (`antigravity`), with a live preview while it runs
-- Models: every agent's models come from its own CLI on the machine, so a new model shows up as soon as the CLI offers it; the list is kept per machine, shows "Loading models…" while the machine is first asked, and is asked again until it answers
-- Models: agent and model rows show the name alone, with the description as a tip beside it; Claude, Codex and Gemini take a typed model ID, and a session on the CLI's own model shows the model it actually runs
-- CLI versions: the machine page's CLI Versions group lists Happy CLI and each installed agent CLI with its version, updates one or all of them, and gives the command to run where the daemon cannot; the "+", machine switcher and settings mark a new version
-- Codex: sessions run the machine's own Codex CLI (the latest from npm when none is installed) instead of a pinned version
-- Qoder: turns a background task starts reach the app, with a notification when they end
+- Antigravity agent: added Antigravity (`happy antigravity`) as a fifth agent with models, thinking levels, forking, usage, and orchestrator support
+- Live model lists: fetches each agent's available models directly from its CLI on the machine and supports custom model IDs
+- In-app CLI updates: view versions and update Happy CLI alongside all installed agent CLIs from the machine page
+- Codex & Qoder: Codex sessions use the machine's own CLI, and Qoder background turns now sync and notify in the app
 - CLI: Happy CLI v0.22.0
 
 ## Version 41 - 2026-11-23
 
-Happy Next v2.28.0 lets you pick Qoder or Qoder CN as separate agents, lets the orchestrator delegate to Qoder CN, makes switching a Claude session to bypass permissions take effect, and unifies editing and rescheduling scheduled messages.
+Happy Next v2.28.0 — Separate Qoder CN agent, working Claude bypass permissions, and unified scheduled-message editing.
 
-- Qoder: Qoder and Qoder CN are two agents to choose from — a new session starts on either build when a machine has both, each with its own models; a session keeps its build when copied, resumed, upgraded, forked or duplicated, and history, recent sessions and session names tell them apart
-- Orchestrator: a task can run on Qoder CN (`qodercn`) beside Qoder — machines report the two builds separately, `/orchestrator:qodercn` works like the other providers, the context lists each build's own account models, and a running task's live message reads its build's conversation
-- Claude: switching a session to bypass permissions now takes effect — Claude launches with the capability, a model or permission-mode switch it refuses or does not answer restarts in the new mode, and every message re-asserts the session's permission mode; as root outside a sandbox, Claude stays in default and the switch is refused and reverted
-- Chat: editing a scheduled message and rescheduling it share one flow, and the scheduled message button and the web edit sheet stay in place while you use them
-- Models: Codex sessions run on Codex CLI 0.171.0 with GPT-6.2 Sol and Astra in the model list, and Gemini 4 Neon and Hydrogen join the Gemini list
+- Qoder & Qoder CN: choose Qoder or Qoder CN independently across new sessions, history, forks, and orchestrator runs
+- Claude bypass permissions: switching a Claude session to bypass permissions now takes effect reliably, with safe root fallback
+- Scheduled messages: unified editing and rescheduling into one stable flow
+- Model updates: added GPT-6.2 Sol/Astra for Codex and Gemini 4 Neon/Hydrogen for Gemini
 - CLI: Happy CLI v0.21.0
 
 ## Version 40 - 2026-11-17
 
-Happy Next v2.27.0 keeps subagent cards working after Claude Code renamed Task to Agent, gives the web minimap a hover card that scrubs and scrolls with the rail, and makes the first tap after typing — and on the composer's buttons with the keyboard up — land again. It also includes the minimap landmarks, hidden-thinking privacy and iOS scroll-edge fixes introduced in v2.26.0.
+Happy Next v2.27.0 — Claude Agent subagent cards, web minimap hover preview, and iOS touch fixes.
 
-- Claude: subagent cards work with the Agent tool — the card lists up to five tools, past that the last three with a "Show all N tools" toggle, and the detail page lists every tool between input and output
-- Chat: the conversation minimap reaches prompts and questions the device never paged in, walking older marked messages from the server
-- Chat: hovering the minimap rail opens a card listing every landmark; hovering a row previews it in full, and clicking jumps without closing the card. The card sits beside the rail, follows the pointer as it scrubs, scrolls on its own draggable thumb, and moves the rail with it
-- Chat: a usage-limit reset names its timezone as UTC+8 instead of a glued GMT offset
-- iOS: the first tap after typing fires again, and the composer's buttons answer on the first tap with the keyboard up
-- iOS: the navigation scroll edge stays soft on iOS 27
-- Privacy: a device that hides thinking keeps the turn's thinking off the server
-- Developer tools: Touch Diagnostics on iOS records taps, keyboard and app-lifecycle events and exports a report, without recording text
+- Claude subagent cards: updated for the Agent tool with collapsible tool previews and full detail views
+- Conversation minimap: jumps to older unpaged landmarks, with a scrubbing hover preview card on web
+- iOS touch & scroll fixes: fixed first-tap misses after typing, keyboard-up composer buttons, and iOS 27 scroll edges
+- Privacy & diagnostics: keeps hidden thinking off the server and adds iOS Touch Diagnostics in developer tools
+- Copy polish: usage-limit reset times now show clean `UTC+8` offsets
 - CLI: Happy CLI v0.20.1
 
 ## Version 39 - 2026-11-11
 
-Happy Next v2.25.0 shows the notices Claude sends and keeps its Task card and title in step, hangs the orchestrator's runs and tasks off one continuous timeline, and cuts folded lines where they still say which step is which. Session and settings pages open directly on the page, avatars read at small sizes, and Happy CLI is updated to v0.19.0.
+Happy Next v2.25.0 — Claude and Codex notices/titles, unified orchestrator timeline, and flatter detail screens.
 
-- Claude: information, retry attempts, refusals and model fallbacks, permission denials with their reason, oversized rule files and killed agents appear as one-line notices, and rate-limit warnings report once per window
-- Claude: the Task card follows progress without restarting its clock and closes when the task ends; Claude's own title reaches session metadata (a title you pinned still wins), the history list uses Claude's titles, and running out of turns ends with a notice
-- Codex: a generated image becomes a step whose preview opens in the app, and a finished plan is sent as the turn's answer when the reply never repeated it
-- Codex: hook runs fold into steps named by their event, and a refused or high-risk "Approve for me" decision shows its action and reason
-- Codex: warns once when a usage window passes 90% and re-arms below 80%; a reached quota, exhausted credits or a spent control limit each report once with the reset time
-- Codex: Codex's own title and `/model` switches reach session metadata (a title you pinned still wins), warnings appear as notices, `/review` gets start and end markers, and a sleep shows as a timed step
-- Codex: an assistant row holding only a space no longer splits a run of steps into separate fold lines
-- Qoder: the plan Qoder reports appears as TodoWrite steps
-- Orchestrator: runs, tasks and attempts hang off one continuous timeline with status dots instead of separate cards
-- Chat: a folded line's path, command or search is cut in the middle, so the file or flag that tells two steps apart stays visible
-- Chat: the session hover card stamps the agent's mark faintly beside the title
-- Chat: a running delegated task on a folded line is named by the chat header's own icon
-- Chat: pending message details keep the dark theme background
-- Sessions: commit details, session info and Settings open directly on the page, without stacked white cards
-- Avatars: the fifth brutalist pair is ice-white on a slate disc instead of sky blue on near-black, and 43 thin-line icons are redrawn so they no longer fade at 24pt
+- Claude notices & titles: surfaces rate limits, retries, and permission denials inline, syncs titles, and stabilizes Task timers
+- Codex upgrades: previews generated images, warns on usage thresholds, syncs titles and `/model` switches, and folds hooks
+- Orchestrator timeline: connects runs, tasks, and attempts along one continuous status timeline
+- Chat & Qoder: middle-truncates folded paths for readability and renders Qoder plans as TodoWrite steps
+- Flatter UI & crisp icons: flattened commit, session info, and settings pages and redrew 43 thin-line icons for small sizes
 - CLI: Happy CLI v0.19.0
 
 ## Version 38 - 2026-11-10
 
-Happy Next v2.23.0 lets you steer a queued message into the running turn without interrupting it, rebuilds the pending queue as a floating stack above the composer, and lets Claude and Qoder sessions pick their context window. Claude Fable 5.2 joins the model list, Codex sessions now run on Codex CLI 0.167.1, and Happy CLI is updated to v0.17.0.
+Happy Next v2.23.0 — Mid-turn message steering, floating pending queue, and selectable context windows.
 
-- Queue: a queued message can be sent into the running turn without interrupting it, next to "Send now (interrupt)"; it waits as "Waiting to be read" until the agent takes it in (Claude, Codex and Qoder)
-- Queue: a floating stack above the composer — a capsule when collapsed, cards when expanded, a menu with icons on each message, and details in a bottom sheet
-- iOS: native menus give a light haptic as they open and close
-- Context window: pick the window a Claude or Qoder session runs with — 200K, 1M or a custom size — when creating a session or in model settings
-- Models: Claude Fable 5.2 is available; Codex sessions run on Codex CLI 0.167.1
-- Qoder: asks single and multiple choice questions in the app, shows MCP tools by their real names, and shows context usage again
-- Chat: reading an image or a PDF no longer leaves the Read card spinning
-- Orchestrator: a finished run's callback is no longer lost
-- Sessions: archiving a session that does not respond always succeeds; sessions cut off by a dropped machine stay listed until resumed or archived; a Codex, Gemini or Qoder session started while the server was unreachable can be controlled once it reconnects
-- Settings: the page shows the real app version
-- iOS: the dev client and the dev menu work on iOS 27 again
+- Message steering: send a queued message into a running turn without interrupting it (Claude, Codex, and Qoder)
+- Floating pending queue: rebuilt as a collapsible card stack above the composer with per-message menus
+- Context window picker: choose 200K, 1M, or custom context windows for Claude and Qoder sessions
+- Models & Qoder: added Claude Fable 5.2, updated to Codex CLI 0.167.1, and added Qoder interactive questions and real MCP names
+- Reliability fixes: reliable archiving for unresponsive sessions, dropped-machine recovery, and iOS 27 dev client fixes
+- CLI: Happy CLI v0.17.0
 
 ## Version 37 - 2026-10-26
 
-Happy Next v2.22.1 opens a menu from a long press on the chat header's buttons and on the session list's "+" capsule, and a conversation's run filter lists only the machines and executor kinds its runs used. It also includes the in-app updates from Happy's server, terminal tab reordering and cleaner long-press menus introduced in v2.22.0.
+Happy Next v2.22.1 — Header & "+" long-press menus, in-app server updates, and terminal tab reordering.
 
-- Chat: long-press either header button for a menu — session details, delegations, the session's CLI upgrade when one is available, a new session here or elsewhere, a terminal, and archive
-- Session list: long-pressing either half of the "+" capsule, including the CLI update beside it, opens the "+" menu, which now has the update's row
-- iOS: these menus open out of the button you pressed, with a light haptic
-- Orchestrator: opened from a conversation, the run filter offers only the machines and executor kinds that conversation's runs used, and the sheet is only as tall as its contents
-- App updates: the app picks up updates between store releases from Happy's server, checking at launch and each time it comes back to the foreground; once one is downloaded, the inbox offers to restart into it from whatever screen you were on
-- Terminal: on iOS, drag a tab along the tab strip to reorder it; long-pressing an inactive tab no longer switches to it
-- Files: a long path in the file list is shortened in the middle, so its start and end stay readable
-- Files: on iOS, a file's long-press menu no longer opens the file as the menu appears, and the lifted row has rounded corners with no black block behind it
-- Session list: on iOS, a session row no longer goes blank or turns into a black block after its long-press menu closes
-- Chat: after a send, the list slides to your prompt in one smooth motion instead of slowing midway or jumping the last stretch
+- Quick long-press menus: long-press chat header buttons or the "+" capsule for session details, CLI upgrades, terminals, and archive
+- In-app updates: checks Happy's server for updates between store releases and lets you restart from the inbox
+- Terminal & files: drag to reorder terminal tabs on iOS and middle-truncate long file paths
+- Orchestrator & fixes: sharper per-conversation run filters, plus iOS long-press and post-send scroll fixes
 
 ## Version 36 - 2026-10-23
 
-Happy Next v2.21.0 opens what you share from other apps in Happy — photos, videos, files, text and links go straight into a session's composer, picked right in the iOS share sheet. Long prompts get a page of their own, every bottom sheet turns to Liquid Glass on iOS 26, and DooTask chats gain an image gallery, select-copy and a person card. Happy CLI is updated to v0.16.2.
+Happy Next v2.21.0 — Share from other apps, fullscreen prompt editor, iOS 26 Liquid Glass sheets, and DooTask upgrades.
 
-- Sharing: photos, videos, files, text and links shared from another app open in Happy — pick a new session or an online one (searchable) and its composer opens with the content filled in, nothing sent; on iOS you pick right in the share sheet, with each session's avatar
-- Composer: long text gets an expand button that opens it on a full page, with a send button at the bottom
-- Composer: Photos becomes Library and takes videos too, uploaded to the session's machine as files
-- Composer: / and $ suggestions open right above the input card, like the model picker
-- iOS 26: every bottom sheet, including the machine switcher and folder picker, floats as a Liquid Glass card
-- Bottom sheets stay centered at a readable width in wide windows
-- DooTask: tap any image in a chat to browse every image in it; messages gain select-copy, and copy takes a long message's full text
-- DooTask: a one-to-one chat's details show the other person's card — avatar, online status, title, department and email
-- Folder picker: no longer jumps when going into or out of a folder, and going up is a back button beside home
-- Orchestrator: text on its pages can be selected and copied on web and desktop, and a run no longer sends a second finish notice
-- Chat: a chat opens already at its end, and the list holds still while the composer shrinks after a send
-- Sessions: a copied or resumed session shows loading… until its history arrives (needs Happy CLI v0.16.2)
-- Machines: a machine's CLI update icon no longer comes back after updating
-- Desktop: a space typed with an input method in English mode no longer comes out twice in the terminal, and the page header no longer drags the window
-- Headers: page buttons show from the first frame, and subtitles sit at the same height on every tab
-- Android: prompt inputs no longer cut off their text, and the session menu shows the session's name and responds to the first tap
-- CLI: Happy CLI v0.16.2 lists only the prompts you sent in /duplicate, copied sessions and the message archive
+- Share into Happy: share photos, videos, files, text, and links from other apps straight into a new or active session composer
+- Composer upgrades: fullscreen editor for long prompts, video uploads from Library, and anchored `/` and `$` suggestions
+- iOS 26 Liquid Glass: every bottom sheet now floats as a Liquid Glass card, centered on wide windows
+- DooTask chat: added an image gallery, select-to-copy messages, and contact profile cards in 1-to-1 details
+- Fixes: smoother folder picker and chat positioning, plus desktop terminal IME and Android input fixes
+- CLI: Happy CLI v0.16.2
 
 ## Version 35 - 2026-10-21
 
-Happy Next v2.20.0 lays the session list, inbox, DooTask and GitHub lists flat on the background, sets text in the system font so Chinese and Latin share the same weights, and moves deleting and friend actions from swipes into long-press and right-click menus. The image viewer steps through images with the keyboard, arrows and dots. Happy CLI is updated to v0.16.1.
+Happy Next v2.20.0 — Flat list design, system fonts for consistent CJK weights, and keyboard image navigation.
 
-- Session list: projects lose their cards; in "All machines" each machine heads its sessions with a pinned full-width band, rows are inset and rounded, a session marked with a colour is tinted with it, and the selected one gets a bar at the list's edge
-- Session list: on a phone's "All machines" view the same project on two machines shows as two, each with its own git status and "+"
-- Session list: rows no longer swipe — archive and delete stay in the long-press and right-click menu
-- Inbox, DooTask and GitHub: lists lie flat like the session list, with headed sections, larger rows and a priority pill on DooTask tasks
-- Inbox: an update is deleted from its long-press or right-click menu ("Delete Notification") instead of a swipe
-- Inbox: long-press or right-click a person to accept, deny or withdraw a friend request or remove a friend; the person's page menu has the same actions
-- Text: the app uses the system font (SF and PingFang on iOS, Roboto and Noto Sans CJK on Android, the system stack on the web), so Chinese takes the same weights as Latin
-- Image viewer: arrow keys move between images on web and desktop, the web shows previous and next buttons, and tapping a pagination dot jumps to that image
-- Path picker: the field stands on the background without a card, and no longer slips under the header when the iOS keyboard shows or hides
-- Command palette: archived sessions show an Archived badge, and a draft left in one no longer lifts it to the top
-- Chat: a chat opened on a running step lands on its end
-- Web: the logo shows again on the welcome screen and in the empty detail pane
-- Android: a project's machine in "All machines" is easier to tell apart from the project's name
-- CLI: Happy CLI v0.16.1 describes the orchestrator and `preview_html` tools more accurately, so agents pick the right working directory and prefer passing a file path for HTML previews
+- Flat list design: streamlined session, inbox, DooTask, and GitHub lists without heavy card borders
+- System fonts: switched to native platform fonts so Chinese and Latin text share consistent weights
+- Unified menus: replaced row swipes with long-press and right-click menus for archive, delete, and friend actions
+- Image viewer: navigate images with arrow keys, next/prev buttons, and pagination dots on web and desktop
+- Fixes & CLI: improved path picker, archived session sorting, and CLI tool descriptions (Happy CLI v0.16.1)
 
 ## Version 34 - 2026-10-19
 
-Happy Next v2.19.0 brings Happy to the Apple Watch — answer permission requests from a notification or the watch app, read a session's latest messages and reply by dictation or a quick reply, with a complication counting the sessions that need you. Phones get a search page in the session list, every search field shares one look, and orchestrator runs can be searched and filtered. Happy CLI is updated to v0.16.0.
+Happy Next v2.19.0 — Apple Watch app, mobile global search, and orchestrator filtering.
 
-- Apple Watch: allow, allow for this session, deny, stop or reply straight from a permission notification on iPhone or the watch
-- Apple Watch: a watch app lists your sessions in the app's order with their avatars and pinned ones first, opens a session on its latest messages with earlier ones a tap away, and replies by dictation or a quick reply (long-press one to edit it first); stopping a task asks first
-- Apple Watch: a watch face complication counts the sessions waiting for approval and those working
-- Search: on phones the session list opens a search page over sessions, machines, pages, actions and messages, with your recent searches; on Android and phone-sized web it opens from a button beside "+"
-- Search: every search field shares the iOS system look on every platform, and GitHub's filter moves to a button beside its field
-- Orchestrator: search runs by title and filter them by status, agent and machine, each run showing its agent's icon
-- Session list: tap "+" to start a new session, long-press it for the menu (new session, add machine, CLI update), and menus show an icon on each row
-- Composer: scheduled messages offer finer relative times (10–55 minutes, 1–5 hours), and the settings tabs keep one height whether labels are English or Chinese
-- Settings: each permission mode and AI vendor has a line explaining it, and model descriptions follow the app language, including Simplified and Traditional Chinese
-- Codex: Auto Review is now "Approve for Me" and works again with the current Codex (needs Happy CLI v0.16.0)
-- Permissions: orchestrator tools that run commands, send messages, transfer files or cancel tasks ask for permission again under Claude and Codex (needs Happy CLI v0.16.0)
-- Machines: a machine with a CLI update shows an update icon in the settings list, opening it at its CLI version
-- Sessions: a copied Claude session's context bar reads right from the start
-- Read aloud: long messages no longer stop partway or jump back to the start on iOS
-- Android: the logo shows again on the welcome screen and a tablet's empty pane, the keyboard covers the bottom tab bar instead of pushing it up, and the session list sits as far below the header as other pages
-- Session list: the time under a session's name follows the theme's secondary text color again
-- CLI: Happy CLI v0.16.0 fixes Codex's Approve for Me mode, asks before orchestrator tools act, carries a copied session's context window, and marks each message as text or other so the watch loads only text
+- Apple Watch: handle permission notifications, read recent messages, reply via dictation or quick replies, and track pending sessions on your watch face
+- Global search: search sessions, machines, pages, actions, and messages on phones with unified search fields across platforms
+- Orchestrator filters: search runs by title and filter by status, agent, and machine
+- Settings & localization: added descriptions for permission modes and AI vendors, with localized model copy
+- Polish & fixes: long-press "+" quick menu, Codex "Approve for Me" mode, and iOS long read-aloud stability
+- CLI: Happy CLI v0.16.0
 
 ## Version 33 - 2026-10-16
 
-Happy Next v2.18.0 lets the desktop app reach terminals on its own computer directly instead of through the server, so typing is immediate and an open terminal keeps working while the server is down. Read aloud starts speaking sooner, and a key pressed during another no longer gets lost with an input method on. Happy CLI is updated to v0.15.0.
+Happy Next v2.18.0 — Direct local desktop terminals, faster read-aloud, and desktop IME fixes.
 
-- Terminal: on desktop, terminals on this computer connect straight to the local daemon — keystrokes no longer travel to the server and back, an open terminal stays alive when the server is down, and it falls back to the server whenever the daemon can't be reached (needs Happy CLI v0.15.0)
-- Terminal: every tab, panel title and list row has a tooltip, and a terminal reached directly adds "(direct)"
-- Terminal: with an input method on, a key pressed while another is still held is no longer lost on desktop
-- Read aloud: long messages start speaking sooner
-- Welcome: the title no longer runs to the screen edges on phones, and the header no longer shows "disconnected" before you log in
-- Session list: the time under a session's name is a softer grey that no longer reads as an unavailable session, a session you haven't written in shows when it was created instead of always "just now", and a collapsed project's header sits centered
-- CLI: Happy CLI v0.15.0 serves terminals to the desktop app on the same computer over a local, token-protected connection
+- Direct local terminals: desktop terminals on the same machine connect straight to the local daemon with zero round-trip latency and survive server outages
+- Terminal & IME: added tooltips with "(direct)" indicators and fixed dropped keystrokes under desktop input methods
+- Read-aloud & UI: faster start for long messages and cleaner welcome and session-list timestamps
+- CLI: Happy CLI v0.15.0
 
 ## Version 32 - 2026-10-16
 
-Happy Next v2.17.0 encrypts orchestrator tasks end to end and lets agents copy files and directories between machines, picks read-aloud back up where a flaky network cut it off, and offers CLI updates for you to install instead of installing them by itself. Copied and resumed sessions bring over only what was said, archived sessions can be forked, and the session list reads calmer. Happy CLI is updated to v0.14.0, and new Codex sessions start on Codex v0.163.0.
+Happy Next v2.17.0 — Encrypted orchestrator tasks, cross-machine file transfer, on-demand CLI updates, and resumable read-aloud.
 
-- Orchestrator: tasks are end-to-end encrypted — the server no longer sees a task's title, prompt, command, working directory or target machines, and tasks only go to machines whose CLI can open them
-- Orchestrator: agents copy files and directories between machines with `orchestrator_transfer`, streamed end-to-end encrypted
-- Machines: the CLI checks for updates on its own but installs only when you ask — the machine page shows the update and what it would interrupt, an online session's header shows an upgrade icon, and the picked machine's update shows beside the session list's +
-- Read aloud: speech that stopped on a flaky network picks up where it was cut, retrying through an outage of up to 30 seconds
-- Sessions: copying or resuming a session brings over only what was said, faster, with a divider naming where it came from
-- Sessions: fork archived sessions, Codex included, and an archived session shows a banner with resume in place of the composer
-- Session list: calmer rows that tell when a session last moved, a project's header opens its card, machines fold in the all machines view, and sessions are ordered by their last message without two replying sessions trading places
-- Conversation: a turn an agent starts on its own, such as a background task reporting in, gets its own place in the chat for all four agents, and a quick turn with nothing to fold has no header line
-- Conversation: the message action bar draws its icons in one set a size up, with fork's own icon and the time on the bar's outer end
-- Composer: drop or paste any file on web, and the text field grows and shrinks smoothly on iOS 26
-- Claude: the reset time in a usage-limit notice opens the schedule sheet
-- Settings: scan a QR code (native) or enter a server URL (web) from the settings header
-- Android: the chat and composer follow the keyboard frame by frame, chats start right under the header, and a running session no longer keeps the screen redrawing
-- iOS: going back no longer sometimes returns to the page and leaves it again
-- Layout: long page titles no longer run over the header's buttons, the default sidebar is a little wider, and the logo sits centered
-- DooTask: the planned-time sheets say what they set, and the time wheels scroll on Android
-- Performance: long sessions open faster, and session updates no longer re-render every web chat row or the new session page
-- Fixes: files attached on the new session screen upload reliably, a session is marked read only from its chat, and `preview_html` reads a file written in the same turn
-- CLI: Happy CLI v0.14.0 adds `orchestrator_transfer` and encrypted tasks, installs updates only when asked, forks archived Codex sessions, keeps Qoder's model list cached, and a daemon started from inside a session no longer makes new sessions resume it
-- Codex: new Codex sessions start on Codex v0.163.0
+- Encrypted orchestrator & transfers: tasks are end-to-end encrypted, and agents can transfer files and folders across machines via `orchestrator_transfer`
+- On-demand CLI updates: checks for updates automatically and installs only when you confirm
+- Read-aloud & sessions: resumes speech after brief network drops, speeds up copy/resume, and supports forking archived sessions (including Codex)
+- Chat & composer: drop or paste any file on web, with refined message actions, ordering, and foldable machines
+- Performance & fixes: faster opening for long sessions, smoother Android keyboard tracking, and QR/server shortcuts in settings
+- CLI: Happy CLI v0.14.0 (with Codex v0.163.0)
 
 ## Version 31 - 2026-10-13
 
-Happy Next v2.16.1 adds Qoder as a fourth agent, searches every machine's message history from the command palette, docks a terminal panel along the bottom on web and desktop, and lets the orchestrator run shell commands on any online machine. The new session screen gathers everything into one card, with an AI tab, `/` and `$` autocomplete, files and scheduled send. Happy CLI is updated to v0.13.0 and installs new releases by itself once a machine is idle.
+Happy Next v2.16.1 — Qoder agent, global message search, docked bottom terminal, and redesigned new-session card.
 
-- Agents: Qoder CLI joins Claude Code, Codex and Gemini as a fourth agent (`happy qoder`), with its account's models and reasoning efforts, permission modes and plan mode, session history, resume, forks and /duplicate, image input and context usage
-- Permissions: "don't ask again" on a shell command lets you pick which programs or subcommands it covers, for all four agents, and the card lists the commands it allowed
-- Command palette: search every machine's message history, with hits grouped by session, a search history, and a taller panel with command tiles
-- Terminal: dock a terminal panel along the bottom of the app on web and desktop, holding every shell under whatever page is open
-- Orchestrator: run shell commands on one or every online machine, with long output saved on the machine
-- New session: session type, machine, path and repos sit in one animated card; pick the agent from an AI tab in the settings overlay; Simple is renamed Current folder
-- New session: `/` command and `$` skill autocomplete before the session starts, plus file attachments and scheduled send
-- Composer: recall sent messages with ArrowUp/ArrowDown, and `/` and `$` suggestions rank by match quality and recent use
-- Sessions: sessions with scheduled messages are marked in the list with a countdown in the hover card, the list sorts by last message time, a row shows a spinner while it is copied or resumed, and the sidebar "+" starts a new session
-- Conversation: turns fold on iOS and Android as on web, the previous turn slides shut when you send, thinking folds like a tool call, and opening a chat no longer pulls you back down once you scroll up
-- Conversation: automatic compaction is announced like a manual /compact, and a reply's action bar appears only once the turn has ended
-- Models: Claude's 1M context toggle is gone, the context bar follows the window Claude Code actually uses, and Qoder and Gemini sessions show context usage
-- Model picker: only the model and effort lists scroll, and the selected model stays in view
-- Machines: see a machine's CLI auto-update status and update it now from the machine page or the outdated-CLI notice; machines follow the settings order everywhere
-- Settings: the enhanced session wizard and AI backend profiles are removed
-- Bottom sheets: every sheet shares one look and returns to its place when the keyboard hides, without jumping on iOS third-party keyboards
-- Web: a date picker with a calendar for scheduled messages, and fast terminal typing stays intact
-- Performance: streaming messages and activity heartbeats no longer re-render the session header, composer and session list
-- Queue: the next queued message is sent as soon as the turn ends instead of 3s later
-- CLI: Happy CLI v0.13.0 adds Qoder, installs new releases by itself once the machine is idle (including a root-owned global install through passwordless sudo), and sends Gemini's and Qoder's reasoning as one thinking message
+- Qoder agent: added Qoder (`happy qoder`) as a fourth agent with models, reasoning efforts, forking, images, and context usage
+- Docked terminal & global search: dock a terminal panel along the bottom on web/desktop, and search message history across all machines from the command palette
+- Redesigned new session: unified card with pre-session `/` and `$` autocomplete, file attachments, and scheduled send
+- Orchestrator & permissions: run shell commands across online machines and scope "don't ask again" to specific commands
+- Chat & performance: mobile turn folding, ArrowUp/ArrowDown input recall, and fewer re-renders during streaming
+- CLI: Happy CLI v0.13.0 with automatic idle self-updates
 
 ## Version 30 - 2026-10-10
 
-Happy Next v2.15.1 gives machines preset avatars, lets you reorder machines by dragging in the sidebar and hide idle ones, and reworks the machine page with a terminal and the full session history. It also includes the file attachments, pinned sessions, web session hover card and flatter all machines view introduced in v2.15.0. Happy CLI is updated to v0.12.0, and new Codex sessions start on Codex v0.162.1.
+Happy Next v2.15.1 — File attachments, pinned sessions, machine avatars and reordering, and a reworked machine page.
 
-- Composer: attach files to a message from the add menu; the agent reads them on the session's machine, and they show as cards with typed, colored file icons that open in the file viewer
-- Composer: reorder the add menu to camera, photos and schedule, with shorter labels
-- Sessions: pin sessions to the top of the list, including in the shared-with-me and shared-by-me views
-- Sessions: hover a session on web to see a card where you can rename it, find its project in the list, pin it or archive it
-- Sessions: show the all machines view as plain machine dividers, and double-tap a divider to fold or unfold its projects
-- Sessions: double-tap the sessions tab, or tap the shown machine on the rail, to jump to the next session that wants a look
-- Sessions: highlight a row on hover, leave room around a session that a link or reload brings up, and open the selected machine's page from the rail
-- Sessions: archiving from session details stays on the page, archived sessions no longer offer archive, and swipe to delete only works on your own stopped sessions
-- Sessions: show a status dot on the sessions header title, and refresh sharing state as soon as a share changes
-- Sidebar: open the add menu on hover, enable search on native tablets, and enlarge the rail buttons
-- Conversation: copy, read aloud and long-press now take a reply split across several blocks as one whole
-- Machines: give a machine a preset avatar (12 glyphs on 8 colors), shown in the sidebar rail, the machine switcher, settings, the machine page and the new session pickers
-- Machines: reorder machines by dragging in the sidebar, from the rail's right-click menu; Escape takes back a drag, or the whole reordering
-- Machines: right-click a machine in the sidebar for new session, open terminal and details, and hide idle machines from the rail and the machine switcher
-- Machines: the machine page is reordered with icons on its rows, opens a terminal in the machine's home directory, shows recent sessions as session history cards with a More link to that machine's full history, and shows the daemon's CLI version and start time
-- Appearance: remove the inline tool calls, expand todo lists and diff line number switches, which had no effect
-- iOS: a session row no longer opens when its context menu lifts, and the bottom tabs are updated for iOS 27
-- Desktop: lower the macOS title bar to a compact toolbar, and keep the traffic lights working through full screen
-- Languages: translate the new session wizard and other strings that still showed in English
-- Orchestrator: report a resumed task to the session that sent the follow-up
-- Self-hosting: the server runs database migrations automatically on container start
-- CLI: Happy CLI v0.12.0 sends attached files to the agent, keeps session profiles separate per agent, and no longer misreports not-logged-in on sudo happy update
-- Codex: new Codex sessions start on Codex v0.162.1
+- File attachments & pinning: attach files directly from the composer for the agent to read, and pin important sessions to the top
+- Machine avatars & sorting: pick preset machine avatars, drag to reorder in the sidebar, use right-click quick actions, and hide idle machines
+- Reworked machine page: open a home terminal directly and view recent sessions, full history, and daemon version info
+- Session navigation: added web hover cards for quick actions and double-tap jump to the next session needing attention
+- Polish & self-hosting: compact macOS title bar, completed missing translations, and automatic DB migrations on server startup
+- CLI: Happy CLI v0.12.0 (with Codex v0.162.1)
 
 ## Version 29 - 2026-10-07
 

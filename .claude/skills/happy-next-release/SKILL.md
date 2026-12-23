@@ -155,18 +155,24 @@ gh release view "{tag}" 2>/dev/null || true
 涉及文件：
 
 1. `packages/happy-app/CHANGELOG.md`
-2. `packages/happy-app/sources/changelog/changelog.json`（由脚本生成）
-3. `README.md`
-4. `README.zh-CN.md`
-5. `docs/changes-from-happy.md`
-6. `docs/changes-from-happy.zh-CN.md`
+2. `packages/happy-app/CHANGELOG.zh-CN.md`
+3. `packages/happy-app/sources/changelog/changelog.json`（由脚本生成）
+4. `packages/happy-app/sources/changelog/changelog.zh-CN.json`（由脚本生成）
+5. `README.md`
+6. `README.zh-CN.md`
+7. `docs/changes-from-happy.md`
+8. `docs/changes-from-happy.zh-CN.md`
 
 规则：
 
 - 审计范围是 `BASE_APP..HEAD`。
-- 日志版本：patch 版本合并进当前最高日志版本（日期改为今天，摘要改为新版本号，写明 "also includes … introduced in vX.Y.Z"，参照 Version 24）；minor/major 新建下一个日志版本。
-- `CHANGELOG.md` 按版本记录；其余四个 md 是完整功能总览，不加版本标题，新功能并入相应分组，删去已移除的功能。
-- 中英文结构与含义一致；不写只对开发者有意义的实现细节。
+- 日志版本：patch 版本合并进当前最高日志版本（日期改为今天，摘要改为新版本号，将新改动融合精炼进已有要点，不要无限堆长）；minor/major 新建下一个日志版本。
+- `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md` 按版本同步记录（保持相同的 `## Version X - YYYY-MM-DD` 标题）；其余四个 md 是完整功能总览，不加版本标题，新功能并入相应分组，删去已移除的功能。
+- **应用内更新日志篇幅约束**（面向终端用户快速扫读，非 PR 清单）：
+  - 导语（summary）限制为 **1 句简短主题概括**（如 `Happy Next vX.Y.Z — 2–4 个核心主题。`），不要把下方所有条目提前复述一遍。
+  - 每个版本控制在 **4–7 条重点**（含末尾的 `CLI: Happy CLI vX.Y.Z`），零碎的小修复和界面微调合并为 1 条。
+  - 每条只写 **1 句话**（中文约 18–40 字、英文约 8–18 词，手机端 1–2 行读完），只说用户能感知的变化，不罗列全部子命令、超时数值、内部回退链路或组件名。
+- 中英文结构、条目数与含义保持一致；不写只对开发者有意义的实现细节。
 - 草稿只放在计划里，此阶段不写文件。
 
 只发 Docker 不写 changelog。
@@ -237,7 +243,9 @@ yarn test --run
 ```bash
 git add \
   packages/happy-app/CHANGELOG.md \
+  packages/happy-app/CHANGELOG.zh-CN.md \
   packages/happy-app/sources/changelog/changelog.json \
+  packages/happy-app/sources/changelog/changelog.zh-CN.json \
   README.md README.zh-CN.md \
   docs/changes-from-happy.md \
   docs/changes-from-happy.zh-CN.md

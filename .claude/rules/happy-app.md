@@ -33,4 +33,4 @@ paths:
 
 ## Changelog
 
-Do NOT touch `CHANGELOG.md` or `sources/changelog/changelog.json` during normal feature/fix development. The changelog is updated **only at release time**, by the `/release` skill, which writes the version entry and regenerates `changelog.json`.
+Do NOT touch `CHANGELOG.md`, `CHANGELOG.zh-CN.md`, `sources/changelog/changelog.json`, or `sources/changelog/changelog.zh-CN.json` during normal feature/fix development. The changelog is updated **only at release time**, by the `/release` skill, which writes the version entry (EN + zh-CN) and regenerates the JSON files.

@@ -16,11 +16,9 @@ interface ChangelogData {
     latestVersion: number;
 }
 
-function parseChangelog(): ChangelogData {
-    const changelogPath = path.join(__dirname, '../../CHANGELOG.md');
-    
+function parseChangelogFile(changelogPath: string): ChangelogData {
     if (!fs.existsSync(changelogPath)) {
-        console.warn('CHANGELOG.md not found, creating empty changelog data');
+        console.warn(`${path.basename(changelogPath)} not found, creating empty changelog data`);
         return { entries: [], latestVersion: 0 };
     }
 
@@ -73,28 +71,56 @@ function parseChangelog(): ChangelogData {
     return { entries, latestVersion };
 }
 
-function main() {
-    console.log('Parsing CHANGELOG.md...');
-    
-    const changelogData = parseChangelog();
-    const outputPath = path.join(__dirname, '../changelog/changelog.json');
-    
+function parseChangelog(changelogPath: string = path.join(__dirname, '../../CHANGELOG.md')): ChangelogData {
+    return parseChangelogFile(changelogPath);
+}
+
+function writeChangelogJson(changelogPath: string, outputPath: string): ChangelogData {
+    console.log(`Parsing ${path.basename(changelogPath)}...`);
+
+    const changelogData = parseChangelogFile(changelogPath);
+
     // Ensure directory exists
     const dir = path.dirname(outputPath);
     if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
     }
-    
+
     // Write the parsed data
     fs.writeFileSync(outputPath, JSON.stringify(changelogData, null, 2));
-    
+
     console.log(`✅ Parsed ${changelogData.entries.length} changelog entries`);
     console.log(`📝 Latest version: ${changelogData.latestVersion}`);
     console.log(`💾 Output written to: ${outputPath}`);
+
+    return changelogData;
+}
+
+function main() {
+    const enData = writeChangelogJson(
+        path.join(__dirname, '../../CHANGELOG.md'),
+        path.join(__dirname, '../changelog/changelog.json'),
+    );
+
+    const zhPath = path.join(__dirname, '../../CHANGELOG.zh-CN.md');
+    if (fs.existsSync(zhPath)) {
+        const zhData = writeChangelogJson(
+            zhPath,
+            path.join(__dirname, '../changelog/changelog.zh-CN.json'),
+        );
+
+        const zhVersions = new Set(zhData.entries.map(e => e.version));
+        const missingVersions = enData.entries
+            .map(e => e.version)
+            .filter(v => !zhVersions.has(v));
+        if (missingVersions.length > 0) {
+            console.warn(`⚠️ CHANGELOG.zh-CN.md is missing versions: ${missingVersions.join(', ')} (will fall back to English)`);
+        }
+    }
 }
 
 if (require.main === module) {
     main();
 }
 
-export { parseChangelog };
+export { parseChangelog, parseChangelogFile };
