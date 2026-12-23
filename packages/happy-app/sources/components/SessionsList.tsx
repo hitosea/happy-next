@@ -476,41 +476,57 @@ function measureRowTop(row: View, callback: (top: number) => void) {
     row.measureInWindow((_x, y) => callback(y));
 }
 
-// Header of one section in the sidebar's "All machines" view: a divider that stays pinned while its
-// sessions scroll by, and folds the whole section when tapped. Its chevron, like a project header's
-// on the desktop, shows under the pointer and while the section is folded.
-const SessionSectionHeader = React.memo(({ section, collapsed, onToggle }: {
+// Pure CSS hover & collapse transitions for machine section headers on web: zero React hover
+// re-renders, zero Pressable useHover overhead, and compositor-only opacity + transform.
+let sectionHeaderStylesInjected = false;
+function ensureSectionHeaderStyles() {
+    if (sectionHeaderStylesInjected || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    sectionHeaderStylesInjected = true;
+    const style = document.createElement('style');
+    style.textContent = [
+        '[data-sh="true"] { contain: layout style; cursor: pointer; user-select: none; -webkit-user-select: none; }',
+        '[data-sh-chevron="true"] { opacity: 0; transform: rotate(90deg); transition: opacity 150ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1); }',
+        '[data-sh="true"]:hover [data-sh-chevron="true"] { opacity: 1; }',
+        '[data-sh="true"][data-sh-collapsed="true"] [data-sh-chevron="true"] { opacity: 1; transform: rotate(0deg); }',
+    ].join('\n');
+    document.head.appendChild(style);
+}
+
+type SessionSectionHeaderProps = {
     section: SessionSection;
     collapsed: boolean;
     onToggle: (sectionId: string) => void;
-}) => {
+};
+
+// Header of one section in the sidebar's "All machines" view: a divider that stays pinned while its
+// sessions scroll by, and folds the whole section when tapped. Its chevron, like a project header's
+// on the desktop, shows under the pointer and while the section is folded.
+const SessionSectionHeaderWeb = React.memo(({ section, collapsed, onToggle }: SessionSectionHeaderProps) => {
+    ensureSectionHeaderStyles();
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const sectionId = section.id;
     const handlePress = React.useCallback(() => onToggle(sectionId), [onToggle, sectionId]);
 
-    const isWeb = Platform.OS === 'web';
-    const [hovered, setHovered] = React.useState(false);
-    const hoverHandlers = isWeb ? {
-        onPointerEnter: () => setHovered(true),
-        onPointerLeave: () => setHovered(false),
-    } : {};
-    const expansion = React.useRef(new Animated.Value(collapsed ? 0 : 1)).current;
-    const chevronOpacity = React.useRef(new Animated.Value(!isWeb || collapsed ? 1 : 0)).current;
-    React.useEffect(() => {
-        Animated.parallel([
-            Animated.timing(expansion, { toValue: collapsed ? 0 : 1, duration: 140, useNativeDriver: true }),
-            Animated.timing(chevronOpacity, { toValue: !isWeb || hovered || collapsed ? 1 : 0, duration: 150, useNativeDriver: true }),
-        ]).start();
-    }, [collapsed, hovered, isWeb, expansion, chevronOpacity]);
-
     return (
-        <Pressable
+        <View
             style={styles.sectionDividerHeader}
-            onPress={handlePress}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: !collapsed }}
-            {...(hoverHandlers as any)}
+            {...({
+                dataSet: {
+                    sh: 'true',
+                    shCollapsed: collapsed ? 'true' : 'false',
+                },
+                onClick: handlePress,
+                role: 'button',
+                tabIndex: 0,
+                'aria-expanded': !collapsed,
+                onKeyDown: (event: any) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handlePress();
+                    }
+                },
+            } as any)}
         >
             {section.online !== undefined && (
                 <View style={[styles.machineOnlineDot, { backgroundColor: section.online ? theme.colors.status.connected : theme.colors.textSecondary }]} />
@@ -519,7 +535,43 @@ const SessionSectionHeader = React.memo(({ section, collapsed, onToggle }: {
                 style={styles.sectionDividerName}
                 numberOfLines={1}
                 selectable={false}
-                ref={(el: any) => { if (Platform.OS === 'web' && el) el.title = section.name; }}
+                ref={(el: any) => { if (el) el.title = section.name; }}
+            >
+                {section.name}
+            </Text>
+            <Text style={styles.sectionDividerCount} selectable={false}>{section.sessions.length}</Text>
+            <View style={styles.sectionDividerChevron} {...({ dataSet: { shChevron: 'true' } } as any)}>
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+            </View>
+        </View>
+    );
+});
+
+const SessionSectionHeaderNative = React.memo(({ section, collapsed, onToggle }: SessionSectionHeaderProps) => {
+    const styles = stylesheet;
+    const { theme } = useUnistyles();
+    const sectionId = section.id;
+    const handlePress = React.useCallback(() => onToggle(sectionId), [onToggle, sectionId]);
+
+    const expansion = React.useRef(new Animated.Value(collapsed ? 0 : 1)).current;
+    React.useEffect(() => {
+        Animated.timing(expansion, { toValue: collapsed ? 0 : 1, duration: 140, useNativeDriver: true }).start();
+    }, [collapsed, expansion]);
+
+    return (
+        <Pressable
+            style={styles.sectionDividerHeader}
+            onPress={handlePress}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: !collapsed }}
+        >
+            {section.online !== undefined && (
+                <View style={[styles.machineOnlineDot, { backgroundColor: section.online ? theme.colors.status.connected : theme.colors.textSecondary }]} />
+            )}
+            <Text
+                style={styles.sectionDividerName}
+                numberOfLines={1}
+                selectable={false}
             >
                 {section.name}
             </Text>
@@ -528,7 +580,6 @@ const SessionSectionHeader = React.memo(({ section, collapsed, onToggle }: {
                 style={[
                     styles.sectionDividerChevron,
                     {
-                        opacity: chevronOpacity,
                         transform: [{
                             rotate: expansion.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }),
                         }],
@@ -540,6 +591,10 @@ const SessionSectionHeader = React.memo(({ section, collapsed, onToggle }: {
         </Pressable>
     );
 });
+
+const SessionSectionHeader = Platform.OS === 'web'
+    ? SessionSectionHeaderWeb
+    : SessionSectionHeaderNative;
 
 export function SessionsList() {
     const styles = stylesheet;
