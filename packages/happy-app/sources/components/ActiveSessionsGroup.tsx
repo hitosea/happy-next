@@ -30,6 +30,8 @@ import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerT
 import { useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
 import { SessionAgentCircleIcon } from './SessionAvatar';
 import { buildProjectSettingsHref } from '@/utils/projectSettings';
+import { sessionLastViewedAt } from '@/sync/sync';
+import { getCollapsedSessionsScopeDot } from './sessionListScope';
 
 // The list sits flat on the background: no cards, just headers and rows. A row is inset from the
 // list's edges and rounded, so its hover and selection read as a pill.
@@ -313,15 +315,24 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
 
                 const firstSessionForAvatar = projectGroup.sessions[0];
                 const projectAvatarId = firstSessionForAvatar ? getSessionAvatarId(firstSessionForAvatar) : undefined;
+                const collapsed = !!collapsedGroups[collapseKey];
+                const collapsedStatusDot = collapsed
+                    ? getCollapsedSessionsScopeDot(
+                        projectGroup.sessions,
+                        subsessionChildrenByParentId,
+                        (id) => sessionLastViewedAt.get(id) ?? 0,
+                    )
+                    : 'none';
 
                 return (
                     <View key={collapseKey} style={styles.projectSection}>
                         <ProjectSectionHeader
                             projectGroup={projectGroup}
-                            collapsed={!!collapsedGroups[collapseKey]}
+                            collapsed={collapsed}
                             onToggle={() => toggleGroup(collapseKey)}
                             onNewSession={handleNewSession}
                             onProjectSettings={handleProjectSettings}
+                            statusDot={collapsedStatusDot}
                             avatar={shared ? (
                                 <View style={styles.sectionHeaderSharedIcon}>
                                     <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />

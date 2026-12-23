@@ -20,6 +20,8 @@ import { ProjectGitStatus } from './ProjectGitStatus';
 import { ProjectSectionHeader } from './ProjectSectionHeader';
 import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
 import { buildProjectSettingsHref } from '@/utils/projectSettings';
+import { sessionLastViewedAt } from '@/sync/sync';
+import { getCollapsedSessionsScopeDot } from './sessionListScope';
 
 // Tree-guide compact alignment: the 24px rail column sits at `left: 16` (exact same horizontal
 // frame as the 24px project header icon and 24px dot slot).
@@ -213,6 +215,14 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
         router.push(buildProjectSettingsHref(projectSettingsMachineId, projectSettingsPath) as any);
     } : undefined;
 
+    const collapsedStatusDot = collapsed
+        ? getCollapsedSessionsScopeDot(
+            projectGroup.sessions,
+            subsessionChildrenByParentId,
+            (id) => sessionLastViewedAt.get(id) ?? 0,
+        )
+        : 'none';
+
     return (
         <View style={styles.projectSection}>
             <ProjectSectionHeader
@@ -222,6 +232,7 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
                 onNewSession={handleNewSession}
                 onProjectSettings={handleProjectSettings}
                 compact
+                statusDot={collapsedStatusDot}
                 avatar={shared ? (
                     <View style={styles.sectionHeaderSharedIcon}>
                         <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />

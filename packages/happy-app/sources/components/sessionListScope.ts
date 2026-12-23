@@ -1,7 +1,7 @@
 import type { Machine, Session } from '@/sync/storageTypes';
 import { applyMachineOrder } from '@/utils/machineOrder';
 import { hasUnreadCompletion } from '@/utils/sessionUtils';
-import { buildSubsessionTree } from './subsessionTree';
+import { buildSubsessionTree, getCollapsedSubsessionsIndicator } from './subsessionTree';
 
 // What the session list is showing: every machine, one machine (its id), or a sharing view.
 export type SessionListSelection = 'all' | 'shared' | 'sharedByMe' | (string & {});
@@ -29,6 +29,35 @@ export function getSessionScopeDot(sessions: Session[]): SessionScopeDot {
     if (online.some(s => s.thinking === true)) return 'thinking';
     if (sessions.some(hasUnreadCompletion)) return 'completed';
     return 'none';
+}
+
+/**
+ * Highest-priority status dot for a collapsed project or machine section, walking nested
+ * subsessions as well. Priority: attention (orange pulse) > thinking (blue pulse) > completed
+ * (unread static blue) > none.
+ */
+export function getCollapsedSessionsScopeDot(
+    sessions: readonly Session[],
+    childrenByParentId: ReadonlyMap<string, Session[]> | undefined,
+    getLocalLastViewedAt: (sessionId: string) => number,
+    now: number = Date.now(),
+): SessionScopeDot {
+    const indicator = getCollapsedSubsessionsIndicator(
+        sessions,
+        childrenByParentId,
+        getLocalLastViewedAt,
+        now,
+    );
+    switch (indicator) {
+        case 'permission_required':
+            return 'attention';
+        case 'working':
+            return 'thinking';
+        case 'unread':
+            return 'completed';
+        default:
+            return 'none';
+    }
 }
 
 const DOT_RANK: Record<SessionScopeDot, number> = { none: 0, completed: 1, thinking: 2, attention: 3 };

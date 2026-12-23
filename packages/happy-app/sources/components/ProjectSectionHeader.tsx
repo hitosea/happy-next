@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, Platform, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import type { SessionProjectGroup } from '@/hooks/useSessionProjectGroups';
@@ -11,6 +11,8 @@ import { ProjectLabelText } from './ProjectLabelText';
 import { ActionMenuModal } from './ActionMenuModal';
 import type { ActionMenuItem } from './ActionMenu';
 import { hapticsLight } from './haptics';
+import { SessionScopeDot } from './SessionScopeDot';
+import type { SessionScopeDot as SessionScopeDotKind } from './sessionListScope';
 
 const HEADER_INSET = 16;
 
@@ -107,20 +109,38 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     sectionHeaderActionSlot: {
         position: 'relative',
-        minWidth: 24,
+        minWidth: 0,
         minHeight: 24,
+        flexShrink: 1,
         alignItems: 'flex-end',
         justifyContent: 'center',
     },
-    // The hover actions fade in over the git status, right-aligned in the slot.
+    sectionHeaderContentRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        flexShrink: 1,
+        gap: 8,
+    },
+    // The hover actions fade in over the git status / collapsed status dot, right-aligned in the slot,
+    // with an opaque backdrop and soft left fade so they never collide with truncated project names.
     sectionHeaderNewSessionLayer: {
         position: 'absolute',
         right: 0,
-        top: 0,
-        bottom: 0,
+        top: -2,
+        bottom: -2,
+        paddingLeft: 4,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 2,
+        backgroundColor: theme.colors.groupped.background,
+    },
+    sectionHeaderActionsFade: {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        right: '100%',
+        width: 18,
     },
     // Negative left margin cancels the row's 8px gap; negative right margin puts the chevron's
     // glyph, not its box, on the header's right padding.
@@ -129,7 +149,12 @@ const stylesheet = StyleSheet.create((theme) => ({
         height: 24,
         marginLeft: -8,
         marginRight: -4,
+        flexShrink: 0,
         alignItems: 'flex-end',
+    },
+    sectionHeaderStatusDot: {
+        marginRight: 2,
+        flexShrink: 0,
     },
 }));
 
@@ -142,6 +167,8 @@ export interface ProjectSectionHeaderProps {
     avatar: React.ReactNode;
     rightContent: React.ReactNode;
     compact?: boolean;
+    /** Status dot surfaced next to the chevron while the project is collapsed. */
+    statusDot?: SessionScopeDotKind;
 }
 
 function buildHeaderA11yLabel(projectGroup: SessionProjectGroup, collapsed: boolean): string {
@@ -167,9 +194,11 @@ function ProjectSectionHeaderWeb({
     avatar,
     rightContent,
     compact = false,
+    statusDot = 'none',
 }: ProjectSectionHeaderProps) {
     ensureProjectHeaderStyles();
     const styles = stylesheet;
+    const { theme } = useUnistyles();
     const hasActions = Boolean(onNewSession || onProjectSettings);
     const collapseKey = projectGroup.collapseKey;
     const headerRef = React.useCallback((node: View | null) => registerProjectHeader(collapseKey, node), [collapseKey]);
@@ -209,11 +238,26 @@ function ProjectSectionHeaderWeb({
                 </View>
                 <View style={[styles.sectionHeaderRight, compact ? styles.sectionHeaderRightCompact : styles.sectionHeaderRightRegular]}>
                     <View style={styles.sectionHeaderActionSlot} {...({ dataSet: { phSlot: 'true' } } as any)}>
-                        <View {...(hasActions ? ({ dataSet: { phContent: 'true' } } as any) : {})}>
+                        <View
+                            style={styles.sectionHeaderContentRow}
+                            {...(hasActions ? ({ dataSet: { phContent: 'true' } } as any) : {})}
+                        >
                             {rightContent}
+                            {collapsed && (
+                                <SessionScopeDot dot={statusDot} size={7} style={styles.sectionHeaderStatusDot} />
+                            )}
                         </View>
                         {hasActions && (
                             <View style={styles.sectionHeaderNewSessionLayer} {...({ dataSet: { phActionsLayer: 'true' } } as any)}>
+                                <View
+                                    pointerEvents="none"
+                                    style={[
+                                        styles.sectionHeaderActionsFade,
+                                        {
+                                            backgroundImage: `linear-gradient(to right, transparent, ${theme.colors.groupped.background})`,
+                                        } as any,
+                                    ]}
+                                />
                                 {onProjectSettings && (
                                     <View
                                         style={styles.newSessionHeaderButton}
@@ -273,6 +317,7 @@ function ProjectSectionHeaderNative({
     avatar,
     rightContent,
     compact = false,
+    statusDot = 'none',
 }: ProjectSectionHeaderProps) {
     const styles = stylesheet;
     const [menuVisible, setMenuVisible] = React.useState(false);
@@ -339,7 +384,12 @@ function ProjectSectionHeaderNative({
                 </View>
                 <View style={[styles.sectionHeaderRight, compact ? styles.sectionHeaderRightCompact : styles.sectionHeaderRightRegular]}>
                     <View style={styles.sectionHeaderActionSlot}>
-                        {rightContent}
+                        <View style={styles.sectionHeaderContentRow}>
+                            {rightContent}
+                            {collapsed && (
+                                <SessionScopeDot dot={statusDot} size={7} style={styles.sectionHeaderStatusDot} />
+                            )}
+                        </View>
                     </View>
                     <View style={styles.sectionHeaderChevronSlot}>
                         <Animated.View

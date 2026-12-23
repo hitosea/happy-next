@@ -7,6 +7,7 @@ vi.mock('@/utils/sessionUtils', () => ({
 import {
     buildSessionMachineGroups,
     filterMachineGroups,
+    getCollapsedSessionsScopeDot,
     getMachineInitials,
     getSwitcherDot,
     getSessionScopeDot,
@@ -108,6 +109,54 @@ describe('getSessionScopeDot', () => {
         expect(getSessionScopeDot([session('b', 'm', { thinking: true }), session('c', 'm', { agentState: { requests: { r: {} } } })])).toBe('attention');
         expect(getSessionScopeDot([session('a', 'm', { unread: true })])).toBe('completed');
         expect(getSessionScopeDot([session('a', 'm', { presence: 123, thinking: true })])).toBe('none');
+    });
+});
+
+describe('getCollapsedSessionsScopeDot', () => {
+    const now = 1_700_000_000_000;
+    const getViewed = () => 0;
+    const activeSession = (id: string, extra: Record<string, unknown> = {}) =>
+        session(id, 'm', { active: true, ...extra });
+
+    it('maps permission_required > working (thinking/awaiting) > unread > none', () => {
+        const idle = activeSession('idle');
+        const offlineBusy = session('offline', 'm', { active: false, presence: 123, thinking: true });
+        const unread = activeSession('unread', { agentState: { taskCompleted: now - 1000 } });
+        const thinking = activeSession('thinking', { thinking: true });
+        const awaiting = activeSession('awaiting', { awaitingResponseSince: now - 5000 });
+        const permission = activeSession('perm', { agentState: { requests: { r1: {} } } });
+
+        expect(getCollapsedSessionsScopeDot([], undefined, getViewed, now)).toBe('none');
+        expect(getCollapsedSessionsScopeDot([idle, offlineBusy], undefined, getViewed, now)).toBe('none');
+        expect(getCollapsedSessionsScopeDot([idle, unread], undefined, getViewed, now)).toBe('completed');
+        expect(getCollapsedSessionsScopeDot([unread, thinking], undefined, getViewed, now)).toBe('thinking');
+        expect(getCollapsedSessionsScopeDot([unread, awaiting], undefined, getViewed, now)).toBe('thinking');
+        expect(getCollapsedSessionsScopeDot([unread, thinking, permission], undefined, getViewed, now)).toBe('attention');
+    });
+
+    it('walks nested subsessions when parent sessions are idle', () => {
+        const parent = activeSession('parent');
+        const idleChild = activeSession('child', { parentSessionId: 'parent' });
+        const unreadGrandchild = activeSession('grandchild-u', {
+            parentSessionId: 'child',
+            agentState: { taskCompleted: now - 1000 },
+        });
+        const workingGrandchild = activeSession('grandchild-w', {
+            parentSessionId: 'child',
+            thinking: true,
+        });
+        const permGrandchild = activeSession('grandchild-p', {
+            parentSessionId: 'child',
+            agentState: { requests: { r1: {} } },
+        });
+
+        const withUnread = new Map([['parent', [idleChild]], ['child', [unreadGrandchild]]]);
+        const withWorking = new Map([['parent', [idleChild]], ['child', [unreadGrandchild, workingGrandchild]]]);
+        const withPerm = new Map([['parent', [idleChild]], ['child', [workingGrandchild, permGrandchild]]]);
+
+        expect(getCollapsedSessionsScopeDot([parent], withUnread, getViewed, now)).toBe('completed');
+        expect(getCollapsedSessionsScopeDot([parent], withWorking, getViewed, now)).toBe('thinking');
+        expect(getCollapsedSessionsScopeDot([parent], withPerm, getViewed, now)).toBe('attention');
     });
 });
 

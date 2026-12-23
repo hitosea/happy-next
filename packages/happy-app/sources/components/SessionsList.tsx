@@ -19,7 +19,14 @@ import { ActiveSessionsGroupCompact } from './ActiveSessionsGroupCompact';
 import { DisconnectedSessionsHeader } from './DisconnectedSessionsHeader';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSessionListScope, collectListSessions } from '@/hooks/useSessionListScope';
-import { isSharingSelection, type SessionListSelection, type SessionMachineGroup } from './sessionListScope';
+import {
+    getCollapsedSessionsScopeDot,
+    isSharingSelection,
+    type SessionListSelection,
+    type SessionMachineGroup,
+    type SessionScopeDot as SessionScopeDotKind,
+} from './sessionListScope';
+import { SessionScopeDot } from './SessionScopeDot';
 import { sortPinnedSessions, splitPinnedListItems, splitPinnedSessions } from './pinnedSessions';
 import { useLocalSettingMutable } from '@/sync/storage';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
@@ -35,7 +42,7 @@ import { t } from '@/text';
 import { useRouter } from 'expo-router';
 import { Item } from './Item';
 import { ItemGroup } from './ItemGroup';
-import { sync } from '@/sync/sync';
+import { sessionLastViewedAt, sync } from '@/sync/sync';
 import { SessionContextMenu } from './SessionContextMenu';
 import { SessionForkSpinner } from './SessionForkSpinner';
 import { useSessionForking } from '@/utils/sessionForkProgress';
@@ -295,10 +302,20 @@ const stylesheet = StyleSheet.create((theme) => ({
         opacity: 0.6,
         ...Typography.default(),
     },
-    // Pushed to the far end, square so it turns on its own centre; the negative margin puts the
-    // glyph, not its box, on the band's padding.
-    sectionDividerChevron: {
+    // Pushed to the far end, matching ProjectSectionHeader's right-edge chevron & collapsed dot.
+    sectionDividerRight: {
         marginLeft: 'auto',
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 0,
+    },
+    sectionDividerStatusDot: {
+        marginLeft: 8,
+        marginRight: 2,
+        flexShrink: 0,
+    },
+    // Square so it turns on its own centre; the negative margin puts the glyph, not its box, on the band's padding.
+    sectionDividerChevron: {
         marginRight: -4,
         width: 24,
         height: 24,
@@ -495,13 +512,14 @@ function ensureSectionHeaderStyles() {
 type SessionSectionHeaderProps = {
     section: SessionSection;
     collapsed: boolean;
+    statusDot?: SessionScopeDotKind;
     onToggle: (sectionId: string) => void;
 };
 
 // Header of one section in the sidebar's "All machines" view: a divider that stays pinned while its
 // sessions scroll by, and folds the whole section when tapped. Its chevron, like a project header's
 // on the desktop, shows under the pointer and while the section is folded.
-const SessionSectionHeaderWeb = React.memo(({ section, collapsed, onToggle }: SessionSectionHeaderProps) => {
+const SessionSectionHeaderWeb = React.memo(({ section, collapsed, statusDot = 'none', onToggle }: SessionSectionHeaderProps) => {
     ensureSectionHeaderStyles();
     const styles = stylesheet;
     const { theme } = useUnistyles();
@@ -540,14 +558,19 @@ const SessionSectionHeaderWeb = React.memo(({ section, collapsed, onToggle }: Se
                 {section.name}
             </Text>
             <Text style={styles.sectionDividerCount} selectable={false}>{section.sessions.length}</Text>
-            <View style={styles.sectionDividerChevron} {...({ dataSet: { shChevron: 'true' } } as any)}>
-                <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+            <View style={styles.sectionDividerRight}>
+                {collapsed && (
+                    <SessionScopeDot dot={statusDot} size={7} style={styles.sectionDividerStatusDot} />
+                )}
+                <View style={styles.sectionDividerChevron} {...({ dataSet: { shChevron: 'true' } } as any)}>
+                    <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                </View>
             </View>
         </View>
     );
 });
 
-const SessionSectionHeaderNative = React.memo(({ section, collapsed, onToggle }: SessionSectionHeaderProps) => {
+const SessionSectionHeaderNative = React.memo(({ section, collapsed, statusDot = 'none', onToggle }: SessionSectionHeaderProps) => {
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const sectionId = section.id;
@@ -576,18 +599,23 @@ const SessionSectionHeaderNative = React.memo(({ section, collapsed, onToggle }:
                 {section.name}
             </Text>
             <Text style={styles.sectionDividerCount} selectable={false}>{section.sessions.length}</Text>
-            <Animated.View
-                style={[
-                    styles.sectionDividerChevron,
-                    {
-                        transform: [{
-                            rotate: expansion.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }),
-                        }],
-                    },
-                ]}
-            >
-                <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
-            </Animated.View>
+            <View style={styles.sectionDividerRight}>
+                {collapsed && (
+                    <SessionScopeDot dot={statusDot} size={7} style={styles.sectionDividerStatusDot} />
+                )}
+                <Animated.View
+                    style={[
+                        styles.sectionDividerChevron,
+                        {
+                            transform: [{
+                                rotate: expansion.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }),
+                            }],
+                        },
+                    ]}
+                >
+                    <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                </Animated.View>
+            </View>
         </Pressable>
     );
 });
@@ -1194,14 +1222,24 @@ export function SessionsList() {
                     />
                 );
 
-            case 'machine-header':
+            case 'machine-header': {
+                const collapsed = !!collapsedMachineSections[item.section.id];
+                const statusDot = collapsed
+                    ? getCollapsedSessionsScopeDot(
+                        item.section.sessions,
+                        subsessionTree.childrenByParentId,
+                        (id) => sessionLastViewedAt.get(id) ?? 0,
+                    )
+                    : 'none';
                 return (
                     <SessionSectionHeader
                         section={item.section}
-                        collapsed={!!collapsedMachineSections[item.section.id]}
+                        collapsed={collapsed}
+                        statusDot={statusDot}
                         onToggle={toggleMachineSection}
                     />
                 );
+            }
 
             case 'machine-sessions':
                 if (collapsedMachineSections[item.section.id]) return <View style={styles.machineSessionsCollapsed} />;
