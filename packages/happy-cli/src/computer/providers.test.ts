@@ -854,23 +854,32 @@ describe('macOS provider compilation and signing helpers', () => {
     ]);
   });
 
-  it('creates and updates ~/Applications shortcut pointing to the cached .app bundle without overwriting real bundles', async () => {
+  it('creates a Spotlight-indexable ~/Applications launcher bundle pointing to the cached .app bundle', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'happy-computer-shortcut-'));
     tempDirs.push(dir);
-    const { lstatSync, mkdirSync, readlinkSync } = await import('node:fs');
+    const { lstatSync, mkdirSync, readFileSync, symlinkSync } = await import('node:fs');
     const paths = resolveMacOSHelperPaths({ homeDir: dir, env: {} });
     mkdirSync(paths.appBundlePath, { recursive: true });
+
+    // Legacy symlink is migrated to a real launcher bundle.
+    mkdirSync(join(dir, 'Applications'), { recursive: true });
+    symlinkSync(paths.appBundlePath, join(dir, 'Applications', MACOS_HELPER_BUNDLE_NAME));
 
     const first = await ensureMacOSApplicationsShortcut(paths, { platform: 'darwin' });
     expect(first.linked).toBe(true);
     expect(first.shortcutPath).toBe(join(dir, 'Applications', MACOS_HELPER_BUNDLE_NAME));
-    expect(lstatSync(first.shortcutPath!).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(first.shortcutPath!)).toBe(paths.appBundlePath);
+    expect(lstatSync(first.shortcutPath!).isDirectory()).toBe(true);
+    expect(lstatSync(first.shortcutPath!).isSymbolicLink()).toBe(false);
+    const script = readFileSync(
+      join(first.shortcutPath!, 'Contents', 'MacOS', MACOS_HELPER_APP_NAME),
+      'utf8',
+    );
+    expect(script).toContain(paths.appBundlePath);
+    expect(script).toContain('--permissions');
 
-    // Idempotent when already pointing to the same target.
+    // Idempotent when already created.
     const second = await ensureMacOSApplicationsShortcut(paths, { platform: 'darwin' });
     expect(second.linked).toBe(true);
-    expect(readlinkSync(second.shortcutPath!)).toBe(paths.appBundlePath);
 
     // Non-macOS skips shortcut creation.
     const nonMac = await ensureMacOSApplicationsShortcut(paths, { platform: 'linux' });
@@ -999,7 +1008,7 @@ describe('computer permissions helpers', () => {
     }
   });
 
-  it('opens macOS permissions window when missing and skips when already granted', async () => {
+  it('opens macOS permissions window both when already granted and when missing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'happy-computer-perms-'));
     tempDirs.push(dir);
     const binaryPath = join(dir, 'Happy Next Computer Use');
@@ -1024,11 +1033,14 @@ describe('computer permissions helpers', () => {
     const grantedRes = await grantedProvider.openPermissions({ locale: 'zh-Hans' });
     expect(grantedRes).toMatchObject({
       platform: 'darwin',
-      opened: false,
+      opened: true,
       alreadyGranted: true,
       supported: true,
     });
-    expect(spawnFn).not.toHaveBeenCalled();
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(unref).toHaveBeenCalledTimes(1);
+    (spawnFn as unknown as ReturnType<typeof vi.fn>).mockClear();
+    unref.mockClear();
 
     const missingRunner: ComputerProcessRunner = vi.fn(async () => ({
       code: 0,

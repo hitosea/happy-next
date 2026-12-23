@@ -20,11 +20,9 @@ import {
   mkdtempSync,
   readFileSync as fsReadFileSync,
   readdirSync as fsReaddirSync,
-  readlinkSync,
   renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync as fsWriteFileSync,
 } from 'node:fs';
@@ -71,9 +69,11 @@ export const MACOS_PERMISSION_PROMPT_COOLDOWN_MS = 60_000;
  * would change the designated requirement on every re-sign and reset TCC grants.
  */
 export const MACOS_HELPER_CODE_IDENTIFIER = 'com.happy-next.computer-use';
+export const MACOS_HELPER_LAUNCHER_IDENTIFIER = 'com.happy-next.computer-use.launcher';
 export const MACOS_HELPER_SOURCE_DIR_ENV = 'HAPPY_COMPUTER_MACOS_SOURCE_DIR';
 export const MACOS_LSREGISTER_PATH =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+export const MACOS_MDIMPORT_PATH = '/usr/bin/mdimport';
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 180_000;
 const MAX_HELPER_RESPONSE_CHARS = 20 * 1024 * 1024;
@@ -645,9 +645,10 @@ async function compileMacOSHelperBinary(options: MacOSHelperEnsureOptions): Prom
 }
 
 /**
- * Best-effort links `~/Applications/Happy Next Computer Use.app` to the cached `.app`
- * bundle and registers it with LaunchServices so users can open the permissions window
- * directly from Spotlight or Finder without changing the TCC-signed bundle path.
+ * Best-effort installs a lightweight launcher `.app` bundle at
+ * `~/Applications/Happy Next Computer Use.app` that opens the cached `.app` bundle
+ * with `--permissions`. A real bundle (rather than a symlink into hidden `~/.happy-next`)
+ * is indexed by Spotlight while keeping TCC grants bound to the cached `.app` path.
  */
 export async function ensureMacOSApplicationsShortcut(
   paths: Pick<MacOSHelperPaths, 'homeDir' | 'appBundlePath' | 'isAppBundle'>,
@@ -665,45 +666,109 @@ export async function ensureMacOSApplicationsShortcut(
   }
   const applicationsDir = join(paths.homeDir, 'Applications');
   const shortcutPath = join(applicationsDir, MACOS_HELPER_BUNDLE_NAME);
+  const contentsDir = join(shortcutPath, 'Contents');
+  const macOSDir = join(contentsDir, 'MacOS');
+  const resourcesDir = join(contentsDir, 'Resources');
+  const infoPlistPath = join(contentsDir, 'Info.plist');
+  const pkgInfoPath = join(contentsDir, 'PkgInfo');
+  const launcherExecPath = join(macOSDir, MACOS_HELPER_APP_NAME);
+  const escapedTarget = paths.appBundlePath.replace(/'/g, "'\\''");
+  const launcherScript = `#!/bin/sh\nexec /usr/bin/open -a '${escapedTarget}' --args --permissions\n`;
   let createdOrUpdated = false;
+
   try {
     const mkdir = options.mkdirSync ?? ((path: string, opts?: { recursive?: boolean }) => fsMkdirSync(path, opts));
     mkdir(applicationsDir, { recursive: true });
-    let needsLink = true;
+    let canWrite = true;
     try {
       const stat = lstatSync(shortcutPath);
       if (stat.isSymbolicLink()) {
-        if (readlinkSync(shortcutPath) === paths.appBundlePath) {
-          needsLink = false;
-        } else {
-          unlinkSync(shortcutPath);
+        // Migrate legacy symlink to a real Spotlight-indexable launcher bundle.
+        unlinkSync(shortcutPath);
+      } else if (stat.isDirectory()) {
+        const existingPlist = exists(infoPlistPath) ? fsReadFileSync(infoPlistPath, 'utf8') : '';
+        if (!existingPlist.includes(MACOS_HELPER_LAUNCHER_IDENTIFIER)) {
+          // Respect any unrelated real bundle placed by the user in ~/Applications.
+          canWrite = false;
         }
       } else {
-        // Respect any real bundle or file the user placed in ~/Applications.
-        needsLink = false;
+        canWrite = false;
       }
     } catch {
-      // Shortcut does not exist yet.
+      // Launcher bundle does not exist yet.
     }
-    if (needsLink) {
-      symlinkSync(paths.appBundlePath, shortcutPath);
+
+    if (!canWrite) {
+      return { linked: false, shortcutPath };
+    }
+
+    const currentScript = exists(launcherExecPath)
+      ? (() => {
+          try {
+            return fsReadFileSync(launcherExecPath, 'utf8');
+          } catch {
+            return '';
+          }
+        })()
+      : '';
+    const iconSource = join(paths.appBundlePath, 'Contents', 'Resources', 'AppIcon.icns');
+    const iconTarget = join(resourcesDir, 'AppIcon.icns');
+    const needsIconCopy = exists(iconSource) && !exists(iconTarget);
+
+    if (currentScript !== launcherScript || !exists(infoPlistPath) || !exists(pkgInfoPath) || needsIconCopy) {
+      mkdir(macOSDir, { recursive: true });
+      mkdir(resourcesDir, { recursive: true });
+      fsWriteFileSync(
+        infoPlistPath,
+        buildMacOSHelperInfoPlist({
+          bundleIdentifier: MACOS_HELPER_LAUNCHER_IDENTIFIER,
+        }),
+        'utf8',
+      );
+      fsWriteFileSync(pkgInfoPath, MACOS_HELPER_PKG_INFO, 'utf8');
+      fsWriteFileSync(launcherExecPath, launcherScript, 'utf8');
+      try {
+        chmodSync(launcherExecPath, 0o755);
+      } catch {
+        // Best effort.
+      }
+      if (exists(iconSource)) {
+        try {
+          copyFileSync(iconSource, iconTarget);
+        } catch {
+          // Best effort.
+        }
+      }
       createdOrUpdated = true;
     }
   } catch {
     return { linked: false, shortcutPath };
   }
 
-  if ((createdOrUpdated || options.registerWithLaunchServices) && exists(MACOS_LSREGISTER_PATH)) {
-    const runner = options.runner ?? defaultComputerProcessRunner;
+  const runner = options.runner ?? defaultComputerProcessRunner;
+  if (createdOrUpdated && exists('/usr/bin/codesign')) {
     try {
       await runner({
-        program: MACOS_LSREGISTER_PATH,
-        args: ['-f', paths.appBundlePath],
+        program: '/usr/bin/codesign',
+        args: ['--force', '--deep', '--sign', '-', shortcutPath],
+        env: options.env ?? process.env,
+        timeoutMs: 10_000,
+      });
+    } catch {
+      // Best effort.
+    }
+  }
+
+  if ((createdOrUpdated || options.registerWithLaunchServices) && exists(MACOS_MDIMPORT_PATH)) {
+    try {
+      await runner({
+        program: MACOS_MDIMPORT_PATH,
+        args: [shortcutPath],
         env: options.env ?? process.env,
         timeoutMs: 5_000,
       });
     } catch {
-      // Best effort: Spotlight/LaunchServices registration is optional.
+      // Best effort: Spotlight indexing is optional.
     }
   }
 
@@ -2289,17 +2354,6 @@ export class MacOSComputerProvider extends NativeBridgeProvider {
           : permissions.accessibility.status === 'granted' &&
             permissions.screenshots.status === 'granted';
 
-    if (alreadyGranted) {
-      return {
-        platform: 'darwin',
-        opened: false,
-        alreadyGranted: true,
-        supported: true,
-        message: 'Happy Next Computer Use already has the required macOS permissions.',
-        permissions,
-      };
-    }
-
     const args = buildMacOSPermissionsArgs({
       permission: options.permission,
       locale: options.locale,
@@ -2315,7 +2369,7 @@ export class MacOSComputerProvider extends NativeBridgeProvider {
     return {
       platform: 'darwin',
       opened: true,
-      alreadyGranted: false,
+      alreadyGranted,
       supported: true,
       message: 'Opened Happy Next Computer Use permissions window on this Mac.',
       permissions,

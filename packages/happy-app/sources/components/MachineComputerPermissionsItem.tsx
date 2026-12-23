@@ -58,14 +58,13 @@ export const MachineComputerPermissionsItem = React.memo(({
 
     React.useEffect(() => {
         if (!machineOnline) return;
-        if (useComputerRuntime.getState().doctorByMachine[machineId]) return;
         void refreshComputerDoctor(machineId);
     }, [machineId, machineOnline]);
 
     const handleToggle = React.useCallback(() => {
         setExpanded((prev) => {
             const next = !prev;
-            if (next && machineOnline && !useComputerRuntime.getState().doctorByMachine[machineId] && !loading) {
+            if (next && machineOnline && !loading) {
                 void refreshComputerDoctor(machineId);
             }
             return next;
@@ -78,10 +77,10 @@ export const MachineComputerPermissionsItem = React.memo(({
             locale: getCurrentLanguage(),
         });
         if (!result) return;
-        if (result.alreadyGranted) {
-            showToast(t('computerPanel.permissionsAlreadyGrantedNotice'));
-        } else if (result.opened) {
+        if (result.opened) {
             showToast(t('computerPanel.permissionsOpenedNotice'));
+        } else if (result.alreadyGranted) {
+            showToast(t('computerPanel.permissionsAlreadyGrantedNotice'));
         } else {
             showToast(
                 result.message
@@ -191,12 +190,13 @@ export const MachineComputerPermissionsItem = React.memo(({
                                 pressed && styles.pressed,
                             ]}
                         >
-                            {opening ? (
-                                <ActivityIndicator size="small" color={theme.colors.textLink} />
-                            ) : (
-                                <Text style={styles.linkActionText}>
-                                    {t('computerPanel.openPermissionsButton')}
-                                </Text>
+                            <Text style={[styles.linkActionText, opening && styles.hiddenText]}>
+                                {t('computerPanel.openPermissionsButton')}
+                            </Text>
+                            {opening && (
+                                <View style={styles.actionSpinnerOverlay} pointerEvents="none">
+                                    <ActivityIndicator size="small" color={theme.colors.textLink} />
+                                </View>
                             )}
                         </Pressable>
 
@@ -211,12 +211,13 @@ export const MachineComputerPermissionsItem = React.memo(({
                                 pressed && styles.pressed,
                             ]}
                         >
-                            {loading ? (
-                                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                            ) : (
-                                <Text style={styles.secondaryLinkText}>
-                                    {t('computerPanel.doctorRefresh')}
-                                </Text>
+                            <Text style={[styles.secondaryLinkText, loading && styles.hiddenText]}>
+                                {t('computerPanel.doctorRefresh')}
+                            </Text>
+                            {loading && (
+                                <View style={styles.actionSpinnerOverlay} pointerEvents="none">
+                                    <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                                </View>
                             )}
                         </Pressable>
                     </View>
@@ -292,8 +293,19 @@ const stylesheet = StyleSheet.create((theme) => ({
         gap: 20,
     },
     linkAction: {
+        position: 'relative',
         alignSelf: 'flex-start',
+        justifyContent: 'center',
+        minHeight: 28,
         paddingVertical: 4,
+    },
+    hiddenText: {
+        opacity: 0,
+    },
+    actionSpinnerOverlay: {
+        ...StyleSheet.absoluteFillObject,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     linkActionText: {
         fontSize: 15,
