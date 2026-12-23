@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Platform, Pressable, TextInput, View, type ViewStyle, useWindowDimensions } from 'react-native';
+import { Platform, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons, MaterialCommunityIcons, Octicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -18,25 +18,16 @@ import { Typography } from '@/constants/Typography';
 import {
     storage,
     useLocalSetting,
-    useMachine,
-    useScheduledTasks,
-    useScheduledTasksLoaded,
     useSession,
-    useSessionGitStatus,
-    useSessionHasDraft,
-    useSessionNextScheduledAt,
-    useSessionPendingMessages,
-    useSessionPinned,
 } from '@/sync/storage';
 import { sessionLastViewedAt, sync } from '@/sync/sync';
-import type { Session } from '@/sync/storageTypes';
+import type { PendingMessage, Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 import { agentDisplayName } from '@/utils/agentChoice';
 import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { formatTokenCountCompact } from '@/utils/contextDiagnostics';
 import { agentModelName, formatLastSeen, formatPathRelativeToHome, getSessionName, useSessionStatus } from '@/utils/sessionUtils';
-import { useProjectCustomName } from '@/hooks/useProjectDisplayName';
-import { StatusDot } from './StatusDot';
+import { getCustomProjectDisplayName } from '@/utils/projectDisplayName';
 import { getMachineDisplayName } from './sessionListScope';
 import type { ScrollTarget } from './sessionContextMenuScroll';
 import { SessionContextMenuPortal } from './SessionContextMenuPortal';
@@ -63,13 +54,36 @@ import {
 
 const CARD_MIN_WIDTH = 280;
 const CARD_MAX_WIDTH = 344;
+// Conservative upper bound for card height: rows above `height - EDGE - CARD_SAFE_HEIGHT_BOUND`
+// cannot overflow the bottom edge, so we skip reading `offsetHeight` (avoiding forced layout).
+const CARD_SAFE_HEIGHT_BOUND = 340;
 const GAP = 8;
 const BELOW_GAP = 4;
 const EDGE = 8;
-// How fast the card follows the pointer from one row to the next.
-const MOVE_TRANSITION = Platform.OS === 'web'
-    ? { transitionProperty: 'top, left', transitionDuration: '140ms', transitionTimingFunction: 'ease-out' } as any
-    : null;
+const EMPTY_PENDING_MESSAGES: PendingMessage[] = [];
+
+// Pure CSS hover & pulse rules on web: zero per-row/badge React state, Pressable overhead, or JS
+// Animated.loop ticks while sliding the pointer across rows.
+let hoverCardStylesInjected = false;
+function ensureHoverCardStyles() {
+    if (hoverCardStylesInjected || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    hoverCardStylesInjected = true;
+    const style = document.createElement('style');
+    style.textContent = [
+        '@keyframes happy-hc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }',
+        '[data-hc-pulse="true"] { animation: happy-hc-pulse 2s ease-in-out infinite; }',
+        '[data-hc-row="true"] { cursor: pointer; }',
+        '[data-hc-row="true"]:hover { background-color: var(--hc-hover-bg) !important; }',
+        '[data-hc-row="true"]:hover [data-hc-row-text="true"], [data-hc-row="true"]:hover [data-hc-row-icon="true"] * { color: var(--hc-hover-text) !important; }',
+        '[data-hc-badge="true"] { cursor: pointer; }',
+        '[data-hc-badge="true"]:hover { opacity: 0.82; }',
+        '[data-hc-action="true"] { cursor: pointer; }',
+        '[data-hc-action="true"]:hover [data-hc-action-text="true"] { text-decoration: underline; }',
+        '[data-hc-title="true"] { cursor: text; }',
+        '[data-hc-title="true"]:hover { background-color: var(--hc-hover-bg) !important; }',
+    ].join('\n');
+    document.head.appendChild(style);
+}
 
 type PointerLike = { nativeEvent?: { pointerType?: string } };
 const isMouse = (event: PointerLike) => !event.nativeEvent?.pointerType || event.nativeEvent.pointerType === 'mouse';
@@ -162,6 +176,20 @@ const watermarkArtworkSize: Record<ProviderIcon, number> = {
     deepseek: 84,
 };
 
+const CardWatermark = React.memo(function CardWatermark({ provider, tintColor }: { provider: ProviderIcon; tintColor: string }) {
+    const size = watermarkArtworkSize[provider];
+    return (
+        <View pointerEvents="none" style={styles.watermark}>
+            <Image
+                source={providerIcons[provider]}
+                style={{ width: size, height: size }}
+                contentFit="contain"
+                tintColor={tintColor}
+            />
+        </View>
+    );
+});
+
 function getBadgePalette(tone: HoverCardBadgeTone, dark: boolean, fallbackBg: string, fallbackFg: string): { bg: string; fg: string } {
     switch (tone) {
         case 'blue':
@@ -189,32 +217,77 @@ function getBadgePalette(tone: HoverCardBadgeTone, dark: boolean, fallbackBg: st
     }
 }
 
+/** Stable ref callback that keeps a web element's `title` tooltip synced without ref churn. */
+function useTooltipRef(title: string | undefined) {
+    const elRef = React.useRef<HTMLElement | null>(null);
+    const titleRef = React.useRef(title);
+    titleRef.current = title;
+
+    const setRef = React.useCallback((node: unknown) => {
+        const el = (node as HTMLElement | null) ?? null;
+        elRef.current = el;
+        if (Platform.OS === 'web' && el) {
+            el.title = titleRef.current ?? '';
+        }
+    }, []);
+
+    React.useEffect(() => {
+        if (Platform.OS === 'web' && elRef.current) {
+            elRef.current.title = title ?? '';
+        }
+    }, [title]);
+
+    return setRef;
+}
+
+function makeWebClickProps(onPress: () => void, disabled?: boolean) {
+    if (disabled) return null;
+    return {
+        onClick: () => onPress(),
+        tabIndex: 0,
+        onKeyDown: (event: { key?: string; preventDefault?: () => void }) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault?.();
+                onPress();
+            }
+        },
+    } as any;
+}
+
 /**
  * The card's title, renamed in place: a click turns it into an input over the same box, so
  * nothing moves. Enter saves — only a changed title, and pins it so the AI stops retitling the
  * session; Escape or a click elsewhere drops the edit.
  */
-function EditableTitle({ session, onEditingChange }: { session: Session; onEditingChange: (editing: boolean) => void }) {
-    const { theme } = useUnistyles();
+function EditableTitle({
+    session,
+    textColor,
+    onEditingChange,
+}: {
+    session: Session;
+    textColor: string;
+    onEditingChange: (editing: boolean) => void;
+}) {
     const name = getSessionName(session);
     const editable = !session.accessLevel && !!session.metadata;
-    const [draft, setDraft] = React.useState<string | null>(null);
+    const [draft, setDraft] = React.useState<{ sessionId: string; text: string } | null>(null);
     // The title just saved, shown until the session catches up with it.
-    const [saved, setSaved] = React.useState<string | null>(null);
-    const [hovered, setHovered] = React.useState(false);
-    const editing = draft !== null;
-    const shown = saved ?? name;
+    const [saved, setSaved] = React.useState<{ sessionId: string; text: string } | null>(null);
+    const activeDraft = draft?.sessionId === session.id ? draft.text : null;
+    const editing = activeDraft !== null;
+    const shown = (saved?.sessionId === session.id ? saved.text : null) ?? name;
 
-    React.useEffect(() => { setSaved(null); }, [name]);
+    React.useEffect(() => { setSaved(null); }, [session.id, name]);
     React.useEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
 
     const submit = () => {
-        const text = (draft ?? '').replace(/\s+/g, ' ').trim();
+        const text = (activeDraft ?? '').replace(/\s+/g, ' ').trim();
         setDraft(null);
         if (!text || text === shown || !session.metadata) return;
-        setSaved(text);
-        sessionUpdateSummary(session.id, session.metadata, text, session.metadataVersion, true).catch((error) => {
-            setSaved(null);
+        const targetSessionId = session.id;
+        setSaved({ sessionId: targetSessionId, text });
+        sessionUpdateSummary(targetSessionId, session.metadata, text, session.metadataVersion, true).catch((error) => {
+            setSaved((current) => (current?.sessionId === targetSessionId ? null : current));
             Modal.alert(
                 t('common.error'),
                 error instanceof Error ? error.message : t('sessionInfo.failedToRenameSession'),
@@ -237,34 +310,35 @@ function EditableTitle({ session, onEditingChange }: { session: Session; onEditi
     };
 
     return (
-        <View {...(editable ? { onPointerEnter: () => setHovered(true), onPointerLeave: () => setHovered(false) } as any : null)}>
-            {/* A background under the title while hovered, so it reads as clickable. */}
-            {hovered && !editing && <View pointerEvents="none" style={styles.titleHover} />}
-            {editing && <View pointerEvents="none" style={styles.titleField} />}
-            <Text
-                style={[styles.title, editable && styles.titleEditable, editing && styles.titleHidden]}
-                numberOfLines={2}
-                onPress={editable ? () => setDraft(shown) : undefined}
-            >
-                {shown}
-            </Text>
-            {editing && (
-                <TextInput
-                    autoFocus
-                    multiline
-                    selectTextOnFocus
-                    value={draft}
-                    onChangeText={setDraft}
-                    onBlur={() => setDraft(null)}
-                    onKeyPress={handleKeyPress}
-                    style={[styles.title, styles.titleInput, { color: theme.colors.text }, webInputReset]}
-                />
-            )}
+        <View
+            {...(editable && !editing ? ({ dataSet: { hcTitle: 'true' }, ...makeWebClickProps(() => setDraft({ sessionId: session.id, text: shown })) } as any) : null)}
+            style={[styles.titleBox, editing && styles.titleBoxEditing]}
+        >
+            <View>
+                <Text
+                    style={[styles.title, editing && styles.titleHidden]}
+                    numberOfLines={2}
+                >
+                    {shown}
+                </Text>
+                {editing && (
+                    <TextInput
+                        autoFocus
+                        multiline
+                        selectTextOnFocus
+                        value={activeDraft}
+                        onChangeText={(text) => setDraft({ sessionId: session.id, text })}
+                        onBlur={() => setDraft(null)}
+                        onKeyPress={handleKeyPress}
+                        style={[styles.title, styles.titleInput, { color: textColor }, webInputReset]}
+                    />
+                )}
+            </View>
         </View>
     );
 }
 
-/** A link-styled action along the card's foot, underlined while hovered. */
+/** A link-styled action along the card's foot, underlined while hovered via CSS. */
 function CardAction({ icon, label, onPress, destructive, disabled }: {
     icon: React.ReactElement;
     label: string;
@@ -272,19 +346,21 @@ function CardAction({ icon, label, onPress, destructive, disabled }: {
     destructive?: boolean;
     disabled?: boolean;
 }) {
-    const [hovered, setHovered] = React.useState(false);
     return (
-        <Pressable
-            disabled={disabled}
-            style={[styles.action, !disabled && styles.clickableCursor, disabled && styles.actionDisabled]}
-            onPress={onPress}
-            onHoverIn={() => setHovered(true)}
-            onHoverOut={() => setHovered(false)}
+        <View
+            {...(!disabled ? ({ dataSet: { hcAction: 'true' } } as any) : null)}
+            {...makeWebClickProps(onPress, disabled)}
             accessibilityRole="button"
+            style={[styles.action, disabled && styles.actionDisabled]}
         >
             <View style={styles.actionIcon}>{icon}</View>
-            <Text style={[styles.actionText, destructive && styles.actionTextDestructive, hovered && !disabled && styles.actionTextHovered]}>{label}</Text>
-        </Pressable>
+            <Text
+                {...({ dataSet: { hcActionText: 'true' } } as any)}
+                style={[styles.actionText, destructive && styles.actionTextDestructive]}
+            >
+                {label}
+            </Text>
+        </View>
     );
 }
 
@@ -298,15 +374,19 @@ type CardBadgeSpec = {
     onPress?: () => void;
 };
 
-function CardBadge({ badge }: { badge: CardBadgeSpec }) {
-    const { theme } = useUnistyles();
-    const [hovered, setHovered] = React.useState(false);
-    const palette = getBadgePalette(badge.tone, theme.dark, theme.colors.surfaceHighest, theme.colors.textSecondary);
-    const setTooltip = React.useCallback((el: any) => {
-        if (Platform.OS === 'web' && el) {
-            el.title = badge.title ?? '';
-        }
-    }, [badge.title]);
+function CardBadge({
+    badge,
+    dark,
+    fallbackBg,
+    fallbackFg,
+}: {
+    badge: CardBadgeSpec;
+    dark: boolean;
+    fallbackBg: string;
+    fallbackFg: string;
+}) {
+    const palette = getBadgePalette(badge.tone, dark, fallbackBg, fallbackFg);
+    const tooltipRef = useTooltipRef(badge.title);
 
     const content = (
         <>
@@ -321,21 +401,20 @@ function CardBadge({ badge }: { badge: CardBadgeSpec }) {
 
     if (badge.onPress) {
         return (
-            <Pressable
-                ref={setTooltip}
-                onPress={badge.onPress}
-                onHoverIn={() => setHovered(true)}
-                onHoverOut={() => setHovered(false)}
+            <View
+                ref={tooltipRef}
+                {...({ dataSet: { hcBadge: 'true' } } as any)}
+                {...makeWebClickProps(badge.onPress)}
                 accessibilityRole="button"
-                style={[styles.badge, styles.clickableCursor, { backgroundColor: palette.bg }, hovered && styles.badgeHovered]}
+                style={[styles.badge, { backgroundColor: palette.bg }]}
             >
                 {content}
-            </Pressable>
+            </View>
         );
     }
 
     return (
-        <View ref={setTooltip} style={[styles.badge, { backgroundColor: palette.bg }]}>
+        <View ref={tooltipRef} style={[styles.badge, { backgroundColor: palette.bg }]}>
             {content}
         </View>
     );
@@ -343,37 +422,35 @@ function CardBadge({ badge }: { badge: CardBadgeSpec }) {
 
 function ClickableCardRow({
     icon,
+    iconColor,
     text,
-    renderBody,
+    children,
     title,
     onPress,
 }: {
     icon: React.ComponentProps<typeof Ionicons>['name'];
+    iconColor: string;
     text?: string;
-    renderBody?: (hovered: boolean) => React.ReactNode;
+    children?: React.ReactNode;
     title?: string;
     onPress?: () => void;
 }) {
-    const { theme } = useUnistyles();
-    const [hovered, setHovered] = React.useState(false);
-    const setTooltip = React.useCallback((el: any) => {
-        if (Platform.OS === 'web' && el) {
-            el.title = title ?? '';
-        }
-    }, [title]);
-
-    const activeHover = Boolean(onPress) && hovered;
-    const body = renderBody ? renderBody(activeHover) : (
-        <Text style={[styles.rowText, activeHover && styles.rowTextHovered]} numberOfLines={2}>
+    const tooltipRef = useTooltipRef(title);
+    const body = children ?? (
+        <Text
+            {...(onPress ? ({ dataSet: { hcRowText: 'true' } } as any) : null)}
+            style={styles.rowText}
+            numberOfLines={2}
+        >
             {text}
         </Text>
     );
 
     if (!onPress) {
         return (
-            <View ref={setTooltip} style={styles.row}>
+            <View ref={tooltipRef} style={styles.row}>
                 <View style={styles.rowIcon}>
-                    <Ionicons name={icon} size={14} color={theme.colors.textSecondary} />
+                    <Ionicons name={icon} size={14} color={iconColor} />
                 </View>
                 {body}
             </View>
@@ -381,19 +458,18 @@ function ClickableCardRow({
     }
 
     return (
-        <Pressable
-            ref={setTooltip}
-            onPress={onPress}
-            onHoverIn={() => setHovered(true)}
-            onHoverOut={() => setHovered(false)}
+        <View
+            ref={tooltipRef}
+            {...({ dataSet: { hcRow: 'true' } } as any)}
+            {...makeWebClickProps(onPress)}
             accessibilityRole="button"
-            style={[styles.row, styles.rowClickable, styles.clickableCursor, hovered && styles.rowClickableHovered]}
+            style={[styles.row, styles.rowClickable]}
         >
-            <View style={styles.rowIcon}>
-                <Ionicons name={icon} size={14} color={hovered ? theme.colors.text : theme.colors.textSecondary} />
+            <View style={styles.rowIcon} {...({ dataSet: { hcRowIcon: 'true' } } as any)}>
+                <Ionicons name={icon} size={14} color={iconColor} />
             </View>
             {body}
-        </Pressable>
+        </View>
     );
 }
 
@@ -404,41 +480,109 @@ const webInputReset = Platform.OS === 'web'
 /**
  * The card a session row shows while the pointer rests on it (web): where the session runs, what
  * runs it, and when — the basics, without opening it. Beside the row, on whichever side has room,
- * else under it. Drawn invisible until measured, so it never shows clamped against a guessed height.
+ * else under it. Measured synchronously in `useLayoutEffect` and moved via GPU `translate3d`, so
+ * sliding across rows never triggers a second React render or main-thread `top/left` reflow.
  */
 function SessionHoverCard({ session, anchor }: { session: Session; anchor: HoverAnchorRect }) {
+    ensureHoverCardStyles();
     const { theme } = useUnistyles();
     const { width, height } = useWindowDimensions();
-    const [cardSize, setCardSize] = React.useState<{ width: number; height: number } | null>(null);
     const [togglingMuteSessionId, setTogglingMuteSessionId] = React.useState<string | null>(null);
     const togglingMute = togglingMuteSessionId === session.id;
-    // Slides only once it has been seen in place: the first placement just appears.
-    const [settled, setSettled] = React.useState(false);
+
+    const frameElRef = React.useRef<HTMLElement | null>(null);
+    const cardElRef = React.useRef<HTMLElement | null>(null);
+    const hasPositionedRef = React.useRef(false);
+    const transitionEnabledRef = React.useRef(false);
+    const transitionRafRef = React.useRef<number | null>(null);
+    const lastSideRef = React.useRef<'right' | 'left' | 'below' | null>(null);
+    const lastTransformRef = React.useRef<string | null>(null);
+
+    React.useEffect(() => () => {
+        if (transitionRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(transitionRafRef.current);
+            transitionRafRef.current = null;
+        }
+    }, []);
+
+    const setFrameRef = React.useCallback((node: unknown) => {
+        const el = (node as HTMLElement | null) ?? null;
+        frameElRef.current = el;
+        sessionHoverCard.setCardElement(el);
+    }, []);
+    const setCardRef = React.useCallback((node: unknown) => {
+        cardElRef.current = (node as HTMLElement | null) ?? null;
+    }, []);
+
+    // Update CSS hover variables only on mount / theme toggle — never inside the positioning effect
+    // right before reading layout metrics (which would force a full-subtree style recalc).
     React.useEffect(() => {
-        if (cardSize === null || settled) return;
-        const frame = requestAnimationFrame(() => setSettled(true));
-        return () => cancelAnimationFrame(frame);
-    }, [cardSize, settled]);
+        if (!cardElRef.current) return;
+        cardElRef.current.style.setProperty('--hc-hover-bg', theme.colors.surfacePressed);
+        cardElRef.current.style.setProperty('--hc-hover-text', theme.colors.text);
+    }, [theme.colors.surfacePressed, theme.colors.text]);
+
     const status = useSessionStatus(session);
-    const hasDraft = useSessionHasDraft(session.id);
-    const nextScheduledAt = useSessionNextScheduledAt(session.id);
-    const pendingMessages = useSessionPendingMessages(session.id);
-    const gitStatus = useSessionGitStatus(session.id);
-    const allScheduledTasks = useScheduledTasks();
-    const scheduledTasksLoaded = useScheduledTasksLoaded();
-    const subsessionSummary = storage(
-        useShallow((state) => getHoverCardSubsessionSummary(
-            session,
-            state.sessions,
-            (id) => sessionLastViewedAt.get(id) ?? 0,
-            getSessionName,
-        )),
+    const machineId = session.metadata?.machineId;
+    const storeData = storage(
+        useShallow((state) => {
+            const subsessionSummary = getHoverCardSubsessionSummary(
+                session,
+                state.sessions,
+                (id) => sessionLastViewedAt.get(id) ?? 0,
+                getSessionName,
+            );
+            const machine = machineId ? (state.machines[machineId] ?? null) : null;
+            const customProjectName = getCustomProjectDisplayName(
+                state.settings.projectSettings,
+                machineId,
+                session.metadata?.path,
+                {
+                    worktreeBasePath: session.metadata?.worktreeBasePath,
+                    homeDir: session.metadata?.homeDir ?? machine?.metadata?.homeDir ?? null,
+                },
+            );
+            return {
+                hasDraft: Boolean(state.drafts[session.id]),
+                nextScheduledAt: state.scheduledSessions[session.id] ?? null,
+                pendingMessages: state.sessionPendingMessages[session.id] ?? EMPTY_PENDING_MESSAGES,
+                gitStatus: state.sessionGitStatus[session.id] ?? null,
+                allScheduledTasks: state.scheduledTasks,
+                scheduledTasksLoaded: state.scheduledTasksLoaded,
+                isPinned: state.sessionAppearance.sessions[session.id]?.pinnedAt !== undefined,
+                machine,
+                customProjectName,
+                runningSubsessions: subsessionSummary.runningCount,
+                unreadSubsessions: subsessionSummary.unreadCount,
+                parentSessionId: subsessionSummary.parentSessionId,
+                parentSessionName: subsessionSummary.parentName,
+            };
+        }),
     );
+
+    const {
+        hasDraft,
+        nextScheduledAt,
+        pendingMessages,
+        gitStatus,
+        allScheduledTasks,
+        scheduledTasksLoaded,
+        isPinned,
+        machine,
+        customProjectName,
+        runningSubsessions,
+        unreadSubsessions,
+        parentSessionId,
+        parentSessionName,
+    } = storeData;
+
+    const nameCache = useLocalSetting('machineNameCache');
 
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
     const canOpenRepository = isAdmin && Boolean(session.metadata?.path) && status.isConnected;
     const encodedSessionId = encodeURIComponent(session.id);
+
     React.useEffect(() => {
         if (!isOwner || scheduledTasksLoaded) return;
         void sync.refreshScheduledTasks().catch(() => {});
@@ -452,13 +596,10 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
         const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
     }, [nextScheduledAt]);
-    const machineId = session.metadata?.machineId;
+
     // A pinned session is out of the list below; this finds where it would sit there.
     const locatable = canLocateSessionProject(session.id);
-    const isPinned = useSessionPinned(session.id);
     const archivable = canArchiveSession(session, status.isConnected);
-    const machine = useMachine(machineId ?? '');
-    const nameCache = useLocalSetting('machineNameCache');
 
     const metadata = session.metadata;
     const isMuted = isSessionNotificationsMuted(session);
@@ -486,10 +627,6 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     }, []);
 
     // The full path stays; a project the user renamed leads with its name, which the path no longer shows.
-    const customProjectName = useProjectCustomName(machineId, metadata?.path, {
-        worktreeBasePath: metadata?.worktreeBasePath,
-        homeDir: metadata?.homeDir,
-    });
     const fullPath = metadata?.path ? formatPathRelativeToHome(metadata.path, metadata.homeDir) : null;
     const path = fullPath && customProjectName ? `${customProjectName} · ${fullPath}` : fullPath;
     const machineName = machineId ? getMachineDisplayName(machine ?? undefined, machineId, nameCache) : null;
@@ -514,31 +651,85 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const cliUpgradeVersion = session.active ? getSessionCliUpgrade(metadata?.version, machine) : null;
     const provider = resolveProviderIcon(metadata?.flavor);
 
-    // The gap to the row is transparent padding on the card's own box, which starts a pixel inside
-    // the row: the pointer never leaves both on its way across, so the card can hide the moment it
-    // leaves either.
-    const measuredWidth = cardSize?.width ?? CARD_MAX_WIDTH;
-    let side: 'right' | 'left' | 'below' = 'right';
-    if (anchor.right + GAP + measuredWidth > width - EDGE) side = 'left';
-    if (side === 'left' && anchor.left - GAP - measuredWidth < EDGE) side = 'below';
-    let left: number;
-    let top = anchor.top;
-    let bridge: ViewStyle;
-    if (side === 'right') {
-        left = anchor.right - 1;
-        bridge = { paddingLeft: GAP + 1 };
-    } else if (side === 'left') {
-        left = anchor.left - GAP - measuredWidth;
-        bridge = { paddingRight: GAP + 1 };
-    } else {
-        left = Math.max(EDGE, Math.min(anchor.left + 16, width - measuredWidth - EDGE));
-        top = anchor.bottom - 1;
-        bridge = { paddingTop: BELOW_GAP + 1 };
-    }
-    if (cardSize !== null) {
-        const frameHeight = side === 'below' ? cardSize.height + BELOW_GAP + 1 : cardSize.height;
-        top = Math.max(EDGE, Math.min(top, height - frameHeight - EDGE));
-    }
+    // Position via GPU `translate3d`, skipping DOM measurements whenever the card is guaranteed
+    // to fit to the right and above the bottom edge (zero forced synchronous layout on normal rows).
+    React.useLayoutEffect(() => {
+        if (Platform.OS !== 'web') return;
+        const frameEl = frameElRef.current;
+        const cardEl = cardElRef.current;
+        if (!frameEl || !cardEl) return;
+
+        // Fast path: if even max width fits to the right, we never need `offsetWidth`.
+        let side: 'right' | 'left' | 'below' = 'right';
+        let measuredW = CARD_MAX_WIDTH;
+        if (anchor.right + GAP + CARD_MAX_WIDTH > width - EDGE) {
+            measuredW = cardEl.offsetWidth || CARD_MAX_WIDTH;
+            if (anchor.right + GAP + measuredW > width - EDGE) side = 'left';
+            if (side === 'left' && anchor.left - GAP - measuredW < EDGE) side = 'below';
+        }
+
+        // Only mutate bridge padding when the side actually changes so we never dirty layout.
+        if (lastSideRef.current !== side) {
+            lastSideRef.current = side;
+            frameEl.style.paddingLeft = side === 'right' ? `${GAP + 1}px` : '0px';
+            frameEl.style.paddingRight = side === 'left' ? `${GAP + 1}px` : '0px';
+            frameEl.style.paddingTop = side === 'below' ? `${BELOW_GAP + 1}px` : '0px';
+        }
+
+        let left: number;
+        let top = anchor.top;
+        if (side === 'right') {
+            left = anchor.right - 1;
+        } else if (side === 'left') {
+            left = anchor.left - GAP - measuredW;
+        } else {
+            left = Math.max(EDGE, Math.min(anchor.left + 16, width - measuredW - EDGE));
+            top = anchor.bottom - 1;
+        }
+
+        // Only measure `offsetHeight` when the row is close enough to the bottom that clamping could occur.
+        if (top + CARD_SAFE_HEIGHT_BOUND > height - EDGE) {
+            const measuredH = cardEl.offsetHeight || 0;
+            const frameHeight = side === 'below' ? measuredH + BELOW_GAP + 1 : measuredH;
+            top = Math.max(EDGE, Math.min(top, height - frameHeight - EDGE));
+        } else if (top < EDGE) {
+            top = EDGE;
+        }
+
+        const transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+        if (!hasPositionedRef.current) {
+            frameEl.style.transition = 'none';
+            frameEl.style.transform = transform;
+            frameEl.style.opacity = '1';
+            hasPositionedRef.current = true;
+            lastTransformRef.current = transform;
+            // Enable GPU transform transition on the next frame (never cancelled by re-renders,
+            // only on unmount) so the card snaps in place on first open and slides thereafter.
+            transitionRafRef.current = requestAnimationFrame(() => {
+                transitionRafRef.current = null;
+                transitionEnabledRef.current = true;
+                if (frameElRef.current) {
+                    frameElRef.current.style.transition = 'transform 140ms ease-out';
+                }
+            });
+            return;
+        }
+
+        if (lastTransformRef.current !== transform) {
+            // If the pointer moved to another row before the first post-mount rAF fired, enable
+            // the slide transition immediately so this move glides instead of snapping.
+            if (!transitionEnabledRef.current) {
+                if (transitionRafRef.current !== null) {
+                    cancelAnimationFrame(transitionRafRef.current);
+                    transitionRafRef.current = null;
+                }
+                transitionEnabledRef.current = true;
+                frameEl.style.transition = 'transform 140ms ease-out';
+            }
+            lastTransformRef.current = transform;
+            frameEl.style.transform = transform;
+        }
+    });
 
     // Status line text (enriched with tool detail when awaiting permission)
     let statusLineText = session.hibernated && status.state === 'waiting'
@@ -562,7 +753,8 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
             usedTokens: formatTokenCountCompact(contextUsage.usedTokens),
             totalTokens: formatTokenCountCompact(contextUsage.maxTokens),
         })
-        : '';
+        : undefined;
+    const contextRowRef = useTooltipRef(contextTooltip);
 
     const contextColor = contextUsage?.severity === 'critical'
         ? (theme.dark ? '#FF6961' : '#D70015')
@@ -707,33 +899,33 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
             });
         }
     }
-    if (subsessionSummary.runningCount > 0) {
+    if (runningSubsessions > 0) {
         badges.push({
             key: 'subsessions-running',
-            text: t('sessionHoverCard.runningSubsessions', { count: subsessionSummary.runningCount }),
+            text: t('sessionHoverCard.runningSubsessions', { count: runningSubsessions }),
             icon: 'git-network-outline',
             tone: 'blue',
             onPress: () => navigateAndClose(`/session/${encodedSessionId}/info?section=subsessions`),
         });
-    } else if (subsessionSummary.unreadCount > 0) {
+    } else if (unreadSubsessions > 0) {
         badges.push({
             key: 'subsessions-unread',
-            text: t('sessionHoverCard.unreadSubsessions', { count: subsessionSummary.unreadCount }),
+            text: t('sessionHoverCard.unreadSubsessions', { count: unreadSubsessions }),
             icon: 'git-network-outline',
             tone: 'blue',
             onPress: () => navigateAndClose(`/session/${encodedSessionId}/info?section=subsessions`),
         });
     }
-    if (subsessionSummary.parentSessionId) {
+    if (parentSessionId) {
         badges.push({
             key: 'subsession-parent',
             text: t('sessionHoverCard.subsession'),
             icon: 'return-up-back-outline',
             tone: 'muted',
-            title: subsessionSummary.parentName
-                ? t('sessionHoverCard.subsessionOf', { parent: subsessionSummary.parentName })
+            title: parentSessionName
+                ? t('sessionHoverCard.subsessionOf', { parent: parentSessionName })
                 : undefined,
-            onPress: () => navigateAndClose(`/session/${encodeURIComponent(subsessionSummary.parentSessionId!)}`),
+            onPress: () => navigateAndClose(`/session/${encodeURIComponent(parentSessionId)}`),
         });
     }
     if (session.agentState?.controlledByUser === true && status.isConnected) {
@@ -776,32 +968,27 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const gitAddColor = theme.dark ? '#32D74B' : '#1F8A3D';
     const gitDelColor = theme.dark ? '#FF6961' : '#D70015';
     const gitPrColor = theme.dark ? '#5DE272' : '#1F8A3D';
+    const secondaryIconColor = theme.colors.textSecondary;
 
     return (
         <View
-            ref={(node) => sessionHoverCard.setCardElement(node as unknown as HTMLElement | null)}
+            ref={setFrameRef}
             pointerEvents="auto"
             {...({ onPointerEnter: sessionHoverCard.cardEnter, onPointerLeave: sessionHoverCard.cardLeave } as any)}
-            style={[styles.frame, bridge, settled && MOVE_TRANSITION, { left, top, opacity: cardSize === null ? 0 : 1 }]}
+            style={styles.frame}
         >
-            <View
-                style={styles.card}
-                onLayout={(event) => {
-                    const { width: w, height: h } = event.nativeEvent.layout;
-                    setCardSize((prev) => (prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-                }}
-            >
-                <View pointerEvents="none" style={styles.watermark}>
-                    <Image
-                        source={providerIcons[provider]}
-                        style={{ width: watermarkArtworkSize[provider], height: watermarkArtworkSize[provider] }}
-                        contentFit="contain"
-                        tintColor={theme.colors.text}
-                    />
-                </View>
-                <EditableTitle key={session.id} session={session} onEditingChange={sessionHoverCard.setEditing} />
+            <View ref={setCardRef} style={styles.card}>
+                <CardWatermark provider={provider} tintColor={theme.colors.text} />
+                <EditableTitle
+                    session={session}
+                    textColor={theme.colors.text}
+                    onEditingChange={sessionHoverCard.setEditing}
+                />
                 <View style={styles.statusRow}>
-                    <StatusDot color={status.statusDotColor} isPulsing={status.isPulsing} />
+                    <View
+                        {...(status.isPulsing ? ({ dataSet: { hcPulse: 'true' } } as any) : null)}
+                        style={[styles.statusDot, { backgroundColor: status.statusDotColor }]}
+                    />
                     <Text style={[styles.statusText, { color: status.statusColor }]} numberOfLines={1}>
                         {statusLineText}
                     </Text>
@@ -810,6 +997,7 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                     {path && (
                         <ClickableCardRow
                             icon="folder-outline"
+                            iconColor={secondaryIconColor}
                             text={path}
                             title={canOpenRepository ? t('sessionInfo.browseFiles') : undefined}
                             onPress={canOpenRepository ? () => navigateAndClose(`/session/${encodedSessionId}/browser`) : undefined}
@@ -818,39 +1006,44 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                     {gitSummary && (
                         <ClickableCardRow
                             icon="git-branch-outline"
+                            iconColor={secondaryIconColor}
                             title={canOpenRepository ? t('sessionInfo.commitHistory') : undefined}
                             onPress={canOpenRepository ? () => navigateAndClose(`/session/${encodedSessionId}/commits`) : undefined}
-                            renderBody={(rowHovered) => (
-                                <Text style={[styles.rowText, rowHovered && styles.rowTextHovered]} numberOfLines={2}>
-                                    {gitSummary.branch}
-                                    {gitSummary.extraRepoCount > 0 ? ` (${t('sessionHoverCard.extraRepos', { count: gitSummary.extraRepoCount })})` : ''}
-                                    {(gitSummary.linesAdded > 0 || gitSummary.linesRemoved > 0) ? (
-                                        <>
-                                            {' · '}
-                                            {gitSummary.linesAdded > 0 && (
-                                                <Text style={[styles.rowTextInline, { color: gitAddColor }]}>{`+${gitSummary.linesAdded}`}</Text>
-                                            )}
-                                            {gitSummary.linesAdded > 0 && gitSummary.linesRemoved > 0 ? ' ' : ''}
-                                            {gitSummary.linesRemoved > 0 && (
-                                                <Text style={[styles.rowTextInline, { color: gitDelColor }]}>{`-${gitSummary.linesRemoved}`}</Text>
-                                            )}
-                                        </>
-                                    ) : gitSummary.dirtyFiles > 0 ? (
-                                        ` · ${t('sessionHoverCard.changedFiles', { count: gitSummary.dirtyFiles })}`
-                                    ) : null}
-                                    {gitSummary.hasPr && (
-                                        <>
-                                            {' · '}
-                                            <Text style={[styles.rowTextInline, styles.prText, { color: gitPrColor }]}>PR</Text>
-                                        </>
-                                    )}
-                                </Text>
-                            )}
-                        />
+                        >
+                            <Text
+                                {...(canOpenRepository && Platform.OS === 'web' ? ({ dataSet: { hcRowText: 'true' } } as any) : null)}
+                                style={styles.rowText}
+                                numberOfLines={2}
+                            >
+                                {gitSummary.branch}
+                                {gitSummary.extraRepoCount > 0 ? ` (${t('sessionHoverCard.extraRepos', { count: gitSummary.extraRepoCount })})` : ''}
+                                {(gitSummary.linesAdded > 0 || gitSummary.linesRemoved > 0) ? (
+                                    <>
+                                        {' · '}
+                                        {gitSummary.linesAdded > 0 && (
+                                            <Text style={[styles.rowTextInline, { color: gitAddColor }]}>{`+${gitSummary.linesAdded}`}</Text>
+                                        )}
+                                        {gitSummary.linesAdded > 0 && gitSummary.linesRemoved > 0 ? ' ' : ''}
+                                        {gitSummary.linesRemoved > 0 && (
+                                            <Text style={[styles.rowTextInline, { color: gitDelColor }]}>{`-${gitSummary.linesRemoved}`}</Text>
+                                        )}
+                                    </>
+                                ) : gitSummary.dirtyFiles > 0 ? (
+                                    ` · ${t('sessionHoverCard.changedFiles', { count: gitSummary.dirtyFiles })}`
+                                ) : null}
+                                {gitSummary.hasPr && (
+                                    <>
+                                        {' · '}
+                                        <Text style={[styles.rowTextInline, styles.prText, { color: gitPrColor }]}>PR</Text>
+                                    </>
+                                )}
+                            </Text>
+                        </ClickableCardRow>
                     )}
                     {machineName && (
                         <ClickableCardRow
                             icon="desktop-outline"
+                            iconColor={secondaryIconColor}
                             text={machineName}
                             title={isOwner && machineId ? t('sessionInfo.viewMachine') : undefined}
                             onPress={isOwner && machineId ? () => navigateAndClose(`/machine/${encodeURIComponent(machineId)}`) : undefined}
@@ -859,21 +1052,15 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                     {scheduledTaskRowProps && (
                         <ClickableCardRow
                             icon="alarm-outline"
+                            iconColor={secondaryIconColor}
                             text={scheduledTaskRowProps.text}
                             title={scheduledTaskRowProps.title}
                             onPress={scheduledTaskRowProps.onPress}
                         />
                     )}
-                    <View
-                        style={styles.row}
-                        ref={(el: any) => {
-                            if (Platform.OS === 'web' && el) {
-                                el.title = contextTooltip;
-                            }
-                        }}
-                    >
+                    <View style={styles.row} ref={contextRowRef}>
                         <View style={styles.rowIcon}>
-                            <Ionicons name="sparkles-outline" size={14} color={theme.colors.textSecondary} />
+                            <Ionicons name="sparkles-outline" size={14} color={secondaryIconColor} />
                         </View>
                         <Text style={styles.rowText} numberOfLines={2}>
                             {agent}
@@ -901,7 +1088,7 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                     </View>
                     <View style={styles.row}>
                         <View style={styles.rowIcon}>
-                            <Ionicons name="time-outline" size={14} color={theme.colors.textSecondary} />
+                            <Ionicons name="time-outline" size={14} color={secondaryIconColor} />
                         </View>
                         <Text style={styles.rowText} numberOfLines={2}>
                             {`${t('sessionHoverCard.created', { time: formatLastSeen(session.createdAt) })} · ${t('sessionHoverCard.updated', { time: formatLastSeen(sessionLastMessageAt(session)) })}`}
@@ -911,7 +1098,13 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                 {badges.length > 0 && (
                     <View style={styles.badges}>
                         {badges.map(badge => (
-                            <CardBadge key={badge.key} badge={badge} />
+                            <CardBadge
+                                key={badge.key}
+                                badge={badge}
+                                dark={theme.dark}
+                                fallbackBg={theme.colors.surfaceHighest}
+                                fallbackFg={theme.colors.textSecondary}
+                            />
                         ))}
                     </View>
                 )}
@@ -958,6 +1151,10 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
 const styles = StyleSheet.create((theme) => ({
     frame: {
         position: 'absolute',
+        top: 0,
+        left: 0,
+        opacity: 0,
+        ...(Platform.OS === 'web' ? { willChange: 'transform', contain: 'layout style' } as any : null),
     },
     card: {
         minWidth: CARD_MIN_WIDTH,
@@ -981,35 +1178,24 @@ const styles = StyleSheet.create((theme) => ({
         right: -16,
         opacity: 0.07,
     },
+    titleBox: {
+        marginHorizontal: -6,
+        marginVertical: -3,
+        paddingHorizontal: 6,
+        paddingVertical: 3,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: 'transparent',
+    },
+    titleBoxEditing: {
+        borderColor: theme.colors.textLink,
+        backgroundColor: theme.colors.input.background,
+    },
     title: {
         fontSize: 15,
         lineHeight: 20,
         color: theme.colors.text,
         ...Typography.default('semiBold'),
-    },
-    titleEditable: {
-        cursor: 'text',
-    } as any,
-    // Drawn around the title rather than padding it, so the edit box takes no room of its own.
-    titleField: {
-        position: 'absolute',
-        top: -4,
-        left: -6,
-        right: -6,
-        bottom: -4,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: theme.colors.textLink,
-        backgroundColor: theme.colors.input.background,
-    },
-    titleHover: {
-        position: 'absolute',
-        top: -4,
-        left: -6,
-        right: -6,
-        bottom: -4,
-        borderRadius: 6,
-        backgroundColor: theme.colors.surfacePressed,
     },
     titleHidden: {
         opacity: 0,
@@ -1035,6 +1221,12 @@ const styles = StyleSheet.create((theme) => ({
         gap: 6,
         marginTop: 4,
     },
+    statusDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        flexShrink: 0,
+    },
     statusText: {
         flexShrink: 1,
         minWidth: 0,
@@ -1057,9 +1249,6 @@ const styles = StyleSheet.create((theme) => ({
         paddingVertical: 3,
         borderRadius: 6,
     },
-    rowClickableHovered: {
-        backgroundColor: theme.colors.surfacePressed,
-    },
     rowIcon: {
         width: 14,
         flexShrink: 0,
@@ -1079,10 +1268,6 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.textSecondary,
         ...Typography.default(),
     },
-    rowTextHovered: {
-        color: theme.colors.text,
-    },
-    clickableCursor: Platform.OS === 'web' ? { cursor: 'pointer' } as any : {},
     contextHighlight: {
         ...Typography.default('semiBold'),
     },
@@ -1118,9 +1303,6 @@ const styles = StyleSheet.create((theme) => ({
     actionTextDestructive: {
         color: theme.colors.textDestructive,
     },
-    actionTextHovered: {
-        textDecorationLine: 'underline',
-    },
     badges: {
         flexDirection: 'row',
         flexWrap: 'wrap',
@@ -1135,9 +1317,6 @@ const styles = StyleSheet.create((theme) => ({
         paddingVertical: 2.5,
         borderRadius: 5,
         maxWidth: '100%',
-    },
-    badgeHovered: {
-        opacity: 0.85,
     },
     badgeIcon: {
         flexShrink: 0,
