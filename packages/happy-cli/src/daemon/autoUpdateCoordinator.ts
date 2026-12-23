@@ -19,7 +19,7 @@ import type { AgentCliUpdateResult } from './agentCliUpdater';
 import { isMachineIdleForCliRestart, type CheckResult, type MachineActivity, type UpdateNowResult } from './cliUpdater';
 
 const ENABLE_CHECK_MAX_AGE_MS = 10 * 60_000;
-const CHECK_FAILED_COOLDOWN_MS = 10 * 60_000;
+const RETRY_COOLDOWN_MS = 10 * 60_000;
 
 export interface AutoUpdateCoordinatorOptions {
     initialEnabled: boolean;
@@ -45,31 +45,57 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
     let latestHappyStatus: CliUpdateStatus = { state: 'idle' };
     const prevAgentStates = new Map<string, string>();
     let prevHappyState: string | undefined;
-    const failedAgentTargets = new Map<string, string>();
+    // Track each (agent -> targetVersion) already attempted (started, failed, or unsupported)
+    // so even silent exit-0 no-op updaters or network-dropped lookups cannot spin in a loop.
+    const attemptedAgentTargets = new Map<string, string>();
+    const lastKnownAgentLatest = new Map<string, string>();
+    const agentCooldownUntil = new Map<string, number>();
     let failedHappyVersion: string | null = null;
     let unsupportedHappyVersion: string | null = null;
-    let checkFailedUntil = 0;
+    let happyCooldownUntil = 0;
 
     let evaluating = false;
     let reevaluateRequested = false;
     let microtaskScheduled = false;
 
-    const syncAgentFailures = (statuses: AgentCliStatus[]) => {
+    const syncAgentStatuses = (statuses: AgentCliStatus[]) => {
         latestAgentClis = statuses;
         const present = new Set<string>();
         for (const cli of statuses) {
             present.add(cli.agent);
+            if (cli.latestVersion) {
+                lastKnownAgentLatest.set(cli.agent, cli.latestVersion);
+            }
             const prevState = prevAgentStates.get(cli.agent);
-            if (cli.state === 'failed' && prevState !== 'failed' && cli.latestVersion) {
-                failedAgentTargets.set(cli.agent, cli.latestVersion);
-            } else if (cli.state === 'idle' && (!cli.latestVersion || !cli.version || compareVersions(cli.latestVersion, cli.version) <= 0)) {
-                failedAgentTargets.delete(cli.agent);
+            if (cli.state === 'failed' && prevState !== 'failed') {
+                const target = cli.latestVersion ?? lastKnownAgentLatest.get(cli.agent);
+                if (target) {
+                    attemptedAgentTargets.set(cli.agent, target);
+                }
+            } else if (
+                cli.state === 'idle'
+                && cli.version
+                && cli.latestVersion
+                && compareVersions(cli.latestVersion, cli.version) <= 0
+            ) {
+                attemptedAgentTargets.delete(cli.agent);
+                agentCooldownUntil.delete(cli.agent);
             }
             prevAgentStates.set(cli.agent, cli.state);
         }
-        for (const agent of failedAgentTargets.keys()) {
+        for (const agent of attemptedAgentTargets.keys()) {
             if (!present.has(agent)) {
-                failedAgentTargets.delete(agent);
+                attemptedAgentTargets.delete(agent);
+            }
+        }
+        for (const agent of lastKnownAgentLatest.keys()) {
+            if (!present.has(agent)) {
+                lastKnownAgentLatest.delete(agent);
+            }
+        }
+        for (const agent of agentCooldownUntil.keys()) {
+            if (!present.has(agent)) {
+                agentCooldownUntil.delete(agent);
             }
         }
         for (const agent of prevAgentStates.keys()) {
@@ -84,7 +110,7 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
         const latest = status.targetVersion ?? status.latestVersion;
         if (status.state === 'failed' && prevHappyState !== 'failed' && latest) {
             failedHappyVersion = latest;
-        } else if (status.state === 'idle' && (!latest || compareVersions(latest, options.currentCliVersion) <= 0)) {
+        } else if (status.state === 'idle' && latest && compareVersions(latest, options.currentCliVersion) <= 0) {
             failedHappyVersion = null;
         }
         prevHappyState = status.state;
@@ -96,7 +122,7 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
         if (!latest || compareVersions(latest, options.currentCliVersion) <= 0) return false;
         if (latestHappyStatus.state === 'installing' || latestHappyStatus.state === 'queued') return false;
         if (failedHappyVersion === latest || unsupportedHappyVersion === latest) return false;
-        if (Date.now() < checkFailedUntil) return false;
+        if (Date.now() < happyCooldownUntil) return false;
         return true;
     };
 
@@ -110,15 +136,20 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
             const cli = latestAgentClis.find((item) => item.agent === snapshotCli.agent) ?? snapshotCli;
             if (!agentCliNeedsAutoUpdate(cli)) continue;
             if (cli.state === 'installing' || cli.state === 'queued') continue;
-            if (failedAgentTargets.get(cli.agent) === cli.latestVersion) continue;
+            if (attemptedAgentTargets.get(cli.agent) === cli.latestVersion) continue;
+            if ((agentCooldownUntil.get(cli.agent) ?? 0) > Date.now()) continue;
 
             try {
                 logger.debug(`[AUTO UPDATE] Triggering agent CLI update: ${cli.agent} (${cli.version} -> ${cli.latestVersion})`);
                 const result = await options.updateAgentCli(cli.agent);
-                if (result.status === 'unsupported') {
-                    failedAgentTargets.set(cli.agent, cli.latestVersion);
+                if (result.status === 'started' || result.status === 'unsupported') {
+                    attemptedAgentTargets.set(cli.agent, cli.latestVersion);
+                    agentCooldownUntil.delete(cli.agent);
+                } else if (result.status === 'busy') {
+                    agentCooldownUntil.set(cli.agent, Date.now() + RETRY_COOLDOWN_MS);
                 }
             } catch (error) {
+                agentCooldownUntil.set(cli.agent, Date.now() + RETRY_COOLDOWN_MS);
                 logger.debug(`[AUTO UPDATE] Failed to trigger agent CLI update for ${cli.agent}`, error);
             }
         }
@@ -143,10 +174,11 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
             if (result.status === 'unsupported') {
                 unsupportedHappyVersion = targetVersion;
                 logger.debug(`[AUTO UPDATE] Skipping Happy CLI auto-update (${result.reason ?? 'unsupported'})`);
-            } else if (result.status === 'check-failed') {
-                checkFailedUntil = Date.now() + CHECK_FAILED_COOLDOWN_MS;
+            } else if (result.status === 'check-failed' || (result.status === 'busy' && result.reason !== 'activity')) {
+                happyCooldownUntil = Date.now() + RETRY_COOLDOWN_MS;
             }
         } catch (error) {
+            happyCooldownUntil = Date.now() + RETRY_COOLDOWN_MS;
             logger.debug('[AUTO UPDATE] Failed to trigger Happy CLI update', error);
         }
     };
@@ -182,7 +214,7 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
     return {
         hasPendingHappyUpdate,
         onAgentStatuses: (statuses: AgentCliStatus[]) => {
-            syncAgentFailures(statuses);
+            syncAgentStatuses(statuses);
             scheduleEvaluate();
         },
         onHappyStatus: (status: CliUpdateStatus) => {
@@ -199,10 +231,11 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
                 return false;
             }
             // Re-enabling auto-update gives previously failed/unsupported versions a fresh attempt
-            failedAgentTargets.clear();
+            attemptedAgentTargets.clear();
+            agentCooldownUntil.clear();
             failedHappyVersion = null;
             unsupportedHappyVersion = null;
-            checkFailedUntil = 0;
+            happyCooldownUntil = 0;
 
             void Promise.all([
                 options.checkAgentClis(ENABLE_CHECK_MAX_AGE_MS).catch(() => null),
@@ -210,7 +243,7 @@ export function createAutoUpdateCoordinator(options: AutoUpdateCoordinatorOption
             ]).then(([agentClis, happyCheck]) => {
                 if (!enabled || stopped) return;
                 if (agentClis && agentClis.length > 0 && latestAgentClis.length === 0) {
-                    syncAgentFailures(agentClis);
+                    syncAgentStatuses(agentClis);
                 }
                 if (happyCheck.latestVersion && !latestHappyStatus.latestVersion) {
                     syncHappyFailure({ ...latestHappyStatus, latestVersion: happyCheck.latestVersion });

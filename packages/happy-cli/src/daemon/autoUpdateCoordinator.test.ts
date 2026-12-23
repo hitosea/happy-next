@@ -164,4 +164,91 @@ describe('createAutoUpdateCoordinator', () => {
         await flush();
         expect(updateHappyCli).toHaveBeenCalledTimes(2);
     });
+
+    it('does not loop when an agent updater exits 0 without advancing the installed version', async () => {
+        const { coordinator, updateAgentCli } = setup(true);
+
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', latestVersion: '1.2.4', updatable: true, state: 'idle' },
+        ]);
+        await flush();
+        expect(updateAgentCli).toHaveBeenCalledTimes(1);
+
+        // Simulated silent exit-0 updater: state returns to idle with version still 1.2.3
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', latestVersion: '1.2.4', updatable: true, state: 'installing' },
+        ]);
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', latestVersion: '1.2.4', updatable: true, state: 'idle' },
+        ]);
+        await flush();
+        await coordinator.evaluate();
+        expect(updateAgentCli).toHaveBeenCalledTimes(1);
+
+        // Even if a transient network glitch hides latestVersion, re-discovering 1.2.4 does not re-trigger
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', updatable: true, state: 'idle' },
+        ]);
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', latestVersion: '1.2.4', updatable: true, state: 'idle' },
+        ]);
+        await flush();
+        expect(updateAgentCli).toHaveBeenCalledTimes(1);
+
+        // A newer release 1.2.5 triggers a fresh attempt
+        coordinator.onAgentStatuses([
+            { agent: 'qoder', version: '1.2.3', latestVersion: '1.2.5', updatable: true, state: 'idle' },
+        ]);
+        await flush();
+        expect(updateAgentCli).toHaveBeenCalledTimes(2);
+    });
+
+    it('remembers a failed agent target version even when offline inspect omits latestVersion', async () => {
+        const { coordinator, updateAgentCli } = setup(true);
+
+        coordinator.onAgentStatuses([
+            { agent: 'claude', version: '1.0.0', latestVersion: '1.1.0', updatable: true, state: 'installing' },
+        ]);
+        // Network dropped during post-failure inspect -> latestVersion is omitted
+        coordinator.onAgentStatuses([
+            { agent: 'claude', version: '1.0.0', updatable: true, state: 'failed', error: 'network error' },
+        ]);
+        await flush();
+        expect(updateAgentCli).not.toHaveBeenCalled();
+
+        // Network recovers and reports latestVersion 1.1.0 again -> must NOT retry 1.1.0
+        coordinator.onAgentStatuses([
+            { agent: 'claude', version: '1.0.0', latestVersion: '1.1.0', updatable: true, state: 'failed', error: 'network error' },
+        ]);
+        await flush();
+        expect(updateAgentCli).not.toHaveBeenCalled();
+    });
+
+    it('applies cooldown when updateAgentCli or updateHappyCli throws or reports non-activity busy', async () => {
+        const { coordinator, updateAgentCli, updateHappyCli } = setup(true);
+        updateAgentCli.mockRejectedValueOnce(new Error('transient error'));
+        updateHappyCli.mockResolvedValueOnce({ status: 'busy' } as any);
+
+        coordinator.onAgentStatuses([
+            { agent: 'codex', version: '0.1.0', latestVersion: '0.2.0', updatable: true, state: 'idle' },
+        ]);
+        coordinator.onHappyStatus({ state: 'idle', latestVersion: '0.13.0' });
+        await flush();
+
+        expect(updateAgentCli).toHaveBeenCalledTimes(1);
+        expect(updateHappyCli).toHaveBeenCalledTimes(1);
+        expect(coordinator.hasPendingHappyUpdate()).toBe(false);
+
+        // Immediate re-evaluation stays cooled down
+        await coordinator.evaluate();
+        expect(updateAgentCli).toHaveBeenCalledTimes(1);
+        expect(updateHappyCli).toHaveBeenCalledTimes(1);
+
+        // Re-enabling clears cooldowns
+        coordinator.setEnabled(false);
+        coordinator.setEnabled(true);
+        await flush();
+        expect(updateAgentCli).toHaveBeenCalledTimes(2);
+        expect(updateHappyCli).toHaveBeenCalledTimes(2);
+    });
 });
