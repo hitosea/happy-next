@@ -90,6 +90,20 @@ export function getSessionLinkedScheduledTasks(
 }
 
 /**
+ * Returns enabled reuse-mode scheduled tasks bound directly to this session.
+ * Archiving the session without pausing these tasks will cause the daemon to revive
+ * the session in place when their next schedule slot fires.
+ */
+export function getEnabledReuseScheduledTasksForSession(
+    sessionId: string,
+    tasks: readonly DecryptedScheduledTask[],
+): DecryptedScheduledTask[] {
+    return tasks.filter(
+        (task) => task.sessionMode === 'reuse' && task.reuseSessionId === sessionId && task.enabled,
+    );
+}
+
+/**
  * Whether a session has at least one bound scheduled task that is currently enabled
  * and waiting for an upcoming scheduled run (excludes paused, completed, or unbound tasks).
  */

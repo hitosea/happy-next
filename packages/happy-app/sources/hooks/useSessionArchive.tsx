@@ -1,8 +1,9 @@
 // Archiving a session, wherever it is offered: its row's menu in the list, its info page and the
 // chat header's menu. A session in a worktree (or a multi-repo workspace) first asks what becomes
 // of the worktree — kept, cleaned up keeping the branch, or cleaned up with the branch deleted —
-// and a session with unarchived subsessions asks whether they go too. Both are action menus, so
-// `archiveMenu` is a fragment of the two; the caller renders it.
+// a session with enabled reuse scheduled tasks asks whether to pause them first, and a session
+// with unarchived subsessions asks whether they go too. All three are action menus, so
+// `archiveMenu` is a fragment of them; the caller renders it.
 //
 // `archive` is stable across renders, reading the session as it is when pressed, so it can sit in
 // memoized menu items (the chat header's go into navigator options, which re-render the stack).
@@ -18,10 +19,13 @@ import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
 import { archiveSessionFromApp } from '@/sync/archiveSessionFromApp';
 import { storage } from '@/sync/storage';
+import { sync } from '@/sync/sync';
+import type { DecryptedScheduledTask } from '@/sync/apiScheduledTasks';
 import type { Session } from '@/sync/storageTypes';
 import { collectArchivableDescendantSubsessions } from '@/components/subsessionTree';
 import { t } from '@/text';
 import { HappyError } from '@/utils/errors';
+import { getEnabledReuseScheduledTasksForSession } from '@/utils/scheduledTaskSessions';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
 import { cleanupWorkspace, cleanupWorktree } from '@/utils/worktreeOps';
 
@@ -33,10 +37,31 @@ export function useSessionArchive(session: Session | null | undefined, options: 
 } = {}) {
     const latestRef = React.useRef({ session, options });
     latestRef.current = { session, options };
+    const mountedRef = React.useRef(true);
+    React.useEffect(() => () => {
+        mountedRef.current = false;
+    }, []);
+    const archiveFlowSeqRef = React.useRef(0);
+    const pendingArchivePlanRef = React.useRef<{
+        pauseTaskIds: string[];
+        beforeArchiveAction?: () => Promise<void>;
+    }>({ pauseTaskIds: [] });
 
     const runArchive = React.useCallback(async (includeChildren = false) => {
         const { session, options } = latestRef.current;
         if (!session) return;
+        const { pauseTaskIds, beforeArchiveAction } = pendingArchivePlanRef.current;
+        pendingArchivePlanRef.current = { pauseTaskIds: [] };
+        if (pauseTaskIds.length > 0) {
+            try {
+                await Promise.all(pauseTaskIds.map((taskId) => sync.updateScheduledTask(taskId, { enabled: false })));
+            } catch {
+                throw new HappyError(t('scheduledTasks.archiveSessionPauseFailed'), false);
+            }
+        }
+        if (beforeArchiveAction) {
+            await beforeArchiveAction();
+        }
         const archivableChildren = includeChildren
             ? collectArchivableDescendantSubsessions(session.id, storage.getState().sessions)
             : [];
@@ -67,9 +92,35 @@ export function useSessionArchive(session: Session | null | undefined, options: 
 
     const [worktreeMenuVisible, setWorktreeMenuVisible] = React.useState(false);
     const [worktreeMenuItems, setWorktreeMenuItems] = React.useState<ActionMenuItem[]>([]);
+    const [scheduledTasksMenuVisible, setScheduledTasksMenuVisible] = React.useState(false);
+    const [scheduledTasksMenuItems, setScheduledTasksMenuItems] = React.useState<ActionMenuItem[]>([]);
+    const [scheduledTasksMenuMessage, setScheduledTasksMenuMessage] = React.useState('');
     const [subsessionsMenuVisible, setSubsessionsMenuVisible] = React.useState(false);
     const [subsessionsMenuItems, setSubsessionsMenuItems] = React.useState<ActionMenuItem[]>([]);
     const [subsessionsMenuMessage, setSubsessionsMenuMessage] = React.useState('');
+
+    const resolveEnabledReuseTasks = React.useCallback(async (target: Session): Promise<DecryptedScheduledTask[]> => {
+        const state = storage.getState();
+        let tasks = getEnabledReuseScheduledTasksForSession(target.id, state.scheduledTasks);
+        if (tasks.length > 0) {
+            return tasks;
+        }
+        const summary = state.scheduledTasksSummary;
+        const maybeHasBoundTasks =
+            summary === null
+            || summary.pendingReuseSessionIds.includes(target.id)
+            || Boolean(target.metadata?.scheduledTask?.taskId);
+        if (!maybeHasBoundTasks) {
+            return [];
+        }
+        try {
+            await sync.refreshScheduledTasksForSession(target.id, target.metadata?.scheduledTask?.taskId);
+            tasks = getEnabledReuseScheduledTasksForSession(target.id, storage.getState().scheduledTasks);
+        } catch {
+            // Do not block archiving if scheduled tasks refresh fails offline.
+        }
+        return tasks;
+    }, []);
 
     const confirmAndArchive = React.useCallback((params?: {
         beforeArchiveAction?: () => Promise<void>;
@@ -77,35 +128,75 @@ export function useSessionArchive(session: Session | null | undefined, options: 
     }) => {
         const session = latestRef.current.session;
         if (!session) return;
-        const archivableChildren = collectArchivableDescendantSubsessions(session.id, storage.getState().sessions);
-        const execute = (includeChildren: boolean) => async () => {
-            if (params?.beforeArchiveAction) {
-                await params.beforeArchiveAction();
+        const flowSeq = ++archiveFlowSeqRef.current;
+        const targetSessionId = session.id;
+
+        const proceedAfterScheduledTasks = (pauseTaskIds: string[], alreadyConfirmed: boolean) => {
+            const currentSession = latestRef.current.session;
+            if (!currentSession || currentSession.id !== targetSessionId) return;
+            const archivableChildren = collectArchivableDescendantSubsessions(currentSession.id, storage.getState().sessions);
+            const execute = (includeChildren: boolean) => () => {
+                pendingArchivePlanRef.current = {
+                    pauseTaskIds,
+                    beforeArchiveAction: params?.beforeArchiveAction,
+                };
+                if (includeChildren) {
+                    performArchiveWithChildren();
+                } else {
+                    performArchiveParentOnly();
+                }
+            };
+            if (archivableChildren.length > 0) {
+                setSubsessionsMenuMessage(t('subsession.archiveWithChildrenMessage', { count: archivableChildren.length }));
+                setSubsessionsMenuItems([
+                    { label: t('subsession.archiveParentOnly'), onPress: execute(false) },
+                    { label: t('subsession.archiveAll'), destructive: true, onPress: execute(true) },
+                ]);
+                setSubsessionsMenuVisible(true);
+                return;
             }
-            if (includeChildren) {
-                performArchiveWithChildren();
-            } else {
-                performArchiveParentOnly();
+            if (alreadyConfirmed || params?.skipPlainConfirm) {
+                execute(false)();
+                return;
             }
-        };
-        if (archivableChildren.length > 0) {
-            setSubsessionsMenuMessage(t('subsession.archiveWithChildrenMessage', { count: archivableChildren.length }));
-            setSubsessionsMenuItems([
-                { label: t('subsession.archiveParentOnly'), onPress: execute(false) },
-                { label: t('subsession.archiveAll'), destructive: true, onPress: execute(true) },
+            Modal.alert(t('sessionInfo.archiveSession'), t('sessionInfo.archiveSessionConfirm'), [
+                { text: t('common.cancel'), style: 'cancel' },
+                { text: t('sessionInfo.archiveSession'), style: 'destructive', onPress: execute(false) },
             ]);
-            setSubsessionsMenuVisible(true);
-            return;
-        }
-        if (params?.skipPlainConfirm) {
-            void execute(false)();
-            return;
-        }
-        Modal.alert(t('sessionInfo.archiveSession'), t('sessionInfo.archiveSessionConfirm'), [
-            { text: t('common.cancel'), style: 'cancel' },
-            { text: t('sessionInfo.archiveSession'), style: 'destructive', onPress: performArchiveParentOnly },
-        ]);
-    }, [performArchiveParentOnly, performArchiveWithChildren]);
+        };
+
+        void (async () => {
+            const enabledReuseTasks = await resolveEnabledReuseTasks(session);
+            if (!mountedRef.current || archiveFlowSeqRef.current !== flowSeq || latestRef.current.session?.id !== targetSessionId) {
+                return;
+            }
+            if (enabledReuseTasks.length > 0) {
+                const taskIds = enabledReuseTasks.map((task) => task.id);
+                const firstTitle = enabledReuseTasks.length === 1
+                    ? (enabledReuseTasks[0].envelope?.title?.trim() || undefined)
+                    : undefined;
+                setScheduledTasksMenuMessage(
+                    t('scheduledTasks.archiveWithTasksMessage', {
+                        count: enabledReuseTasks.length,
+                        ...(firstTitle ? { taskTitle: firstTitle } : {}),
+                    }),
+                );
+                setScheduledTasksMenuItems([
+                    {
+                        label: t('scheduledTasks.archivePauseAndArchive'),
+                        onPress: () => proceedAfterScheduledTasks(taskIds, true),
+                    },
+                    {
+                        label: t('scheduledTasks.archiveKeepTasks'),
+                        onPress: () => proceedAfterScheduledTasks([], true),
+                    },
+                ]);
+                setScheduledTasksMenuVisible(true);
+                return;
+            }
+            proceedAfterScheduledTasks([], false);
+        })();
+    }, [performArchiveParentOnly, performArchiveWithChildren, resolveEnabledReuseTasks]);
 
     const startArchive = React.useCallback((skipPlainConfirm: boolean) => {
         const session = latestRef.current.session;
@@ -160,6 +251,15 @@ export function useSessionArchive(session: Session | null | undefined, options: 
         );
     }, [performArchiveSubsessions]);
 
+    const renderMenuHeader = (title: string, message: string) => (
+        message ? (
+            <View style={styles.menuHeader}>
+                <Text style={styles.menuTitle}>{title}</Text>
+                <Text style={styles.menuMessage}>{message}</Text>
+            </View>
+        ) : null
+    );
+
     const archiveMenu = (
         <>
             <ActionMenuModal
@@ -169,13 +269,14 @@ export function useSessionArchive(session: Session | null | undefined, options: 
                 onClose={() => setWorktreeMenuVisible(false)}
             />
             <ActionMenuModal
+                visible={scheduledTasksMenuVisible}
+                headerContent={renderMenuHeader(t('scheduledTasks.archiveWithTasksTitle'), scheduledTasksMenuMessage)}
+                items={scheduledTasksMenuItems}
+                onClose={() => setScheduledTasksMenuVisible(false)}
+            />
+            <ActionMenuModal
                 visible={subsessionsMenuVisible}
-                headerContent={subsessionsMenuMessage ? (
-                    <View style={styles.subsessionsMenuHeader}>
-                        <Text style={styles.subsessionsMenuTitle}>{t('subsession.archiveWithChildrenTitle')}</Text>
-                        <Text style={styles.subsessionsMenuMessage}>{subsessionsMenuMessage}</Text>
-                    </View>
-                ) : null}
+                headerContent={renderMenuHeader(t('subsession.archiveWithChildrenTitle'), subsessionsMenuMessage)}
                 items={subsessionsMenuItems}
                 onClose={() => setSubsessionsMenuVisible(false)}
             />
@@ -188,7 +289,7 @@ export function useSessionArchive(session: Session | null | undefined, options: 
 const styles = StyleSheet.create((theme) => ({
     // Title and message are one header block: ActionMenu's own title row would draw its divider
     // between the two, leaving the message looking like a section of its own.
-    subsessionsMenuHeader: {
+    menuHeader: {
         paddingHorizontal: 20,
         paddingTop: 14,
         paddingBottom: 14,
@@ -196,14 +297,14 @@ const styles = StyleSheet.create((theme) => ({
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: theme.colors.divider,
     },
-    subsessionsMenuTitle: {
+    menuTitle: {
         fontSize: 13,
         lineHeight: 18,
         textAlign: 'center',
         color: theme.colors.textSecondary,
         ...Typography.default('semiBold'),
     },
-    subsessionsMenuMessage: {
+    menuMessage: {
         marginTop: 4,
         fontSize: 13,
         lineHeight: 18,

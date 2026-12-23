@@ -2907,6 +2907,14 @@ export const zhHans: TranslationStructure = {
         editUnbindReuseSessionTitle: "解绑复用会话",
         editUnbindReuseSessionConfirm: "你修改了机器、智能体、目录或会话模式，下次运行将创建新会话。",
         editUnbindReuseSessionArchiveFailed: "定时任务已保存，但原会话归档失败",
+        archiveWithTasksTitle: "会话关联了定时任务",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `此会话关联了 1 个启用中的定时任务（「${taskTitle}」）。仅归档会话时，任务到点后将自动恢复此会话继续执行。`
+                : `此会话关联了 ${count} 个启用中的定时任务。仅归档会话时，任务到点后将自动恢复此会话继续执行。`,
+        archivePauseAndArchive: "暂停定时任务并归档",
+        archiveKeepTasks: "仅归档会话（保留任务）",
+        archiveSessionPauseFailed: "暂停定时任务失败，会话未归档",
         enabledSection: ({ count }: { count: number }) => `启用中（${count}）`,
         inactiveSection: ({ count }: { count: number }) => `已暂停 / 已完成（${count}）`,
         tabEnabled: "启用中",

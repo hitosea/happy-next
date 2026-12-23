@@ -2909,6 +2909,14 @@ export const ja: TranslationStructure = {
         editUnbindReuseSessionTitle: "再利用セッションの紐付け解除",
         editUnbindReuseSessionConfirm: "マシン、エージェント、ディレクトリ、またはセッションモードを変更したため、次回の実行では新しいセッションが作成されます。",
         editUnbindReuseSessionArchiveFailed: "タスクは保存されましたが、以前のセッションのアーカイブに失敗しました",
+        archiveWithTasksTitle: "有効なスケジュールタスクがあります",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `このセッションには有効なスケジュールタスク（「${taskTitle}」）が紐づいています。一時停止せずにアーカイブすると、次回実行時にこのセッションが自動的に復元されます。`
+                : `このセッションには ${count} 件の有効なスケジュールタスクが紐づいています。一時停止せずにアーカイブすると、次回実行時にこのセッションが自動的に復元されます。`,
+        archivePauseAndArchive: "タスクを一時停止してアーカイブ",
+        archiveKeepTasks: "セッションのみアーカイブ（タスクを維持）",
+        archiveSessionPauseFailed: "スケジュールタスクの一時停止に失敗したため、セッションはアーカイブされませんでした",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

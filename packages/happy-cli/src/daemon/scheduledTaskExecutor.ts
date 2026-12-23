@@ -14,7 +14,17 @@ import {
     sealScheduledRunResult,
     type ScheduledTaskEnvelopeOpener,
 } from '@/scheduledTasks/seal';
+import {
+    buildWakeEnvironmentVariables,
+    deleteHibernatedSessionSnapshot,
+    readHibernatedSessionSnapshot,
+    readPersistentResumeSnapshot,
+    type HibernatedSessionSnapshot,
+} from '@/daemon/hibernatedSessions';
 import { pickLatestNativeSessionId, readSessionBinding, type SessionBinding } from '@/daemon/sessionBinding';
+import { findClaudeProjectId } from '@/claude/utils/claudeSessionIndex';
+import { findCodexSessionFile } from '@/codex/utils/codexSessionReader';
+import { restoreCodexSession } from '@/daemon/executeSessionArchive';
 import type {
     ScheduledTaskCancelPayload,
     ScheduledTaskDispatchPayload,
@@ -64,6 +74,10 @@ export interface ScheduledTaskExecutorDeps {
     checkDooTaskTaskCompleted?: (profile: DooTaskProfileLike, taskId: number) => Promise<DooTaskTaskCheckResult>;
     createWorktree?: (basePath: string, title?: string) => Promise<ScheduledWorktreeResult> | ScheduledWorktreeResult;
     readSessionBinding?: (sessionId: string) => SessionBinding | null;
+    readResumeSnapshot?: (sessionId: string) => HibernatedSessionSnapshot | null;
+    findClaudeProjectId?: (nativeSessionId: string) => Promise<string | null>;
+    findCodexSessionFile?: (nativeSessionId: string, codexHome?: string) => string | null;
+    restoreCodexSession?: (nativeSessionId: string) => Promise<string | undefined>;
     bootstrapDir?: string;
 }
 
@@ -194,6 +208,36 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
     const checkCompleted = deps.checkDooTaskTaskCompleted ?? defaultCheckDooTaskTaskCompleted;
     const createWorktree = deps.createWorktree ?? createScheduledWorktree;
     const getSessionBinding = deps.readSessionBinding ?? readSessionBinding;
+    const getResumeSnapshot = deps.readResumeSnapshot ?? ((sessionId: string) => (
+        readPersistentResumeSnapshot(sessionId) ?? readHibernatedSessionSnapshot(sessionId)
+    ));
+    const lookupClaudeProjectId = deps.findClaudeProjectId ?? findClaudeProjectId;
+    const lookupCodexSessionFile = deps.findCodexSessionFile ?? findCodexSessionFile;
+    const unarchiveCodexSession = deps.restoreCodexSession ?? restoreCodexSession;
+
+    const resolveCodexRollout = async (
+        nativeId: string,
+        initialCodexHome?: string,
+        logContext?: string,
+    ): Promise<{ rollout: string | null; codexHome?: string }> => {
+        let codexHome = initialCodexHome;
+        if (existsSync(nativeId)) {
+            return { rollout: nativeId, codexHome };
+        }
+        let rollout = lookupCodexSessionFile(nativeId, codexHome) ?? lookupCodexSessionFile(nativeId);
+        if (!rollout) {
+            try {
+                const restoredHome = await unarchiveCodexSession(nativeId);
+                if (restoredHome) {
+                    codexHome = restoredHome;
+                    rollout = lookupCodexSessionFile(nativeId, restoredHome) ?? lookupCodexSessionFile(nativeId);
+                }
+            } catch (error) {
+                logger.debug(`[SCHEDULED TASK] restoreCodexSession failed (${logContext ?? nativeId}):`, error);
+            }
+        }
+        return { rollout, codexHome };
+    };
 
     const sealError = async (taskId: string, runId: string, errorMessage: string): Promise<string | undefined> => {
         try {
@@ -341,25 +385,97 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     }
                 }
 
-                // Resolve reuse-session resume target (when server fell back to daemon because the prior session exited)
+                // Resolve reuse-session revival target (when server fell back to daemon because the prior session is offline/archived).
+                // Prefer reviving the exact same sessionId in place for all agents using the durable local resume snapshot;
+                // only fall back to spawning a new session with an explicit context-reset notice when prior context is unavailable.
                 let targetDirectory = envelope.directory;
                 let resumeSessionId: string | undefined;
                 let reusedDirectory = false;
+                let inPlaceSnapshot: HibernatedSessionSnapshot | null = null;
+                let resolvedCodexHome: string | undefined;
+                let contextResetNotice: string | undefined;
+
                 if (payload.reuseSessionId) {
+                    let snapshot: HibernatedSessionSnapshot | null = null;
                     try {
-                        const binding = getSessionBinding(payload.reuseSessionId);
-                        if (binding) {
-                            const nativeId = pickLatestNativeSessionId(binding);
-                            if (nativeId) {
-                                resumeSessionId = nativeId;
+                        snapshot = getResumeSnapshot(payload.reuseSessionId);
+                    } catch (error) {
+                        logger.debug(`[SCHEDULED TASK] Failed to read resume snapshot for ${payload.reuseSessionId}:`, error);
+                    }
+
+                    if (snapshot) {
+                        if (snapshot.agent !== envelope.agent) {
+                            contextResetNotice = '定时任务的 Agent 类型已变更，原会话上下文无法复用，已新建会话执行本次定时任务。';
+                        } else if (!existsSync(snapshot.cwd)) {
+                            contextResetNotice = '原会话工作目录已不存在，原上下文无法复用，已新建会话执行本次定时任务。';
+                        } else if (!snapshot.nativeSessionId) {
+                            contextResetNotice = '原会话尚无可用上下文记录，已新建会话执行本次定时任务。';
+                        } else {
+                            let resolvedNativeId: string | undefined = snapshot.nativeSessionId;
+                            if (snapshot.agent === 'claude') {
+                                const projectId = await lookupClaudeProjectId(snapshot.nativeSessionId).catch(() => null);
+                                if (!projectId) {
+                                    resolvedNativeId = undefined;
+                                    contextResetNotice = '原 Claude 会话历史文件已不存在，原上下文无法复用，已新建会话执行本次定时任务。';
+                                }
+                            } else if (snapshot.agent === 'codex') {
+                                const resolved = await resolveCodexRollout(
+                                    snapshot.nativeSessionId,
+                                    snapshot.extraEnv?.CODEX_HOME,
+                                    payload.reuseSessionId,
+                                );
+                                resolvedCodexHome = resolved.codexHome;
+                                if (resolved.rollout) {
+                                    resolvedNativeId = resolved.rollout;
+                                } else {
+                                    resolvedNativeId = undefined;
+                                    contextResetNotice = '原 Codex 会话历史文件已不存在，原上下文无法复用，已新建会话执行本次定时任务。';
+                                }
                             }
-                            if (binding.cwd && existsSync(binding.cwd)) {
-                                targetDirectory = binding.cwd;
+
+                            if (resolvedNativeId) {
+                                inPlaceSnapshot = snapshot;
+                                targetDirectory = snapshot.cwd;
+                                resumeSessionId = resolvedNativeId;
                                 reusedDirectory = true;
                             }
                         }
-                    } catch (error) {
-                        logger.debug(`[SCHEDULED TASK] Failed to read session binding for ${payload.reuseSessionId}:`, error);
+                    } else {
+                        // Legacy fallback for older Codex sessions recorded only in `session-bindings` before persistent resume snapshots existed.
+                        let legacyMatched = false;
+                        try {
+                            const binding = getSessionBinding(payload.reuseSessionId);
+                            if (binding && binding.provider === envelope.agent) {
+                                const nativeId = pickLatestNativeSessionId(binding);
+                                if (nativeId) {
+                                    if (binding.provider === 'codex') {
+                                        const resolved = await resolveCodexRollout(
+                                            nativeId,
+                                            binding.codexHome,
+                                            `legacy:${payload.reuseSessionId}`,
+                                        );
+                                        resolvedCodexHome = resolved.codexHome;
+                                        if (resolved.rollout) {
+                                            resumeSessionId = resolved.rollout;
+                                            legacyMatched = true;
+                                        }
+                                    } else {
+                                        resumeSessionId = nativeId;
+                                        legacyMatched = true;
+                                    }
+                                }
+                                if (binding.cwd && existsSync(binding.cwd)) {
+                                    targetDirectory = binding.cwd;
+                                    reusedDirectory = true;
+                                }
+                            }
+                        } catch (error) {
+                            logger.debug(`[SCHEDULED TASK] Failed to read session binding for ${payload.reuseSessionId}:`, error);
+                        }
+
+                        if (!legacyMatched) {
+                            contextResetNotice = '原会话本地上下文记录不可用，已新建会话执行本次定时任务。';
+                        }
                     }
                 }
 
@@ -400,21 +516,40 @@ export function createScheduledTaskExecutor(deps: ScheduledTaskExecutorDeps) {
                     notifyPolicy: payload.notifyPolicy,
                     externalContext: envelope.externalContext,
                     sessionIcon: envelope.externalContext?.source === 'dootask' ? 'dootask' : undefined,
+                    ...(inPlaceSnapshot ? { revivedInPlace: true } : {}),
+                    ...(contextResetNotice ? { contextResetNotice } : {}),
                 }, deps.bootstrapDir);
+
+                const spawnEnv: Record<string, string> = inPlaceSnapshot
+                    ? buildWakeEnvironmentVariables(inPlaceSnapshot, {
+                        codexHome: resolvedCodexHome,
+                        permissionMode: envelope.permissionMode,
+                        modelMode: envelope.modelMode,
+                        extra: {
+                            [HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV]: bootstrapPath,
+                        },
+                    })
+                    : {
+                        ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
+                        [HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV]: bootstrapPath,
+                    };
 
                 const spawnResult = await deps.spawnSession({
                     directory: targetDirectory,
                     approvedNewDirectoryCreation: false,
-                    agent: envelope.agent,
-                    qoderBuild: envelope.qoderBuild,
-                    sessionTitle: envelope.title || undefined,
+                    agent: inPlaceSnapshot ? inPlaceSnapshot.agent : envelope.agent,
+                    qoderBuild: inPlaceSnapshot?.qoderBuild ?? envelope.qoderBuild,
+                    ...(inPlaceSnapshot ? {} : { sessionTitle: envelope.title || undefined }),
+                    ...(inPlaceSnapshot?.appendSystemPrompt ? { appendSystemPrompt: inPlaceSnapshot.appendSystemPrompt } : {}),
                     ...(resumeSessionId ? { resumeSessionId, skipForkSession: true } : {}),
                     ...(worktreeBasePath ? { worktreeBasePath, worktreeBranchName } : {}),
                     mcpServers,
-                    environmentVariables: {
-                        [HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV]: bootstrapPath,
-                    },
+                    environmentVariables: spawnEnv,
                 });
+
+                if (spawnResult.type === 'success' && inPlaceSnapshot && payload.reuseSessionId) {
+                    deleteHibernatedSessionSnapshot(payload.reuseSessionId);
+                }
 
                 if (spawnResult.type !== 'success') {
                     const errMsg = spawnResult.type === 'error'

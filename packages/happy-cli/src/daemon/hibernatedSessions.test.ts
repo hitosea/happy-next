@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
     captureHibernationExtraEnv,
+    deletePersistentResumeSnapshot,
     HibernatedSessionSnapshotSchema,
     isHibernatedOrReplacedChildExit,
     isWakeInPlace,
+    readPersistentResumeSnapshot,
+    recordPersistentResumeSnapshot,
     resolveSessionTag,
     takeWakeEffort,
     takeWakeModelMode,
@@ -116,5 +119,99 @@ describe('hibernatedSessions helpers', () => {
         expect(
             isHibernatedOrReplacedChildExit(100, undefined, [{ pid: 100 }], () => true),
         ).toBe(false);
+    });
+
+    it('records and merges persistent resume snapshots across all agents', () => {
+        const sid = `sess_persist_test_${Date.now()}`;
+        const baseMeta = {
+            path: '/repo/demo',
+            host: 'devbox',
+            homeDir: '/home/dev',
+            happyHomeDir: '/home/dev/.happy',
+            happyLibDir: '/opt/happy/lib',
+            happyToolsDir: '/opt/happy/tools',
+        };
+        try {
+            recordPersistentResumeSnapshot({
+                sessionId: sid,
+                sessionTag: 'tag-persist-1',
+                encryptionKeyBase64: 'a2V5MTIz',
+                metadata: {
+                    ...baseMeta,
+                    flavor: 'claude',
+                    permissionMode: 'auto',
+                },
+                env: {
+                    HAPPY_APPEND_SYSTEM_PROMPT: 'Extra prompt',
+                    HAPPY_EXTRA_MCP_SERVERS: '[{"name":"dootask"}]',
+                },
+            });
+
+            const initial = readPersistentResumeSnapshot(sid);
+            expect(initial).toMatchObject({
+                sessionId: sid,
+                sessionTag: 'tag-persist-1',
+                encryptionKeyBase64: 'a2V5MTIz',
+                agent: 'claude',
+                cwd: '/repo/demo',
+                permissionMode: 'auto',
+                appendSystemPrompt: 'Extra prompt',
+                extraEnv: {
+                    HAPPY_APPEND_SYSTEM_PROMPT: 'Extra prompt',
+                    HAPPY_EXTRA_MCP_SERVERS: '[{"name":"dootask"}]',
+                },
+            });
+
+            // Subsequent metadata update adds claudeSessionId without losing tag/key/extraEnv
+            recordPersistentResumeSnapshot({
+                sessionId: sid,
+                metadata: {
+                    ...baseMeta,
+                    flavor: 'claude',
+                    claudeSessionId: 'claude-native-99',
+                    model: 'claude-sonnet-4-6',
+                },
+                env: {},
+            });
+
+            const updated = readPersistentResumeSnapshot(sid);
+            expect(updated).toMatchObject({
+                sessionId: sid,
+                sessionTag: 'tag-persist-1',
+                encryptionKeyBase64: 'a2V5MTIz',
+                agent: 'claude',
+                nativeSessionId: 'claude-native-99',
+                modelMode: 'claude-sonnet-4-6',
+                appendSystemPrompt: 'Extra prompt',
+                extraEnv: {
+                    HAPPY_APPEND_SYSTEM_PROMPT: 'Extra prompt',
+                    HAPPY_EXTRA_MCP_SERVERS: '[{"name":"dootask"}]',
+                },
+            });
+
+            // Gemini explicit nativeSessionId override also persists
+            const geminiSid = `${sid}_gemini`;
+            try {
+                recordPersistentResumeSnapshot({
+                    sessionId: geminiSid,
+                    sessionTag: 'tag-gemini-1',
+                    metadata: {
+                        ...baseMeta,
+                        flavor: 'gemini',
+                    },
+                    nativeSessionId: 'acp-sess-42',
+                    env: {},
+                });
+                expect(readPersistentResumeSnapshot(geminiSid)).toMatchObject({
+                    agent: 'gemini',
+                    nativeSessionId: 'acp-sess-42',
+                    sessionTag: 'tag-gemini-1',
+                });
+            } finally {
+                deletePersistentResumeSnapshot(geminiSid);
+            }
+        } finally {
+            deletePersistentResumeSnapshot(sid);
+        }
     });
 });

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createScheduledTaskExecutor, createScheduledWorktree } from './scheduledTaskExecutor';
 import { createScheduledTaskEnvelopeOpener, sealManualTrigger, sealScheduledTask } from '@/scheduledTasks/seal';
 import { readScheduledTaskBootstrap, resetScheduledTaskBootstrapCacheForTests, HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV } from '@/scheduledTasks/bootstrap';
+import { WAKE_ENCRYPTION_KEY_ENV, WAKE_IN_PLACE_ENV, WAKE_SESSION_TAG_ENV } from '@/daemon/hibernatedSessions';
 import type { ScheduledTaskDispatchPayload, ScheduledTaskEnvelope } from 'happy-wire';
 
 describe('scheduledTaskExecutor', () => {
@@ -668,5 +669,197 @@ describe('scheduledTaskExecutor', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('revives an offline/archived Claude reuse session in place via persistent resume snapshot', async () => {
+        const reusedCwd = join(tempDir, 'reused-claude');
+        mkdirSync(reusedCwd, { recursive: true });
+        let capturedBootstrapPath: string | undefined;
+
+        const spawnSession = vi.fn(async (opts: any) => {
+            capturedBootstrapPath = opts.environmentVariables?.[HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV];
+            return { type: 'success' as const, sessionId: 'sess_claude_prev' };
+        });
+        const reportRun = vi.fn(async () => {});
+
+        const executor = createScheduledTaskExecutor({
+            opener: createScheduledTaskEnvelopeOpener({
+                loadKey: async () => key,
+                machineId: 'machine_1',
+                seenFile: join(tempDir, 'seen-revive-claude.json'),
+            }),
+            loadKey: async () => key,
+            spawnSession,
+            stopSession: vi.fn(() => true),
+            reportRun,
+            fetchDooTaskProfile: async () => null,
+            readResumeSnapshot: (sid) => sid === 'sess_claude_prev'
+                ? {
+                    version: 1,
+                    sessionId: 'sess_claude_prev',
+                    sessionTag: 'tag-claude-1',
+                    encryptionKeyBase64: 'ZW5jLWtleQ==',
+                    agent: 'claude',
+                    cwd: reusedCwd,
+                    nativeSessionId: 'claude-native-1',
+                    appendSystemPrompt: 'Keep context',
+                    extraEnv: { HAPPY_EXTRA_MCP_SERVERS: '[{"name":"dootask"}]' },
+                    hibernatedAt: Date.now() - 10_000,
+                }
+                : null,
+            findClaudeProjectId: async (nativeId) => nativeId === 'claude-native-1' ? 'proj-1' : null,
+            bootstrapDir: join(tempDir, 'boot'),
+        });
+
+        const payload: ScheduledTaskDispatchPayload = {
+            ...makeDispatch(baseEnvelope({ sessionMode: 'reuse', agent: 'claude' })),
+            reuseSessionId: 'sess_claude_prev',
+        };
+
+        await executor.dispatch(payload);
+
+        await vi.waitFor(() => {
+            expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+                directory: reusedCwd,
+                agent: 'claude',
+                resumeSessionId: 'claude-native-1',
+                skipForkSession: true,
+                appendSystemPrompt: 'Keep context',
+                environmentVariables: expect.objectContaining({
+                    [WAKE_IN_PLACE_ENV]: '1',
+                    [WAKE_SESSION_TAG_ENV]: 'tag-claude-1',
+                    [WAKE_ENCRYPTION_KEY_ENV]: 'ZW5jLWtleQ==',
+                    HAPPY_EXTRA_MCP_SERVERS: '[{"name":"dootask"}]',
+                }),
+            }));
+        });
+
+        expect(capturedBootstrapPath).toBeTruthy();
+        process.env[HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV] = capturedBootstrapPath;
+        const bootstrap = readScheduledTaskBootstrap();
+        expect(bootstrap?.revivedInPlace).toBe(true);
+        expect(bootstrap?.contextResetNotice).toBeUndefined();
+        executor.stopAll();
+    });
+
+    it('unarchives and revives an archived Codex reuse session in place', async () => {
+        const reusedCwd = join(tempDir, 'reused-codex');
+        mkdirSync(reusedCwd, { recursive: true });
+        const restoredRollout = join(tempDir, 'restored-rollout.jsonl');
+        writeFileSync(restoredRollout, '{}');
+
+        const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess_codex_prev' }));
+        const restoreCodexSession = vi.fn(async () => '/tmp/codex-home');
+        const findCodexSessionFile = vi.fn((_id: string, codexHome?: string) => codexHome ? restoredRollout : null);
+
+        const executor = createScheduledTaskExecutor({
+            opener: createScheduledTaskEnvelopeOpener({
+                loadKey: async () => key,
+                machineId: 'machine_1',
+                seenFile: join(tempDir, 'seen-revive-codex.json'),
+            }),
+            loadKey: async () => key,
+            spawnSession,
+            stopSession: vi.fn(() => true),
+            reportRun: vi.fn(async () => {}),
+            fetchDooTaskProfile: async () => null,
+            readResumeSnapshot: (sid) => sid === 'sess_codex_prev'
+                ? {
+                    version: 1,
+                    sessionId: 'sess_codex_prev',
+                    sessionTag: 'tag-codex-1',
+                    encryptionKeyBase64: 'Y29kZXgta2V5',
+                    agent: 'codex',
+                    cwd: reusedCwd,
+                    nativeSessionId: 'codex-thread-9',
+                    hibernatedAt: Date.now() - 10_000,
+                }
+                : null,
+            findCodexSessionFile,
+            restoreCodexSession,
+            bootstrapDir: join(tempDir, 'boot'),
+        });
+
+        const payload: ScheduledTaskDispatchPayload = {
+            ...makeDispatch(baseEnvelope({ sessionMode: 'reuse', agent: 'codex' })),
+            reuseSessionId: 'sess_codex_prev',
+        };
+
+        await executor.dispatch(payload);
+
+        await vi.waitFor(() => {
+            expect(restoreCodexSession).toHaveBeenCalledWith('codex-thread-9');
+            expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+                directory: reusedCwd,
+                agent: 'codex',
+                resumeSessionId: restoredRollout,
+                skipForkSession: true,
+                environmentVariables: expect.objectContaining({
+                    [WAKE_IN_PLACE_ENV]: '1',
+                    [WAKE_SESSION_TAG_ENV]: 'tag-codex-1',
+                    CODEX_HOME: '/tmp/codex-home',
+                }),
+            }));
+        });
+        executor.stopAll();
+    });
+
+    it('falls back to a fresh session with an explicit contextResetNotice when native history is missing', async () => {
+        const reusedCwd = join(tempDir, 'reused-missing');
+        mkdirSync(reusedCwd, { recursive: true });
+        let capturedBootstrapPath: string | undefined;
+
+        const spawnSession = vi.fn(async (opts: any) => {
+            capturedBootstrapPath = opts.environmentVariables?.[HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV];
+            return { type: 'success' as const, sessionId: 'sess_fresh_fallback' };
+        });
+
+        const executor = createScheduledTaskExecutor({
+            opener: createScheduledTaskEnvelopeOpener({
+                loadKey: async () => key,
+                machineId: 'machine_1',
+                seenFile: join(tempDir, 'seen-fallback.json'),
+            }),
+            loadKey: async () => key,
+            spawnSession,
+            stopSession: vi.fn(() => true),
+            reportRun: vi.fn(async () => {}),
+            fetchDooTaskProfile: async () => null,
+            readResumeSnapshot: () => ({
+                version: 1,
+                sessionId: 'sess_gone',
+                sessionTag: 'tag-gone',
+                agent: 'claude',
+                cwd: reusedCwd,
+                nativeSessionId: 'deleted-native-id',
+                hibernatedAt: Date.now() - 10_000,
+            }),
+            findClaudeProjectId: async () => null,
+            bootstrapDir: join(tempDir, 'boot'),
+        });
+
+        const payload: ScheduledTaskDispatchPayload = {
+            ...makeDispatch(baseEnvelope({ sessionMode: 'reuse', agent: 'claude' })),
+            reuseSessionId: 'sess_gone',
+        };
+
+        await executor.dispatch(payload);
+
+        await vi.waitFor(() => {
+            expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+                directory: '/repo',
+                agent: 'claude',
+            }));
+        });
+        const spawnArgs = spawnSession.mock.calls[0][0];
+        expect(spawnArgs.resumeSessionId).toBeUndefined();
+        expect(spawnArgs.environmentVariables?.[WAKE_IN_PLACE_ENV]).toBeUndefined();
+
+        expect(capturedBootstrapPath).toBeTruthy();
+        process.env[HAPPY_SCHEDULED_TASK_BOOTSTRAP_ENV] = capturedBootstrapPath;
+        const bootstrap = readScheduledTaskBootstrap();
+        expect(bootstrap?.revivedInPlace).toBeUndefined();
+        expect(bootstrap?.contextResetNotice).toContain('原 Claude 会话历史文件已不存在');
+        executor.stopAll();
     });
 });

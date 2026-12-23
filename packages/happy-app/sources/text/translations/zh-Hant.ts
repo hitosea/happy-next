@@ -2906,6 +2906,14 @@ export const zhHant: TranslationStructure = {
         editUnbindReuseSessionTitle: "解除綁定複用對話",
         editUnbindReuseSessionConfirm: "你修改了機器、智慧體、目錄或對話模式，下次執行將建立新對話。",
         editUnbindReuseSessionArchiveFailed: "排程任務已儲存，但原對話封存失敗",
+        archiveWithTasksTitle: "對話關聯了排程任務",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `此對話關聯了 1 個啟用中的排程任務（「${taskTitle}」）。僅封存對話時，任務到點後將自動恢復此對話繼續執行。`
+                : `此對話關聯了 ${count} 個啟用中的排程任務。僅封存對話時，任務到點後將自動恢復此對話繼續執行。`,
+        archivePauseAndArchive: "暫停排程任務並封存",
+        archiveKeepTasks: "僅封存對話（保留任務）",
+        archiveSessionPauseFailed: "暫停排程任務失敗，對話未封存",
         enabledSection: ({ count }: { count: number }) => `啟用中（${count}）`,
         inactiveSection: ({ count }: { count: number }) => `已暫停 / 已完成（${count}）`,
         tabEnabled: "啟用中",

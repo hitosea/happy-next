@@ -15,6 +15,7 @@ import {
 import { projectPath } from '@/projectPath';
 import packageJson from '../../package.json';
 import { readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
+import { getScheduledTaskInitialMetadata, readScheduledTaskBootstrap } from '@/scheduledTasks/bootstrap';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
 import chalk from 'chalk';
@@ -130,6 +131,7 @@ export class ApiClient {
       let session: Session = {
         id: raw.id,
         seq: raw.seq,
+        tag: opts.tag,
         metadata: decrypt(encryptionKey, encryptionVariant, decodeBase64(raw.metadata)),
         metadataVersion: raw.metadataVersion,
         agentState: raw.agentState ? decrypt(encryptionKey, encryptionVariant, decodeBase64(raw.agentState)) : null,
@@ -332,6 +334,10 @@ export class ApiClient {
     delete process.env[WAKE_SESSION_TAG_ENV];
     if (wakingInPlace && session.metadata) {
       const libDir = projectPath();
+      const scheduledBootstrap = readScheduledTaskBootstrap();
+      const revivedScheduledMeta = scheduledBootstrap?.revivedInPlace
+        ? getScheduledTaskInitialMetadata(scheduledBootstrap).scheduledTask
+        : undefined;
       client.updateMetadata((current) => ({
         ...current,
         host: os.hostname(),
@@ -341,6 +347,7 @@ export class ApiClient {
         hostPid: process.pid,
         lifecycleState: 'running',
         lifecycleStateSince: Date.now(),
+        ...(revivedScheduledMeta ? { scheduledTask: revivedScheduledMeta } : {}),
       }));
     }
     return client;

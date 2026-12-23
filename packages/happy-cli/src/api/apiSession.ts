@@ -1,4 +1,5 @@
 import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled, stopDaemonSession } from '@/daemon/controlClient';
+import { recordPersistentResumeSnapshot } from '@/daemon/hibernatedSessions';
 import { pickLatestNativeSessionId, readSessionBinding, recordSessionBinding } from '@/daemon/sessionBinding';
 import { hostname } from 'node:os';
 import { reportWithRetry } from '@/daemon/orchestratorShell';
@@ -356,6 +357,8 @@ export class ApiSessionClient extends EventEmitter {
     private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
     private lastObservedPermissionMode: string | null = null;
+    private readonly sessionTag: string | undefined;
+    private lastObservedNativeSessionId: string | undefined;
     private pendingCrossMachineApprovals = new Map<string, {
         resolve: (outcome: { approved: boolean; decision?: string; reason?: string }) => void;
     }>();
@@ -373,8 +376,8 @@ export class ApiSessionClient extends EventEmitter {
         this.token = token;
         this.loadOrchestratorKey = loadOrchestratorKey;
         this.sessionId = session.id;
+        this.sessionTag = session.tag;
         this.metadata = session.metadata;
-        recordSessionBinding(session.id, session.metadata);
         this.metadataVersion = session.metadataVersion;
         this.agentState = session.agentState;
         this.agentStateVersion = session.agentStateVersion;
@@ -382,9 +385,18 @@ export class ApiSessionClient extends EventEmitter {
         this.lastObservedPermissionMode = session.metadata?.permissionMode ?? readInitialPermissionModeEnv() ?? null;
         this.encryptionKey = session.encryptionKey;
         this.encryptionVariant = session.encryptionVariant;
+        recordSessionBinding(session.id, session.metadata);
+        this.persistResumeSnapshot(session.metadata);
 
         const bootstrap = readScheduledTaskBootstrap();
-        if (bootstrap && (!session.metadata?.scheduledTask || session.metadata.scheduledTask.runId === bootstrap.runId)) {
+        if (
+            bootstrap
+            && (
+                bootstrap.revivedInPlace === true
+                || !session.metadata?.scheduledTask
+                || session.metadata.scheduledTask.runId === bootstrap.runId
+            )
+        ) {
             this.scheduledTaskBootstrap = bootstrap;
             setScheduledTaskCompletionPushPolicy(bootstrap.notifyPolicy ?? null);
         }
@@ -1058,6 +1070,12 @@ export class ApiSessionClient extends EventEmitter {
         if (bootstrap.permissionMode?.trim()) {
             this.lastObservedPermissionMode = bootstrap.permissionMode.trim();
         }
+        if (bootstrap.contextResetNotice?.trim()) {
+            this.sendSessionEvent({
+                type: 'message',
+                message: bootstrap.contextResetNotice.trim(),
+            });
+        }
         const modelSelection = bootstrap.modelMode
             ? resolveModelSelectionForFlavor(this.metadata?.flavor, bootstrap.modelMode)
             : null;
@@ -1233,7 +1251,14 @@ export class ApiSessionClient extends EventEmitter {
         void notifyDaemonScheduledRunSettled(bootstrap.runId, bootstrap.dispatchToken).catch((error) => {
             logger.debug(`[SCHEDULED TASK] Failed to notify daemon of settled run ${bootstrap.runId}:`, error);
         });
-        const outputSummary = this.scheduledTaskLastText || null;
+        const rawSummary = this.scheduledTaskLastText || null;
+        const resetNotice = bootstrap.contextResetNotice?.trim();
+        const combinedSummary = resetNotice
+            ? (rawSummary ? `[${resetNotice}]\n${rawSummary}` : `[${resetNotice}]`)
+            : rawSummary;
+        const outputSummary = combinedSummary && combinedSummary.length > 2000
+            ? combinedSummary.slice(0, 2000)
+            : combinedSummary;
         const runningPromise = this.scheduledTaskRunningPromise;
         this.scheduledTaskRunningPromise = null;
         void (async () => {
@@ -2551,6 +2576,7 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 const updated = stripCapabilitiesFromMetadata(next);
                 recordSessionBinding(this.sessionId, updated);
+                this.persistResumeSnapshot(updated);
                 const expectedVersion = this.metadataVersion;
                 const encodedMetadata = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated));
                 const pending = {
@@ -2620,6 +2646,7 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 let updated = stripCapabilitiesFromMetadata(next);
                 recordSessionBinding(this.sessionId, updated);
+                this.persistResumeSnapshot(updated);
                 const expectedVersion = this.metadataVersion;
                 const encodedMetadata = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated));
                 const pending = {
@@ -5341,6 +5368,31 @@ export class ApiSessionClient extends EventEmitter {
 
     getEncryptionKeyBase64(): string | undefined {
         return this.encryptionVariant === 'dataKey' ? encodeBase64(this.encryptionKey) : undefined;
+    }
+
+    /**
+     * Records a provider-native thread ID (e.g. Gemini ACP sessionId not stored in metadata)
+     * into the durable local resume snapshot for in-place revival.
+     */
+    recordNativeSessionId(nativeSessionId: string): void {
+        const trimmed = nativeSessionId.trim();
+        if (!trimmed) return;
+        this.lastObservedNativeSessionId = trimmed;
+        if (this.metadata) {
+            this.persistResumeSnapshot(this.metadata);
+        }
+    }
+
+    private persistResumeSnapshot(metadata: Metadata | null): void {
+        if (!metadata) return;
+        recordPersistentResumeSnapshot({
+            sessionId: this.sessionId,
+            sessionTag: this.sessionTag,
+            encryptionKeyBase64: this.getEncryptionKeyBase64(),
+            metadata,
+            nativeSessionId: this.lastObservedNativeSessionId,
+            permissionMode: this.lastObservedPermissionMode ?? undefined,
+        });
     }
 
     async requestHibernate(machineId: string): Promise<{ ok: boolean; reason?: string }> {

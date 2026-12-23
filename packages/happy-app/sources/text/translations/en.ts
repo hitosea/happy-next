@@ -2926,6 +2926,14 @@ export const en: TranslationStructure = {
         editUnbindReuseSessionTitle: "Release Bound Session",
         editUnbindReuseSessionConfirm: "You changed the machine, agent, directory or session mode, so the next run will start a fresh session.",
         editUnbindReuseSessionArchiveFailed: "Task saved, but failed to archive the previous session",
+        archiveWithTasksTitle: "Scheduled tasks active",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `This session is linked to an active scheduled task ("${taskTitle}"). If archived without pausing, it will automatically revive this session when due.`
+                : `This session is linked to ${count} active scheduled task${count === 1 ? '' : 's'}. If archived without pausing, ${count === 1 ? 'it' : 'they'} will automatically revive this session when due.`,
+        archivePauseAndArchive: "Pause tasks & archive",
+        archiveKeepTasks: "Archive only (keep tasks)",
+        archiveSessionPauseFailed: "Failed to pause scheduled tasks; session was not archived",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

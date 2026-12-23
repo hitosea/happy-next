@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { configuration } from '@/configuration';
 import { logger } from '@/ui/logger';
+import type { Metadata } from '@/api/types';
 
 export const WAKE_SESSION_TAG_ENV = 'HAPPY_WAKE_SESSION_TAG';
 export const WAKE_IN_PLACE_ENV = 'HAPPY_WAKE_IN_PLACE';
@@ -41,6 +42,7 @@ export const HibernatedSessionSnapshotSchema = z.object({
 export type HibernatedSessionSnapshot = z.infer<typeof HibernatedSessionSnapshotSchema>;
 
 const SNAPSHOT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const PERSISTENT_RESUME_SNAPSHOT_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 const SAFE_SESSION_ENV_PREFIXES = [
     'HAPPY_WORKTREE_',
@@ -77,16 +79,75 @@ const EXCLUDED_SESSION_ENV_KEYS = new Set([
     'HAPPY_SESSION_ID',
 ]);
 
-function snapshotDirectory(): string {
-    return join(configuration.happyHomeDir, 'hibernated-sessions');
+function createSnapshotStore(subdirName: string, label: string, defaultMaxAgeMs: number) {
+    const dirPath = () => join(configuration.happyHomeDir, subdirName);
+    const filePath = (sessionId: string): string => {
+        if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+            throw new Error(`Invalid sessionId for ${label}: ${sessionId}`);
+        }
+        return join(dirPath(), `${sessionId}.json`);
+    };
+
+    const write = (snapshot: HibernatedSessionSnapshot): void => {
+        const validated = HibernatedSessionSnapshotSchema.parse(snapshot);
+        mkdirSync(dirPath(), { recursive: true, mode: 0o700 });
+        const target = filePath(validated.sessionId);
+        const tmp = `${target}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(validated), { mode: 0o600 });
+        renameSync(tmp, target);
+    };
+
+    const read = (sessionId: string): HibernatedSessionSnapshot | null => {
+        try {
+            const raw = readFileSync(filePath(sessionId), 'utf8');
+            return HibernatedSessionSnapshotSchema.parse(JSON.parse(raw));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+                return null;
+            }
+            logger.debug(`[hibernatedSessions] Failed to read ${label} for ${sessionId}:`, error);
+            return null;
+        }
+    };
+
+    const remove = (sessionId: string): void => {
+        try {
+            rmSync(filePath(sessionId), { force: true });
+        } catch (error) {
+            logger.debug(`[hibernatedSessions] Failed to delete ${label} for ${sessionId}:`, error);
+        }
+    };
+
+    const prune = (maxAgeMs: number = defaultMaxAgeMs): number => {
+        let removed = 0;
+        const cutoff = Date.now() - maxAgeMs;
+        try {
+            for (const name of readdirSync(dirPath())) {
+                if (!name.endsWith('.json')) continue;
+                const sessionId = name.slice(0, -5);
+                const snapshot = read(sessionId);
+                if (!snapshot || snapshot.hibernatedAt < cutoff) {
+                    remove(sessionId);
+                    removed += 1;
+                }
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                logger.debug(`[hibernatedSessions] Failed to prune stale ${label}s:`, error);
+            }
+        }
+        return removed;
+    };
+
+    return { write, read, remove, prune };
 }
 
-function snapshotFilePath(sessionId: string): string {
-    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
-        throw new Error(`Invalid sessionId for hibernation snapshot: ${sessionId}`);
-    }
-    return join(snapshotDirectory(), `${sessionId}.json`);
-}
+const hibernatedStore = createSnapshotStore('hibernated-sessions', 'hibernation snapshot', SNAPSHOT_MAX_AGE_MS);
+const persistentResumeStore = createSnapshotStore(
+    'session-resume-snapshots',
+    'persistent resume snapshot',
+    PERSISTENT_RESUME_SNAPSHOT_MAX_AGE_MS,
+);
 
 export function isWakeInPlace(env: NodeJS.ProcessEnv = process.env): boolean {
     return env[WAKE_IN_PLACE_ENV] === '1';
@@ -121,35 +182,46 @@ export function captureHibernationExtraEnv(env: NodeJS.ProcessEnv = process.env)
     return Object.keys(captured).length > 0 ? captured : undefined;
 }
 
+/**
+ * Builds the process environment variables required to wake or revive a session in place
+ * from a snapshot (shared by hibernation wake and scheduled-task in-place revival).
+ */
+export function buildWakeEnvironmentVariables(
+    snapshot: HibernatedSessionSnapshot,
+    overrides?: {
+        codexHome?: string;
+        permissionMode?: string;
+        modelMode?: string;
+        reasoningEffort?: string;
+        extra?: Record<string, string>;
+    },
+): Record<string, string> {
+    const permissionMode = overrides?.permissionMode || snapshot.permissionMode;
+    const modelMode = overrides?.modelMode || snapshot.modelMode;
+    const reasoningEffort = overrides?.reasoningEffort || snapshot.reasoningEffort;
+    return {
+        ...(snapshot.extraEnv ?? {}),
+        ...(overrides?.codexHome ? { CODEX_HOME: overrides.codexHome } : {}),
+        ...(permissionMode ? { HAPPY_INITIAL_PERMISSION_MODE: permissionMode } : {}),
+        ...(modelMode ? { [WAKE_MODEL_MODE_ENV]: modelMode } : {}),
+        ...(reasoningEffort ? { [WAKE_EFFORT_ENV]: reasoningEffort } : {}),
+        [WAKE_SESSION_TAG_ENV]: snapshot.sessionTag,
+        [WAKE_IN_PLACE_ENV]: '1',
+        ...(snapshot.encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: snapshot.encryptionKeyBase64 } : {}),
+        ...(overrides?.extra ?? {}),
+    };
+}
+
 export function writeHibernatedSessionSnapshot(snapshot: HibernatedSessionSnapshot): void {
-    const validated = HibernatedSessionSnapshotSchema.parse(snapshot);
-    const dir = snapshotDirectory();
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const target = snapshotFilePath(validated.sessionId);
-    const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(validated), { mode: 0o600 });
-    renameSync(tmp, target);
+    hibernatedStore.write(snapshot);
 }
 
 export function readHibernatedSessionSnapshot(sessionId: string): HibernatedSessionSnapshot | null {
-    try {
-        const raw = readFileSync(snapshotFilePath(sessionId), 'utf8');
-        return HibernatedSessionSnapshotSchema.parse(JSON.parse(raw));
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-            return null;
-        }
-        logger.debug(`[hibernatedSessions] Failed to read snapshot for ${sessionId}:`, error);
-        return null;
-    }
+    return hibernatedStore.read(sessionId);
 }
 
 export function deleteHibernatedSessionSnapshot(sessionId: string): void {
-    try {
-        rmSync(snapshotFilePath(sessionId), { force: true });
-    } catch (error) {
-        logger.debug(`[hibernatedSessions] Failed to delete snapshot for ${sessionId}:`, error);
-    }
+    hibernatedStore.remove(sessionId);
 }
 
 /**
@@ -177,23 +249,126 @@ export function isHibernatedOrReplacedChildExit(
 }
 
 export function pruneStaleHibernatedSnapshots(maxAgeMs: number = SNAPSHOT_MAX_AGE_MS): number {
-    let removed = 0;
-    const cutoff = Date.now() - maxAgeMs;
+    return hibernatedStore.prune(maxAgeMs);
+}
+
+export function writePersistentResumeSnapshot(snapshot: HibernatedSessionSnapshot): void {
+    persistentResumeStore.write(snapshot);
+}
+
+export function readPersistentResumeSnapshot(sessionId: string): HibernatedSessionSnapshot | null {
+    return persistentResumeStore.read(sessionId);
+}
+
+export function deletePersistentResumeSnapshot(sessionId: string): void {
+    persistentResumeStore.remove(sessionId);
+}
+
+export function pruneStalePersistentResumeSnapshots(maxAgeMs: number = PERSISTENT_RESUME_SNAPSHOT_MAX_AGE_MS): number {
+    return persistentResumeStore.prune(maxAgeMs);
+}
+
+function resolveAgentFromMetadata(metadata: Metadata): HibernatedAgent {
+    const flavor = metadata.flavor;
+    if (
+        flavor === 'claude'
+        || flavor === 'codex'
+        || flavor === 'gemini'
+        || flavor === 'antigravity'
+        || flavor === 'deepseek'
+        || flavor === 'qoder'
+    ) {
+        return flavor;
+    }
+    return 'claude';
+}
+
+function resolveNativeSessionIdFromMetadata(agent: HibernatedAgent, metadata: Metadata): string | undefined {
+    switch (agent) {
+        case 'codex':
+            return metadata.codexSessionId?.trim() || undefined;
+        case 'antigravity':
+            return metadata.antigravitySessionId?.trim() || undefined;
+        case 'deepseek':
+            return metadata.deepseekSessionId?.trim() || undefined;
+        case 'qoder':
+            return metadata.qoderSessionId?.trim() || undefined;
+        case 'claude':
+            return metadata.claudeSessionId?.trim() || undefined;
+        case 'gemini':
+            return undefined;
+    }
+}
+
+/**
+ * Persists a durable local resume snapshot for any agent session so daemon-driven
+ * in-place revivals (e.g. reuse-mode scheduled tasks after offline/archive) can revive
+ * the exact same sessionId with its original E2E key, tag, cwd, and native thread ID.
+ */
+export function recordPersistentResumeSnapshot(opts: {
+    sessionId: string;
+    sessionTag?: string;
+    encryptionKeyBase64?: string;
+    metadata: Metadata;
+    nativeSessionId?: string;
+    permissionMode?: string;
+    modelMode?: string;
+    reasoningEffort?: string;
+    appendSystemPrompt?: string;
+    env?: NodeJS.ProcessEnv;
+}): void {
     try {
-        const dir = snapshotDirectory();
-        for (const name of readdirSync(dir)) {
-            if (!name.endsWith('.json')) continue;
-            const sessionId = name.slice(0, -5);
-            const snapshot = readHibernatedSessionSnapshot(sessionId);
-            if (!snapshot || snapshot.hibernatedAt < cutoff) {
-                deleteHibernatedSessionSnapshot(sessionId);
-                removed += 1;
+        const previous = readPersistentResumeSnapshot(opts.sessionId);
+        const sessionTag = opts.sessionTag?.trim() || previous?.sessionTag;
+        const cwd = opts.metadata.path?.trim() || previous?.cwd;
+        if (!sessionTag || !cwd) {
+            return;
+        }
+        const agent = resolveAgentFromMetadata(opts.metadata);
+        const nativeSessionId =
+            opts.nativeSessionId?.trim()
+            || resolveNativeSessionIdFromMetadata(agent, opts.metadata)
+            || previous?.nativeSessionId;
+        const encryptionKeyBase64 = opts.encryptionKeyBase64?.trim() || previous?.encryptionKeyBase64;
+        const qoderBuild = opts.metadata.qoderBuild ?? previous?.qoderBuild;
+        const permissionMode = opts.permissionMode?.trim() || opts.metadata.permissionMode?.trim() || previous?.permissionMode;
+        const modelMode = opts.modelMode?.trim() || opts.metadata.model?.trim() || previous?.modelMode;
+        const reasoningEffort = opts.reasoningEffort?.trim() || opts.metadata.reasoningEffort?.trim() || previous?.reasoningEffort;
+        const envPrompt = (opts.env ?? process.env).HAPPY_APPEND_SYSTEM_PROMPT?.trim();
+        const appendSystemPrompt = opts.appendSystemPrompt?.trim() || envPrompt || previous?.appendSystemPrompt;
+        const capturedExtraEnv = captureHibernationExtraEnv(opts.env);
+        const mergedExtraEnv = previous?.extraEnv || capturedExtraEnv
+            ? { ...(previous?.extraEnv ?? {}), ...(capturedExtraEnv ?? {}) }
+            : undefined;
+
+        const nextCore: Omit<HibernatedSessionSnapshot, 'hibernatedAt'> = {
+            version: 1,
+            sessionId: opts.sessionId,
+            sessionTag,
+            ...(encryptionKeyBase64 ? { encryptionKeyBase64 } : {}),
+            agent,
+            ...(qoderBuild ? { qoderBuild } : {}),
+            cwd,
+            ...(nativeSessionId ? { nativeSessionId } : {}),
+            ...(permissionMode ? { permissionMode } : {}),
+            ...(modelMode ? { modelMode } : {}),
+            ...(reasoningEffort ? { reasoningEffort } : {}),
+            ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
+            ...(mergedExtraEnv && Object.keys(mergedExtraEnv).length > 0 ? { extraEnv: mergedExtraEnv } : {}),
+        };
+
+        if (previous) {
+            const { hibernatedAt: _prevAt, ...prevCore } = previous;
+            if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
+                return;
             }
         }
+
+        writePersistentResumeSnapshot({
+            ...nextCore,
+            hibernatedAt: Date.now(),
+        });
     } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-            logger.debug('[hibernatedSessions] Failed to prune stale snapshots:', error);
-        }
+        logger.debug(`[hibernatedSessions] Failed to persist resume snapshot for ${opts.sessionId}:`, error);
     }
-    return removed;
 }

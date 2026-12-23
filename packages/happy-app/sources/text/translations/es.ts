@@ -2909,6 +2909,14 @@ export const es: TranslationStructure = {
         editUnbindReuseSessionTitle: "Desvincular sesión",
         editUnbindReuseSessionConfirm: "Cambiaste la máquina, el agente, el directorio o el modo de sesión, así que la próxima ejecución iniciará una sesión nueva.",
         editUnbindReuseSessionArchiveFailed: "Tarea guardada, pero no se pudo archivar la sesión anterior",
+        archiveWithTasksTitle: "Tareas programadas activas",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `Esta sesión está vinculada a una tarea programada activa ("${taskTitle}"). Si la archivas sin pausarla, reactivará automáticamente esta sesión cuando corresponda.`
+                : `Esta sesión está vinculada a ${count} tarea${count === 1 ? '' : 's'} programada${count === 1 ? '' : 's'} activa${count === 1 ? '' : 's'}. Si la archivas sin pausarlas, reactivarán automáticamente esta sesión cuando corresponda.`,
+        archivePauseAndArchive: "Pausar tareas y archivar",
+        archiveKeepTasks: "Solo archivar (mantener tareas)",
+        archiveSessionPauseFailed: "No se pudieron pausar las tareas programadas; la sesión no fue archivada",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

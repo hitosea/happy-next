@@ -2909,6 +2909,14 @@ export const ca: TranslationStructure = {
         editUnbindReuseSessionTitle: "Desvincula la sessió",
         editUnbindReuseSessionConfirm: "Has canviat la màquina, l'agent, el directori o el mode de sessió, així que la propera execució iniciarà una sessió nova.",
         editUnbindReuseSessionArchiveFailed: "Tasca desada, però no s'ha pogut arxivar la sessió anterior",
+        archiveWithTasksTitle: "Tasques programades actives",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `Aquesta sessió està vinculada a una tasca programada activa ("${taskTitle}"). Si l'archives sense pausar-la, es reactivarà automàticament quan toqui executar-la.`
+                : `Aquesta sessió està vinculada a ${count} tasques programades actives. Si l'archives sense pausar-les, es reactivarà automàticament quan toqui executar-les.`,
+        archivePauseAndArchive: "Pausa les tasques i arxiva",
+        archiveKeepTasks: "Només arxiva (mantén les tasques)",
+        archiveSessionPauseFailed: "No s'han pogut pausar les tasques programades; la sessió no s'ha arxivat",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

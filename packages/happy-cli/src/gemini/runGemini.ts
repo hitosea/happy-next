@@ -1305,6 +1305,7 @@ export async function runGemini(opts: {
         logger.debug('[gemini] Starting new ACP session with model:', actualModel);
         const { sessionId } = await geminiBackend.startSession();
         acpSessionId = sessionId;
+        session.recordNativeSessionId(sessionId);
         logger.debug(`[gemini] New ACP session started: ${acpSessionId}`);
         
         // Update displayed model in UI (don't save to config - this is backend initialization)
@@ -1379,6 +1380,7 @@ export async function runGemini(opts: {
             updatePermissionMode(message.mode.permissionMode);
             const { sessionId } = await geminiBackend.startSession();
             acpSessionId = sessionId;
+            session.recordNativeSessionId(sessionId);
             logger.debug(`[gemini] ACP session started: ${acpSessionId}`);
             wasSessionCreated = true;
             currentModeHash = message.hash;

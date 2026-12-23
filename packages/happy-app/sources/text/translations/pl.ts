@@ -2919,6 +2919,14 @@ export const pl: TranslationStructure = {
         editUnbindReuseSessionTitle: "Odpięcie sesji",
         editUnbindReuseSessionConfirm: "Zmieniono maszynę, agenta, katalog lub tryb sesji, więc następne uruchomienie rozpocznie nową sesję.",
         editUnbindReuseSessionArchiveFailed: "Zadanie zapisano, ale nie udało się zarchiwizować poprzedniej sesji",
+        archiveWithTasksTitle: "Aktywne zaplanowane zadania",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `Ta sesja jest powiązana z aktywnym zaplanowanym zadaniem („${taskTitle}”). Jeśli zarchiwizujesz bez wstrzymania, sesja zostanie automatycznie wznowiona przy następnym uruchomieniu.`
+                : `Ta sesja jest powiązana z aktywnymi zaplanowanymi zadaniami (${count}). Jeśli zarchiwizujesz bez ich wstrzymania, sesja zostanie automatycznie wznowiona przy następnym uruchomieniu.`,
+        archivePauseAndArchive: "Wstrzymaj zadania i zarchiwizuj",
+        archiveKeepTasks: "Tylko zarchiwizuj (zachowaj zadania)",
+        archiveSessionPauseFailed: "Nie udało się wstrzymać zaplanowanych zadań; sesja nie została zarchiwizowana",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

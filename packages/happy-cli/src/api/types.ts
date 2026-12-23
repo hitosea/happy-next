@@ -190,6 +190,7 @@ export interface ClientToServerEvents {
 export type Session = {
   id: string,
   seq: number,
+  tag?: string,
   encryptionKey: Uint8Array;
   encryptionVariant: 'legacy' | 'dataKey';
   metadata: Metadata,

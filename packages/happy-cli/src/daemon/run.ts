@@ -5,15 +5,13 @@ import * as tmp from 'tmp';
 import { ApiClient } from '@/api/api';
 import { ApiMachineClient } from '@/api/apiMachine';
 import {
+  buildWakeEnvironmentVariables,
   deleteHibernatedSessionSnapshot,
   isHibernatedOrReplacedChildExit,
   pruneStaleHibernatedSnapshots,
+  pruneStalePersistentResumeSnapshots,
   readHibernatedSessionSnapshot,
-  WAKE_EFFORT_ENV,
-  WAKE_ENCRYPTION_KEY_ENV,
   WAKE_IN_PLACE_ENV,
-  WAKE_MODEL_MODE_ENV,
-  WAKE_SESSION_TAG_ENV,
 } from '@/daemon/hibernatedSessions';
 import { restoreCodexSession } from '@/daemon/executeSessionArchive';
 import { findCodexSessionFile } from '@/codex/utils/codexSessionReader';
@@ -1534,16 +1532,9 @@ export async function startDaemon(): Promise<void> {
           approvedNewDirectoryCreation: false,
           ...(resumeSessionId ? { resumeSessionId, skipForkSession: true } : {}),
           ...(snapshot.appendSystemPrompt ? { appendSystemPrompt: snapshot.appendSystemPrompt } : {}),
-          environmentVariables: {
-            ...(snapshot.extraEnv ?? {}),
-            ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
-            ...(snapshot.permissionMode ? { HAPPY_INITIAL_PERMISSION_MODE: snapshot.permissionMode } : {}),
-            ...(snapshot.modelMode ? { [WAKE_MODEL_MODE_ENV]: snapshot.modelMode } : {}),
-            ...(snapshot.reasoningEffort ? { [WAKE_EFFORT_ENV]: snapshot.reasoningEffort } : {}),
-            [WAKE_SESSION_TAG_ENV]: snapshot.sessionTag,
-            [WAKE_IN_PLACE_ENV]: '1',
-            ...(snapshot.encryptionKeyBase64 ? { [WAKE_ENCRYPTION_KEY_ENV]: snapshot.encryptionKeyBase64 } : {}),
-          },
+          environmentVariables: buildWakeEnvironmentVariables(snapshot, {
+            codexHome: resolvedCodexHome,
+          }),
         });
 
         if (result.type === 'success') {
@@ -1571,6 +1562,7 @@ export async function startDaemon(): Promise<void> {
 
     machineClient.setWakeHibernatedSessionHandler(wakeHibernatedSession);
     pruneStaleHibernatedSnapshots();
+    pruneStalePersistentResumeSnapshots();
 
     // Set RPC handlers
     machineClient.setRPCHandlers({

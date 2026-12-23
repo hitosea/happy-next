@@ -2917,6 +2917,14 @@ export const ru: TranslationStructure = {
         editUnbindReuseSessionTitle: "Отвязка сессии",
         editUnbindReuseSessionConfirm: "Вы изменили машину, агента, папку или режим сессии, поэтому следующий запуск начнёт новую сессию.",
         editUnbindReuseSessionArchiveFailed: "Задача сохранена, но не удалось архивировать предыдущую сессию",
+        archiveWithTasksTitle: "Есть активные запланированные задачи",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `С этой сессией связана активная запланированная задача («${taskTitle}»). Если архивировать без паузы, при следующем запуске сессия будет автоматически восстановлена.`
+                : `С этой сессией связаны активные запланированные задачи (${count}). Если архивировать без паузы, при следующем запуске сессия будет автоматически восстановлена.`,
+        archivePauseAndArchive: "Приостановить задачи и архивировать",
+        archiveKeepTasks: "Только архивировать (оставить задачи)",
+        archiveSessionPauseFailed: "Не удалось приостановить запланированные задачи; сессия не архивирована",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

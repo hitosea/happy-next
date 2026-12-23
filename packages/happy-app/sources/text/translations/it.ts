@@ -2908,6 +2908,14 @@ export const it: TranslationStructure = {
         editUnbindReuseSessionTitle: "Scollega sessione",
         editUnbindReuseSessionConfirm: "Hai cambiato macchina, agente, cartella o modalità sessione, quindi la prossima esecuzione avvierà una nuova sessione.",
         editUnbindReuseSessionArchiveFailed: "Attività salvata, ma impossibile archiviare la sessione precedente",
+        archiveWithTasksTitle: "Attività pianificate attive",
+        archiveWithTasksMessage: ({ count, taskTitle }: { count: number; taskTitle?: string }) =>
+            count === 1 && taskTitle
+                ? `Questa sessione è collegata a un'attività pianificata attiva ("${taskTitle}"). Se archivi senza mettere in pausa, la sessione verrà riattivata automaticamente alla prossima esecuzione.`
+                : `Questa sessione è collegata a ${count} attività pianificate attive. Se archivi senza metterle in pausa, la sessione verrà riattivata automaticamente alla prossima esecuzione.`,
+        archivePauseAndArchive: "Metti in pausa e archivia",
+        archiveKeepTasks: "Archivia solo la sessione",
+        archiveSessionPauseFailed: "Impossibile mettere in pausa le attività pianificate; la sessione non è stata archiviata",
         enabledSection: ({ count }: { count: number }) => `Active (${count})`,
         inactiveSection: ({ count }: { count: number }) => `Paused / Completed (${count})`,
         tabEnabled: "Active",

@@ -49,6 +49,10 @@ export interface ScheduledTaskBootstrap {
     notifyPolicy?: ScheduledTaskNotifyPolicy;
     externalContext?: ScheduledTaskExternalContext;
     sessionIcon?: string;
+    /** True when daemon revived an existing reuse session in place for this run. */
+    revivedInPlace?: boolean;
+    /** Explicit notice shown when a reuse run could not revive prior context and had to start fresh. */
+    contextResetNotice?: string;
 }
 
 let cachedBootstrap: ScheduledTaskBootstrap | null | undefined = undefined;

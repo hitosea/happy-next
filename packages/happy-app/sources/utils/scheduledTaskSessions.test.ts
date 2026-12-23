@@ -4,6 +4,7 @@ import type { DecryptedScheduledTask } from '@/sync/apiScheduledTasks';
 import {
     getArchivableReuseSession,
     getArchivableScheduledTaskSessions,
+    getEnabledReuseScheduledTasksForSession,
     getSessionLinkedScheduledTasks,
     hasPendingScheduledTaskForSession,
 } from './scheduledTaskSessions';
@@ -263,5 +264,21 @@ describe('hasPendingScheduledTaskForSession', () => {
             makeTask({ id: 'active', reuseSessionId: 's1', enabled: true, nextRunAt: '2026-12-23T09:00:00.000Z' }),
         ];
         expect(hasPendingScheduledTaskForSession('s1', tasks)).toBe(true);
+    });
+});
+
+describe('getEnabledReuseScheduledTasksForSession', () => {
+    it('returns only enabled reuse-mode tasks bound directly to the target session', () => {
+        const tasks = [
+            makeTask({ id: 'active-reuse-1', sessionMode: 'reuse', reuseSessionId: 's1', enabled: true }),
+            makeTask({ id: 'active-reuse-2', sessionMode: 'reuse', reuseSessionId: 's1', enabled: true, nextRunAt: null }),
+            makeTask({ id: 'paused-reuse', sessionMode: 'reuse', reuseSessionId: 's1', enabled: false }),
+            makeTask({ id: 'new-mode', sessionMode: 'new', reuseSessionId: 's1', enabled: true }),
+            makeTask({ id: 'other-session', sessionMode: 'reuse', reuseSessionId: 's2', enabled: true }),
+        ];
+        expect(getEnabledReuseScheduledTasksForSession('s1', tasks).map((t) => t.id)).toEqual([
+            'active-reuse-1',
+            'active-reuse-2',
+        ]);
     });
 });
