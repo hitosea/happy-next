@@ -34,6 +34,7 @@ export const MachineComputerPermissionsItem = React.memo(({
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const [expanded, setExpanded] = React.useState(false);
+    const [manualRefreshing, setManualRefreshing] = React.useState(false);
 
     const doctor = useComputerRuntime((state) => state.doctorByMachine[machineId] ?? null);
     const loading = useComputerRuntime((state) => !!state.loadingDoctorByMachine[machineId]);
@@ -55,6 +56,12 @@ export const MachineComputerPermissionsItem = React.memo(({
     const chevronStyle = useAnimatedStyle(() => ({
         transform: [{ rotate: `${rotation.value}deg` }],
     }));
+
+    React.useEffect(() => {
+        if (!loading && manualRefreshing) {
+            setManualRefreshing(false);
+        }
+    }, [loading, manualRefreshing]);
 
     React.useEffect(() => {
         if (!machineOnline) return;
@@ -92,7 +99,14 @@ export const MachineComputerPermissionsItem = React.memo(({
 
     const handleRefresh = React.useCallback(() => {
         if (!machineOnline) return;
-        void refreshComputerDoctor(machineId);
+        setManualRefreshing(true);
+        // If a silent background check is already in flight, attach loading UI to it
+        // instead of firing a duplicate RPC; otherwise start a fresh check.
+        if (!useComputerRuntime.getState().loadingDoctorByMachine[machineId]) {
+            void refreshComputerDoctor(machineId).finally(() => {
+                setManualRefreshing(false);
+            });
+        }
     }, [machineId, machineOnline]);
 
     const summaryColor = allGranted
@@ -203,18 +217,18 @@ export const MachineComputerPermissionsItem = React.memo(({
                         <Pressable
                             accessibilityRole="button"
                             onPress={handleRefresh}
-                            disabled={!machineOnline || loading}
+                            disabled={!machineOnline || manualRefreshing}
                             hitSlop={8}
                             style={({ pressed }) => [
                                 styles.linkAction,
-                                (!machineOnline || loading) && styles.actionDisabled,
+                                (!machineOnline || manualRefreshing) && styles.actionDisabled,
                                 pressed && styles.pressed,
                             ]}
                         >
-                            <Text style={[styles.secondaryLinkText, loading && styles.hiddenText]}>
+                            <Text style={[styles.secondaryLinkText, manualRefreshing && styles.hiddenText]}>
                                 {t('computerPanel.doctorRefresh')}
                             </Text>
-                            {loading && (
+                            {manualRefreshing && (
                                 <View style={styles.actionSpinnerOverlay} pointerEvents="none">
                                     <ActivityIndicator size="small" color={theme.colors.textSecondary} />
                                 </View>

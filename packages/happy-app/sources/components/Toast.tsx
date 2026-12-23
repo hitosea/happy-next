@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Animated, Text, StyleSheet, Platform, Keyboard } from 'react-native';
+import { Animated, Text, StyleSheet, Platform, Keyboard, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { t } from '@/text';
 import { ToastPortal } from './ToastPortal';
@@ -38,6 +38,7 @@ export function showCopiedToast() {
 const BASE_BOTTOM = Platform.OS === 'ios' ? 100 : 80;
 
 export function ToastHost() {
+    const { width: windowWidth } = useWindowDimensions();
     const opacity = React.useRef(new Animated.Value(0)).current;
     const keyboardTranslation = React.useRef(new Animated.Value(0)).current;
     const timeout = React.useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -61,15 +62,19 @@ export function ToastHost() {
 
     const show = React.useCallback((msg?: string, nextIcon: ToastIcon = DEFAULT_ICON) => {
         if (timeout.current) clearTimeout(timeout.current);
-        setMessage(msg ?? t('common.copied'));
+        const resolvedMessage = msg ?? t('common.copied');
+        setMessage(resolvedMessage);
         setIcon(nextIcon);
         setVisible(true);
         opacity.stopAnimation();
         opacity.setValue(1);
+        const durationMs = resolvedMessage.length > 18
+            ? Math.min(3200, Math.max(1800, resolvedMessage.length * 70))
+            : 1200;
         timeout.current = setTimeout(() => {
             Animated.timing(opacity, { toValue: 0, duration: 400, useNativeDriver: true })
                 .start(({ finished }) => { if (finished) setVisible(false); });
-        }, 1200);
+        }, durationMs);
     }, [opacity]);
 
     React.useEffect(() => {
@@ -83,32 +88,46 @@ export function ToastHost() {
 
     if (!visible) return null;
 
+    const maxToastWidth = Math.max(160, Math.min(420, windowWidth - 48));
+
     return (
         <ToastPortal>
-            <Animated.View pointerEvents="none" style={[toastStyles.container, { opacity, transform: [{ translateY: keyboardTranslation }] }]}>
-                {icon ? <Ionicons name={icon} size={16} color="#fff" style={{ marginRight: 6 }} /> : null}
-                <Text style={toastStyles.text}>{message}</Text>
-            </Animated.View>
+            <View pointerEvents="none" style={toastStyles.overlay}>
+                <Animated.View style={[toastStyles.container, { maxWidth: maxToastWidth, opacity, transform: [{ translateY: keyboardTranslation }] }]}>
+                    {icon ? <Ionicons name={icon} size={16} color="#fff" style={toastStyles.icon} /> : null}
+                    <Text style={toastStyles.text}>{message}</Text>
+                </Animated.View>
+            </View>
         </ToastPortal>
     );
 }
 
 const toastStyles = StyleSheet.create({
-    container: {
+    overlay: {
         position: 'absolute',
+        left: 24,
+        right: 24,
         bottom: BASE_BOTTOM,
-        alignSelf: 'center',
-        flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: 'rgba(0,0,0,0.75)',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderRadius: 20,
         zIndex: 100000,
     },
+    container: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(0,0,0,0.78)',
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: 16,
+    },
+    icon: {
+        marginRight: 8,
+        flexShrink: 0,
+    },
     text: {
+        flexShrink: 1,
         color: '#fff',
         fontSize: 14,
+        lineHeight: 20,
         fontWeight: '500',
     },
 });
