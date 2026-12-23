@@ -1249,7 +1249,7 @@ export const it: TranslationStructure = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Sfoglia file',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1280,7 +1280,7 @@ export const it: TranslationStructure = {
         avatarIcon: 'Icona',
         avatarColor: 'Colore',
         avatarReset: 'Ripristina predefinito',
-        browseCode: "Sfoglia codice",
+        browseFiles: "Sfoglia file",
         commitHistory: "Cronologia commit",
         resources: "Risorse della sessione",
         title: 'Dettagli sessione',
@@ -1915,7 +1915,7 @@ export const it: TranslationStructure = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'File',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Cerca file…',

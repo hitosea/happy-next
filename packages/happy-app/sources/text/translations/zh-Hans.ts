@@ -1250,7 +1250,7 @@ export const zhHans: TranslationStructure = {
         statusArchived: '已归档',
         gitStatus: 'Git 状态',
         commits: '提交记录',
-        browser: '浏览器',
+        browser: '浏览文件',
         sharing: '分享设置',
         editSession: '编辑会话',
         connectDevice: '连接设备',
@@ -1281,7 +1281,7 @@ export const zhHans: TranslationStructure = {
         avatarIcon: '图标',
         avatarColor: '颜色',
         avatarReset: '恢复默认',
-        browseCode: "浏览代码",
+        browseFiles: "浏览文件",
         commitHistory: "提交记录",
         resources: "会话资源",
         title: '会话详情',
@@ -1916,7 +1916,7 @@ export const zhHans: TranslationStructure = {
     },
 
     browser: {
-        title: '代码',
+        title: '文件',
         emptyDirectory: '空目录',
         failedToLoad: '加载目录失败',
         searchPlaceholder: '搜索文件…',

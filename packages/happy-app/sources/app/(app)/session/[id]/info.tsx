@@ -837,12 +837,12 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     </ItemGroup>
                 )}
 
-                {/* Code, commits and the session's resources */}
+                {/* Files, commits and the session's resources */}
                 <ItemGroup>
                     {showRepository && (
                         <Item
-                            title={t('sessionInfo.browseCode')}
-                            icon={<Ionicons name="code-slash-outline" size={29} color="#007AFF" />}
+                            title={t('sessionInfo.browseFiles')}
+                            icon={<Ionicons name="folder-open-outline" size={29} color="#007AFF" />}
                             onPress={() => router.push(`/session/${session.id}/browser`)}
                         />
                     )}

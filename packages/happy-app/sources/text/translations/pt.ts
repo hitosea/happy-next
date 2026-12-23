@@ -1250,7 +1250,7 @@ export const pt: TranslationStructure = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Explorar arquivos',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1281,7 +1281,7 @@ export const pt: TranslationStructure = {
         avatarIcon: 'Ícone',
         avatarColor: 'Cor',
         avatarReset: 'Restaurar padrão',
-        browseCode: "Explorar código",
+        browseFiles: "Explorar arquivos",
         commitHistory: "Histórico de commits",
         resources: "Recursos da sessão",
         title: 'Detalhes da sessão',
@@ -1916,7 +1916,7 @@ export const pt: TranslationStructure = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'Arquivos',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Buscar arquivos…',

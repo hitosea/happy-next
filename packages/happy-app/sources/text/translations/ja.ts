@@ -1250,7 +1250,7 @@ export const ja: TranslationStructure = {
         statusArchived: 'アーカイブ済み',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'ファイルを閲覧',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1281,7 +1281,7 @@ export const ja: TranslationStructure = {
         avatarIcon: 'アイコン',
         avatarColor: '色',
         avatarReset: 'デフォルトに戻す',
-        browseCode: "コードを閲覧",
+        browseFiles: "ファイルを閲覧",
         commitHistory: "コミット履歴",
         resources: "セッションリソース",
         title: 'セッションの詳細',
@@ -1916,7 +1916,7 @@ export const ja: TranslationStructure = {
     },
 
     browser: {
-        title: 'コード',
+        title: 'ファイル',
         emptyDirectory: '空のディレクトリ',
         failedToLoad: 'ディレクトリの読み込みに失敗しました',
         searchPlaceholder: 'ファイルを検索…',

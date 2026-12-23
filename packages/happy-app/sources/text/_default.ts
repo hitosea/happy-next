@@ -1261,7 +1261,7 @@ export const en = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Browse Files',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1292,7 +1292,7 @@ export const en = {
         avatarIcon: 'Icon',
         avatarColor: 'Color',
         avatarReset: 'Restore Default',
-        browseCode: "Browse Code",
+        browseFiles: "Browse Files",
         commitHistory: "Commit History",
         resources: "Session Resources",
         // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
@@ -1931,7 +1931,7 @@ export const en = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'Files',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Search files...',

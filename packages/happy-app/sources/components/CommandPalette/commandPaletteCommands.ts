@@ -199,7 +199,7 @@ export function buildCommandPaletteCommands(options: CommandPaletteCommandOption
             { id: 'current-session-files', title: t('common.files'), icon: 'folder-outline', path: `/session/${id}/files`, priority: 850 },
             { id: 'current-session-status', title: t('commandPalette.gitStatus'), icon: 'git-branch-outline', path: `/session/${id}/status`, priority: 800 },
             { id: 'current-session-commits', title: t('commandPalette.commits'), icon: 'git-commit-outline', path: `/session/${id}/commits`, priority: 750 },
-            { id: 'current-session-browser', title: t('commandPalette.browser'), icon: 'globe-outline', path: `/session/${id}/browser`, priority: 700 },
+            { id: 'current-session-browser', title: t('commandPalette.browser'), icon: 'folder-open-outline', path: `/session/${id}/browser`, priority: 700 },
             { id: 'current-session-sharing', title: t('commandPalette.sharing'), icon: 'share-social-outline', path: `/session/${id}/sharing`, priority: 650 },
             { id: 'current-session-edit', title: t('commandPalette.editSession'), icon: 'create-outline', path: `/session/${id}/edit`, priority: 600 },
         ];

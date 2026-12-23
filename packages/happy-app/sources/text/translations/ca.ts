@@ -1250,7 +1250,7 @@ export const ca: TranslationStructure = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Explora els fitxers',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1281,7 +1281,7 @@ export const ca: TranslationStructure = {
         avatarIcon: 'Icona',
         avatarColor: 'Color',
         avatarReset: 'Restaura el valor per defecte',
-        browseCode: "Explora el codi",
+        browseFiles: "Explora els fitxers",
         commitHistory: "Historial de commits",
         resources: "Recursos de la sessió",
         title: 'Detalls de la sessió',
@@ -1916,7 +1916,7 @@ export const ca: TranslationStructure = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'Fitxers',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Cerca fitxers…',

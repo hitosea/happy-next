@@ -1261,7 +1261,7 @@ export const pl: TranslationStructure = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Przeglądaj pliki',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1292,7 +1292,7 @@ export const pl: TranslationStructure = {
         avatarIcon: 'Ikona',
         avatarColor: 'Kolor',
         avatarReset: 'Przywróć domyślny',
-        browseCode: "Przeglądaj kod",
+        browseFiles: "Przeglądaj pliki",
         commitHistory: "Historia commitów",
         resources: "Zasoby sesji",
         title: 'Szczegóły sesji',
@@ -1926,7 +1926,7 @@ export const pl: TranslationStructure = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'Pliki',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Szukaj plików…',

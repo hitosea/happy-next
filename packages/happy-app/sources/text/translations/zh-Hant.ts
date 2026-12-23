@@ -1249,7 +1249,7 @@ export const zhHant: TranslationStructure = {
         statusArchived: '已封存',
         gitStatus: 'Git 狀態',
         commits: '提交記錄',
-        browser: '瀏覽器',
+        browser: '瀏覽檔案',
         sharing: '分享設定',
         editSession: '編輯工作階段',
         connectDevice: '連接裝置',
@@ -1280,7 +1280,7 @@ export const zhHant: TranslationStructure = {
         avatarIcon: '圖示',
         avatarColor: '顏色',
         avatarReset: '恢復預設',
-        browseCode: "瀏覽代碼",
+        browseFiles: "瀏覽檔案",
         commitHistory: "提交記錄",
         resources: "會話資源",
         title: '會話詳情',
@@ -1915,7 +1915,7 @@ export const zhHant: TranslationStructure = {
     },
 
     browser: {
-        title: '程式碼',
+        title: '檔案',
         emptyDirectory: '空目錄',
         failedToLoad: '載入目錄失敗',
         searchPlaceholder: '搜尋檔案…',

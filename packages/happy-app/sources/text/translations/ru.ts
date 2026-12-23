@@ -1009,7 +1009,7 @@ export const ru: TranslationStructure = {
         avatarIcon: 'Значок',
         avatarColor: 'Цвет',
         avatarReset: 'Сбросить',
-        browseCode: "Просмотр кода",
+        browseFiles: "Просмотр файлов",
         commitHistory: "История коммитов",
         resources: "Ресурсы сессии",
         title: 'Сведения о сессии',
@@ -1466,7 +1466,7 @@ export const ru: TranslationStructure = {
         statusArchived: 'Archived',
         gitStatus: 'Git Status',
         commits: 'Commits',
-        browser: 'Browser',
+        browser: 'Просмотр файлов',
         sharing: 'Sharing',
         editSession: 'Edit Session',
         connectDevice: 'Connect Device',
@@ -1924,7 +1924,7 @@ export const ru: TranslationStructure = {
     },
 
     browser: {
-        title: 'Code',
+        title: 'Файлы',
         emptyDirectory: 'Empty directory',
         failedToLoad: 'Failed to load directory',
         searchPlaceholder: 'Поиск файлов…',
