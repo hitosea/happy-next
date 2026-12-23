@@ -164,6 +164,10 @@ export const sessionHoverCard = {
         close();
         archive?.();
     },
+    // Closes the card immediately (e.g. when a link inside the card navigates away).
+    close() {
+        close();
+    },
 
     setCardElement(element: HTMLElement | null) {
         cardElement = element;

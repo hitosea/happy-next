@@ -56,13 +56,94 @@ import { SessionAvatarPicker } from '@/components/SessionAvatarPicker';
 import { usePushToSession } from '@/hooks/useNavigateToSession';
 import { buildProjectSettingsHref } from '@/utils/projectSettings';
 
-function SessionInfoContent({ session, leavingRef }: { session: Session; leavingRef: React.MutableRefObject<boolean> }) {
+type SessionInfoSection = 'cliUpgrade' | 'subsessions' | 'scheduledTasks' | 'sessionDetails';
+
+function parseSessionInfoSection(raw: string | string[] | undefined): SessionInfoSection | null {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (
+        value === 'cliUpgrade'
+        || value === 'subsessions'
+        || value === 'scheduledTasks'
+        || value === 'sessionDetails'
+    ) {
+        return value;
+    }
+    return null;
+}
+
+function SessionInfoContent({
+    session,
+    leavingRef,
+    initialSection,
+}: {
+    session: Session;
+    leavingRef: React.MutableRefObject<boolean>;
+    initialSection: SessionInfoSection | null;
+}) {
     const { theme } = useUnistyles();
     const router = useRouter();
     const pushToSession = usePushToSession();
     const dismissToHome = useDismissToHome();
     const listRef = React.useRef<ScrollView>(null);
-    const avatarSectionYRef = React.useRef(0);
+    const sectionYRef = React.useRef<Partial<Record<SessionInfoSection, number>>>({});
+    // Wait for the target section to mount (e.g. async scheduled tasks), then allow a brief
+    // settle window while sections above finish measuring, and cancel immediately on user scroll.
+    const pendingScrollRef = React.useRef<{
+        section: SessionInfoSection;
+        requestedAt: number;
+        settleUntil: number | null;
+    } | null>(null);
+    const scrollToSection = React.useCallback((section: SessionInfoSection) => {
+        const y = sectionYRef.current[section];
+        if (y === undefined) return false;
+        requestAnimationFrame(() => {
+            listRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+        });
+        return true;
+    }, []);
+    const registerSectionY = React.useCallback((section: SessionInfoSection, y: number) => {
+        sectionYRef.current[section] = y;
+        const pending = pendingScrollRef.current;
+        if (!pending || pending.section !== section) return;
+        const now = Date.now();
+        if (pending.settleUntil === null) {
+            if (now - pending.requestedAt > 5_000) {
+                pendingScrollRef.current = null;
+                return;
+            }
+            pending.settleUntil = now + 600;
+            scrollToSection(section);
+            return;
+        }
+        if (now > pending.settleUntil) {
+            pendingScrollRef.current = null;
+            return;
+        }
+        scrollToSection(section);
+    }, [scrollToSection]);
+
+    const lastSessionIdRef = React.useRef(session.id);
+    React.useEffect(() => {
+        if (lastSessionIdRef.current !== session.id) {
+            lastSessionIdRef.current = session.id;
+            sectionYRef.current = {};
+        }
+        if (!initialSection) {
+            pendingScrollRef.current = null;
+            return;
+        }
+        const now = Date.now();
+        const scrolledImmediately = scrollToSection(initialSection);
+        pendingScrollRef.current = {
+            section: initialSection,
+            requestedAt: now,
+            settleUntil: scrolledImmediately ? now + 600 : null,
+        };
+    }, [initialSection, scrollToSection, session.id]);
+
+    const handleScrollBeginDrag = React.useCallback(() => {
+        pendingScrollRef.current = null;
+    }, []);
     const [togglingNotificationsMuted, setTogglingNotificationsMuted] = React.useState(false);
     const notificationsMuted = isSessionNotificationsMuted(session);
     const handleToggleNotificationsMuted = React.useCallback(async (nextMuted: boolean) => {
@@ -81,10 +162,8 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
     const handleHeroAvatarPress = useCallback(() => {
         hapticsLight();
         setAvatarExpandSignal((n) => n + 1);
-        requestAnimationFrame(() => {
-            listRef.current?.scrollTo({ y: Math.max(0, avatarSectionYRef.current - 12), animated: true });
-        });
-    }, []);
+        scrollToSection('sessionDetails');
+    }, [scrollToSection]);
     const devModeEnabled = __DEV__;
     const sessionName = getSessionName(session);
     const sessionStatus = useSessionStatus(session);
@@ -779,7 +858,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                     ),
                 }}
             />
-            <ItemList ref={listRef}>
+            <ItemList ref={listRef} onScrollBeginDrag={handleScrollBeginDrag}>
                 {/* Session Header */}
                 <View style={{ maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}>
                     <View style={{ alignItems: 'center', paddingVertical: 24, marginBottom: 8, marginTop: 16 }}>
@@ -826,15 +905,17 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
                 {/* CLI Upgrade Available - shown when machine has newer CLI than session */}
                 {isUpgradeAvailable && (session.active || isUpgrading) && (
-                    <ItemGroup>
-                        <Item
-                            title={isUpgrading ? t('sessionInfo.cliUpgradeInProgress') : t('sessionInfo.cliUpgradeAvailable')}
-                            subtitle={t('sessionInfo.cliUpgradeAvailableSubtitle')}
-                            icon={<Ionicons name="arrow-up-circle-outline" size={29} color="#34C759" />}
-                            showChevron={!isUpgrading}
-                            onPress={isUpgrading ? undefined : handleUpgradeSession}
-                        />
-                    </ItemGroup>
+                    <View onLayout={(event) => registerSectionY('cliUpgrade', event.nativeEvent.layout.y)}>
+                        <ItemGroup>
+                            <Item
+                                title={isUpgrading ? t('sessionInfo.cliUpgradeInProgress') : t('sessionInfo.cliUpgradeAvailable')}
+                                subtitle={t('sessionInfo.cliUpgradeAvailableSubtitle')}
+                                icon={<Ionicons name="arrow-up-circle-outline" size={29} color="#34C759" />}
+                                showChevron={!isUpgrading}
+                                onPress={isUpgrading ? undefined : handleUpgradeSession}
+                            />
+                        </ItemGroup>
+                    </View>
                 )}
 
                 {/* Files, commits and the session's resources */}
@@ -975,23 +1056,25 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
                 {/* Subsessions owned by this session */}
                 {childSubsessions.length > 0 && (
-                    <ItemGroup title={t('subsession.subsessionsCount', { count: childSubsessions.length })}>
-                        {childSubsessions.map((child) => (
-                            <Item
-                                key={child.id}
-                                title={getSessionName(child)}
-                                subtitle={child.metadata?.flavor || (child.active ? t('status.online') : t('status.offline'))}
-                                icon={
-                                    <Ionicons
-                                        name={child.active ? 'git-branch-outline' : 'checkmark-circle-outline'}
-                                        size={24}
-                                        color={child.active ? '#007AFF' : theme.colors.textSecondary}
-                                    />
-                                }
-                                onPress={() => pushToSession(child.id)}
-                            />
-                        ))}
-                    </ItemGroup>
+                    <View onLayout={(event) => registerSectionY('subsessions', event.nativeEvent.layout.y)}>
+                        <ItemGroup title={t('subsession.subsessionsCount', { count: childSubsessions.length })}>
+                            {childSubsessions.map((child) => (
+                                <Item
+                                    key={child.id}
+                                    title={getSessionName(child)}
+                                    subtitle={child.metadata?.flavor || (child.active ? t('status.online') : t('status.offline'))}
+                                    icon={
+                                        <Ionicons
+                                            name={child.active ? 'git-branch-outline' : 'checkmark-circle-outline'}
+                                            size={24}
+                                            color={child.active ? '#007AFF' : theme.colors.textSecondary}
+                                        />
+                                    }
+                                    onPress={() => pushToSession(child.id)}
+                                />
+                            ))}
+                        </ItemGroup>
+                    </View>
                 )}
 
                 {/* Worktree Info & Actions */}
@@ -1088,54 +1171,56 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
                 {/* Scheduled tasks - bound reuse tasks, originating task, or creation entry */}
                 {(hasScheduledTasks || canCreateScheduledTask) && (
-                    <ItemGroup
-                        title={t('scheduledTasks.title')}
-                        headerAction={hasScheduledTasks && canCreateScheduledTask ? {
-                            label: t('common.create'),
-                            onPress: handleCreateScheduledTask,
-                        } : undefined}
-                    >
-                        {hasScheduledTasks && linkedScheduledTasks.map((task) => {
-                            const taskTitle = task.envelope?.title?.trim()
-                                || task.envelope?.prompt?.slice(0, 32)
-                                || (task.id === scheduledTaskMeta?.taskId ? scheduledTaskMeta.taskTitle : undefined)
-                                || t('scheduledTasks.untitled');
-                            const scheduleLabel = formatScheduleSummary(task.scheduleSpec);
-                            const subtitle = task.enabled
-                                ? scheduleLabel
-                                : `${scheduleLabel} · ${t('scheduledTasks.paused')}`;
-                            return (
+                    <View onLayout={(event) => registerSectionY('scheduledTasks', event.nativeEvent.layout.y)}>
+                        <ItemGroup
+                            title={t('scheduledTasks.title')}
+                            headerAction={hasScheduledTasks && canCreateScheduledTask ? {
+                                label: t('common.create'),
+                                onPress: handleCreateScheduledTask,
+                            } : undefined}
+                        >
+                            {hasScheduledTasks && linkedScheduledTasks.map((task) => {
+                                const taskTitle = task.envelope?.title?.trim()
+                                    || task.envelope?.prompt?.slice(0, 32)
+                                    || (task.id === scheduledTaskMeta?.taskId ? scheduledTaskMeta.taskTitle : undefined)
+                                    || t('scheduledTasks.untitled');
+                                const scheduleLabel = formatScheduleSummary(task.scheduleSpec);
+                                const subtitle = task.enabled
+                                    ? scheduleLabel
+                                    : `${scheduleLabel} · ${t('scheduledTasks.paused')}`;
+                                return (
+                                    <Item
+                                        key={task.id}
+                                        title={taskTitle}
+                                        subtitle={subtitle}
+                                        icon={<Ionicons name="alarm-outline" size={29} color={task.enabled ? '#007AFF' : theme.colors.textSecondary} />}
+                                        onPress={() => router.navigate(`/scheduled-tasks/${task.id}`)}
+                                    />
+                                );
+                            })}
+                            {hasScheduledTasks && missingOriginScheduledTask && scheduledTaskMeta && (
                                 <Item
-                                    key={task.id}
-                                    title={taskTitle}
-                                    subtitle={subtitle}
-                                    icon={<Ionicons name="alarm-outline" size={29} color={task.enabled ? '#007AFF' : theme.colors.textSecondary} />}
-                                    onPress={() => router.navigate(`/scheduled-tasks/${task.id}`)}
+                                    title={scheduledTaskMeta.taskTitle || t('scheduledTasks.untitled')}
+                                    subtitle={scheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
+                                    icon={<Ionicons name="alarm-outline" size={29} color={theme.colors.textSecondary} />}
+                                    showChevron={!scheduledTasksLoaded}
+                                    onPress={
+                                        !scheduledTasksLoaded
+                                            ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
+                                            : undefined
+                                    }
                                 />
-                            );
-                        })}
-                        {hasScheduledTasks && missingOriginScheduledTask && scheduledTaskMeta && (
-                            <Item
-                                title={scheduledTaskMeta.taskTitle || t('scheduledTasks.untitled')}
-                                subtitle={scheduledTasksLoaded ? t('scheduledTasks.deletedLabel') : undefined}
-                                icon={<Ionicons name="alarm-outline" size={29} color={theme.colors.textSecondary} />}
-                                showChevron={!scheduledTasksLoaded}
-                                onPress={
-                                    !scheduledTasksLoaded
-                                        ? () => router.navigate(`/scheduled-tasks/${scheduledTaskMeta.taskId}`)
-                                        : undefined
-                                }
-                            />
-                        )}
-                        {!hasScheduledTasks && (
-                            <Item
-                                title={t('sessionInfo.createScheduledTask')}
-                                subtitle={t('sessionInfo.createScheduledTaskSubtitle')}
-                                icon={<Ionicons name="alarm-outline" size={29} color="#007AFF" />}
-                                onPress={handleCreateScheduledTask}
-                            />
-                        )}
-                    </ItemGroup>
+                            )}
+                            {!hasScheduledTasks && (
+                                <Item
+                                    title={t('sessionInfo.createScheduledTask')}
+                                    subtitle={t('sessionInfo.createScheduledTaskSubtitle')}
+                                    icon={<Ionicons name="alarm-outline" size={29} color="#007AFF" />}
+                                    onPress={handleCreateScheduledTask}
+                                />
+                            )}
+                        </ItemGroup>
+                    </View>
                 )}
 
                 {/* Related DooTask task - show when session is linked to a task */}
@@ -1153,7 +1238,7 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
                 {/* Session Details */}
                 <View
                     onLayout={(event) => {
-                        avatarSectionYRef.current = event.nativeEvent.layout.y;
+                        registerSectionY('sessionDetails', event.nativeEvent.layout.y);
                     }}
                 >
                     <ItemGroup title={t('sessionInfo.sessionDetails')}>
@@ -1417,7 +1502,8 @@ function SessionInfoContent({ session, leavingRef }: { session: Session; leaving
 
 export default React.memo(() => {
     const { theme } = useUnistyles();
-    const { id } = useLocalSearchParams<{ id: string }>();
+    const { id, section } = useLocalSearchParams<{ id: string; section?: string | string[] }>();
+    const initialSection = parseSessionInfoSection(section);
     const session = useSession(id);
     const isDataReady = useIsDataReady();
     // While deleting, the session is gone from storage a moment before we navigate away; show the
@@ -1449,5 +1535,5 @@ export default React.memo(() => {
         );
     }
 
-    return <SessionInfoContent session={shownSession} leavingRef={leavingRef} />;
+    return <SessionInfoContent session={shownSession} leavingRef={leavingRef} initialSection={initialSection} />;
 });
