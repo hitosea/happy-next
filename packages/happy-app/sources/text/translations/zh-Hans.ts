@@ -32,7 +32,7 @@ export const zhHans: TranslationStructure = {
         bannerFailed: 'CLI 更新失败',
         title: '更新 CLI',
         changelog: '查看更新记录',
-        impactExecutions: ({ count }: { count: number }) => `正在运行的编排任务将被中断：${count} 个`,
+        impactExecutions: ({ count }: { count: number }) => `正在运行的远程命令或传输任务将被中断：${count} 个`,
         impactTerminals: ({ count }: { count: number }) => `打开的终端将被关闭：${count} 个`,
         impactSessions: ({ count }: { count: number }) => `运行中的会话不受影响，之后可单独更新：${count} 个`,
         noPermission: '守护进程没有 CLI 安装目录的写入权限，请在机器上运行：',
@@ -694,6 +694,8 @@ export const zhHans: TranslationStructure = {
         claudeIdleCompactionSubtitle: '1h 缓存且上下文 ≥ 200k 时在过期前自动压缩',
         idleSubprocessStop: '闲置 60 分钟释放子进程',
         idleSubprocessStopSubtitle: '保持会话在线，闲置后释放内存并在下次自动恢复',
+        cliAutoUpdate: '自动更新已安装的 CLI',
+        cliAutoUpdateSubtitle: '为所有接入设备自动更新已安装的 Agent CLI 及 Happy CLI',
     },
 
     settingsCrossMachine: {

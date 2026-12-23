@@ -30,7 +30,7 @@ export const ca: TranslationStructure = {
         bannerFailed: 'Error en actualitzar el CLI',
         title: 'Actualitza el CLI',
         changelog: 'Notes de la versió',
-        impactExecutions: ({ count }: { count: number }) => `S'interrompran les tasques de l'orquestrador en execució: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `S'interrompran les ordres remotes o transferències en execució: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `Es tancaran els terminals oberts: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Les sessions en execució continuen funcionant i es poden actualitzar després: ${count}`,
         noPermission: 'El daemon no pot escriure al directori d\'instal·lació del CLI. Executa això a la màquina:',
@@ -694,6 +694,8 @@ export const ca: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Compacta automàticament sessions amb memòria cau d\'1h i ≥ 200k tokens abans que caduqui',
         idleSubprocessStop: 'Allibera subprocés després de 60 min inactiu',
         idleSubprocessStopSubtitle: 'Mantén la sessió en línia, allibera memòria i reprèn automàticament al següent torn',
+        cliAutoUpdate: 'Actualitza automàticament els CLI instal·lats',
+        cliAutoUpdateSubtitle: "Actualitza automàticament els CLI d'agents instal·lats i Happy CLI a tots els dispositius connectats",
     },
 
     settingsCrossMachine: {

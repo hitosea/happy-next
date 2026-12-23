@@ -13,10 +13,15 @@ import { encodeBase64 } from '@/encryption/base64';
 
 const CLI_RUNTIME_FEATURE_FLAGS_KV_KEY = 'cli_runtime_feature_flags';
 
-async function mirrorCliFeatureFlagsToKv(flags: {
+interface CliRuntimeFeatureFlagsPayload {
     claudeIdleCompactionEnabled: boolean;
     idleSubprocessStopEnabled: boolean;
-}): Promise<void> {
+    cliAutoUpdateEnabled: boolean;
+}
+
+let kvMirrorChain: Promise<void> = Promise.resolve();
+
+async function writeCliFeatureFlagsToKv(flags: CliRuntimeFeatureFlagsPayload): Promise<void> {
     const token = sync.getCredentials()?.token;
     if (!token) return;
     const serverUrl = getServerUrl();
@@ -39,6 +44,7 @@ async function mirrorCliFeatureFlagsToKv(flags: {
             v: 1,
             claudeIdleCompactionEnabled: flags.claudeIdleCompactionEnabled,
             idleSubprocessStopEnabled: flags.idleSubprocessStopEnabled,
+            cliAutoUpdateEnabled: flags.cliAutoUpdateEnabled,
             updatedAt: Date.now(),
         });
         const encoded = encodeBase64(new TextEncoder().encode(json));
@@ -60,20 +66,25 @@ async function mirrorCliFeatureFlagsToKv(flags: {
     }
 }
 
+function mirrorCliFeatureFlagsToKv(flags: CliRuntimeFeatureFlagsPayload): Promise<void> {
+    const run = () => writeCliFeatureFlagsToKv(flags);
+    kvMirrorChain = kvMirrorChain.then(run, run);
+    return kvMirrorChain;
+}
+
 export default function FeaturesSettingsScreen() {
     const [experiments, setExperiments] = useSettingMutable('experiments');
     const [agentInputEnterToSend, setAgentInputEnterToSend] = useSettingMutable('agentInputEnterToSend');
     const [claudeIdleCompactionEnabled, setClaudeIdleCompactionEnabled] = useSettingMutable('claudeIdleCompactionEnabled');
     const [idleSubprocessStopEnabled, setIdleSubprocessStopEnabled] = useSettingMutable('idleSubprocessStopEnabled');
+    const [cliAutoUpdateEnabled, setCliAutoUpdateEnabled] = useSettingMutable('cliAutoUpdateEnabled');
 
     const updateCliFlag = React.useCallback(
-        (patch: Partial<{
-            claudeIdleCompactionEnabled: boolean;
-            idleSubprocessStopEnabled: boolean;
-        }>) => {
-            const next = {
+        (patch: Partial<CliRuntimeFeatureFlagsPayload>) => {
+            const next: CliRuntimeFeatureFlagsPayload = {
                 claudeIdleCompactionEnabled: patch.claudeIdleCompactionEnabled ?? claudeIdleCompactionEnabled,
                 idleSubprocessStopEnabled: patch.idleSubprocessStopEnabled ?? idleSubprocessStopEnabled,
+                cliAutoUpdateEnabled: patch.cliAutoUpdateEnabled ?? cliAutoUpdateEnabled,
             };
             if (patch.claudeIdleCompactionEnabled !== undefined) {
                 setClaudeIdleCompactionEnabled(patch.claudeIdleCompactionEnabled);
@@ -81,13 +92,18 @@ export default function FeaturesSettingsScreen() {
             if (patch.idleSubprocessStopEnabled !== undefined) {
                 setIdleSubprocessStopEnabled(patch.idleSubprocessStopEnabled);
             }
+            if (patch.cliAutoUpdateEnabled !== undefined) {
+                setCliAutoUpdateEnabled(patch.cliAutoUpdateEnabled);
+            }
             void mirrorCliFeatureFlagsToKv(next);
         },
         [
             claudeIdleCompactionEnabled,
             idleSubprocessStopEnabled,
+            cliAutoUpdateEnabled,
             setClaudeIdleCompactionEnabled,
             setIdleSubprocessStopEnabled,
+            setCliAutoUpdateEnabled,
         ],
     );
 
@@ -130,6 +146,18 @@ export default function FeaturesSettingsScreen() {
                         <Switch
                             value={idleSubprocessStopEnabled}
                             onValueChange={(value) => updateCliFlag({ idleSubprocessStopEnabled: value })}
+                        />
+                    }
+                    showChevron={false}
+                />
+                <Item
+                    title={t('settingsFeatures.cliAutoUpdate')}
+                    subtitle={t('settingsFeatures.cliAutoUpdateSubtitle')}
+                    icon={<Ionicons name="cloud-download-outline" size={26} color="#FF9500" />}
+                    rightElement={
+                        <Switch
+                            value={cliAutoUpdateEnabled}
+                            onValueChange={(value) => updateCliFlag({ cliAutoUpdateEnabled: value })}
                         />
                     }
                     showChevron={false}

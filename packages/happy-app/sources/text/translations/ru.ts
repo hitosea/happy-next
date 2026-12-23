@@ -41,7 +41,7 @@ export const ru: TranslationStructure = {
         bannerFailed: 'Не удалось обновить CLI',
         title: 'Обновление CLI',
         changelog: 'Список изменений',
-        impactExecutions: ({ count }: { count: number }) => `Запущенные задачи оркестратора будут прерваны: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `Выполняемые удалённые команды или передачи файлов будут прерваны: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `Открытые терминалы будут закрыты: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Запущенные сессии продолжат работу, их можно обновить позже: ${count}`,
         noPermission: 'У демона нет прав на запись в каталог установки CLI. Выполните на машине:',
@@ -651,6 +651,8 @@ export const ru: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Автосжатие сессий с 1ч-кэшем и контекстом ≥ 200k токенов до истечения',
         idleSubprocessStop: 'Освобождать подпроцесс через 60 мин простоя',
         idleSubprocessStopSubtitle: 'Сохранять сессию онлайн, освобождать память и автоматически возобновлять',
+        cliAutoUpdate: 'Автообновление установленных CLI',
+        cliAutoUpdateSubtitle: 'Автоматически обновлять установленные CLI агентов и Happy CLI на всех подключённых устройствах',
     },
 
     settingsCrossMachine: {

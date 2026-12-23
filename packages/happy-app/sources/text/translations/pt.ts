@@ -30,7 +30,7 @@ export const pt: TranslationStructure = {
         bannerFailed: 'Falha ao atualizar a CLI',
         title: 'Atualizar CLI',
         changelog: 'Notas da versão',
-        impactExecutions: ({ count }: { count: number }) => `Tarefas do orquestrador em execução serão interrompidas: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `Comandos remotos ou transferências em execução serão interrompidos: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `Terminais abertos serão fechados: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Sessões em execução continuam rodando e podem ser atualizadas depois: ${count}`,
         noPermission: 'O daemon não consegue gravar no diretório de instalação da CLI. Execute na máquina:',
@@ -694,6 +694,8 @@ export const pt: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Compactar automaticamente sessões com cache de 1h e ≥ 200k tokens antes de expirar',
         idleSubprocessStop: 'Liberar subprocesso após 60 min inativo',
         idleSubprocessStopSubtitle: 'Manter a sessão online, liberar memória e retomar automaticamente na próxima mensagem',
+        cliAutoUpdate: 'Atualizar CLIs instalados automaticamente',
+        cliAutoUpdateSubtitle: 'Atualiza automaticamente os CLIs de agentes instalados e o Happy CLI em todos os dispositivos conectados',
     },
 
     settingsCrossMachine: {

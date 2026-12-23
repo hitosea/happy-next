@@ -32,7 +32,7 @@ export const zhHant: TranslationStructure = {
         bannerFailed: 'CLI 更新失敗',
         title: '更新 CLI',
         changelog: '查看更新紀錄',
-        impactExecutions: ({ count }: { count: number }) => `正在執行的編排任務將被中斷：${count} 個`,
+        impactExecutions: ({ count }: { count: number }) => `正在執行的遠端命令或傳輸任務將被中斷：${count} 個`,
         impactTerminals: ({ count }: { count: number }) => `開啟的終端將被關閉：${count} 個`,
         impactSessions: ({ count }: { count: number }) => `執行中的工作階段不受影響，之後可單獨更新：${count} 個`,
         noPermission: '守護程序沒有 CLI 安裝目錄的寫入權限，請在機器上執行：',
@@ -693,6 +693,8 @@ export const zhHant: TranslationStructure = {
         claudeIdleCompactionSubtitle: '1h 快取且上下文 ≥ 200k 時在過期前自動壓縮',
         idleSubprocessStop: '閒置 60 分鐘釋放子程序',
         idleSubprocessStopSubtitle: '保持會話在線，閒置後釋放記憶體並在下次自動恢復',
+        cliAutoUpdate: '自動更新已安裝的 CLI',
+        cliAutoUpdateSubtitle: '為所有接入裝置自動更新已安裝的 Agent CLI 及 Happy CLI',
     },
 
     settingsCrossMachine: {

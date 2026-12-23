@@ -30,7 +30,7 @@ export const it: TranslationStructure = {
         bannerFailed: 'Aggiornamento della CLI non riuscito',
         title: 'Aggiorna CLI',
         changelog: 'Note di rilascio',
-        impactExecutions: ({ count }: { count: number }) => `Le attività dell'orchestratore in esecuzione verranno interrotte: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `I comandi remoti o i trasferimenti in esecuzione verranno interrotti: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `I terminali aperti verranno chiusi: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Le sessioni in esecuzione continuano e potranno essere aggiornate in seguito: ${count}`,
         noPermission: 'Il daemon non può scrivere nella cartella di installazione della CLI. Esegui sulla macchina:',
@@ -693,6 +693,8 @@ export const it: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Compatta automaticamente le sessioni con cache 1h e ≥ 200k token prima della scadenza',
         idleSubprocessStop: 'Rilascia sottoprocesso dopo 60 min di inattività',
         idleSubprocessStopSubtitle: 'Mantieni la sessione online, libera memoria e riprendi automaticamente al turno successivo',
+        cliAutoUpdate: 'Aggiorna automaticamente i CLI installati',
+        cliAutoUpdateSubtitle: 'Aggiorna automaticamente i CLI degli agenti installati e Happy CLI su tutti i dispositivi connessi',
     },
 
     settingsCrossMachine: {

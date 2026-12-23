@@ -245,4 +245,51 @@ describe('startCliUpdater', () => {
         expect(last()).toMatchObject({ state: 'failed', targetVersion: '0.13.0' });
         expect(installed).toBe(0);
     });
+
+    it('defers install when requireIdle is set and terminals or executions are active', async () => {
+        activity = { sessions: 2, terminals: 1, executions: 0 };
+        const updater = start();
+        await expect(updater.updateNow({ requireIdle: true })).resolves.toMatchObject({ status: 'busy', reason: 'activity' });
+        expect(env.installs).toBe(0);
+
+        activity = { sessions: 2, terminals: 0, executions: 1 };
+        await expect(updater.updateNow({ requireIdle: true })).resolves.toMatchObject({ status: 'busy', reason: 'activity' });
+        expect(env.installs).toBe(0);
+
+        activity = { sessions: 2, terminals: 0, executions: 0 };
+        await expect(updater.updateNow({ requireIdle: true })).resolves.toMatchObject({ status: 'started', latestVersion: '0.13.0' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(env.installs).toBe(1);
+        expect(installed).toBe(1);
+    });
+
+    it('returns to idle if machine becomes busy while queued behind agent updates with requireIdle', async () => {
+        let agentActive = true;
+        let finishAgents!: () => void;
+        const agentsDone = new Promise<void>((resolve) => {
+            finishAgents = () => {
+                agentActive = false;
+                resolve();
+            };
+        });
+        env.lockFree = false;
+
+        const updater = start({
+            isAgentUpdateActive: () => agentActive,
+            waitForAgentUpdates: () => agentsDone,
+        });
+
+        await expect(updater.updateNow({ requireIdle: true })).resolves.toMatchObject({ status: 'started', latestVersion: '0.13.0' });
+        expect(last()).toMatchObject({ state: 'queued', targetVersion: '0.13.0' });
+
+        // Machine becomes busy before agent updates finish
+        activity = { sessions: 0, terminals: 1, executions: 0 };
+        env.lockFree = true;
+        finishAgents();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(last()).toMatchObject({ state: 'idle', latestVersion: '0.13.0' });
+        expect(env.installs).toBe(0);
+        expect(installed).toBe(0);
+    });
 });

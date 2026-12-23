@@ -180,7 +180,10 @@ function hasUpdate(cli: InstalledCli): boolean {
     return !!cli.version && !!cli.latestVersion && compareVersions(cli.latestVersion, cli.version) > 0;
 }
 
-export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCliStatus[]) => void }) {
+export function startAgentCliUpdater(options: {
+    reportStatus: (statuses: AgentCliStatus[]) => void;
+    onChecked?: () => void;
+}) {
     const installed = new Map<ModelListingAgent, InstalledCli>();
     const phases = new Map<ModelListingAgent, Phase>();
     const queue: ModelListingAgent[] = [];
@@ -254,6 +257,7 @@ export function startAgentCliUpdater(options: { reportStatus: (statuses: AgentCl
                 checkedAt = Date.now();
                 lookupFailed = [...installed.values()].some((cli) => !cli.latestVersion);
                 publish();
+                options.onChecked?.();
                 return statuses();
             })
             .finally(() => {

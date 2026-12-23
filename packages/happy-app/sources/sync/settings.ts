@@ -88,9 +88,10 @@ export const SettingsSchema = z.object({
     lastUsedSessionMcpDooTask: z.boolean().describe('Whether DooTask MCP was enabled in the last normal session'),
     lastUsedSessionMcpGitHub: z.boolean().describe('Whether GitHub MCP was enabled in the last normal session'),
     lastUsedSessionMcpIds: z.array(z.string()).describe('Enabled customMcpServers IDs from the last session'),
-    // CLI runtime feature flags (default ON, synced to happy-cli via KV mirror)
+    // CLI runtime feature flags (synced to happy-cli via KV mirror)
     claudeIdleCompactionEnabled: z.boolean().describe('Auto-compact idle Claude 1h prompt-cache sessions (>=200k tokens) at 54 minutes'),
     idleSubprocessStopEnabled: z.boolean().describe('Release idle inner agent subprocesses after 60 minutes while keeping sessions online'),
+    cliAutoUpdateEnabled: z.boolean().describe('Automatically update installed agent CLIs and Happy CLI across all connected devices (defaults to off)'),
     // User-defined global & repository quick prompt / terminal command templates (E2E encrypted)
     quickCommands: QuickCommandsListSchema.describe('User-defined global and repository quick prompt and terminal command templates'),
     // Per-project Happy-managed preferences keyed by <machineId>:<normalizedPath> (E2E encrypted)
@@ -159,6 +160,7 @@ export const settingsDefaults: Settings = {
     lastUsedSessionMcpIds: [],
     claudeIdleCompactionEnabled: true,
     idleSubprocessStopEnabled: true,
+    cliAutoUpdateEnabled: false,
     quickCommands: [],
     projectSettings: {},
     crossMachinePolicy: {

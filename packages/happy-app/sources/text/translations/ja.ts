@@ -33,7 +33,7 @@ export const ja: TranslationStructure = {
         bannerFailed: 'CLI のアップデートに失敗しました',
         title: 'CLI をアップデート',
         changelog: 'リリースノート',
-        impactExecutions: ({ count }: { count: number }) => `実行中のオーケストレータータスクが中断されます：${count} 件`,
+        impactExecutions: ({ count }: { count: number }) => `実行中のリモートコマンドまたは転送が中断されます：${count} 件`,
         impactTerminals: ({ count }: { count: number }) => `開いているターミナルが閉じられます：${count} 件`,
         impactSessions: ({ count }: { count: number }) => `実行中のセッションはそのまま動作し、後でアップデートできます：${count} 件`,
         noPermission: 'デーモンに CLI のインストール先への書き込み権限がありません。マシンで次を実行してください：',
@@ -694,6 +694,8 @@ export const ja: TranslationStructure = {
         claudeIdleCompactionSubtitle: '1時間キャッシュかつコンテキスト ≥ 200k のとき期限前に自動圧縮',
         idleSubprocessStop: '60分アイドルでサブプロセス解放',
         idleSubprocessStopSubtitle: 'セッションをオンラインに保ちつつメモリを解放し、次回自動復帰',
+        cliAutoUpdate: 'インストール済み CLI の自動更新',
+        cliAutoUpdateSubtitle: '接続中のすべてのデバイスでインストール済みの Agent CLI と Happy CLI を自動更新',
     },
 
     settingsCrossMachine: {

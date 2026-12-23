@@ -48,6 +48,11 @@ export type MachineActivity = {
     executions: number;
 };
 
+/** Whether restarting the daemon will avoid interrupting remote executions or non-tmux terminals. */
+export function isMachineIdleForCliRestart(activity: MachineActivity): boolean {
+    return activity.executions === 0 && activity.terminals === 0;
+}
+
 export type UpdateNowResult = {
     status: 'started' | 'up-to-date' | 'busy' | 'unsupported' | 'check-failed';
     reason?: string;
@@ -81,6 +86,8 @@ export function startCliUpdater(options: {
     reportStatus: (status: CliUpdateStatus) => void;
     /** The new version is on disk: restart on it */
     onInstalled: () => void;
+    /** Called after a version lookup finishes */
+    onChecked?: () => void;
     /** Whether agent CLI updates are currently active in this daemon */
     isAgentUpdateActive?: () => boolean;
     /** Resolves once in-flight agent CLI updates finish and release the update lock */
@@ -124,6 +131,7 @@ export function startCliUpdater(options: {
                 checkedAt = Date.now();
                 publish();
             }
+            options.onChecked?.();
             return fetched;
         }).finally(() => {
             inflight = null;
@@ -153,13 +161,28 @@ export function startCliUpdater(options: {
         options.onInstalled();
     };
 
-    const waitAndInstall = async (targetVersion: string, support: Extract<AutoUpdateSupport, { supported: true }>) => {
+    const isIdle = () => isMachineIdleForCliRestart(options.getActivity());
+    const deferToIdle = () => {
+        phase = { state: 'idle' };
+        busy = false;
+        publish();
+    };
+
+    const waitAndInstall = async (
+        targetVersion: string,
+        support: Extract<AutoUpdateSupport, { supported: true }>,
+        requireIdle: boolean,
+    ) => {
         try {
             let release: (() => Promise<void>) | null = null;
             while (!stopped) {
                 if (options.isAgentUpdateActive?.()) {
                     await options.waitForAgentUpdates?.();
                     if (stopped) return;
+                }
+                if (requireIdle && !isIdle()) {
+                    deferToIdle();
+                    return;
                 }
                 release = await acquireUpdateLock();
                 if (release) break;
@@ -171,6 +194,11 @@ export function startCliUpdater(options: {
             }
             if (stopped || !release) {
                 if (release) await release();
+                return;
+            }
+            if (requireIdle && !isIdle()) {
+                await release();
+                deferToIdle();
                 return;
             }
             phase = { state: 'installing', targetVersion };
@@ -207,9 +235,13 @@ export function startCliUpdater(options: {
             };
         },
         /** Install the latest version now; the daemon then restarts on it */
-        updateNow: async (): Promise<UpdateNowResult> => {
+        updateNow: async (updateOptions?: { requireIdle?: boolean }): Promise<UpdateNowResult> => {
+            const requireIdle = updateOptions?.requireIdle === true;
             if (busy) {
                 return { status: 'busy' };
+            }
+            if (requireIdle && !isIdle()) {
+                return { status: 'busy', reason: 'activity' };
             }
             // Claimed before the first await, so a second request sees it
             busy = true;
@@ -225,10 +257,13 @@ export function startCliUpdater(options: {
                 if (compareVersions(fetched, currentVersion) <= 0) {
                     return { status: 'up-to-date', latestVersion: fetched };
                 }
+                if (requireIdle && !isIdle()) {
+                    return { status: 'busy', reason: 'activity' };
+                }
                 if (options.isAgentUpdateActive?.()) {
                     phase = { state: 'queued', targetVersion: fetched };
                     publish();
-                    void waitAndInstall(fetched, support);
+                    void waitAndInstall(fetched, support, requireIdle);
                     return { status: 'started', latestVersion: fetched };
                 }
                 const release = await acquireUpdateLock();
@@ -236,10 +271,14 @@ export function startCliUpdater(options: {
                     if (options.isAgentUpdateActive?.()) {
                         phase = { state: 'queued', targetVersion: fetched };
                         publish();
-                        void waitAndInstall(fetched, support);
+                        void waitAndInstall(fetched, support, requireIdle);
                         return { status: 'started', latestVersion: fetched };
                     }
                     return { status: 'busy' };
+                }
+                if (requireIdle && !isIdle()) {
+                    await release();
+                    return { status: 'busy', reason: 'activity' };
                 }
                 phase = { state: 'installing', targetVersion: fetched };
                 publish();

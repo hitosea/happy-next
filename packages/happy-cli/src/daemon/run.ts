@@ -33,6 +33,8 @@ import { getEnvironmentInfo } from '@/ui/doctor';
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI';
 import { startCliUpdater } from './cliUpdater';
 import { startAgentCliUpdater } from './agentCliUpdater';
+import { createAutoUpdateCoordinator } from './autoUpdateCoordinator';
+import { getCliRuntimeFeatureFlags } from '@/api/accountFeatureFlags';
 import { isDebug } from '@/utils/env';
 import { writeDaemonState, DaemonLocallyPersistedState, readDaemonState, acquireDaemonLock, releaseDaemonLock, readSettings } from '@/persistence';
 
@@ -1396,31 +1398,59 @@ export async function startDaemon(): Promise<void> {
       process.exit(0);
     };
 
-    // Check the installed agent CLIs for updates; these too install only when asked for from the app
+    const getMachineActivity = () => ({
+      sessions: pidToTrackedSession.size,
+      terminals: machineClient.terminalsLostOnRestart,
+      executions: (shellExecutor?.liveExecutionIds().length ?? 0) + (transferExecutor?.liveExecutionIds().length ?? 0),
+    });
+
+    let autoUpdateCoordinator: ReturnType<typeof createAutoUpdateCoordinator> | null = null;
+
+    // Check the installed agent CLIs for updates; installs happen on request or when global CLI auto-update is enabled
     const agentCliUpdater = startAgentCliUpdater({
       reportStatus: (agentClis) => {
+        autoUpdateCoordinator?.onAgentStatuses(agentClis);
         machineClient.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', agentClis })).catch((error) => {
           logger.debug('[DAEMON RUN] Failed to report agent CLI update status', error);
         });
       },
+      onChecked: () => autoUpdateCoordinator?.onChecked(),
     });
 
-    // Check for new CLI releases; installs happen when asked for from the app
+    // Check for new CLI releases; installs happen on request or when global CLI auto-update is enabled and the daemon is idle
     const cliUpdater = startCliUpdater({
-      getActivity: () => ({
-        sessions: pidToTrackedSession.size,
-        terminals: machineClient.terminalsLostOnRestart,
-        executions: (shellExecutor?.liveExecutionIds().length ?? 0) + (transferExecutor?.liveExecutionIds().length ?? 0),
-      }),
+      getActivity: getMachineActivity,
       reportStatus: (cliUpdate) => {
+        autoUpdateCoordinator?.onHappyStatus(cliUpdate);
         machineClient.updateDaemonState((state) => ({ ...state, status: state?.status ?? 'offline', cliUpdate })).catch((error) => {
           logger.debug('[DAEMON RUN] Failed to report CLI update status', error);
         });
       },
+      onChecked: () => autoUpdateCoordinator?.onChecked(),
       onInstalled: () => void handOverToInstalledVersion(),
       isAgentUpdateActive: agentCliUpdater.isBusy,
       waitForAgentUpdates: agentCliUpdater.waitUntilIdle,
     });
+
+    autoUpdateCoordinator = createAutoUpdateCoordinator({
+      initialEnabled: false,
+      currentCliVersion: configuration.currentCliVersion,
+      getActivity: getMachineActivity,
+      checkAgentClis: agentCliUpdater.check,
+      checkHappyCli: cliUpdater.check,
+      updateAgentCli: agentCliUpdater.updateNow,
+      updateHappyCli: cliUpdater.updateNow,
+    });
+
+    const syncAutoUpdateFlag = async (forceRefresh: boolean): Promise<boolean> => {
+      try {
+        const flags = await getCliRuntimeFeatureFlags(credentials.token, { forceRefresh });
+        return autoUpdateCoordinator?.setEnabled(flags.cliAutoUpdateEnabled) ?? false;
+      } catch (error) {
+        logger.debug('[DAEMON RUN] Failed to refresh CLI runtime feature flags', error);
+        return false;
+      }
+    };
 
     // Scan local agent logs and sync hourly usage buckets to the server
     const usageSyncer = new UsageSyncer({
@@ -1560,7 +1590,7 @@ export async function startDaemon(): Promise<void> {
         ],
         daemonStartedAt,
       }), Date.now() + ORCHESTRATOR_RECONCILE_DEADLINE_MS),
-      updateCli: cliUpdater.updateNow,
+      updateCli: () => cliUpdater.updateNow(),
       checkCliUpdate: async (maxAgeMs) => {
         const [result, agentClis] = await Promise.all([cliUpdater.check(maxAgeMs), agentCliUpdater.check(maxAgeMs)]);
         return { ...result, agentClis };
@@ -1588,6 +1618,9 @@ export async function startDaemon(): Promise<void> {
 
     // Connect to server
     machineClient.connect();
+
+    // Load global CLI runtime feature flags (e.g. cliAutoUpdateEnabled) on startup
+    void syncAutoUpdateFlag(true);
 
     // Backfill local agent usage logs shortly after startup, then incrementally every 5 minutes
     const usageInitialSyncTimer = setTimeout(() => {
@@ -1682,6 +1715,12 @@ export async function startDaemon(): Promise<void> {
         requestShutdown('exception', 'A different daemon was started without killing us. We should kill ourselves.')
       }
 
+      // Refresh global CLI runtime feature flags and re-check deferred auto-updates once idle
+      const justEnabled = await syncAutoUpdateFlag(heartbeatIntervalMs >= 30_000);
+      if (!justEnabled && autoUpdateCoordinator?.hasPendingHappyUpdate()) {
+        void autoUpdateCoordinator.evaluate();
+      }
+
       // Heartbeat
       try {
         const updatedState: DaemonLocallyPersistedState = {
@@ -1708,6 +1747,7 @@ export async function startDaemon(): Promise<void> {
     const cleanupAndShutdown = async (source: 'happy-app' | 'happy-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
       logger.debug(`[DAEMON RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
 
+      autoUpdateCoordinator?.stop();
       cliUpdater.stop();
       agentCliUpdater.stop();
       scheduledTaskExecutor?.stopAll();

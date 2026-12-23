@@ -41,7 +41,7 @@ export const pl: TranslationStructure = {
         bannerFailed: 'Aktualizacja CLI nie powiodła się',
         title: 'Aktualizacja CLI',
         changelog: 'Informacje o wydaniu',
-        impactExecutions: ({ count }: { count: number }) => `Uruchomione zadania orkiestratora zostaną przerwane: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `Uruchomione polecenia zdalne lub transfery zostaną przerwane: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `Otwarte terminale zostaną zamknięte: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Uruchomione sesje działają dalej i można je zaktualizować później: ${count}`,
         noPermission: 'Demon nie może zapisywać w katalogu instalacji CLI. Uruchom na maszynie:',
@@ -705,6 +705,8 @@ export const pl: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Automatycznie kompaktuj sesje z 1h pamięcią podręczną i ≥ 200k tokenów przed wygaśnięciem',
         idleSubprocessStop: 'Zwolnij podproces po 60 min bezczynności',
         idleSubprocessStopSubtitle: 'Utrzymuj sesję online, zwolnij pamięć i automatycznie wznów przy kolejnej wiadomości',
+        cliAutoUpdate: 'Automatycznie aktualizuj zainstalowane CLI',
+        cliAutoUpdateSubtitle: 'Automatycznie aktualizuj zainstalowane CLI agentów i Happy CLI na wszystkich podłączonych urządzeniach',
     },
 
     settingsCrossMachine: {

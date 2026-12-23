@@ -30,7 +30,7 @@ export const en = {
         bannerFailed: 'CLI update failed',
         title: 'Update CLI',
         changelog: 'Release notes',
-        impactExecutions: ({ count }: { count: number }) => `Running orchestrator tasks will be interrupted: ${count}`,
+        impactExecutions: ({ count }: { count: number }) => `Running remote commands or transfers will be interrupted: ${count}`,
         impactTerminals: ({ count }: { count: number }) => `Open terminals will be closed: ${count}`,
         impactSessions: ({ count }: { count: number }) => `Running sessions keep running and can be upgraded later: ${count}`,
         noPermission: 'The daemon cannot write to the CLI\'s install directory. Run this on the machine:',
@@ -703,6 +703,8 @@ export const en = {
         claudeIdleCompactionSubtitle: 'Auto-compact 1h-cache sessions with ≥ 200k tokens before expiry',
         idleSubprocessStop: 'Release Subprocess After 60-Min Idle',
         idleSubprocessStopSubtitle: 'Keep session online, free memory while idle, and auto-resume next turn',
+        cliAutoUpdate: 'Auto-Update Installed CLIs',
+        cliAutoUpdateSubtitle: 'Automatically update installed agent CLIs and Happy CLI across all connected devices',
     },
 
     settingsCrossMachine: {
