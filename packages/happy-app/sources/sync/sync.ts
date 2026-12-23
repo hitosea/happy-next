@@ -4594,10 +4594,22 @@ class Sync {
     private fetchMessagesV3 = async (sessionId: string) => {
         if (!this.credentials) return;
 
-        const encryption = this.encryption.getSessionEncryption(sessionId);
+        let encryption = this.encryption.getSessionEncryption(sessionId);
         if (!encryption) {
-            log.log(`💬 fetchMessagesV3: Session encryption not ready for ${sessionId}, will retry`);
-            throw new Error(`Session encryption not ready for ${sessionId}`);
+            log.log(`💬 fetchMessagesV3: Session encryption not ready for ${sessionId}, refreshing sessions`);
+            await this.sessionsSync.invalidateAndAwait();
+            if (!this.credentials) return;
+            encryption = this.encryption.getSessionEncryption(sessionId);
+            if (!encryption) {
+                await this.sharedSessionsSync.invalidateAndAwait();
+                if (!this.credentials) return;
+                encryption = this.encryption.getSessionEncryption(sessionId);
+            }
+            if (!encryption) {
+                // Session was likely deleted or share access was revoked; stop retrying instead of looping forever.
+                log.log(`💬 fetchMessagesV3: Session encryption still unavailable for ${sessionId} after refresh, skipping`);
+                return;
+            }
         }
 
         const controller = new AbortController();
@@ -5267,7 +5279,14 @@ class Sync {
                 // Get session encryption
                 const sessionEncryption = this.encryption.getSessionEncryption(sessionId);
                 if (!sessionEncryption) {
-                    console.error(`Session encryption not found for ${sessionId} - this should never happen`);
+                    // Session may already exist in store (e.g. restored from disk cache) before
+                    // encryption keys finish syncing. Trigger a refresh instead of erroring.
+                    log.log(`🔄 update-session: Session encryption not ready for ${sessionId}, refreshing sessions`);
+                    if (isShared) {
+                        this.sharedSessionsSync.invalidate();
+                    } else {
+                        this.sessionsSync.invalidate();
+                    }
                     return;
                 }
 
@@ -5773,9 +5792,12 @@ class Sync {
 
         // Get encryption
         const encryption = this.encryption.getSessionEncryption(sessionId);
-        if (!encryption) { // Should never happen
-            console.error(`Session ${sessionId} not found`);
-            this.sessionsSync.invalidate(); // Just fetch sessions again
+        if (!encryption) {
+            // Session encryption may not be initialized yet (e.g. newly created session before
+            // fetchSessions finishes, restored cache during cold start, or an in-flight message
+            // for a deleted session). Refresh sessions and let fetchMessagesV3 catch up if valid.
+            log.log(`💬 applyNewMessageUpdates: Session encryption not ready for ${sessionId}, refreshing sessions`);
+            this.sessionsSync.invalidate();
             return;
         }
 

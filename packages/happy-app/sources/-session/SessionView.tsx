@@ -89,7 +89,7 @@ import { getSessionCliUpgrade } from '@/utils/cliUpdate';
 import { log } from '@/log';
 import { Ionicons } from '@expo/vector-icons';
 import { useHeaderHeight as useNavigationHeaderHeight } from '@react-navigation/elements';
-import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation, useNavigationState } from '@react-navigation/native';
 import { Stack, useRouter } from 'expo-router';
 import * as React from 'react';
 import { useMemo } from 'react';
@@ -154,6 +154,11 @@ export const SessionView = React.memo((props: { id: string }) => {
             router.replace('/');
         }
     }, [navigation, router]);
+
+    // Subscribe to navigator stack state so a phone session opened at the root of the stack
+    // (canGoBack === false) still exposes a fallback back button to return to the session list.
+    const canGoBack = useNavigationState(() => navigation.canGoBack());
+    const showFallbackBackButton = Platform.OS === 'web' || (!canGoBack && !isTablet);
 
     const parentSessionId = session?.parentSessionId ?? session?.metadata?.subsession?.parentSessionId ?? null;
     const parentSession = useSession(parentSessionId ?? '');
@@ -386,7 +391,7 @@ export const SessionView = React.memo((props: { id: string }) => {
         ),
         headerSubtitle: shouldUseTransparentNativeHeader ? headerProps.subtitle : undefined,
         headerSubtitleColor: shouldUseTransparentNativeHeader ? headerSubtitleColor : undefined,
-        headerLeft: Platform.OS === 'web' ? () => (
+        headerLeft: showFallbackBackButton ? () => (
             <HeaderBackButton
                 tintColor={headerTintColor}
                 onPress={handleBackPress}
@@ -453,7 +458,7 @@ export const SessionView = React.memo((props: { id: string }) => {
         ] : undefined,
     }), [
         shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, useIosSplitHeaderRight, headerProps, leftAlignTitleWidth,
-        headerTitleWidth, headerSubtitleColor, headerTintColor, handleBackPress, hasSession,
+        headerTitleWidth, headerSubtitleColor, headerTintColor, showFallbackBackButton, handleBackPress, hasSession,
         headerNewSession, hasIdleBackgroundTasks, handleToggleBackgroundTasks, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
         togglingSubsessionAutoCallback, handleSubsessionLinkPress, headerMenu, openHeaderMenu,
     ]);

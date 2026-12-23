@@ -557,6 +557,15 @@ function NewSessionWizard() {
 
     const supportsImages = agentType === 'claude' || agentType === 'gemini' || agentType === 'codex' || agentType === 'qoder' || agentType === 'antigravity' || agentType === 'deepseek';
     const isFocused = useIsFocused();
+    const isMountedRef = React.useRef(true);
+    const isFocusedRef = React.useRef(isFocused);
+    isFocusedRef.current = isFocused;
+    React.useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
 
     // What another app shared, when the share-target page sent it to a new session
     useSharedContentIntake({
@@ -1360,15 +1369,19 @@ function NewSessionWizard() {
                     });
                 }
 
-                if (isEditing && router.canGoBack()) {
-                    router.back();
-                } else {
-                    router.replace(`/scheduled-tasks/${saved.id}`);
+                if (isMountedRef.current && isFocusedRef.current) {
+                    if (isEditing && router.canGoBack()) {
+                        router.back();
+                    } else {
+                        router.replace(`/scheduled-tasks/${saved.id}`);
+                    }
                 }
             } catch (error) {
                 Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
             } finally {
-                setIsCreating(false);
+                if (isMountedRef.current) {
+                    setIsCreating(false);
+                }
             }
             return;
         }
@@ -1589,11 +1602,15 @@ function NewSessionWizard() {
                     fileAttachments.clearFiles();
                 }
 
-                router.replace(`/session/${result.sessionId}`, {
-                    dangerouslySingular() {
-                        return 'session'
-                    },
-                });
+                if (isMountedRef.current && isFocusedRef.current) {
+                    router.replace(`/session/${result.sessionId}`, {
+                        dangerouslySingular() {
+                            return 'session'
+                        },
+                    });
+                } else {
+                    showToast(t('newSession.sessionStarted'));
+                }
             } else {
                 throw new Error('Session spawning failed - no session ID returned.');
             }
@@ -1604,7 +1621,9 @@ function NewSessionWizard() {
                 errorMessage = error.message || errorMessage;
             }
             Modal.alert(t('common.error'), errorMessage);
-            setIsCreating(false);
+            if (isMountedRef.current) {
+                setIsCreating(false);
+            }
         }
     }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, boundReuseSessionId, linkedDooTaskContext, dooTaskActionsDraft, currentProjectManagedSettings, projectDefaultPermissionMode, projectDefaultModelMode, isDooTaskTaskEntry, isDootaskConnected, isGitHubConnected, dootaskProfile, auth.credentials, effectiveDooTaskMcpEnabled, effectiveGitHubMcpEnabled, mcpDraft.dootaskEnabled, mcpDraft.githubEnabled, mcpDraft.enabledCustomIds, lastUsedSessionMcpDooTask, lastUsedSessionMcpGitHub, lastUsedSessionMcpIds, customMcpServers]);
 
