@@ -29,18 +29,20 @@ describe('accountFeatureFlags', () => {
         expect(DEFAULT_CLI_RUNTIME_FEATURE_FLAGS).toEqual({
             claudeIdleCompactionEnabled: true,
             idleSubprocessStopEnabled: true,
+            idleSessionHibernateEnabled: true,
             cliAutoUpdateEnabled: false,
         });
         expect(await getCliRuntimeFeatureFlags(null)).toEqual(DEFAULT_CLI_RUNTIME_FEATURE_FLAGS);
         expect(getCachedCliRuntimeFeatureFlags(undefined)).toEqual(DEFAULT_CLI_RUNTIME_FEATURE_FLAGS);
     });
 
-    it('parses cliAutoUpdateEnabled from KV and falls back safely when omitted or invalid', async () => {
+    it('parses runtime feature flags from KV and falls back safely when omitted or invalid', async () => {
         mockedAxiosGet.mockResolvedValueOnce({
             data: {
                 value: encodeKv({
                     claudeIdleCompactionEnabled: false,
                     idleSubprocessStopEnabled: true,
+                    idleSessionHibernateEnabled: false,
                     cliAutoUpdateEnabled: true,
                 }),
             },
@@ -50,10 +52,11 @@ describe('accountFeatureFlags', () => {
         expect(enabledFlags).toEqual({
             claudeIdleCompactionEnabled: false,
             idleSubprocessStopEnabled: true,
+            idleSessionHibernateEnabled: false,
             cliAutoUpdateEnabled: true,
         });
 
-        // Omitted cliAutoUpdateEnabled (older app KV payload) defaults to false
+        // Omitted fields in older app KV payload fall back to defaults
         mockedAxiosGet.mockResolvedValueOnce({
             data: {
                 value: encodeKv({
@@ -69,6 +72,7 @@ describe('accountFeatureFlags', () => {
         expect(legacyFlags).toEqual({
             claudeIdleCompactionEnabled: true,
             idleSubprocessStopEnabled: false,
+            idleSessionHibernateEnabled: true,
             cliAutoUpdateEnabled: false,
         });
 
@@ -76,6 +80,7 @@ describe('accountFeatureFlags', () => {
         mockedAxiosGet.mockResolvedValueOnce({
             data: {
                 value: encodeKv({
+                    idleSessionHibernateEnabled: 'no',
                     cliAutoUpdateEnabled: 'yes',
                 }),
             },
@@ -84,6 +89,7 @@ describe('accountFeatureFlags', () => {
             forceRefresh: true,
             serverUrl: 'https://example.test',
         });
+        expect(invalidFlags.idleSessionHibernateEnabled).toBe(true);
         expect(invalidFlags.cliAutoUpdateEnabled).toBe(false);
     });
 

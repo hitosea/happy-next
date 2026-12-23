@@ -1117,12 +1117,12 @@ export async function runDeepSeek(opts: {
 
   const idleHibernate = new IdleSessionHibernateController({
     eligible: opts.startedBy === 'daemon',
-    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
     canHibernate: () =>
       !shouldExit &&
       !isProcessingMessage &&
       messageQueue.size() === 0 &&
-      deepSeekBackend === null,
+      Boolean(deepSeekBackend?.getSessionId() ?? deepSeekSessionId),
     canRestartInPlace: () =>
       !shouldExit &&
       !isProcessingMessage &&
@@ -1183,6 +1183,8 @@ export async function runDeepSeek(opts: {
         closeSteerBridge();
         await previous.dispose();
       });
+    },
+    onAfterIdle: () => {
       idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[DeepSeek] ${m}`),

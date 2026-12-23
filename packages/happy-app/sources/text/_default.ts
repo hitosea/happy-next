@@ -703,6 +703,8 @@ export const en = {
         claudeIdleCompactionSubtitle: 'Auto-compact 1h-cache sessions with ≥ 200k tokens before expiry',
         idleSubprocessStop: 'Release Subprocess After 60-Min Idle',
         idleSubprocessStopSubtitle: 'Keep session online, free memory while idle, and auto-resume next turn',
+        idleSessionHibernate: 'Hibernate Session After 90-Min Idle',
+        idleSessionHibernateSubtitle: 'Release the session process to save memory and auto-wake on your next message',
         cliAutoUpdate: 'Auto-Update Installed CLIs',
         cliAutoUpdateSubtitle: 'Automatically update installed agent CLIs and Happy CLI across all connected devices',
     },

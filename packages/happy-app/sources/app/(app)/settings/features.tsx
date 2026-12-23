@@ -16,6 +16,7 @@ const CLI_RUNTIME_FEATURE_FLAGS_KV_KEY = 'cli_runtime_feature_flags';
 interface CliRuntimeFeatureFlagsPayload {
     claudeIdleCompactionEnabled: boolean;
     idleSubprocessStopEnabled: boolean;
+    idleSessionHibernateEnabled: boolean;
     cliAutoUpdateEnabled: boolean;
 }
 
@@ -42,9 +43,7 @@ async function writeCliFeatureFlagsToKv(flags: CliRuntimeFeatureFlagsPayload): P
         }
         const json = JSON.stringify({
             v: 1,
-            claudeIdleCompactionEnabled: flags.claudeIdleCompactionEnabled,
-            idleSubprocessStopEnabled: flags.idleSubprocessStopEnabled,
-            cliAutoUpdateEnabled: flags.cliAutoUpdateEnabled,
+            ...flags,
             updatedAt: Date.now(),
         });
         const encoded = encodeBase64(new TextEncoder().encode(json));
@@ -77,6 +76,7 @@ export default function FeaturesSettingsScreen() {
     const [agentInputEnterToSend, setAgentInputEnterToSend] = useSettingMutable('agentInputEnterToSend');
     const [claudeIdleCompactionEnabled, setClaudeIdleCompactionEnabled] = useSettingMutable('claudeIdleCompactionEnabled');
     const [idleSubprocessStopEnabled, setIdleSubprocessStopEnabled] = useSettingMutable('idleSubprocessStopEnabled');
+    const [idleSessionHibernateEnabled, setIdleSessionHibernateEnabled] = useSettingMutable('idleSessionHibernateEnabled');
     const [cliAutoUpdateEnabled, setCliAutoUpdateEnabled] = useSettingMutable('cliAutoUpdateEnabled');
 
     const updateCliFlag = React.useCallback(
@@ -84,6 +84,7 @@ export default function FeaturesSettingsScreen() {
             const next: CliRuntimeFeatureFlagsPayload = {
                 claudeIdleCompactionEnabled: patch.claudeIdleCompactionEnabled ?? claudeIdleCompactionEnabled,
                 idleSubprocessStopEnabled: patch.idleSubprocessStopEnabled ?? idleSubprocessStopEnabled,
+                idleSessionHibernateEnabled: patch.idleSessionHibernateEnabled ?? idleSessionHibernateEnabled,
                 cliAutoUpdateEnabled: patch.cliAutoUpdateEnabled ?? cliAutoUpdateEnabled,
             };
             if (patch.claudeIdleCompactionEnabled !== undefined) {
@@ -91,6 +92,9 @@ export default function FeaturesSettingsScreen() {
             }
             if (patch.idleSubprocessStopEnabled !== undefined) {
                 setIdleSubprocessStopEnabled(patch.idleSubprocessStopEnabled);
+            }
+            if (patch.idleSessionHibernateEnabled !== undefined) {
+                setIdleSessionHibernateEnabled(patch.idleSessionHibernateEnabled);
             }
             if (patch.cliAutoUpdateEnabled !== undefined) {
                 setCliAutoUpdateEnabled(patch.cliAutoUpdateEnabled);
@@ -100,9 +104,11 @@ export default function FeaturesSettingsScreen() {
         [
             claudeIdleCompactionEnabled,
             idleSubprocessStopEnabled,
+            idleSessionHibernateEnabled,
             cliAutoUpdateEnabled,
             setClaudeIdleCompactionEnabled,
             setIdleSubprocessStopEnabled,
+            setIdleSessionHibernateEnabled,
             setCliAutoUpdateEnabled,
         ],
     );
@@ -146,6 +152,18 @@ export default function FeaturesSettingsScreen() {
                         <Switch
                             value={idleSubprocessStopEnabled}
                             onValueChange={(value) => updateCliFlag({ idleSubprocessStopEnabled: value })}
+                        />
+                    }
+                    showChevron={false}
+                />
+                <Item
+                    title={t('settingsFeatures.idleSessionHibernate')}
+                    subtitle={t('settingsFeatures.idleSessionHibernateSubtitle')}
+                    icon={<Ionicons name="moon-outline" size={26} color="#AF52DE" />}
+                    rightElement={
+                        <Switch
+                            value={idleSessionHibernateEnabled}
+                            onValueChange={(value) => updateCliFlag({ idleSessionHibernateEnabled: value })}
                         />
                     }
                     showChevron={false}

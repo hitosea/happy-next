@@ -693,6 +693,8 @@ export const zhHant: TranslationStructure = {
         claudeIdleCompactionSubtitle: '1h 快取且上下文 ≥ 200k 時在過期前自動壓縮',
         idleSubprocessStop: '閒置 60 分鐘釋放子程序',
         idleSubprocessStopSubtitle: '保持會話在線，閒置後釋放記憶體並在下次自動恢復',
+        idleSessionHibernate: '閒置 90 分鐘休眠會話程序',
+        idleSessionHibernateSubtitle: '釋放外層會話程序以節省記憶體，下次發訊息自動原地喚醒',
         cliAutoUpdate: '自動更新已安裝的 CLI',
         cliAutoUpdateSubtitle: '為所有接入裝置自動更新已安裝的 Agent CLI 及 Happy CLI',
     },

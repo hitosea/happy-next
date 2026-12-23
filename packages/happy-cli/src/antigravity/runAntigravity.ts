@@ -1030,12 +1030,12 @@ export async function runAntigravity(opts: {
   let idleResumeSessionId: string | undefined;
   const idleHibernate = new IdleSessionHibernateController({
     eligible: opts.startedBy === 'daemon',
-    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
     canHibernate: () =>
       !shouldExit &&
       !isProcessingMessage &&
       messageQueue.size() === 0 &&
-      antigravityBackend === null,
+      Boolean(antigravityBackend?.getSessionId() ?? idleResumeSessionId),
     canRestartInPlace: () =>
       !shouldExit &&
       !isProcessingMessage &&
@@ -1094,6 +1094,8 @@ export async function runAntigravity(opts: {
       antigravityBackend = null;
       appliedSystemPrompt = undefined;
       await live.dispose();
+    },
+    onAfterIdle: () => {
       idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[Antigravity] ${m}`),

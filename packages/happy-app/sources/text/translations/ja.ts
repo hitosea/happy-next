@@ -694,6 +694,8 @@ export const ja: TranslationStructure = {
         claudeIdleCompactionSubtitle: '1時間キャッシュかつコンテキスト ≥ 200k のとき期限前に自動圧縮',
         idleSubprocessStop: '60分アイドルでサブプロセス解放',
         idleSubprocessStopSubtitle: 'セッションをオンラインに保ちつつメモリを解放し、次回自動復帰',
+        idleSessionHibernate: '90分アイドルでセッションプロセスを休止',
+        idleSessionHibernateSubtitle: '外側のセッションプロセスを解放してメモリを節約し、次のメッセージで自動復帰',
         cliAutoUpdate: 'インストール済み CLI の自動更新',
         cliAutoUpdateSubtitle: '接続中のすべてのデバイスでインストール済みの Agent CLI と Happy CLI を自動更新',
     },

@@ -25,6 +25,8 @@ export interface IdleSubprocessControllerOptions {
     isEnabled: () => Promise<boolean>;
     canStop: () => boolean;
     onIdleStop: () => Promise<void> | void;
+    /** Optional hook invoked after the 60m idle checkpoint completes (whether stopped or skipped), unless disarmed/disposed in flight. */
+    onAfterIdle?: () => void;
     onLog?: (message: string) => void;
 }
 
@@ -32,6 +34,7 @@ export class IdleSubprocessController {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private disposed = false;
     private stopping = false;
+    private generation = 0;
     private readonly idleMs: number;
 
     constructor(private readonly opts: IdleSubprocessControllerOptions) {
@@ -41,14 +44,16 @@ export class IdleSubprocessController {
     arm(): void {
         this.disarm();
         if (this.disposed || this.idleMs <= 0) return;
+        const gen = this.generation;
         this.timer = setTimeout(() => {
             this.timer = null;
-            void this.fire();
+            void this.fire(gen);
         }, this.idleMs);
         this.timer.unref?.();
     }
 
     disarm(): void {
+        this.generation += 1;
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = null;
@@ -60,26 +65,27 @@ export class IdleSubprocessController {
         this.disarm();
     }
 
-    private async fire(): Promise<void> {
-        if (this.disposed || this.stopping) return;
+    private async fire(gen: number): Promise<void> {
+        if (this.disposed || this.stopping || gen !== this.generation) return;
         const enabled = await this.opts.isEnabled().catch(() => true);
-        if (!enabled || this.disposed) {
+        if (this.disposed || gen !== this.generation) return;
+        if (!enabled) {
             this.opts.onLog?.('[idleSubprocessStop] Skipped: disabled in /settings/features');
-            return;
+        } else if (this.opts.canStop()) {
+            this.stopping = true;
+            try {
+                this.opts.onLog?.(`[idleSubprocessStop] Releasing idle inner subprocess after ${Math.round(this.idleMs / 60_000)}m`);
+                await this.opts.onIdleStop();
+            } catch (error) {
+                this.opts.onLog?.(
+                    `[idleSubprocessStop] Failed to stop idle subprocess: ${error instanceof Error ? error.message : String(error)}`,
+                );
+            } finally {
+                this.stopping = false;
+            }
         }
-        if (!this.opts.canStop()) {
-            return;
-        }
-        this.stopping = true;
-        try {
-            this.opts.onLog?.(`[idleSubprocessStop] Releasing idle inner subprocess after ${Math.round(this.idleMs / 60_000)}m`);
-            await this.opts.onIdleStop();
-        } catch (error) {
-            this.opts.onLog?.(
-                `[idleSubprocessStop] Failed to stop idle subprocess: ${error instanceof Error ? error.message : String(error)}`,
-            );
-        } finally {
-            this.stopping = false;
+        if (!this.disposed && gen === this.generation) {
+            this.opts.onAfterIdle?.();
         }
     }
 }

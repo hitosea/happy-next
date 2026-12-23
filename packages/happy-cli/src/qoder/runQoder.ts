@@ -786,12 +786,12 @@ export async function runQoder(opts: {
   let idleResumeSessionId: string | undefined;
   const idleHibernate = new IdleSessionHibernateController({
     eligible: opts.startedBy === 'daemon',
-    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+    isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
     canHibernate: () =>
       !shouldExit &&
       !isProcessingMessage &&
       messageQueue.size() === 0 &&
-      qoderBackend === null,
+      Boolean(qoderBackend?.getSessionId() ?? idleResumeSessionId),
     canRestartInPlace: () =>
       !shouldExit &&
       !isProcessingMessage &&
@@ -851,6 +851,8 @@ export async function runQoder(opts: {
       qoderBackend = null;
       appliedSystemPrompt = undefined;
       await live.dispose();
+    },
+    onAfterIdle: () => {
       idleHibernate.arm();
     },
     onLog: (m) => logger.debug(`[Qoder] ${m}`),

@@ -6,12 +6,14 @@ export const CLI_RUNTIME_FEATURE_FLAGS_KV_KEY = 'cli_runtime_feature_flags';
 export interface CliRuntimeFeatureFlags {
     claudeIdleCompactionEnabled: boolean;
     idleSubprocessStopEnabled: boolean;
+    idleSessionHibernateEnabled: boolean;
     cliAutoUpdateEnabled: boolean;
 }
 
 export const DEFAULT_CLI_RUNTIME_FEATURE_FLAGS: CliRuntimeFeatureFlags = {
     claudeIdleCompactionEnabled: true,
     idleSubprocessStopEnabled: true,
+    idleSessionHibernateEnabled: true,
     cliAutoUpdateEnabled: false,
 };
 
@@ -27,8 +29,8 @@ const cacheByToken = new Map<string, CachedFlags>();
 /**
  * Fetches non-sensitive runtime feature toggles mirrored by `/settings/features` into
  * `/v1/kv/cli_runtime_feature_flags`. Cached for 60s and falls back to
- * `DEFAULT_CLI_RUNTIME_FEATURE_FLAGS` (idle compaction and idle subprocess stop default ON;
- * automatic CLI updates default OFF).
+ * `DEFAULT_CLI_RUNTIME_FEATURE_FLAGS` (idle compaction, idle subprocess stop, and idle
+ * session hibernation default ON; automatic CLI updates default OFF).
  */
 export async function getCliRuntimeFeatureFlags(
     token: string | null | undefined,
@@ -67,6 +69,10 @@ export async function getCliRuntimeFeatureFlags(
                     typeof parsed.idleSubprocessStopEnabled === 'boolean'
                         ? parsed.idleSubprocessStopEnabled
                         : DEFAULT_CLI_RUNTIME_FEATURE_FLAGS.idleSubprocessStopEnabled,
+                idleSessionHibernateEnabled:
+                    typeof parsed.idleSessionHibernateEnabled === 'boolean'
+                        ? parsed.idleSessionHibernateEnabled
+                        : DEFAULT_CLI_RUNTIME_FEATURE_FLAGS.idleSessionHibernateEnabled,
                 cliAutoUpdateEnabled:
                     typeof parsed.cliAutoUpdateEnabled === 'boolean'
                         ? parsed.cliAutoUpdateEnabled

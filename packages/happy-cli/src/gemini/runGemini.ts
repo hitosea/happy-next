@@ -1113,16 +1113,8 @@ export async function runGemini(opts: {
 
     idleHibernate = new IdleSessionHibernateController({
       eligible: opts.startedBy === 'daemon',
-      isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+      isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
       canHibernate: () =>
-        !shouldExit &&
-        !isProcessingMessage &&
-        !thinking &&
-        !pending &&
-        messageQueue.size() === 0 &&
-        geminiBackend === null &&
-        Boolean(idleResumeSessionId),
-      canRestartInPlace: () =>
         !shouldExit &&
         !isProcessingMessage &&
         !thinking &&
@@ -1190,6 +1182,8 @@ export async function runGemini(opts: {
         acpSessionId = null;
         wasSessionCreated = false;
         await live.dispose();
+      },
+      onAfterIdle: () => {
         idleHibernate?.arm();
       },
       onLog: (m) => logger.debug(`[Gemini] ${m}`),

@@ -705,6 +705,8 @@ export const pl: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Automatycznie kompaktuj sesje z 1h pamięcią podręczną i ≥ 200k tokenów przed wygaśnięciem',
         idleSubprocessStop: 'Zwolnij podproces po 60 min bezczynności',
         idleSubprocessStopSubtitle: 'Utrzymuj sesję online, zwolnij pamięć i automatycznie wznów przy kolejnej wiadomości',
+        idleSessionHibernate: 'Hibernuj sesję po 90 min bezczynności',
+        idleSessionHibernateSubtitle: 'Zwolnij proces sesji, aby oszczędzić pamięć, i automatycznie wybudź przy kolejnej wiadomości',
         cliAutoUpdate: 'Automatycznie aktualizuj zainstalowane CLI',
         cliAutoUpdateSubtitle: 'Automatycznie aktualizuj zainstalowane CLI agentów i Happy CLI na wszystkich podłączonych urządzeniach',
     },

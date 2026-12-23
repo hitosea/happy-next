@@ -1417,14 +1417,14 @@ export async function runCodex(opts: {
 
         idleHibernate = new IdleSessionHibernateController({
             eligible: opts.startedBy === 'daemon',
-            isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
             canHibernate: () =>
                 !shouldExit &&
                 !thinking &&
                 !pending &&
                 !sideQuestionController?.hasActiveRun() &&
                 messageQueue.size() === 0 &&
-                backend === null,
+                Boolean(backend?.getSessionId() ?? storedSessionIdForResume ?? session.getMetadataSnapshot()?.codexSessionId),
             canRestartInPlace: () =>
                 !shouldExit &&
                 !thinking &&
@@ -1486,6 +1486,8 @@ export async function runCodex(opts: {
                 wasCreated = false;
                 backend = null;
                 try { await live.dispose(); } catch { /* ignore */ }
+            },
+            onAfterIdle: () => {
                 idleHibernate?.arm();
             },
             onLog: (m) => logger.debug(`[Codex] ${m}`),

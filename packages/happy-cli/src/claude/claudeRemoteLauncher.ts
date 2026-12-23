@@ -671,14 +671,13 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
         const metaSnap = session.client.getMetadataSnapshot();
         const idleHibernate = new IdleSessionHibernateController({
             eligible: session.startedBy === 'daemon' || metaSnap?.startedBy === 'daemon' || metaSnap?.startedFromDaemon === true,
-            isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSubprocessStopEnabled,
+            isEnabled: async () => (await session.client.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
             canHibernate: () =>
                 !exitReason &&
                 !session.thinking &&
                 !pending &&
                 !session.hasActiveSideQuestion?.() &&
                 session.queue.size() === 0 &&
-                currentQuery === null &&
                 session.sessionId !== null &&
                 Boolean(session.sessionTag) &&
                 Boolean(session.client.getMetadataSnapshot()?.machineId),
@@ -743,6 +742,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             onIdleStop: async () => {
                 idleStopTriggered = true;
                 await abort({ graceful: false });
+            },
+            onAfterIdle: () => {
                 idleHibernate.arm();
             },
             onLog: (m) => logger.debug(m),

@@ -651,6 +651,8 @@ export const ru: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Автосжатие сессий с 1ч-кэшем и контекстом ≥ 200k токенов до истечения',
         idleSubprocessStop: 'Освобождать подпроцесс через 60 мин простоя',
         idleSubprocessStopSubtitle: 'Сохранять сессию онлайн, освобождать память и автоматически возобновлять',
+        idleSessionHibernate: 'Усыплять сессию через 90 мин простоя',
+        idleSessionHibernateSubtitle: 'Освобождать процесс сессии для экономии памяти и автоматически пробуждать при следующем сообщении',
         cliAutoUpdate: 'Автообновление установленных CLI',
         cliAutoUpdateSubtitle: 'Автоматически обновлять установленные CLI агентов и Happy CLI на всех подключённых устройствах',
     },

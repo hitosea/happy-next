@@ -52,4 +52,46 @@ describe('IdleSubprocessController (60-minute idle inner-subprocess stop)', () =
 
         ctrl.dispose();
     });
+
+    it('invokes onAfterIdle after stop or disabled skip so 90m hibernation arms independently, unless disarmed in-flight', async () => {
+        const onIdleStop = vi.fn(async () => {});
+        const onAfterIdle = vi.fn();
+        let resolveEnabled: ((value: boolean) => void) | null = null;
+
+        const ctrl = new IdleSubprocessController({
+            idleMs: 1000,
+            isEnabled: () => new Promise<boolean>((resolve) => {
+                resolveEnabled = resolve;
+            }),
+            canStop: () => true,
+            onIdleStop,
+            onAfterIdle,
+        });
+
+        // Enabled -> stops subprocess and invokes onAfterIdle
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+        resolveEnabled!(true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onIdleStop).toHaveBeenCalledTimes(1);
+        expect(onAfterIdle).toHaveBeenCalledTimes(1);
+
+        // Disabled while still idle -> skips stop and still invokes onAfterIdle
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+        resolveEnabled!(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onIdleStop).toHaveBeenCalledTimes(1);
+        expect(onAfterIdle).toHaveBeenCalledTimes(2);
+
+        // Disarmed while async isEnabled() is in flight -> does not invoke onAfterIdle
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+        ctrl.disarm();
+        resolveEnabled!(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onAfterIdle).toHaveBeenCalledTimes(2);
+
+        ctrl.dispose();
+    });
 });

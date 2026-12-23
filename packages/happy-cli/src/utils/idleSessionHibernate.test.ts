@@ -159,4 +159,53 @@ describe('IdleSessionHibernateController', () => {
         await vi.advanceTimersByTimeAsync(60);
         expect(onRestartInPlace).toHaveBeenCalledTimes(1);
     });
+
+    it('skips automatic hibernation when disabled in feature flags while still allowing explicit in-place restart', async () => {
+        const onHibernated = vi.fn();
+        const onRestartInPlace = vi.fn();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: async () => false,
+            canHibernate: () => true,
+            canRestartInPlace: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated,
+            onRestartInPlace,
+        });
+
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(onHibernated).not.toHaveBeenCalled();
+        expect(hibernatedSessions.writeHibernatedSessionSnapshot).not.toHaveBeenCalled();
+
+        const restartRes = await ctrl.requestInPlaceRestart();
+        expect(restartRes).toEqual({ ok: true });
+        await vi.advanceTimersByTimeAsync(60);
+        expect(onRestartInPlace).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts hibernation if disarmed while async isEnabled() check is in flight', async () => {
+        const onHibernated = vi.fn();
+        let resolveEnabled: ((value: boolean) => void) | null = null;
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: () => new Promise<boolean>((resolve) => {
+                resolveEnabled = resolve;
+            }),
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated,
+        });
+
+        ctrl.arm();
+        await vi.advanceTimersByTimeAsync(1000);
+        ctrl.disarm();
+        resolveEnabled!(true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onHibernated).not.toHaveBeenCalled();
+    });
 });

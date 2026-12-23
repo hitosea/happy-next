@@ -5,8 +5,9 @@ import {
 } from '@/daemon/hibernatedSessions';
 
 /**
- * Default additional idle delay AFTER the 60-minute inner subprocess stop
+ * Default additional idle delay AFTER the 60-minute idle checkpoint
  * before hibernating the outer `happy-cli` process (60m + 30m = 90m total idle).
+ * Runs independently of `idleSubprocessStopEnabled` via `idleSessionHibernateEnabled`.
  */
 export const DEFAULT_IDLE_SESSION_HIBERNATE_DELAY_MS = 30 * 60_000;
 
@@ -57,6 +58,7 @@ export class IdleSessionHibernateController {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private disposed = false;
     private hibernating = false;
+    private generation = 0;
     private readonly delayMs: number;
 
     constructor(private readonly opts: IdleSessionHibernateControllerOptions) {
@@ -68,14 +70,16 @@ export class IdleSessionHibernateController {
         if (!this.opts.eligible || this.disposed || this.delayMs <= 0) {
             return;
         }
+        const gen = this.generation;
         this.timer = setTimeout(() => {
             this.timer = null;
-            void this.fire();
+            void this.fire(gen);
         }, this.delayMs);
         this.timer.unref?.();
     }
 
     disarm(): void {
+        this.generation += 1;
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = null;
@@ -146,13 +150,16 @@ export class IdleSessionHibernateController {
         }
     }
 
-    private async fire(): Promise<void> {
-        if (!this.opts.eligible || this.disposed || this.hibernating) {
+    private async fire(gen: number): Promise<void> {
+        if (!this.opts.eligible || this.disposed || this.hibernating || gen !== this.generation) {
             return;
         }
         const enabled = await this.opts.isEnabled().catch(() => true);
-        if (!enabled || this.disposed) {
-            this.opts.onLog?.('[idleSessionHibernate] Skipped: disabled in feature flags');
+        if (this.disposed || gen !== this.generation) {
+            return;
+        }
+        if (!enabled) {
+            this.opts.onLog?.('[idleSessionHibernate] Skipped: disabled in /settings/features');
             return;
         }
         if (!this.opts.canHibernate()) {
@@ -179,7 +186,7 @@ export class IdleSessionHibernateController {
             }
 
             this.opts.onLog?.(
-                `[idleSessionHibernate] Session ${snapshot.sessionId} hibernated after ${Math.round(this.delayMs / 60_000)}m post-subprocess idle; exiting process`,
+                `[idleSessionHibernate] Session ${snapshot.sessionId} hibernated after ${Math.round(this.delayMs / 60_000)}m idle hibernate delay; exiting process`,
             );
             this.disposed = true;
             await this.opts.onHibernated();

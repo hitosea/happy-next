@@ -694,6 +694,8 @@ export const es: TranslationStructure = {
         claudeIdleCompactionSubtitle: 'Compactar automáticamente sesiones con caché de 1h y ≥ 200k tokens antes de expirar',
         idleSubprocessStop: 'Liberar subproceso tras 60 min inactivo',
         idleSubprocessStopSubtitle: 'Mantener la sesión en línea, liberar memoria y reanudar en el siguiente turno',
+        idleSessionHibernate: 'Hibernar sesión tras 90 min inactivo',
+        idleSessionHibernateSubtitle: 'Liberar el proceso de la sesión para ahorrar memoria y despertar automáticamente en el siguiente mensaje',
         cliAutoUpdate: 'Actualizar CLI instalados automáticamente',
         cliAutoUpdateSubtitle: 'Actualiza automáticamente los CLI de agentes instalados y Happy CLI en todos los dispositivos conectados',
     },

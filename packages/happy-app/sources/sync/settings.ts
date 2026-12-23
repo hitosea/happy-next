@@ -91,6 +91,7 @@ export const SettingsSchema = z.object({
     // CLI runtime feature flags (synced to happy-cli via KV mirror)
     claudeIdleCompactionEnabled: z.boolean().describe('Auto-compact idle Claude 1h prompt-cache sessions (>=200k tokens) at 54 minutes'),
     idleSubprocessStopEnabled: z.boolean().describe('Release idle inner agent subprocesses after 60 minutes while keeping sessions online'),
+    idleSessionHibernateEnabled: z.boolean().describe('Hibernate idle daemon-managed session processes after 90 minutes and wake them transparently on next message'),
     cliAutoUpdateEnabled: z.boolean().describe('Automatically update installed agent CLIs and Happy CLI across all connected devices (defaults to off)'),
     // User-defined global & repository quick prompt / terminal command templates (E2E encrypted)
     quickCommands: QuickCommandsListSchema.describe('User-defined global and repository quick prompt and terminal command templates'),
@@ -160,6 +161,7 @@ export const settingsDefaults: Settings = {
     lastUsedSessionMcpIds: [],
     claudeIdleCompactionEnabled: true,
     idleSubprocessStopEnabled: true,
+    idleSessionHibernateEnabled: true,
     cliAutoUpdateEnabled: false,
     quickCommands: [],
     projectSettings: {},
