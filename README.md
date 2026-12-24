@@ -117,7 +117,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 ### Remote Devices Workbench (Desktop & Mobile)
 - Unified **Remote Devices** panel combining remote desktop control (macOS, Windows, Linux), mobile devices (Android AVDs, iOS Simulators, USB iOS devices), and remote terminal in one place
 - Real-time desktop streaming via cloud relay, LAN direct WebSocket, or WebRTC P2P (with dynamic ICE server sync), using native H.264 on macOS, FFmpeg H.264 on Windows/Linux, and JPEG fallback
-- Full-display mouse and keyboard interaction with hover cursor tracking, physical keyboard mapping, and macOS permission guidance
+- Full-display mouse and keyboard interaction with hover cursor tracking, physical keyboard mapping, macOS Spotlight/double-click launch, and a dedicated macOS permissions status row on the machine page
+- Remote device sessions support Antigravity and DeepSeek alongside Claude, Codex, Qoder, and Gemini
 - New `happy computer` CLI for local or remote (`--machine`) desktop automation with accessibility tree snapshots, default-off screenshots (opt in with `--screenshot`), and locked multi-step `batch` execution
 - Control Android emulators (AVDs), iOS Simulators and USB-connected iOS devices from any online Mac or Linux machine in an independent device panel that stays connected across sessions and projects
 - Direct input forwarding — tap, drag, scroll, text input, Home/Back/Recents — plus rotate, screenshot capture with copy/save, an activity log, and device lifecycle controls (attach, detach, power off)
@@ -163,8 +164,8 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Create recurring (cron with timezone) or one-off tasks that start an agent session on a chosen machine, end-to-end encrypted so the server never sees the prompt
 - Task list, detail and run history in the app, plus a schedule toggle on the new session screen
 - Optional Git worktree isolation per run, follow-ups into an existing session, and DooTask context with auto-pause
-- Bound sessions: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and an offline one is resumed; the detail page shows the bound session with a Reset, and changing the machine, agent, directory or session mode releases it
-- Task list and history: tasks group into Active and Paused / Completed, scheduled sessions carry an alarm badge that opens their task, deleting a task offers to archive its sessions, and run history loads ten at a time with "Load more"
+- Bound sessions: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and a hibernated, disconnected, or archived session is revived in place under the same session ID; the detail page shows the bound session with a Reset, changing the machine, agent, directory or session mode releases it, and archiving a session with active linked tasks offers to pause them
+- Task list and history: tasks use adaptive timeline grouping (Today / Upcoming / Later) with status tabs (All / Active / Paused / Completed) and pagination, plus one-click mark-all-read; scheduled sessions carry an alarm badge that opens their task, deleting a task offers to archive its sessions, and run history loads ten at a time with "Load more"
 - Retention: a task keeps at most 200 finished runs — older than 90 days are dropped, while the newest 20 always stay — and each task picks its notifications (always, on error or never)
 - From a session: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - Agents can create and manage scheduled tasks from the chat with `scheduled_task_*` tools
@@ -194,7 +195,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Qoder's plan appears as TodoWrite steps
 - Antigravity CLI (`happy antigravity`) is a fifth agent over ACP, with the account's models and thinking levels, permission modes (including Auto where the CLI's terminal sandbox is available) and plan mode, resume, copy, fork (also from a message) and upgrade, usage stats, and orchestrator tasks (`antigravity`) with a live preview
 - DeepSeek Harness (`happy deepseek`) is a sixth agent over ACP, with the models and thought levels `dsh` lists, its permission modes, image attachments, usage stats, review, resume, copy, duplicate, fork (also from a message), CLI updates, and orchestrator tasks (`deepseek`)
-- Every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one consistent order: Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN
+- Every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one consistent order: Claude, Codex, Antigravity, DeepSeek, Qoder, Qoder CN, Gemini
 - Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively; Antigravity reports context compaction with a summary and resets its context usage, and its task list shows as a checklist with skipped and failed steps marked
 - `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent; DeepSeek sessions also list the skills under the project's `.dsh/skills` and `.agents/skills` and your home directory's `skills` folders
 - Native client slash commands (`/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` for account quota across Codex/Antigravity/Claude/DeepSeek, and `/btw` for side questions without interrupting Claude or Codex), plus native `/compact` for DeepSeek and Qoder, per-step ACP context streaming, and optional Claude idle pre-compaction (54 min) and subprocess release (60 min) controls
@@ -245,6 +246,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - The folder picker holds still when going into or out of a folder, with a back button beside home
 - Long paths in the file list are shortened in the middle, so their start and end stay readable
 - Session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
+- Inline audio and video playback inside the file viewer, plus clickable directory links in chat ("Browse files") that open straight into the file browser
 
 ### Session Sharing
 - Share sessions with friends via direct invite or public link
@@ -444,7 +446,9 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Subsessions folding and actions: deeper nested subsessions collapse into "+more" counts with live status dots and compact 1px thread connector lines, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
 - Project settings: a per-project hub (from the session list, session info, new session screen or Settings) edits agent-native host files — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — and E2E-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - Custom project display names synced across devices, with unified project naming everywhere
-- Idle session hibernation, seamless in-place CLI upgrades & in-place session revival: daemon-managed remote sessions hibernate after extended inactivity (60m subprocess release + 30m idle) to free memory down to 0 MB, stay listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) while waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a session's Happy CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) while Duplicate continues to fork
+- Idle session hibernation, seamless in-place CLI upgrades & in-place session revival: daemon-managed remote sessions hibernate after extended inactivity (controlled by a separate 90-minute idle hibernation toggle) to free memory down to 0 MB, stay listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) while waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a session's Happy CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) while Duplicate continues to fork
+- `#` session mention autocomplete in chat, DND-bypassing inbox notices from agents (`happy notify`), and one-click mark-all-read for unread sessions and scheduled tasks
+- Enriched session hover cards with inline two-step archive confirmation and GPU-accelerated hover motion, status dots on collapsed project and machine group headers, experimental global daemon CLI auto-update toggle, and Chinese in-app changelog support
 
 ### CLI
 - `happy update` self-upgrade, `happy --version` with all agent versions
@@ -503,6 +507,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.31.0 adds the `happy emulator` command for local or remote (`--machine`) Android emulator, iOS Simulator and USB iOS device control (input, screenshot, rotate, app lifecycle, logs, crashes, exec), `happy session mute` / `happy subsession mute` for notification Do Not Disturb, cross-machine authorization rule enforcement with interactive approval, and WebRTC DataChannel P2P direct terminal streaming
 - Happy CLI v0.33.0 adds two-stage idle session hibernation (60m subprocess stop + 30m idle → 0 MB outer process exit) with transparent in-place wake, seamless in-place session CLI upgrades preserving active Codex/Claude state, in-place revival for disconnected and archived sessions (including automatic Codex unarchive), and slimmer CLI startup memory usage
 - Happy CLI v0.33.1 serves persisted tool diff details and tool outputs directly over the machine daemon for hibernated, offline, and archived sessions without waking them, hardens hibernation snapshot fidelity and archive/worktree lifecycle handling, and fixes Antigravity `/compact` turn state rendering
+- Happy CLI v0.34.0 adds `happy notify` for DND-bypassing inbox notices, `happy session mark-read/stop/archive` and `happy schedule` ops commands, an experimental global CLI auto-update coordinator, an independent idle-hibernation toggle, in-place revival for bound scheduled-task sessions, macOS keychain unlock and Spotlight app launching, and ACP bold-heading message chunk fixes
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing
@@ -517,6 +522,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Desktop badge count ignores archived or offline permission requests, and shared session read state refreshes reliably
 - Desktop software updater reads the current version from diagnostics
 - Mobile "all machines" project sorting matches the desktop machine order
+- Fixed iOS and Android push notification navigation (APNs `trigger.payload` extraction and Android OEM notification taps) so tapping a session or notice notification opens the target directly
 
 ### UI & Polish
 - Native platform-feel mobile UX: iOS / Android use the platform-native bottom tab bar and native header on home, chat, and inbox screens

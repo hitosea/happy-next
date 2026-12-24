@@ -40,7 +40,8 @@ happy daemon uninstall   # Same as disable
 
 - Run `happy update` (or trigger an upgrade from the app's machine page) to update Happy CLI — including root-owned global installs via passwordless `sudo`.
 - When Happy CLI is updated, the daemon detects the version mismatch on its next heartbeat and automatically restarts with the new version.
-- The daemon also checks for updates to installed agent CLIs (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN) so you can update them directly from the app.
+- The daemon also checks for updates to installed agent CLIs (Claude Code, Codex, Antigravity, DeepSeek, Qoder, Qoder CN, Gemini) so you can update them directly from the app.
+- **Experimental global CLI auto-update** — Enable the experimental auto-update setting in the app to let the daemon coordinate automatic background upgrades for Happy CLI and installed agent CLIs on idle/scheduled windows without manual triggers.
 
 ## Direct local terminals
 

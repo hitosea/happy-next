@@ -35,6 +35,7 @@ In a session, type a message at the bottom of the screen and send it. The messag
 
 You can also:
 - **Attach images & files** — Stage up to 20 images (with swipeable image viewer) or attach files directly to your prompt; agents can also display images and send downloadable files back in chat
+- **Mention other sessions (`#`)** — Type `#` in the composer to autocomplete and reference another session directly
 - **Paste from clipboard** — Paste screenshots or text directly into the composer
 - **Schedule or stash a message** — From the composer's add menu, schedule a message to send in 30 minutes, 1 hour, after a usage-limit reset, or at a custom time — or stash a draft message for later
 - **Configure session MCP tools** — Select or import MCP servers (including GitHub, DooTask PAT, curated presets, or JSON snippets) directly for a session
@@ -91,13 +92,13 @@ Active messages sit at the top in send order (pinned first); paused drafts sink 
 
 ## Session resources & CLI updates
 
-- **Resources & files** — Open a session's Resources page to inspect images, files, and links shared in the conversation, or tap `file://` links to open external files in the built-in viewer (with offline Mermaid zoom and diff rendering).
-- **Agent CLI updates** — From a machine's detail page, check for updates to Happy CLI and every installed agent CLI (Claude Code, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN), queue updates, or view install guides for uninstalled CLIs. Upgrading a running session to a newer Happy CLI restarts it seamlessly in place under the same session ID.
-- **Idle session hibernation** — Daemon-managed remote sessions automatically release their outer CLI process after extended inactivity (60 minutes agent subprocess stop + 30 minutes additional idle) to free memory down to 0 MB, while staying listed as online and waking transparently in place when you send a new message.
+- **Resources & files** — Open a session's Resources page to inspect images, files, and links shared in the conversation, play audio and video directly inside the file viewer, or tap `file://` file and directory links ("Browse files") to jump straight into the file viewer or file browser (with offline Mermaid zoom and diff rendering).
+- **Agent CLI updates** — From a machine's detail page, check for updates to Happy CLI and every installed agent CLI (Claude Code, Codex, Antigravity, DeepSeek, Qoder, Qoder CN, Gemini), queue updates, or view install guides for uninstalled CLIs. Upgrading a running session to a newer Happy CLI restarts it seamlessly in place under the same session ID, and an experimental global toggle in Settings lets daemons auto-update CLIs automatically.
+- **Idle session hibernation** — Controlled by a dedicated 90-minute idle hibernation toggle in Settings, daemon-managed remote sessions automatically release their outer CLI process after extended inactivity to free memory down to 0 MB, while staying listed as online and waking transparently in place when you send a new message.
 
 ## Notifications, subsessions & project settings
 
-- **Per-session Do Not Disturb** — From session info or the session context menu, mute push and desktop notifications for one session. New subsessions default to muted; `happy session mute` and `happy subsession mute` control the same setting from the CLI.
+- **Per-session Do Not Disturb & inbox notices** — From session info or the session context menu, mute push and desktop notifications for one session. New subsessions default to muted; `happy session mute` and `happy subsession mute` control the same setting from the CLI. Agents can still deliver urgent alerts via `happy notify` (bypassing session DND into your Inbox with push/desktop alerts), and you can clear all unread sessions or scheduled tasks with one-click **Mark all read**.
 - **Subsession folding and actions** — Deeper nested subsessions fold into "+more" counts and expanded branches persist locally. The session context menu can mark subsessions read or archive subsessions.
 - **Project settings** — Open a project's settings hub from the session list group header, session info, the new session screen, or Settings to edit agent-native files on the host (Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills) and end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions.
 - **Custom project names** — Give any project a custom display name that syncs across devices; project naming is unified across the app.

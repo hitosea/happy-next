@@ -12,7 +12,7 @@ export default {
     badge: '开源免费',
     title: '随时随地，操控你的\nAI 编程 Agent',
     subtitle: '覆盖移动端、桌面端、网页和 Apple Watch 的 AI 编程 Agent 客户端。\n端到端加密，开源，支持私有化部署。',
-    supportedAgents: '现已支持 Claude Code · Codex · Gemini CLI · Antigravity · DeepSeek · Qoder（国际版 / 中国版）',
+    supportedAgents: '现已支持 Claude Code · Codex · Antigravity · DeepSeek · Qoder（国际版 / 中国版）· Gemini CLI',
     cta: '快速开始',
     ctaSecondary: '查看源码',
   },

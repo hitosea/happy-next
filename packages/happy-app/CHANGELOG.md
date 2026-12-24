@@ -1,5 +1,17 @@
 # Changelog
 
+## Version 54 - 2026-12-24
+
+Happy Next v2.42.0 — Redesigned scheduled tasks, inbox notices, session mentions, and smoother desktop navigation.
+
+- Scheduled tasks upgrade: adaptive timeline list with status tabs, in-place revival for bound sessions, and pause prompts on archive
+- Inbox notices & alerts: agents can send DND-bypassing inbox notices via `happy notify`, plus one-click mark-all-read
+- Chat & file viewer: `#` session mention autocomplete, inline audio/video playback, and clickable directory links
+- Hover cards & sidebar: richer session hover cards with two-step archive, GPU-smooth motion, and collapsed header status dots
+- Experimental controls: separate 90-minute idle hibernation toggle and global daemon CLI auto-update setting
+- Devices & fixes: added Antigravity and DeepSeek to device sessions, macOS Spotlight launch, and fixed mobile push navigation
+- CLI: Happy CLI v0.34.0
+
 ## Version 53 - 2026-12-21
 
 Happy Next v2.41.1 — Idle session hibernation, zero-wake tool inspection, and seamless in-place upgrades.

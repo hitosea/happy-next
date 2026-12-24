@@ -1,6 +1,21 @@
 {
   "entries": [
     {
+      "version": 54,
+      "date": "2026-12-24",
+      "summary": "Happy Next v2.42.0 — Redesigned scheduled tasks, inbox notices, session mentions, and smoother desktop navigation.",
+      "changes": [
+        "Scheduled tasks upgrade: adaptive timeline list with status tabs, in-place revival for bound sessions, and pause prompts on archive",
+        "Inbox notices & alerts: agents can send DND-bypassing inbox notices via `happy notify`, plus one-click mark-all-read",
+        "Chat & file viewer: `#` session mention autocomplete, inline audio/video playback, and clickable directory links",
+        "Hover cards & sidebar: richer session hover cards with two-step archive, GPU-smooth motion, and collapsed header status dots",
+        "Experimental controls: separate 90-minute idle hibernation toggle and global daemon CLI auto-update setting",
+        "Devices & fixes: added Antigravity and DeepSeek to device sessions, macOS Spotlight launch, and fixed mobile push navigation",
+        "CLI: Happy CLI v0.34.0"
+      ],
+      "rawMarkdown": "## Version 54 - 2026-12-24\n\n\nHappy Next v2.42.0 — Redesigned scheduled tasks, inbox notices, session mentions, and smoother desktop navigation.\n\n- Scheduled tasks upgrade: adaptive timeline list with status tabs, in-place revival for bound sessions, and pause prompts on archive\n- Inbox notices & alerts: agents can send DND-bypassing inbox notices via `happy notify`, plus one-click mark-all-read\n- Chat & file viewer: `#` session mention autocomplete, inline audio/video playback, and clickable directory links\n- Hover cards & sidebar: richer session hover cards with two-step archive, GPU-smooth motion, and collapsed header status dots\n- Experimental controls: separate 90-minute idle hibernation toggle and global daemon CLI auto-update setting\n- Devices & fixes: added Antigravity and DeepSeek to device sessions, macOS Spotlight launch, and fixed mobile push navigation\n- CLI: Happy CLI v0.34.0"
+    },
+    {
       "version": 53,
       "date": "2026-12-21",
       "summary": "Happy Next v2.41.1 — Idle session hibernation, zero-wake tool inspection, and seamless in-place upgrades.",
@@ -849,5 +864,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 53
+  "latestVersion": 54
 }

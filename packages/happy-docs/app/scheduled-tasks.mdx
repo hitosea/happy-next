@@ -20,7 +20,7 @@ You can create and manage scheduled tasks in three ways:
 ## Session modes and isolation
 
 - **New session per run** — Starts a fresh session every time the schedule fires. Optionally enable **Git worktree isolation** so each run works on its own clean branch.
-- **Reuse / bound session** — Pins every run to one conversation. If the bound session is online, the new prompt is appended directly; if it is offline, Happy resumes it automatically. You can reset the binding at any time from the task detail page (changing the machine, agent, directory, or session mode unbinds it automatically).
+- **Reuse / bound session** — Pins every run to one conversation. If the bound session is online, the new prompt is appended directly; if it is hibernated, disconnected, or archived, Happy revives it automatically in place under the same session ID. You can reset the binding at any time from the task detail page (changing the machine, agent, directory, or session mode unbinds it automatically), and archiving a session with active linked tasks prompts you to pause them.
 
 ## Policies and limits
 
@@ -34,6 +34,6 @@ You can create and manage scheduled tasks in three ways:
 
 ## Run history and retention
 
-- Tasks are grouped into **Active** and **Paused / Completed** in the app, and sessions created by a schedule carry an alarm badge linking back to their task.
+- Tasks are organized with adaptive timeline grouping (**Today**, **Upcoming**, **Later**) alongside status filter tabs (**All**, **Active**, **Paused**, **Completed**) with pagination and one-click **Mark all read**. Sessions created by a schedule carry an alarm badge linking back to their task.
 - Each task keeps up to **200 finished runs** — runs older than 90 days are pruned, while the latest 20 are always preserved. History loads 10 runs at a time with **Load more**.
-- Deleting a task optionally archives its associated sessions.
+- Deleting a task optionally archives its associated sessions, and archiving a bound session offers to pause its active tasks. You can also inspect, trigger, pause, or mark tasks read from the CLI via `happy schedule`.

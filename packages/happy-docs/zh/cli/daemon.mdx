@@ -40,7 +40,8 @@ happy daemon uninstall   # 等同于 disable
 
 - 运行 `happy update`（或在应用的设备页触发更新）可自动升级 Happy CLI，支持通过免密 `sudo` 升级 root 拥有的全局安装。
 - Happy CLI 更新后，守护进程会在下次心跳时检测到版本变化并自动重启至新版本，无需手动干预。
-- 守护进程同时检查机器上已安装的各类 Agent CLI（Claude Code、Codex、Gemini、Antigravity、DeepSeek、Qoder、Qoder CN）的新版本，支持在应用内直接一键更新。
+- 守护进程同时检查机器上已安装的各类 Agent CLI（Claude Code、Codex、Antigravity、DeepSeek、Qoder、Qoder CN、Gemini）的新版本，支持在应用内直接一键更新。
+- **实验性全局 CLI 自动更新** — 在应用设置中开启实验性自动更新开关后，守护进程会在后台自动协调升级 Happy CLI 与已安装的 Agent CLI，无需逐台手动触发。
 
 ## 本机直连终端
 

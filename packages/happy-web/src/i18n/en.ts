@@ -12,7 +12,7 @@ export default {
     badge: 'Open Source & Free',
     title: 'Control Your AI Coding Agents\nFrom Anywhere',
     subtitle: 'Mobile, desktop, web, and Apple Watch client for your AI coding agents.\nEnd-to-end encrypted. Open source. Self-hostable.',
-    supportedAgents: 'Supports Claude Code · Codex · Gemini CLI · Antigravity · DeepSeek · Qoder (Intl & CN)',
+    supportedAgents: 'Supports Claude Code · Codex · Antigravity · DeepSeek · Qoder (Intl & CN) · Gemini CLI',
     cta: 'Get Started',
     ctaSecondary: 'View on GitHub',
   },

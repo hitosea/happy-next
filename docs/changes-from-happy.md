@@ -60,7 +60,8 @@ Control macOS, Windows, and Linux desktops from any online machine inside the un
 
 - **Unified workbench**: combines remote desktop, mobile devices and remote terminal in one panel with platform-aware empty states and scrollable machine tabs
 - **Real-time streaming**: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS, FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows/Linux, and JPEG fallback
-- **Full desktop interaction**: full-display mouse and keyboard control, hover cursor tracking, physical keyboard mapping, and macOS Accessibility / Screen Recording permission guidance
+- **Full desktop interaction**: full-display mouse and keyboard control, hover cursor tracking, physical keyboard mapping, macOS Spotlight/double-click launch, and a dedicated macOS Accessibility / Screen Recording permissions status row on the machine page
+- **Expanded device agents**: remote device sessions support Antigravity and DeepSeek alongside Claude, Codex, Qoder, and Gemini
 - **Agent CLI (`happy computer`)**: inspect accessibility trees (`state`), drive apps locally or remotely (`--machine`), skip screenshots by default (opt in with `--screenshot` saved to disk), and execute up to 20 steps under one lock via `batch`
 
 ## Mobile Device Workbench
@@ -140,8 +141,8 @@ Agent tasks that run on a schedule on your own machines.
 - **End-to-end encrypted**: the server schedules runs without seeing the prompt
 - **App UI**: task list, detail and run history, plus a schedule toggle on the new session screen
 - **Isolation and follow-ups**: optional Git worktree per run, or follow-ups into an existing session
-- **Bound sessions**: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and an offline one is resumed; the detail page shows the bound session with a Reset, and changing the machine, agent, directory or session mode releases it
-- **Task list and history**: tasks group into Active and Paused / Completed, scheduled sessions carry an alarm badge that opens their task, deleting a task offers to archive its sessions, and run history loads ten at a time with "Load more"
+- **Bound sessions**: a task can keep every run in one session — an online session always takes the run as a follow-up, a busy one is skipped instead of starting a second process, and a hibernated, disconnected, or archived session is revived in place under the same session ID; the detail page shows the bound session with a Reset, changing the machine, agent, directory or session mode releases it, and archiving a session with active linked tasks offers to pause them
+- **Task list and history**: tasks use adaptive timeline grouping (Today / Upcoming / Later) with status tabs (All / Active / Paused / Completed), pagination, and one-click mark-all-read; scheduled sessions carry an alarm badge that opens their task, deleting a task offers to archive its sessions, and run history loads ten at a time with "Load more"
 - **Retention and notifications**: a task keeps at most 200 finished runs — older than 90 days are dropped, while the newest 20 always stay — and each task picks its notifications (always, on error or never)
 - **From a session**: create a task on a session's info page and it continues in that session by default; the info page also lists the tasks a session is bound to or came from
 - **DooTask context**: tasks can carry DooTask context and pause automatically
@@ -192,7 +193,7 @@ The original Happy only supported Claude Code. Happy Next treats Claude Code, Co
 - **Codex session metadata and notices**: Codex's own title and `/model` switches reach the session metadata (a pinned title still wins), warnings appear as notices, `/review` gets start and end markers, and a sleep shows as a timed step
 - **Antigravity agent**: the Antigravity CLI (`happy antigravity`) over ACP, with the account's models and thinking levels, permission modes (including `agy`'s Auto mode where its terminal sandbox is available, falling back to Default with a one-time notice when unavailable, with dedicated mode labels and descriptions) and plan mode, resume, copy, fork and upgrade (agy has no fork of its own, so the conversation file is copied under a new id, and a fork from a message drops the turns from that message on), usage stats and the orchestrator's live preview from agy's transcript, and orchestrator tasks on the `antigravity` provider
 - **DeepSeek agent**: DeepSeek Harness (`happy deepseek`, `dsh`) as a sixth agent over ACP, with the models and thought levels `dsh` lists, its permission modes, image attachments, usage stats, review, resume, copy, duplicate, fork (also from a message, copying `dsh`'s session log into a seeded session since `dsh` has no fork over ACP), CLI updates, watch naming, and orchestrator tasks (`deepseek`)
-- **Consistent agent ordering**: every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one order — Claude, Codex, Gemini, Antigravity, DeepSeek, Qoder, Qoder CN
+- **Consistent agent ordering**: every multi-agent picker, history tab, usage view, orchestrator list, watch name and CLI output follows one order — Claude, Codex, Antigravity, DeepSeek, Qoder, Qoder CN, Gemini
 - **Qoder plans as steps**: the plan Qoder reports appears as TodoWrite steps, one per changed snapshot
 - **Claude notices**: information, retry attempts, refusals and model fallbacks, permission denials with their reason, oversized rule files and killed agents appear as one-line notices, and rate-limit warnings report once per window
 - **Claude Task card and title**: the Task card follows progress without restarting its clock and closes when the task ends, Claude's own title reaches session metadata unless you pinned one, the history list uses Claude's titles, and running out of turns ends with a notice
@@ -272,6 +273,7 @@ The app now includes a full code browsing and git management experience.
 - **Git status file focus**: opening Files from git status focuses the relevant changed files
 - **Steady folder picker**: the folder picker holds still when going into or out of a folder, with a back button beside home
 - **External file preview**: session owners can open files outside the session workspace in read-only view over the machine daemon, with home-directory paths shortened to `~/` and a cleaner file viewer header
+- **Inline media & directory links**: play audio and video files directly inside the file viewer, and click directory links in chat ("Browse files") to jump straight into the file browser
 
 ## Session Sharing
 
@@ -532,7 +534,11 @@ Extensive improvements to the chat and session management experience.
 - **Subsession folding and actions**: deeper nested subsessions fold into "+more" pills with live status dots and compact 1px thread connector lines, expanded branches persist locally, and the session context menu can mark subsessions read or archive subsessions
 - **Project settings**: a per-project hub reachable from the session list, session info, new session screen and Settings edits agent-native files on the host — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — plus end-to-end-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - **Custom project display names**: rename any project with the name synced across devices, with unified project naming across the app
-- **Idle session hibernation, in-place CLI upgrade & in-place revival**: daemon-managed remote sessions hibernate after extended inactivity (60m subprocess release + 30m idle) to free memory down to 0 MB while staying listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) and waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a running session's CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) without forking or navigating away
+- **Idle session hibernation, in-place CLI upgrade & in-place revival**: daemon-managed remote sessions hibernate after extended inactivity (controlled by a dedicated 90-minute idle hibernation toggle) to free memory down to 0 MB while staying listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) and waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a running session's CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) without forking or navigating away
+- **`#` session mention autocomplete**: type `#` in the composer to search and reference other sessions directly
+- **Inbox notices & mark-all-read**: agents can send DND-bypassing inbox notices via `happy notify` (delivering push and desktop alerts even when the session is muted), alongside one-click mark-all-read for unread sessions and scheduled tasks
+- **Enriched hover cards & sidebar status**: desktop session hover cards show richer metadata with inline two-step archive confirmation and GPU-accelerated hover transitions; collapsed project and machine group headers display aggregated status dots
+- **Experimental daemon auto-update & Chinese changelog**: global experimental toggle to let daemons auto-update Happy CLI and agent CLIs, plus localized Chinese in-app changelog support
 
 ## CLI Improvements
 
@@ -617,6 +623,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.32.1**: expands shared file MIME detection across common audio and video formats (via `happy-wire`) so shared media plays reliably in the app and web client
 - **Happy CLI v0.33.0**: introduces two-stage idle session hibernation (60m subprocess stop + 30m idle → 0 MB outer process exit) with transparent in-place wake, seamless in-place session CLI upgrades preserving active Codex/Claude state, in-place revival for disconnected and archived sessions (including automatic Codex unarchive), and lazy-loaded CLI startup slimming
 - **Happy CLI v0.33.1**: serves persisted tool diff details and tool outputs directly over the machine daemon for hibernated, offline, and archived sessions without waking them, hardens hibernation snapshot fidelity and archive/worktree lifecycle handling, and fixes Antigravity `/compact` turn state rendering
+- **Happy CLI v0.34.0**: adds `happy notify` for DND-bypassing inbox notices, `happy session mark-read/stop/archive` and `happy schedule` ops commands, an experimental global CLI auto-update coordinator, an independent 90-minute idle-hibernation toggle, in-place revival for bound scheduled-task sessions, macOS keychain unlock and Spotlight app launch support, and ACP bold-heading message chunk fixes
 
 ## Server
 
@@ -685,6 +692,7 @@ Over 255 bug fixes landed. The following are grouped by area.
 - **Desktop badge count**: archived or offline permission requests no longer count toward the desktop badge, and shared session read state refreshes reliably
 - **Desktop updater**: the software updater reads `currentVersion` from diagnostics instead of a stale source
 - **Mobile project sorting**: the all-machines project order on mobile now follows the desktop machine order
+- **Mobile push navigation**: fixed iOS APNs `trigger.payload` extraction and Android OEM notification click handling so tapping session or inbox-notice pushes navigates reliably to the target screen
 
 ### Message Sending
 - Fix stale text state causing double-tap send and ghost resend (use ref-based text snapshot)
