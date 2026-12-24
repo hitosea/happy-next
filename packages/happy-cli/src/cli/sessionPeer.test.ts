@@ -267,6 +267,7 @@ describe('session bridge cross-session actions (session.*)', () => {
         const fakeClient = {
             sessionId: 'sess-caller',
             getMetadataSnapshot: () => ({ machineId: 'm1', path: '/repo', flavor: 'claude' }),
+            isNotificationsMuted: () => false,
             isPeerPrivate: () => peerPrivate,
             setPeerPrivacy: async (next: boolean) => {
                 await Promise.resolve();
@@ -472,6 +473,7 @@ describe('session bridge cross-session actions (session.*)', () => {
         const fakeClient = {
             sessionId: 'sess-caller',
             getMetadataSnapshot: () => ({ machineId: 'm1', path: '/repo', flavor: 'claude' }),
+            isNotificationsMuted: () => false,
             isPeerPrivate: () => false,
             getPeerCallChain: () => null,
             scheduledTaskCreate: vi.fn(async (input: any) => ({ id: 'task-qcn', ...input })),
@@ -603,6 +605,7 @@ describe('session bridge cross-session actions (session.*)', () => {
         const fakeClient = {
             sessionId: 'sess-qcn',
             getMetadataSnapshot: () => ({ machineId: 'm1', path: '/repo', flavor: 'qoder', qoderBuild: 'cn' }),
+            isNotificationsMuted: () => false,
             orchestratorGetContext: vi.fn(async () => ({
                 data: {
                     providers: ['qoder', 'qodercn'],
