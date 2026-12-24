@@ -23,6 +23,8 @@ vi.mock('react-native', () => {
         Platform: { OS: 'ios' },
         StyleSheet: { create: <T,>(styles: T) => styles },
         Text: 'Text',
+        useWindowDimensions: () => ({ width: 390, height: 844 }),
+        View: 'View',
     };
 });
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));

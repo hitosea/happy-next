@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
         await rpc.open(_request);
         return state.loaded;
     }),
+    router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
 }));
 
 vi.mock('react-native', () => ({
@@ -43,7 +44,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-router', () => ({
     Stack: { Screen: 'StackScreen' },
     useLocalSearchParams: () => ({ id: 'session-1' }),
-    useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+    useRouter: () => state.router,
 }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
@@ -97,6 +98,11 @@ vi.mock('@/sync/ops', () => ({
     machineCloseFilePreview: vi.fn(),
 }));
 vi.mock('@/utils/workspaceRepos', () => ({ getWorkspaceRepos: () => [] }));
+vi.mock('@/utils/sessionDirectoryNavigation', () => ({
+    listSessionOrExternalDirectory: vi.fn(async () => ({ success: false })),
+    rememberLocalPathKind: vi.fn(),
+    stashPrefetchedDirectory: vi.fn(),
+}));
 vi.mock('@/utils/shellEscape', () => ({ shellEscape: (s: string) => s }));
 vi.mock('@/components/Toast', () => ({
     showCopiedToast: () => state.showCopiedToast(),

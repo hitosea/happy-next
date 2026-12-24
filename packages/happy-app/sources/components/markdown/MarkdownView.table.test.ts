@@ -98,6 +98,10 @@ vi.mock('@/hooks/useWebHorizontalScroll', () => ({
 vi.mock('@/hooks/useIsTouchDevice', () => ({
     useIsTouchDevice: () => mockPlatform.OS !== 'web',
 }));
+vi.mock('@/utils/sessionDirectoryNavigation', () => ({
+    getCachedLocalPathKind: () => null,
+    resolveAmbiguousLocalLinkRoute: vi.fn(async () => ''),
+}));
 vi.mock('happy-wire', () => ({
     showsAsImage: () => false,
     localImagePathFromMarkdownUrl: () => null,
