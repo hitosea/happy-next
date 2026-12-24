@@ -3,17 +3,33 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 describe('GitHub desktop and web navigation', () => {
-    test.each(['components/SidebarView.tsx', 'desktop/DesktopWindowFrame.tsx'])(
-        '%s exposes the connected GitHub integration',
-        (file) => {
-            const source = readFileSync(join(__dirname, '..', file), 'utf8');
-            expect(source).toContain('const profile = useProfile()');
-            expect(source).toContain('{!!profile.github && (');
-            expect(source).toContain("accessibilityLabel={t('tabs.github')}");
-            expect(source).toContain("router.navigate('/(app)/github')");
-            expect(source).toContain("require('@/assets/images/navigation/github.png')");
-        },
-    );
+    test('exposes connected GitHub integration in the bottom-left MachineRail', () => {
+        const sidebar = readFileSync(join(__dirname, '..', 'components/SidebarView.tsx'), 'utf8');
+        const rail = readFileSync(join(__dirname, '..', 'components/MachineRail.tsx'), 'utf8');
+        expect(sidebar).toContain('const profile = useProfile()');
+        expect(sidebar).toContain("router.navigate('/(app)/github')");
+        expect(sidebar).toContain('onGithub={profile.github ? handleGithub : undefined}');
+        expect(rail).toContain("label={t('tabs.github')}");
+        expect(rail).toContain('<GitHubIcon size={20}');
+    });
+
+    test('places workbench toggles in the desktop title bar and sidebar header instead of MachineRail', () => {
+        const frame = readFileSync(join(__dirname, '..', 'desktop/DesktopWindowFrame.tsx'), 'utf8');
+        const sidebar = readFileSync(join(__dirname, '..', 'components/SidebarView.tsx'), 'utf8');
+        const workbench = readFileSync(join(__dirname, '..', 'components/WorkbenchPanelButtons.tsx'), 'utf8');
+        const rail = readFileSync(join(__dirname, '..', 'components/MachineRail.tsx'), 'utf8');
+
+        expect(frame).toContain('<WorkbenchPanelButtons variant="titleBar" />');
+        expect(frame).not.toContain("router.navigate('/(app)/inbox')");
+        expect(frame).not.toContain("router.navigate('/(app)/dootask')");
+        expect(frame).not.toContain("router.navigate('/(app)/github')");
+
+        expect(sidebar).toContain('<WorkbenchPanelButtons variant="sidebar" />');
+        expect(workbench).toContain('toggleTerminalPanel');
+        expect(workbench).toContain('toggleEmulatorPanel');
+        expect(rail).not.toContain('onToggleTerminalPanel');
+        expect(rail).not.toContain('onToggleEmulatorPanel');
+    });
 
     test('registers a standalone list route with repository selection', () => {
         const layout = readFileSync(join(__dirname, '../app/(app)/_layout.tsx'), 'utf8');

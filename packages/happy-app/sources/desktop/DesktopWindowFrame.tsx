@@ -7,11 +7,11 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { useAuth } from '@/auth/AuthContext';
-import { useInboxHasContent } from '@/hooks/useInboxHasContent';
-import { useDootaskProfile, useFriendRequests, useProfile, useSocketStatus } from '@/sync/storage';
+import { useSocketStatus } from '@/sync/storage';
 import { getServerInfo } from '@/sync/serverConfig';
 import { t } from '@/text';
 import { StatusDot } from '@/components/StatusDot';
+import { WorkbenchPanelButtons } from '@/components/WorkbenchPanelButtons';
 import { DesktopUpdateButton } from './DesktopUpdateButton';
 import { DesktopWindowControls, WINDOWS_TITLE_BAR_HEIGHT } from './DesktopWindowControls';
 import { getDesktopPlatform, handleDesktopTitleBarMouseDown, isTerminalWindow } from './desktopWindowUtils';
@@ -120,86 +120,16 @@ function TitleBarConnectionStatus() {
     );
 }
 
-// Navigation on the right of the signed-in title bar, on macOS and Windows alike. Search lives in
-// the sidebar's search field instead.
+// Workbench panel toggles and update button on the right of the signed-in title bar,
+// on macOS and Windows alike. App navigation (inbox, integrations, scheduled tasks, settings)
+// lives at the bottom of the left MachineRail.
 function TitleBarNavigation() {
-    const { theme } = useUnistyles();
-    const router = useRouter();
-    const friendRequests = useFriendRequests();
-    const inboxHasContent = useInboxHasContent();
-    const dootaskProfile = useDootaskProfile();
-    const profile = useProfile();
-
     return (
         <View
             {...({ 'data-desktop-no-drag': true } as any)}
             style={{ alignItems: 'center', flexDirection: 'row', gap: 6 }}
         >
-            <WindowsNavigationButton
-                accessibilityLabel={t('tabs.inbox')}
-                onPress={() => router.navigate('/(app)/inbox')}
-            >
-                <Image
-                    source={require('@/assets/images/navigation/inbox.png')}
-                    contentFit="contain"
-                    style={{ height: 18, width: 18 }}
-                    tintColor={theme.colors.header.tint}
-                />
-                {friendRequests.length > 0 ? (
-                    <View style={{
-                        alignItems: 'center',
-                        backgroundColor: theme.colors.status.error,
-                        borderRadius: 7,
-                        height: 14,
-                        justifyContent: 'center',
-                        minWidth: 14,
-                        paddingHorizontal: 3,
-                        position: 'absolute',
-                        right: -2,
-                        top: -2,
-                    }}>
-                        <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '600' }}>
-                            {friendRequests.length > 99 ? '99+' : friendRequests.length}
-                        </Text>
-                    </View>
-                ) : inboxHasContent ? (
-                    <View style={{
-                        backgroundColor: '#007AFF',
-                        borderRadius: 3,
-                        height: 6,
-                        position: 'absolute',
-                        right: 2,
-                        top: 2,
-                        width: 6,
-                    }} />
-                ) : null}
-            </WindowsNavigationButton>
-            {!!dootaskProfile && (
-                <WindowsNavigationButton
-                    accessibilityLabel={t('tabs.dootask')}
-                    onPress={() => router.navigate('/(app)/dootask')}
-                >
-                    <Image
-                        source={require('@/assets/images/navigation/todo.png')}
-                        contentFit="contain"
-                        style={{ height: 18, width: 18 }}
-                        tintColor={theme.colors.header.tint}
-                    />
-                </WindowsNavigationButton>
-            )}
-            {!!profile.github && (
-                <WindowsNavigationButton
-                    accessibilityLabel={t('tabs.github')}
-                    onPress={() => router.navigate('/(app)/github')}
-                >
-                    <Image
-                        source={require('@/assets/images/navigation/github.png')}
-                        contentFit="contain"
-                        style={{ height: 18, width: 18 }}
-                        tintColor={theme.colors.header.tint}
-                    />
-                </WindowsNavigationButton>
-            )}
+            <WorkbenchPanelButtons variant="titleBar" />
             <DesktopUpdateButton placement="titleBar" />
         </View>
     );

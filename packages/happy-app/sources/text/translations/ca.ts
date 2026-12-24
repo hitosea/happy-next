@@ -167,6 +167,7 @@ export const ca: TranslationStructure = {
         emptyDescription: 'Connecta\'t amb amics per començar a compartir sessions',
         notifications: 'Notificacions',
         deleteNotification: 'Elimina la notificació',
+        deleteNotificationConfirm: 'Segur que vols eliminar aquesta notificació?',
     },
 
     common: {

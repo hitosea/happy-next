@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Pressable, ScrollView, Platform, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
@@ -15,7 +15,6 @@ import { useMouseReorder } from '@/hooks/useMouseReorder';
 import { MACHINE_AVATAR_COLORS, MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
 import { useSetting } from '@/sync/storage';
 import { getMachineInitials, type SessionListSelection, type SessionMachineGroup, type SessionScopeDot as Dot } from './sessionListScope';
-import { RemoteDevicesIcon } from '@/emulator/EmulatorIcons';
 
 export const MACHINE_RAIL_BUTTON_SIZE = 34;
 const BUTTON_SIZE = MACHINE_RAIL_BUTTON_SIZE;
@@ -31,6 +30,7 @@ type RailButtonProps = {
     online?: boolean;
     dot?: Dot;
     customDot?: React.ReactNode;
+    badgeCount?: number;
     // An action inside the bottom floating island: transparent at rest, subtle circle highlight on hover/active.
     plain?: boolean;
     slotStyle?: StyleProp<ViewStyle>;
@@ -51,7 +51,7 @@ function setTooltip(label: string) {
     };
 }
 
-const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', customDot, plain, slotStyle, tint, onContextMenu, onPointerDown, buttonStyle, children }: RailButtonProps) => {
+const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', customDot, badgeCount = 0, plain, slotStyle, tint, onContextMenu, onPointerDown, buttonStyle, children }: RailButtonProps) => {
     const styles = stylesheet;
     return (
         <View
@@ -82,21 +82,53 @@ const RailButton = React.memo(({ label, active, onPress, online, dot = 'none', c
                 ]}
             >
                 {children}
-                {(customDot || dot !== 'none') && (
+                {badgeCount > 0 ? (
+                    <View style={styles.islandBadge}>
+                        <Text style={styles.islandBadgeText}>
+                            {badgeCount > 99 ? '99+' : badgeCount}
+                        </Text>
+                    </View>
+                ) : (customDot || dot !== 'none') ? (
                     <View style={plain ? styles.islandStatusDotSlot : styles.statusDotSlot}>
                         {customDot ?? <SessionScopeDot dot={dot} size={8} />}
                     </View>
-                )}
+                ) : null}
             </Pressable>
         </View>
     );
 });
 
-// The rail's footer icons, on the 24 grid of navigation.sketch with its 1.5 round stroke: the gear is
-// that file's setting path.
+// The rail's footer icons all share one 24x24 grid with a 1.5px round stroke so visual weight,
+// optical size, and crispness stay uniform across every entry.
 const GEAR_PATH = 'M9.671 4.136C9.785 2.935 10.794 2.017 12 2.017C13.207 2.017 14.216 2.935 14.33 4.136C14.397 4.896 14.831 5.575 15.491 5.957C16.152 6.338 16.957 6.373 17.649 6.051C18.745 5.553 20.04 5.969 20.643 7.011C21.245 8.054 20.958 9.383 19.979 10.084C19.355 10.522 18.983 11.237 18.983 12C18.983 12.762 19.355 13.477 19.979 13.915C20.958 14.616 21.245 15.945 20.643 16.988C20.04 18.03 18.745 18.446 17.649 17.948C16.957 17.626 16.152 17.661 15.491 18.042C14.831 18.424 14.397 19.103 14.33 19.863C14.216 21.064 13.207 21.982 12 21.982C10.794 21.982 9.785 21.064 9.671 19.863C9.604 19.103 9.17 18.423 8.509 18.042C7.848 17.66 7.043 17.625 6.351 17.948C5.255 18.446 3.96 18.03 3.357 16.988C2.755 15.945 3.042 14.616 4.021 13.915C4.645 13.477 5.017 12.762 5.017 12C5.017 11.237 4.645 10.522 4.021 10.084C3.044 9.383 2.757 8.054 3.359 7.013C3.961 5.971 5.254 5.555 6.35 6.051C7.042 6.373 7.847 6.338 8.508 5.957C9.168 5.575 9.602 4.896 9.671 4.136Z';
 
 const STROKE = { strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+
+const InboxIcon = ({ size, color }: { size: number; color: string }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Rect x={2.75} y={4.75} width={18.5} height={14.5} rx={2.5} stroke={color} {...STROKE} />
+        <Path d="M3.5 6.5l7.7 5.75a1.35 1.35 0 0 0 1.6 0L20.5 6.5" stroke={color} {...STROKE} />
+    </Svg>
+);
+
+const TodoIcon = ({ size, color }: { size: number; color: string }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Rect x={3.25} y={4.25} width={5.5} height={5.5} rx={1.25} stroke={color} {...STROKE} />
+        <Path d="M3.25 16.5l2 2 3.75-4" stroke={color} {...STROKE} />
+        <Path d="M12.5 6.25h8.25M12.5 12h8.25M12.5 17.75h8.25" stroke={color} {...STROKE} />
+    </Svg>
+);
+
+const GitHubIcon = ({ size, color }: { size: number; color: string }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+            d="M15 21.5v-3.75a4.8 4.8 0 0 0-1-3.35c3 0 5.75-1.95 5.75-5.35.08-1.2-.26-2.4-.98-3.38.28-1.12.28-2.28 0-3.42 0 0-1 0-2.92 1.45a10.4 10.4 0 0 0-7.7 0C6.25 2.25 5.25 2.25 5.25 2.25c-.28 1.14-.28 2.3 0 3.42a5.2 5.2 0 0 0-.98 3.38c0 3.4 2.75 5.35 5.75 5.35-.38.48-.66 1.02-.83 1.6-.16.58-.21 1.18-.14 1.78v3.72"
+            stroke={color}
+            {...STROKE}
+        />
+        <Path d="M9 17.75c-4.35 1.85-4.85-1.85-6.75-1.85" stroke={color} {...STROKE} />
+    </Svg>
+);
 
 const SettingsIcon = ({ size, color }: { size: number; color: string }) => (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -105,23 +137,12 @@ const SettingsIcon = ({ size, color }: { size: number; color: string }) => (
     </Svg>
 );
 
-const TerminalIcon = ({ size, color }: { size: number; color: string }) => (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-            d="M5.25 20.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"
-            stroke={color}
-            {...STROKE}
-        />
-        <Path d="M6.75 8.25l3 2.25-3 2.25M11.25 12.75h3" stroke={color} {...STROKE} />
-    </Svg>
-);
-
 // An alarm clock (bells and feet), the scheduled-task mark used across the app
 const AlarmIcon = ({ size, color }: { size: number; color: string }) => (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Circle cx={12} cy={13} r={7.5} stroke={color} {...STROKE} />
-        <Path d="M12 9.25v4l2.5 1.5" stroke={color} {...STROKE} />
-        <Path d="M5.25 3.75 2.75 6.25M18.75 3.75l2.5 2.5M6.75 18.75 5.25 20.25M17.25 18.75l1.5 1.5" stroke={color} {...STROKE} />
+        <Circle cx={12} cy={13} r={7.75} stroke={color} {...STROKE} />
+        <Path d="M12 9v4l2.5 1.5" stroke={color} {...STROKE} />
+        <Path d="M5.25 3.25 2.75 5.75M18.75 3.25l2.5 2.5M6.5 19l-1.5 1.75M17.5 19l1.5 1.75" stroke={color} {...STROKE} />
     </Svg>
 );
 
@@ -136,15 +157,19 @@ export const MachineRail = React.memo(({
     sharedDot,
     sharedByMeDot,
     sessionCount,
+    inboxActive,
+    inboxBadgeCount = 0,
+    inboxHasContent = false,
+    onInbox,
+    dootaskActive,
+    onDootask,
+    githubActive,
+    onGithub,
     scheduledTasksActive,
     scheduledTasksDot = 'none',
     onScheduledTasks,
     settingsActive,
     onSettings,
-    onToggleTerminalPanel,
-    onToggleEmulatorPanel,
-    emulatorPanelOpen = false,
-    emulatorConnected = false,
     onMachineDetails,
     onNewSession,
     onOpenTerminal,
@@ -166,17 +191,19 @@ export const MachineRail = React.memo(({
     sharedDot: Dot;
     sharedByMeDot: Dot;
     sessionCount: number;
+    inboxActive?: boolean;
+    inboxBadgeCount?: number;
+    inboxHasContent?: boolean;
+    onInbox?: () => void;
+    dootaskActive?: boolean;
+    onDootask?: () => void;
+    githubActive?: boolean;
+    onGithub?: () => void;
     scheduledTasksActive?: boolean;
     scheduledTasksDot?: ScheduledTaskDot;
     onScheduledTasks?: () => void;
     settingsActive: boolean;
     onSettings: () => void;
-    // Shows and hides the terminal panel. A switch rather than a place, so its button is never
-    // marked as the one you are on.
-    onToggleTerminalPanel?: () => void;
-    onToggleEmulatorPanel?: () => void;
-    emulatorPanelOpen?: boolean;
-    emulatorConnected?: boolean;
     // The right-click menus (web): a machine's actions, and the rail's own display option.
     onMachineDetails: (machineId: string) => void;
     onNewSession: (machineId: string) => void;
@@ -367,6 +394,20 @@ export const MachineRail = React.memo(({
                 )}
             </ScrollView>
             <View style={styles.footerIsland}>
+                {onInbox && (
+                    <RailButton
+                        label={t('tabs.inbox')}
+                        active={!!inboxActive}
+                        badgeCount={inboxBadgeCount}
+                        customDot={inboxHasContent && !inboxBadgeCount
+                            ? <View style={styles.inboxDot} />
+                            : undefined}
+                        plain
+                        onPress={onInbox}
+                    >
+                        <InboxIcon size={20} color={toolIconColor(!!inboxActive)} />
+                    </RailButton>
+                )}
                 {onScheduledTasks && (
                     <RailButton
                         label={t('scheduledTasks.title')}
@@ -377,30 +418,27 @@ export const MachineRail = React.memo(({
                         plain
                         onPress={onScheduledTasks}
                     >
-                        <AlarmIcon size={22} color={toolIconColor(!!scheduledTasksActive)} />
+                        <AlarmIcon size={20} color={toolIconColor(!!scheduledTasksActive)} />
                     </RailButton>
                 )}
-                {onToggleTerminalPanel && (
+                {onDootask && (
                     <RailButton
-                        label={t('terminalSession.togglePanel')}
-                        active={false}
+                        label={t('tabs.dootask')}
+                        active={!!dootaskActive}
                         plain
-                        onPress={onToggleTerminalPanel}
+                        onPress={onDootask}
                     >
-                        <TerminalIcon size={20} color={toolIconColor(false)} />
+                        <TodoIcon size={20} color={toolIconColor(!!dootaskActive)} />
                     </RailButton>
                 )}
-                {onToggleEmulatorPanel && (
+                {onGithub && (
                     <RailButton
-                        label={t('emulatorPanel.togglePanel')}
-                        active={emulatorPanelOpen}
-                        customDot={emulatorConnected
-                            ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.success }} />
-                            : undefined}
+                        label={t('tabs.github')}
+                        active={!!githubActive}
                         plain
-                        onPress={onToggleEmulatorPanel}
+                        onPress={onGithub}
                     >
-                        <RemoteDevicesIcon size={20} color={toolIconColor(emulatorPanelOpen)} />
+                        <GitHubIcon size={20} color={toolIconColor(!!githubActive)} />
                     </RailButton>
                 )}
                 <RailButton
@@ -576,5 +614,28 @@ const stylesheet = StyleSheet.create((theme) => ({
         height: 10,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    inboxDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#007AFF',
+    },
+    islandBadge: {
+        position: 'absolute',
+        top: -2,
+        right: -3,
+        minWidth: 15,
+        height: 15,
+        borderRadius: 7.5,
+        paddingHorizontal: 3,
+        backgroundColor: theme.colors.status.error,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    islandBadgeText: {
+        color: '#FFFFFF',
+        fontSize: 9,
+        ...Typography.default('semiBold'),
     },
 }));

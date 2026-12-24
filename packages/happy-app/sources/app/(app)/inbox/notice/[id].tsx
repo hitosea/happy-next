@@ -2,14 +2,19 @@ import * as React from 'react';
 import { memo } from 'react';
 import { ActivityIndicator, ScrollView, View, Pressable } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useFeedItems, useFeedLoaded, useSession, storage } from '@/sync/storage';
 import { useAuth } from '@/auth/AuthContext';
-import { markFeedItemRead } from '@/sync/apiFeed';
+import { deleteFeedItem, markFeedItemRead, markFeedItemUnread } from '@/sync/apiFeed';
 import { sync } from '@/sync/sync';
 import { getSessionName } from '@/utils/sessionUtils';
 import { Text } from '@/components/StyledText';
+import type { ActionMenuItem } from '@/components/ActionMenu';
+import { ActionMenuModal } from '@/components/ActionMenuModal';
+import { HeaderActionButton } from '@/components/NativeMenu';
+import { headerMenuOptions } from '@/components/navigation/headerMenu';
+import { Modal } from '@/modal';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
@@ -27,7 +32,11 @@ export default memo(function NoticeDetailPage() {
         : null;
     const liveSession = useSession(metaSessionId ?? '');
     const [refreshingMissing, setRefreshingMissing] = React.useState(false);
+    const [menuVisible, setMenuVisible] = React.useState(false);
     const refreshedIdRef = React.useRef<string | null>(null);
+    const autoMarkedReadIdRef = React.useRef<string | null>(null);
+    const skipAutoReadIdRef = React.useRef<string | null>(null);
+    const markReadPromiseRef = React.useRef<{ id: string; promise: Promise<void> } | null>(null);
 
     // Cold-start push taps can land on this route before the newly posted notice is in the local feed cache.
     React.useEffect(() => {
@@ -45,13 +54,16 @@ export default memo(function NoticeDetailPage() {
         };
     }, [id, item]);
 
-    // Mark as read on mount
+    // Mark as read on mount (once per opened notice, unless explicitly marked unread)
     React.useEffect(() => {
         if (!item || !item.badge || !credentials) return;
+        if (skipAutoReadIdRef.current === item.id || autoMarkedReadIdRef.current === item.id) return;
+        autoMarkedReadIdRef.current = item.id;
         // Optimistic update
         storage.getState().markFeedItemRead(item.id);
         // Server call
-        markFeedItemRead(credentials, item.id).catch(console.error);
+        const request = markFeedItemRead(credentials, item.id).catch(console.error);
+        markReadPromiseRef.current = { id: item.id, promise: request };
     }, [item?.id, item?.badge, credentials]);
 
     // Parse meta.links as generic navigation links, enriching session links with the live session name when available.
@@ -81,25 +93,118 @@ export default memo(function NoticeDetailPage() {
         return [{ label: sessionLabel, url: sessionUrl }, ...otherLinks];
     }, [item, metaSessionId, liveSession]);
 
+    const isValidNotice = Boolean(item && item.body.kind === 'notice');
+
+    const navigateBackToInbox = React.useCallback(() => {
+        if (router.canGoBack()) {
+            router.back();
+        } else {
+            router.replace('/inbox');
+        }
+    }, [router]);
+
+    const handleMarkUnread = React.useCallback(() => {
+        if (!item || item.body.kind !== 'notice') return;
+        skipAutoReadIdRef.current = item.id;
+        storage.getState().markFeedItemUnread(item.id);
+        if (credentials) {
+            const pendingRead = markReadPromiseRef.current?.id === item.id
+                ? markReadPromiseRef.current.promise
+                : null;
+            const runUnread = () => {
+                markFeedItemUnread(credentials, item.id).catch(console.error);
+            };
+            if (pendingRead) {
+                void pendingRead.finally(runUnread);
+            } else {
+                runUnread();
+            }
+        }
+        navigateBackToInbox();
+    }, [item, credentials, navigateBackToInbox]);
+
+    const handleDelete = React.useCallback(async () => {
+        if (!item || item.body.kind !== 'notice') return;
+        const confirmed = await Modal.confirm(
+            t('inbox.deleteNotification'),
+            t('inbox.deleteNotificationConfirm'),
+            {
+                confirmText: t('common.delete'),
+                cancelText: t('common.cancel'),
+                destructive: true,
+            },
+        );
+        if (!confirmed) return;
+        storage.getState().removeFeedItem(item.id);
+        if (credentials) {
+            deleteFeedItem(credentials, item.id).catch(console.error);
+        }
+        navigateBackToInbox();
+    }, [item, credentials, navigateBackToInbox]);
+
+    const menuItems = React.useMemo<ActionMenuItem[]>(() => {
+        if (!isValidNotice) return [];
+        return [
+            {
+                label: t('sessionInfo.markAsUnread'),
+                icon: { ionicon: 'mail-unread-outline', sfSymbol: 'envelope.badge' },
+                onPress: handleMarkUnread,
+            },
+            {
+                label: t('inbox.deleteNotification'),
+                destructive: true,
+                icon: { ionicon: 'trash-outline', sfSymbol: 'trash' },
+                onPress: () => {
+                    void handleDelete();
+                },
+            },
+        ];
+    }, [isValidNotice, handleMarkUnread, handleDelete]);
+
+    const headerRight = React.useMemo(() => {
+        if (!isValidNotice) return undefined;
+        return () => (
+            <HeaderActionButton
+                onPress={() => setMenuVisible(true)}
+                hitSlop={10}
+                accessibilityLabel={t('common.more')}
+                style={styles.headerActionButton}
+            >
+                <Ionicons name="ellipsis-horizontal" size={22} color={theme.colors.header.tint} />
+            </HeaderActionButton>
+        );
+    }, [isValidNotice, theme.colors.header.tint]);
+
+    const screenOptions = React.useMemo(() => ({
+        headerRight,
+        ...headerMenuOptions(isValidNotice ? menuItems : null),
+    }), [headerRight, isValidNotice, menuItems]);
+
     if (!item && (!feedLoaded || refreshingMissing)) {
         return (
-            <View style={styles.container}>
-                <View style={styles.emptyContainer}>
-                    <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+            <>
+                <Stack.Screen options={screenOptions} />
+                <View style={styles.container}>
+                    <View style={styles.emptyContainer}>
+                        <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                    </View>
                 </View>
-            </View>
+            </>
         );
     }
 
     if (!item || item.body.kind !== 'notice') {
         return (
-            <View style={styles.container}>
-                <View style={styles.emptyContainer}>
-                    <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
-                        {t('feed.noticeNotFound')}
-                    </Text>
+            <>
+                <Stack.Screen options={screenOptions} />
+                <View style={styles.container}>
+                    <View style={styles.emptyContainer}>
+                        <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
+                            {t('feed.noticeNotFound')}
+                        </Text>
+                    </View>
                 </View>
-            </View>
+            </>
         );
     }
 
@@ -111,29 +216,38 @@ export default memo(function NoticeDetailPage() {
     const isUrgent = item.meta?.urgency === 'urgent';
 
     return (
-        <ScrollView style={styles.container} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }]}>
-            <View style={styles.header}>
-                <View style={[styles.heroIconCircle, isUrgent ? styles.heroIconCircleUrgent : styles.heroIconCircleInfo]}>
-                    <Ionicons
-                        name="notifications"
-                        size={30}
-                        color={isUrgent ? theme.colors.status.error : theme.colors.textLink}
-                    />
+        <>
+            <Stack.Screen options={screenOptions} />
+            <ScrollView style={styles.container} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }]}>
+                <View style={styles.header}>
+                    <View style={[styles.heroIconCircle, isUrgent ? styles.heroIconCircleUrgent : styles.heroIconCircleInfo]}>
+                        <Ionicons
+                            name="notifications"
+                            size={30}
+                            color={isUrgent ? theme.colors.status.error : theme.colors.textLink}
+                        />
+                    </View>
+                    <Text style={styles.title}>{item.body.title}</Text>
+                    <Text style={styles.date}>{formatDate(item.createdAt)}</Text>
                 </View>
-                <Text style={styles.title}>{item.body.title}</Text>
-                <Text style={styles.date}>{formatDate(item.createdAt)}</Text>
-            </View>
-            <View style={styles.body}>
-                <Text style={styles.bodyText}>{item.body.text}</Text>
-            </View>
-            {links.map((link, i) => (
-                <Pressable key={i} onPress={() => router.push(link.url as any)} style={styles.linkAction}>
-                    <Ionicons name="open-outline" size={18} color={theme.colors.textLink} />
-                    <Text style={styles.linkLabel}>{link.label}</Text>
-                    <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
-                </Pressable>
-            ))}
-        </ScrollView>
+                <View style={styles.body}>
+                    <Text style={styles.bodyText}>{item.body.text}</Text>
+                </View>
+                {links.map((link, i) => (
+                    <Pressable key={i} onPress={() => router.push(link.url as any)} style={styles.linkAction}>
+                        <Ionicons name="open-outline" size={18} color={theme.colors.textLink} />
+                        <Text style={styles.linkLabel}>{link.label}</Text>
+                        <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                    </Pressable>
+                ))}
+            </ScrollView>
+            <ActionMenuModal
+                visible={menuVisible && isValidNotice}
+                items={menuItems}
+                onClose={() => setMenuVisible(false)}
+                deferItemPress
+            />
+        </>
     );
 });
 
@@ -211,5 +325,11 @@ const styles = StyleSheet.create((theme) => ({
         flex: 1,
         fontSize: 14,
         color: theme.colors.text,
+    },
+    headerActionButton: {
+        width: 38,
+        height: 38,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 }));

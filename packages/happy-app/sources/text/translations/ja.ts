@@ -168,6 +168,7 @@ export const ja: TranslationStructure = {
         emptyDescription: '友達と接続してセッションを共有しましょう',
         notifications: '通知',
         deleteNotification: '通知を削除',
+        deleteNotificationConfirm: 'この通知を削除してもよろしいですか？',
     },
 
     common: {

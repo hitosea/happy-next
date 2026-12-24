@@ -9,7 +9,7 @@ import { useUser, storage } from '@/sync/storage';
 import { useAuth } from '@/auth/AuthContext';
 import { Avatar } from './Avatar';
 import { Item } from './Item';
-import { deleteFeedItem } from '@/sync/apiFeed';
+import { deleteFeedItem, markFeedItemRead, markFeedItemUnread } from '@/sync/apiFeed';
 import { getDisplayName } from '@/sync/friendTypes';
 import { ActionMenuItem } from './ActionMenu';
 import { RowContextMenu, type RowLongPressProps } from './RowContextMenu';
@@ -49,6 +49,20 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
         return t('sessionHistory.daysAgo', { count: days });
     };
 
+    const handleToggleRead = React.useCallback(() => {
+        if (item.badge) {
+            storage.getState().markFeedItemRead(item.id);
+            if (credentials) {
+                markFeedItemRead(credentials, item.id).catch(console.error);
+            }
+        } else {
+            storage.getState().markFeedItemUnread(item.id);
+            if (credentials) {
+                markFeedItemUnread(credentials, item.id).catch(console.error);
+            }
+        }
+    }, [item.id, item.badge, credentials]);
+
     const handleDelete = React.useCallback(() => {
         // Optimistic removal
         storage.getState().removeFeedItem(item.id);
@@ -58,12 +72,25 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
         }
     }, [item.id, credentials]);
 
-    const menuItems = React.useMemo<ActionMenuItem[]>(() => [{
-        label: t('inbox.deleteNotification'),
-        destructive: true,
-        icon: { ionicon: 'trash-outline', sfSymbol: 'trash' },
-        onPress: handleDelete,
-    }], [handleDelete]);
+    const menuItems = React.useMemo<ActionMenuItem[]>(() => {
+        const items: ActionMenuItem[] = [];
+        if (item.body.kind === 'notice') {
+            items.push({
+                label: item.badge ? t('sessionInfo.markAsRead') : t('sessionInfo.markAsUnread'),
+                icon: item.badge
+                    ? { ionicon: 'mail-open-outline', sfSymbol: 'envelope.open' }
+                    : { ionicon: 'mail-unread-outline', sfSymbol: 'envelope.badge' },
+                onPress: handleToggleRead,
+            });
+        }
+        items.push({
+            label: t('inbox.deleteNotification'),
+            destructive: true,
+            icon: { ionicon: 'trash-outline', sfSymbol: 'trash' },
+            onPress: handleDelete,
+        });
+        return items;
+    }, [item.body.kind, item.badge, handleToggleRead, handleDelete]);
     const renderContent = (longPressProps: RowLongPressProps) => {
         switch (item.body.kind) {
             case 'friend_request': {

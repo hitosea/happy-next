@@ -176,6 +176,7 @@ export const ru: TranslationStructure = {
         emptyDescription: 'Подключитесь к друзьям, чтобы начать делиться сессиями',
         notifications: 'Уведомления',
         deleteNotification: 'Удалить уведомление',
+        deleteNotificationConfirm: 'Вы уверены, что хотите удалить это уведомление?',
     },
 
     common: {

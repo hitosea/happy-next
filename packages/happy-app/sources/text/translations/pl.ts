@@ -178,6 +178,7 @@ export const pl: TranslationStructure = {
         emptyDescription: 'Połącz się z przyjaciółmi, aby zacząć udostępniać sesje',
         notifications: 'Powiadomienia',
         deleteNotification: 'Usuń powiadomienie',
+        deleteNotificationConfirm: 'Czy na pewno chcesz usunąć to powiadomienie?',
     },
 
     common: {

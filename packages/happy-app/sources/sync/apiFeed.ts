@@ -58,20 +58,35 @@ export async function fetchFeed(
     });
 }
 
-export async function markFeedItemRead(
+async function setFeedItemReadState(
     credentials: AuthCredentials,
-    itemId: string
+    itemId: string,
+    action: 'read' | 'unread'
 ): Promise<void> {
     const API_ENDPOINT = getServerUrl();
-    const response = await fetch(`${API_ENDPOINT}/v1/feed/${itemId}/read`, {
+    const response = await fetch(`${API_ENDPOINT}/v1/feed/${itemId}/${action}`, {
         method: 'PATCH',
         headers: {
             'Authorization': `Bearer ${credentials.token}`
         }
     });
     if (!response.ok) {
-        throw new Error(`Failed to mark feed item as read: ${response.status}`);
+        throw new Error(`Failed to mark feed item as ${action}: ${response.status}`);
     }
+}
+
+export function markFeedItemRead(
+    credentials: AuthCredentials,
+    itemId: string
+): Promise<void> {
+    return setFeedItemReadState(credentials, itemId, 'read');
+}
+
+export function markFeedItemUnread(
+    credentials: AuthCredentials,
+    itemId: string
+): Promise<void> {
+    return setFeedItemReadState(credentials, itemId, 'unread');
 }
 
 export async function deleteFeedItem(

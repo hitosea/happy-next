@@ -3,17 +3,19 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Fastify } from '../types';
 
-const { feedGetMock, feedPostMock, inTxMock } = vi.hoisted(() => ({
+const { feedGetMock, feedPostMock, inTxMock, updateManyMock, deleteManyMock } = vi.hoisted(() => ({
     feedGetMock: vi.fn(),
     feedPostMock: vi.fn(),
     inTxMock: vi.fn(),
+    updateManyMock: vi.fn(),
+    deleteManyMock: vi.fn(),
 }));
 
 vi.mock('@/storage/db', () => ({
     db: {
         userFeedItem: {
-            updateMany: vi.fn(),
-            deleteMany: vi.fn(),
+            updateMany: updateManyMock,
+            deleteMany: deleteManyMock,
         },
     },
 }));
@@ -36,6 +38,8 @@ describe('POST /v1/feed/notice', () => {
         feedGetMock.mockReset();
         feedPostMock.mockReset();
         inTxMock.mockReset();
+        updateManyMock.mockReset();
+        deleteManyMock.mockReset();
         inTxMock.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({ __tx: true }));
 
         app = fastify();
@@ -158,5 +162,43 @@ describe('POST /v1/feed/notice', () => {
         });
         expect(response.statusCode).toBe(400);
         expect(feedPostMock).not.toHaveBeenCalled();
+    });
+
+    it('marks a feed item as read via PATCH /v1/feed/:id/read', async () => {
+        updateManyMock.mockResolvedValue({ count: 1 });
+
+        const response = await app.inject({
+            method: 'PATCH',
+            url: '/v1/feed/feed-1/read',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ ok: true });
+        expect(updateManyMock).toHaveBeenCalledWith({
+            where: {
+                id: 'feed-1',
+                userId: 'account-1',
+            },
+            data: { badge: false },
+        });
+    });
+
+    it('marks a feed item as unread via PATCH /v1/feed/:id/unread', async () => {
+        updateManyMock.mockResolvedValue({ count: 1 });
+
+        const response = await app.inject({
+            method: 'PATCH',
+            url: '/v1/feed/feed-1/unread',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ ok: true });
+        expect(updateManyMock).toHaveBeenCalledWith({
+            where: {
+                id: 'feed-1',
+                userId: 'account-1',
+            },
+            data: { badge: true },
+        });
     });
 });

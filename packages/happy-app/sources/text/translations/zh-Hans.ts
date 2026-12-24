@@ -167,6 +167,7 @@ export const zhHans: TranslationStructure = {
         emptyDescription: '与好友建立连接，开始共享会话',
         notifications: '通知',
         deleteNotification: '删除通知',
+        deleteNotificationConfirm: '确定要删除这条通知吗？',
     },
 
     common: {

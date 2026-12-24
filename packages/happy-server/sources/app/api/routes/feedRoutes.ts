@@ -91,26 +91,31 @@ export function feedRoutes(app: Fastify) {
         return reply.send({ item });
     });
 
-    app.patch('/v1/feed/:id/read', {
-        preHandler: app.authenticate,
-        schema: {
-            params: z.object({
-                id: z.string()
-            }),
-            response: {
-                200: z.object({ ok: z.boolean() })
+    const registerFeedBadgeRoute = (path: string, badge: boolean) => {
+        app.patch(path, {
+            preHandler: app.authenticate,
+            schema: {
+                params: z.object({
+                    id: z.string()
+                }),
+                response: {
+                    200: z.object({ ok: z.boolean() })
+                }
             }
-        }
-    }, async (request, reply) => {
-        await db.userFeedItem.updateMany({
-            where: {
-                id: request.params.id,
-                userId: request.userId
-            },
-            data: { badge: false }
+        }, async (request, reply) => {
+            await db.userFeedItem.updateMany({
+                where: {
+                    id: request.params.id,
+                    userId: request.userId
+                },
+                data: { badge }
+            });
+            return reply.send({ ok: true });
         });
-        return reply.send({ ok: true });
-    });
+    };
+
+    registerFeedBadgeRoute('/v1/feed/:id/read', false);
+    registerFeedBadgeRoute('/v1/feed/:id/unread', true);
 
     app.delete('/v1/feed/:id', {
         preHandler: app.authenticate,

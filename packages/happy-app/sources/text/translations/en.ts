@@ -182,6 +182,7 @@ export const en: TranslationStructure = {
         emptyDescription: 'Connect with friends to start sharing sessions',
         notifications: 'Notifications',
         deleteNotification: 'Delete Notification',
+        deleteNotificationConfirm: 'Are you sure you want to delete this notification?',
     },
 
     common: {

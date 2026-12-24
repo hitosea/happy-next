@@ -167,6 +167,7 @@ export const zhHant: TranslationStructure = {
         emptyDescription: '與好友建立連結，開始共享工作階段',
         notifications: '通知',
         deleteNotification: '刪除通知',
+        deleteNotificationConfirm: '確定要刪除這則通知嗎？',
     },
 
     common: {

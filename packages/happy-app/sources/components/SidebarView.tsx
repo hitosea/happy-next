@@ -1,6 +1,6 @@
 import { useSocketStatus, useFriendRequests } from '@/sync/storage';
 import * as React from 'react';
-import { Text, View, Pressable, useWindowDimensions, Dimensions, Platform } from 'react-native';
+import { Text, View, useWindowDimensions, Dimensions, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname, useRouter } from 'expo-router';
 import { useHeaderHeight } from '@/utils/responsive';
@@ -21,11 +21,8 @@ import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { useSessionListScope } from '@/hooks/useSessionListScope';
 import type { SessionListSelection, SessionMachineGroup } from './sessionListScope';
 import { getUnreadSessionIdsForSelection, markScopeReadWithFeedback } from '@/hooks/useMarkAllRead';
-import { useOpenTerminal, useTerminalPanelAvailable } from '@/hooks/useOpenTerminal';
-import { toggleTerminalPanel } from '@/terminal/terminalPanelState';
-import { toggleEmulatorPanel, useEmulatorPanelOpen, useEmulatorRuntime } from '@/emulator/emulatorPanelState';
-import { useEmulatorPanelAvailable } from '@/emulator/useEmulatorPanelAvailable';
-import { useComputerRuntime } from '@/computer/computerPanelState';
+import { useOpenTerminal } from '@/hooks/useOpenTerminal';
+import { WorkbenchPanelButtons } from './WorkbenchPanelButtons';
 import { mergeMachineOrder } from '@/utils/machineOrder';
 
 const stylesheet = StyleSheet.create((theme, runtime) => ({
@@ -88,32 +85,6 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
         lineHeight: 16,
         ...Typography.default(),
     },
-    rightContainer: {
-        marginLeft: 'auto',
-        alignItems: 'flex-end',
-        flexDirection: 'row',
-        gap: 8,
-    },
-    notificationButton: {
-        position: 'relative',
-    },
-    badge: {
-        position: 'absolute',
-        top: -4,
-        right: -4,
-        backgroundColor: theme.colors.status.error,
-        borderRadius: 8,
-        minWidth: 16,
-        height: 16,
-        paddingHorizontal: 4,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    badgeText: {
-        color: '#FFFFFF',
-        fontSize: 10,
-        ...Typography.default('semiBold'),
-    },
     // Status colors
     statusConnected: {
         color: theme.colors.status.connected,
@@ -129,15 +100,6 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
     },
     statusDefault: {
         color: theme.colors.status.default,
-    },
-    indicatorDot: {
-        position: 'absolute',
-        top: 0,
-        right: -2,
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: theme.colors.text,
     },
 }));
 
@@ -161,20 +123,10 @@ const SidebarMachineRail = React.memo(({
     const router = useRouter();
     const pathname = usePathname();
     const { openMachine: openMachineTerminal } = useOpenTerminal();
-    const terminalPanelAvailable = useTerminalPanelAvailable();
-    const emulatorPanelAvailable = useEmulatorPanelAvailable();
-    const emulatorPanelOpen = useEmulatorPanelOpen();
-    const emulatorConnected = useEmulatorRuntime((s) =>
-        Object.values(s.sessionsByDevice).some(
-            (item) => item.status === 'connected' || item.status === 'switching-quality',
-        ),
-    );
-    const computerConnected = useComputerRuntime((s) =>
-        Object.values(s.sessionsByTarget).some(
-            (item) => item.status === 'connected' || item.status === 'switching-quality',
-        ),
-    );
-    const workbenchConnected = emulatorConnected || computerConnected;
+    const friendRequests = useFriendRequests();
+    const inboxHasContent = useInboxHasContent();
+    const dootaskProfile = useDootaskProfile();
+    const profile = useProfile();
     const [hideIdleMachines, setHideIdleMachines] = useSettingMutable('hideIdleMachines');
     const [machineOrder, setMachineOrder] = useSettingMutable('machineOrder');
     // The saved order as reordering began, put back if it is cancelled.
@@ -186,6 +138,9 @@ const SidebarMachineRail = React.memo(({
     React.useEffect(() => {
         void sync.refreshScheduledTasks();
     }, []);
+    const handleInbox = React.useCallback(() => router.navigate('/(app)/inbox'), [router]);
+    const handleDootask = React.useCallback(() => router.navigate('/(app)/dootask'), [router]);
+    const handleGithub = React.useCallback(() => router.navigate('/(app)/github'), [router]);
     const handleScheduledTasks = React.useCallback(() => router.navigate('/scheduled-tasks'), [router]);
     const handleSettings = React.useCallback(() => router.navigate('/settings'), [router]);
     const handleMachineDetails = React.useCallback((machineId: string) => router.navigate(`/machine/${machineId}`), [router]);
@@ -221,6 +176,14 @@ const SidebarMachineRail = React.memo(({
             sharedDot={scope.sharedDot}
             sharedByMeDot={scope.sharedByMeDot}
             sessionCount={scope.activeSessions.length}
+            inboxActive={pathname.startsWith('/inbox')}
+            inboxBadgeCount={friendRequests.length}
+            inboxHasContent={inboxHasContent}
+            onInbox={handleInbox}
+            dootaskActive={pathname.startsWith('/dootask')}
+            onDootask={dootaskProfile ? handleDootask : undefined}
+            githubActive={pathname.startsWith('/github')}
+            onGithub={profile.github ? handleGithub : undefined}
             scheduledTasksActive={pathname.startsWith('/scheduled-tasks')}
             scheduledTasksDot={scheduledTasksDot}
             onScheduledTasks={handleScheduledTasks}
@@ -231,10 +194,6 @@ const SidebarMachineRail = React.memo(({
             onOpenTerminal={handleOpenTerminal}
             hasUnreadInSelection={hasUnreadInSelection}
             onMarkScopeRead={handleMarkScopeRead}
-            onToggleTerminalPanel={terminalPanelAvailable ? toggleTerminalPanel : undefined}
-            onToggleEmulatorPanel={emulatorPanelAvailable ? toggleEmulatorPanel : undefined}
-            emulatorPanelOpen={emulatorPanelOpen}
-            emulatorConnected={workbenchConnected}
             hideIdleMachines={hideIdleMachines}
             onHideIdleMachinesChange={setHideIdleMachines}
             onReorderMachines={handleReorderMachines}
@@ -270,14 +229,9 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const safeArea = useSafeAreaInsets();
-    const router = useRouter();
     const headerHeight = useHeaderHeight();
     const socketStatus = useSocketStatus();
-    const friendRequests = useFriendRequests();
-    const inboxHasContent = useInboxHasContent();
-    const dootaskProfile = useDootaskProfile();
-    const profile = useProfile();
-    // The desktop shells draw the app title, status and navigation in their own title bar
+    // The desktop shells draw the app title, status and workbench controls in their own title bar
     // (see DesktopWindowFrame), and frame the sidebar in a rounded panel below it.
     const isDesktop = getDesktopPlatform() !== null;
     // Compute connection status once per render (theme-reactive, no stale memoization)
@@ -334,68 +288,6 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
     const isWindowedIos = Platform.OS === 'ios' && (windowWidth < screenWidth - 1 || windowHeight < screenHeight - 1);
     const hasWindowControls = isWindowedIos || isRunningOnMac();
 
-    const navigationButtons = (
-        <>
-            <Pressable
-                accessibilityLabel={t('tabs.inbox')}
-                onPress={() => router.navigate('/(app)/inbox')}
-                hitSlop={10}
-                style={styles.notificationButton}
-            >
-                <Image
-                    source={require('@/assets/images/navigation/inbox.png')}
-                    contentFit="contain"
-                    style={{ width: 20, height: 20, margin: 4 }}
-                    tintColor={theme.colors.header.tint}
-                />
-                {friendRequests.length > 0 && (
-                    <View style={styles.badge}>
-                        <Text style={styles.badgeText}>
-                            {friendRequests.length > 99 ? '99+' : friendRequests.length}
-                        </Text>
-                    </View>
-                )}
-                {inboxHasContent && friendRequests.length === 0 && (
-                    <View style={styles.indicatorDot} />
-                )}
-            </Pressable>
-            {!!dootaskProfile && (
-                <Pressable
-                    accessibilityLabel={t('tabs.dootask')}
-                    onPress={() => router.navigate('/(app)/dootask')}
-                    hitSlop={10}
-                >
-                    <Image
-                        source={require('@/assets/images/navigation/todo.png')}
-                        contentFit="contain"
-                        style={{ width: 20, height: 20, margin: 4 }}
-                        tintColor={theme.colors.header.tint}
-                    />
-                </Pressable>
-            )}
-            {!!profile.github && (
-                <Pressable
-                    accessibilityLabel={t('tabs.github')}
-                    accessibilityRole="button"
-                    onPress={() => router.navigate('/(app)/github')}
-                    hitSlop={10}
-                    ref={(element: any) => {
-                        if (element && typeof element === 'object') {
-                            element.title = t('tabs.github');
-                        }
-                    }}
-                >
-                    <Image
-                        source={require('@/assets/images/navigation/github.png')}
-                        contentFit="contain"
-                        style={{ width: 20, height: 20, margin: 4 }}
-                        tintColor={theme.colors.header.tint}
-                    />
-                </Pressable>
-            )}
-        </>
-    );
-
     // Where the system draws window controls over the top-left corner (iPad Stage Manager / Catalyst),
     // reserve a blank header cell so the top rail button clears them. Otherwise the browser web rail
     // places the app logo directly inside the top "All machines" button and aligns it with the header row.
@@ -449,9 +341,7 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
                                 </View>
                             )}
                         </View>
-                        <View style={styles.rightContainer}>
-                            {navigationButtons}
-                        </View>
+                        <WorkbenchPanelButtons variant="sidebar" />
                     </View>
                 )}
                 <SidebarSearchRow />

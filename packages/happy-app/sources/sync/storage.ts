@@ -360,6 +360,7 @@ interface StorageState {
     replaceFeedItems: (items: FeedItem[]) => void;
     removeFeedItem: (itemId: string) => void;
     markFeedItemRead: (itemId: string) => void;
+    markFeedItemUnread: (itemId: string) => void;
     clearFeed: () => void;
     // DooTask methods
     setDootaskProfile: (profile: DooTaskProfile | null) => void;
@@ -2487,6 +2488,12 @@ export const storage = create<StorageState>()((set, get) => {
             ...state,
             feedItems: state.feedItems.map(item =>
                 item.id === itemId ? { ...item, badge: false } : item
+            )
+        })),
+        markFeedItemUnread: (itemId: string) => set((state) => ({
+            ...state,
+            feedItems: state.feedItems.map(item =>
+                item.id === itemId ? { ...item, badge: true } : item
             )
         })),
         clearFeed: () => set((state) => ({
