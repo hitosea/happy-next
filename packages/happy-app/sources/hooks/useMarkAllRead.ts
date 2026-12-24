@@ -30,6 +30,43 @@ function getSelectionLabel(scope: SessionListScope, selection: SessionListSelect
 }
 
 /**
+ * Collects unread session IDs (including unread descendant subsessions) for a given scope selection.
+ */
+export function getUnreadSessionIdsForSelection(
+    scope: SessionListScope,
+    selection: SessionListSelection,
+): string[] {
+    const sessions = getSessionsForSelection(scope, selection);
+    return collectUnreadSessionIds(
+        sessions,
+        storage.getState().sessions,
+        (id) => sessionLastViewedAt.get(id) ?? 0,
+    );
+}
+
+/**
+ * Marks all unread sessions in `selection` as read and shows toast feedback when at least one was marked.
+ */
+export function markScopeReadWithFeedback(
+    scope: SessionListScope,
+    selection: SessionListSelection,
+): number {
+    const unreadIds = getUnreadSessionIdsForSelection(scope, selection);
+    if (unreadIds.length === 0) return 0;
+
+    sync.markSessionsRead(unreadIds);
+    hapticsLight();
+
+    const scopeName = getSelectionLabel(scope, selection);
+    showToast(
+        scopeName
+            ? t('sessionScope.markedScopeSessionsRead', { name: scopeName, count: unreadIds.length })
+            : t('sessionScope.markedAllSessionsRead', { count: unreadIds.length }),
+    );
+    return unreadIds.length;
+}
+
+/**
  * Reactive unread session count and mark-read handler for the currently selected session list scope.
  */
 export function useCurrentScopeMarkRead(scope: SessionListScope) {
@@ -48,24 +85,7 @@ export function useCurrentScopeMarkRead(scope: SessionListScope) {
     scopeRef.current = scope;
 
     const markCurrentScopeRead = React.useCallback(() => {
-        const currentScope = scopeRef.current;
-        const sessions = getSessionsForSelection(currentScope, currentScope.selection);
-        const unreadIds = collectUnreadSessionIds(
-            sessions,
-            storage.getState().sessions,
-            (id) => sessionLastViewedAt.get(id) ?? 0,
-        );
-        if (unreadIds.length === 0) return;
-
-        sync.markSessionsRead(unreadIds);
-        hapticsLight();
-
-        const scopeName = getSelectionLabel(currentScope, currentScope.selection);
-        showToast(
-            scopeName
-                ? t('sessionScope.markedScopeSessionsRead', { name: scopeName, count: unreadIds.length })
-                : t('sessionScope.markedAllSessionsRead', { count: unreadIds.length }),
-        );
+        markScopeReadWithFeedback(scopeRef.current, scopeRef.current.selection);
     }, []);
 
     return {

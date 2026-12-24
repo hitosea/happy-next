@@ -148,6 +148,8 @@ export const MachineRail = React.memo(({
     onMachineDetails,
     onNewSession,
     onOpenTerminal,
+    hasUnreadInSelection,
+    onMarkScopeRead,
     hideIdleMachines,
     onHideIdleMachinesChange,
     onReorderMachines,
@@ -179,6 +181,8 @@ export const MachineRail = React.memo(({
     onMachineDetails: (machineId: string) => void;
     onNewSession: (machineId: string) => void;
     onOpenTerminal: (machineId: string) => void;
+    hasUnreadInSelection: (selection: SessionListSelection) => boolean;
+    onMarkScopeRead: (selection: SessionListSelection) => void;
     hideIdleMachines: boolean;
     onHideIdleMachinesChange: (hide: boolean) => void;
     // The machines on the rail in the order they were dragged into.
@@ -255,10 +259,14 @@ export const MachineRail = React.memo(({
         ? [{ label: t('sessionScope.reorderMachinesDone'), icon: 'checkmark-outline', onPress: () => endReordering('done') }]
         : [{ label: t('sessionScope.reorderMachines'), icon: 'swap-vertical-outline', onPress: startReordering }];
     const openMachineMenu = (group: SessionMachineGroup) => (event: ContextMenuEvent) => setMenu(menuAt(event, [
-        { label: t('sessionScope.newSession'), icon: 'add-circle-outline', onPress: () => onNewSession(group.id) },
+        { label: t('sessionScope.markAllRead'), icon: 'checkmark-done-outline', disabled: !hasUnreadInSelection(group.id), onPress: () => onMarkScopeRead(group.id) },
+        { label: t('sessionScope.newSession'), icon: 'add-circle-outline', startsSection: true, onPress: () => onNewSession(group.id) },
         { label: t('sessionScope.openTerminal'), icon: 'terminal-outline', disabled: !group.online, onPress: () => onOpenTerminal(group.id) },
-        { label: t('sessionScope.machineDetails'), icon: 'information-circle-outline', onPress: () => onMachineDetails(group.id) },
+        { label: t('sessionScope.machineDetails'), icon: 'information-circle-outline', startsSection: true, onPress: () => onMachineDetails(group.id) },
         ...reorderItem,
+    ]));
+    const openScopeMenu = (target: SessionListSelection) => (event: ContextMenuEvent) => setMenu(menuAt(event, [
+        { label: t('sessionScope.markAllRead'), icon: 'checkmark-done-outline', disabled: !hasUnreadInSelection(target), onPress: () => onMarkScopeRead(target) },
     ]));
     // Anywhere in the machine list outside a machine button: the items name what they will do next.
     const openRailMenu = (event: ContextMenuEvent) => setMenu(menuAt(event, [
@@ -281,6 +289,7 @@ export const MachineRail = React.memo(({
                 label={`${t('sessionScope.allMachines')} · ${t('sessionScope.sessionCount', { count: sessionCount })}`}
                 active={selection === 'all'}
                 onPress={() => selectOrJump('all')}
+                onContextMenu={Platform.OS === 'web' ? openScopeMenu('all') : undefined}
             >
                 {allMachinesIcon ?? (
                     <Ionicons name="grid-outline" size={16} color={scopeIconColor(selection === 'all')} />
@@ -340,6 +349,7 @@ export const MachineRail = React.memo(({
                         active={selection === 'shared'}
                         dot={sharedDot}
                         onPress={() => onSelect('shared')}
+                        onContextMenu={Platform.OS === 'web' ? openScopeMenu('shared') : undefined}
                     >
                         <Ionicons name="people-outline" size={16} color={scopeIconColor(selection === 'shared')} />
                     </RailButton>
@@ -350,6 +360,7 @@ export const MachineRail = React.memo(({
                         active={selection === 'sharedByMe'}
                         dot={sharedByMeDot}
                         onPress={() => onSelect('sharedByMe')}
+                        onContextMenu={Platform.OS === 'web' ? openScopeMenu('sharedByMe') : undefined}
                     >
                         <Ionicons name="share-outline" size={16} color={scopeIconColor(selection === 'sharedByMe')} />
                     </RailButton>

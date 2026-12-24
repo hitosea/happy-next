@@ -19,7 +19,8 @@ import { useInboxHasContent } from '@/hooks/useInboxHasContent';
 import { useDootaskProfile, useProfile } from '@/sync/storage';
 import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { useSessionListScope } from '@/hooks/useSessionListScope';
-import type { SessionMachineGroup } from './sessionListScope';
+import type { SessionListSelection, SessionMachineGroup } from './sessionListScope';
+import { getUnreadSessionIdsForSelection, markScopeReadWithFeedback } from '@/hooks/useMarkAllRead';
 import { useOpenTerminal, useTerminalPanelAvailable } from '@/hooks/useOpenTerminal';
 import { toggleTerminalPanel } from '@/terminal/terminalPanelState';
 import { toggleEmulatorPanel, useEmulatorPanelOpen, useEmulatorRuntime } from '@/emulator/emulatorPanelState';
@@ -155,6 +156,8 @@ const SidebarMachineRail = React.memo(({
     topPadding?: number;
 }) => {
     const scope = useSessionListScope();
+    const scopeRef = React.useRef(scope);
+    scopeRef.current = scope;
     const router = useRouter();
     const pathname = usePathname();
     const { openMachine: openMachineTerminal } = useOpenTerminal();
@@ -188,6 +191,12 @@ const SidebarMachineRail = React.memo(({
     const handleMachineDetails = React.useCallback((machineId: string) => router.navigate(`/machine/${machineId}`), [router]);
     const handleNewSession = React.useCallback((machineId: string) => router.push({ pathname: '/new', params: { machineId } }), [router]);
     const handleOpenTerminal = React.useCallback((machineId: string) => openMachineTerminal(machineId), [openMachineTerminal]);
+    const hasUnreadInSelection = React.useCallback((selection: SessionListSelection) => {
+        return getUnreadSessionIdsForSelection(scopeRef.current, selection).length > 0;
+    }, []);
+    const handleMarkScopeRead = React.useCallback((selection: SessionListSelection) => {
+        markScopeReadWithFeedback(scopeRef.current, selection);
+    }, []);
     const handleReorderMachines = React.useCallback((machineIds: string[]) => {
         setMachineOrder(mergeMachineOrder(machineOrderRef.current, machineIds));
     }, [setMachineOrder]);
@@ -220,6 +229,8 @@ const SidebarMachineRail = React.memo(({
             onMachineDetails={handleMachineDetails}
             onNewSession={handleNewSession}
             onOpenTerminal={handleOpenTerminal}
+            hasUnreadInSelection={hasUnreadInSelection}
+            onMarkScopeRead={handleMarkScopeRead}
             onToggleTerminalPanel={terminalPanelAvailable ? toggleTerminalPanel : undefined}
             onToggleEmulatorPanel={emulatorPanelAvailable ? toggleEmulatorPanel : undefined}
             emulatorPanelOpen={emulatorPanelOpen}
