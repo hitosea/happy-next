@@ -5145,7 +5145,10 @@ class Sync {
             }
             // Keep Expo as a best-effort fallback so a transient DooPush
             // registration failure does not disable notifications entirely.
-            log.log('DooPush registration failed, falling back to Expo: ' + JSON.stringify(error));
+            const errorDetail = error instanceof Error
+                ? `${error.message} ${JSON.stringify(error)}`
+                : JSON.stringify(error);
+            log.log('DooPush registration failed, falling back to Expo: ' + errorDetail);
         }
 
         const projectId = Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
