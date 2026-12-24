@@ -4,7 +4,13 @@ import { AntigravityTransport } from '../factories/antigravity';
 import { QoderTransport } from '../factories/qoder';
 import { DefaultTransport } from '../transport';
 import type { TransportHandler } from '../transport';
-import { handlePlanUpdate, handleToolCall, type HandlerContext } from './sessionUpdateHandlers';
+import {
+  handleAgentMessageChunk,
+  handleAgentThoughtChunk,
+  handlePlanUpdate,
+  handleToolCall,
+  type HandlerContext,
+} from './sessionUpdateHandlers';
 
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }));
 
@@ -119,5 +125,51 @@ describe('handlePlanUpdate', () => {
 
     expect(result.handled).toBe(false);
     expect(handler.messages()).toEqual([]);
+  });
+});
+
+describe('handleAgentMessageChunk', () => {
+  it('emits bold-heading markdown chunks as model-output instead of thinking', () => {
+    const handler = context(new AntigravityTransport('antigravity'));
+    const text = '**矩阵 A 总指挥已确认暂停完毕：**\n- 原定 `08:27';
+
+    const result = handleAgentMessageChunk({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text },
+    }, handler.ctx);
+
+    expect(result.handled).toBe(true);
+    expect(handler.messages()).toEqual([{ type: 'model-output', textDelta: text }]);
+    expect(handler.ctx.clearIdleTimeout).toHaveBeenCalledTimes(1);
+    expect(handler.ctx.setIdleTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores chunks without string text content', () => {
+    const handler = context(new DefaultTransport('test'));
+
+    const result = handleAgentMessageChunk({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'image' },
+    }, handler.ctx);
+
+    expect(result.handled).toBe(false);
+    expect(handler.messages()).toEqual([]);
+  });
+
+  it('still emits thinking events for explicit agent_thought_chunk updates', () => {
+    const handler = context(new AntigravityTransport('antigravity'));
+    const text = '**Checking status**\nInspecting logs...';
+
+    const result = handleAgentThoughtChunk({
+      sessionUpdate: 'agent_thought_chunk',
+      content: { type: 'text', text },
+    }, handler.ctx);
+
+    expect(result.handled).toBe(true);
+    expect(handler.messages()).toEqual([{
+      type: 'event',
+      name: 'thinking',
+      payload: { text },
+    }]);
   });
 });
