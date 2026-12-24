@@ -71,6 +71,9 @@ export interface PeerSessionInfo {
     lastError?: string | null;
     nativeSessionId?: string | null;
     qoderBuild?: 'intl' | 'cn' | null;
+    taskCompleted?: number | null;
+    completionDismissedAt?: number | null;
+    unread?: boolean;
 }
 
 export interface PeerReadableMessage {

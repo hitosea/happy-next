@@ -1,5 +1,5 @@
 import { notifyDaemonScheduledRunActivity, notifyDaemonScheduledRunSettled, stopDaemonSession } from '@/daemon/controlClient';
-import { recordPersistentResumeSnapshot } from '@/daemon/hibernatedSessions';
+import { readHibernatedSessionSnapshot, readPersistentResumeSnapshot, recordPersistentResumeSnapshot } from '@/daemon/hibernatedSessions';
 import { pickLatestNativeSessionId, readSessionBinding, recordSessionBinding } from '@/daemon/sessionBinding';
 import { hostname } from 'node:os';
 import { reportWithRetry } from '@/daemon/orchestratorShell';
@@ -66,6 +66,7 @@ import {
     isSendFileToolName,
     isSessionNotificationsMuted,
     isThinkingOnly,
+    ManualTriggerEnvelopeSchema,
     messageKind,
     messageLandmark,
     MODEL_MODE_DEFAULT,
@@ -119,7 +120,9 @@ import {
 } from '@/scheduledTasks/bootstrap';
 import {
     createScheduledTaskEnvelopeOpener,
+    openScheduledRunResult,
     openScheduledTask,
+    sealManualTrigger,
     sealScheduledRunResult,
     sealScheduledTask,
 } from '@/scheduledTasks/seal';
@@ -137,6 +140,78 @@ const MAX_OUTBOX_BATCH_SIZE = 200;
 
 /** Longest an idle heartbeat waits on the outbox before going out anyway (offline, server down). */
 const IDLE_DRAIN_MAX_MS = 10_000;
+
+/** Matches App's `COMPLETION_ATTENTION_MAX_AGE_MS` (7 days). */
+const COMPLETION_ATTENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isSessionCompletionUnread(params: {
+    active: boolean;
+    lifecycleState?: string | null;
+    taskCompleted?: number | null;
+    completionDismissedAt?: number | null;
+    now?: number;
+}): boolean {
+    if (!params.active || params.lifecycleState === 'archived') {
+        return false;
+    }
+    const taskCompleted = typeof params.taskCompleted === 'number' ? params.taskCompleted : 0;
+    if (!taskCompleted) {
+        return false;
+    }
+    const now = params.now ?? Date.now();
+    if (now - taskCompleted > COMPLETION_ATTENTION_MAX_AGE_MS) {
+        return false;
+    }
+    const dismissedAt = typeof params.completionDismissedAt === 'number' ? params.completionDismissedAt : 0;
+    return taskCompleted > dismissedAt;
+}
+
+function isScheduledTaskRowUnread(task: {
+    lastRunStatus?: string | null;
+    lastRunAt?: string | null;
+    lastViewedAt?: string | null;
+}): boolean {
+    const status = task.lastRunStatus;
+    if (!status || !task.lastRunAt) {
+        return false;
+    }
+    if (
+        status !== 'succeeded'
+        && status !== 'failed'
+        && status !== 'timed_out'
+        && status !== 'skipped_offline'
+        && status !== 'skipped_overlap'
+    ) {
+        return false;
+    }
+    const lastRunMs = Date.parse(task.lastRunAt);
+    if (Number.isNaN(lastRunMs)) {
+        return false;
+    }
+    const viewedMs = task.lastViewedAt ? Date.parse(task.lastViewedAt) : 0;
+    return lastRunMs > (Number.isNaN(viewedMs) ? 0 : viewedMs);
+}
+
+function formatScheduledTaskRunRow(raw: any, key: Uint8Array): Record<string, unknown> {
+    const result = raw?.sealedResult ? openScheduledRunResult(raw.sealedResult, key) : null;
+    return {
+        id: raw?.id ?? null,
+        taskId: raw?.taskId ?? null,
+        machineId: raw?.machineId ?? null,
+        triggerType: raw?.triggerType ?? null,
+        scheduledFor: raw?.scheduledFor ?? null,
+        status: raw?.status ?? null,
+        sessionId: raw?.sessionId ?? null,
+        startedAt: raw?.startedAt ?? null,
+        finishedAt: raw?.finishedAt ?? null,
+        errorCode: raw?.errorCode ?? null,
+        createdAt: raw?.createdAt ?? null,
+        ...(result ? {
+            outputSummary: result.outputSummary ?? null,
+            errorMessage: result.errorMessage ?? null,
+        } : {}),
+    };
+}
 
 /** Longest an agent text waits to learn whether it is the turn's last before going out unmarked. */
 const TURN_END_HOLD_MAX_MS = 1_000;
@@ -1471,7 +1546,11 @@ export class ApiSessionClient extends EventEmitter {
         };
     }
 
-    async scheduledTaskList(opts?: { machineId?: string; includeDisabled?: boolean }): Promise<Array<Record<string, unknown>>> {
+    async scheduledTaskList(opts?: {
+        machineId?: string;
+        includeDisabled?: boolean;
+        unreadOnly?: boolean;
+    }): Promise<Array<Record<string, unknown>>> {
         const key = await this.loadOrchestratorKey();
         const params: Record<string, string> = {};
         if (opts?.machineId) {
@@ -1491,6 +1570,12 @@ export class ApiSessionClient extends EventEmitter {
             .filter((t) => includeDisabled || t.enabled)
             .map((t) => {
                 const env = openScheduledTask(t.sealedPayload, key);
+                const lastViewedAt: string | null = t.lastViewedAt ?? null;
+                const unread = isScheduledTaskRowUnread({
+                    lastRunStatus: t.lastRunStatus,
+                    lastRunAt: t.lastRunAt,
+                    lastViewedAt,
+                });
                 return {
                     id: t.id,
                     title: env?.title ?? '(unable to decrypt)',
@@ -1501,6 +1586,8 @@ export class ApiSessionClient extends EventEmitter {
                     nextRunAt: t.nextRunAt,
                     lastRunAt: t.lastRunAt,
                     lastRunStatus: t.lastRunStatus,
+                    lastViewedAt,
+                    unread,
                     machineId: t.machineId,
                     directory: env?.directory ?? null,
                     agent: env?.agent ?? null,
@@ -1510,7 +1597,185 @@ export class ApiSessionClient extends EventEmitter {
                     reuseSessionId: t.reuseSessionId,
                     useWorktree: env?.useWorktree ?? false,
                 };
-            });
+            })
+            .filter((t) => !opts?.unreadOnly || t.unread === true);
+    }
+
+    async scheduledTaskSummary(): Promise<Record<string, unknown>> {
+        const response = await axios.get(
+            `${configuration.serverUrl}/v1/scheduled-tasks/summary`,
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        return (response.data && typeof response.data === 'object') ? response.data : {};
+    }
+
+    async scheduledTaskMarkRead(opts: {
+        taskId?: string;
+        taskIds?: string[];
+        all?: boolean;
+    }): Promise<Record<string, unknown>> {
+        if (opts.all) {
+            const response = await axios.post(
+                `${configuration.serverUrl}/v1/scheduled-tasks/viewed-all`,
+                {},
+                {
+                    headers: this.orchestratorHeaders(),
+                    timeout: 30_000,
+                },
+            );
+            const updated: Array<{ taskId: string; lastViewedAt: string }> = Array.isArray(response.data?.updated)
+                ? response.data.updated
+                : [];
+            return {
+                all: true,
+                updatedCount: updated.length,
+                updated,
+            };
+        }
+
+        const ids = [...new Set([
+            ...(opts.taskId ? [opts.taskId] : []),
+            ...(opts.taskIds ?? []),
+        ])];
+        if (ids.length === 0) {
+            const err = new Error('Pass taskId, taskIds, or all: true.');
+            (err as any).code = 'invalid_arguments';
+            throw err;
+        }
+        if (ids.length === 1) {
+            const response = await axios.post(
+                `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(ids[0])}/viewed`,
+                {},
+                {
+                    headers: this.orchestratorHeaders(),
+                    timeout: 30_000,
+                },
+            );
+            return {
+                taskId: response.data?.taskId ?? ids[0],
+                lastViewedAt: response.data?.lastViewedAt ?? null,
+            };
+        }
+
+        const response = await axios.post(
+            `${configuration.serverUrl}/v1/scheduled-tasks/viewed-all`,
+            { taskIds: ids },
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const updated: Array<{ taskId: string; lastViewedAt: string }> = Array.isArray(response.data?.updated)
+            ? response.data.updated
+            : [];
+        return {
+            taskIds: ids,
+            updatedCount: updated.length,
+            updated,
+        };
+    }
+
+    async scheduledTaskRuns(opts: {
+        taskId: string;
+        limit?: number;
+        beforeId?: string;
+    }): Promise<{
+        taskId: string;
+        runs: Array<Record<string, unknown>>;
+        hasMore: boolean;
+        nextCursor: string | null;
+    }> {
+        const key = await this.loadOrchestratorKey();
+        const params: Record<string, string | number> = {};
+        if (typeof opts.limit === 'number') {
+            params.limit = opts.limit;
+        }
+        if (opts.beforeId) {
+            params.beforeId = opts.beforeId;
+        }
+        const response = await axios.get(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(opts.taskId)}/runs`,
+            {
+                params,
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const rawRuns: any[] = Array.isArray(response.data?.runs) ? response.data.runs : [];
+        return {
+            taskId: opts.taskId,
+            runs: rawRuns.map((run) => formatScheduledTaskRunRow(run, key)),
+            hasMore: Boolean(response.data?.hasMore),
+            nextCursor: typeof response.data?.nextCursor === 'string' ? response.data.nextCursor : null,
+        };
+    }
+
+    async scheduledTaskTrigger(taskId: string): Promise<{
+        taskId: string;
+        machineId: string;
+        title: string | null;
+        run: Record<string, unknown>;
+    }> {
+        const key = await this.loadOrchestratorKey();
+        const taskRes = await axios.get(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(taskId)}`,
+            {
+                params: { runsLimit: 1 },
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        const task = taskRes.data?.task;
+        if (!task || typeof task.machineId !== 'string' || !task.machineId) {
+            const err = new Error(`Scheduled task not found: ${taskId}`);
+            (err as any).code = 'scheduled_task_not_found';
+            throw err;
+        }
+        const env = openScheduledTask(task.sealedPayload, key);
+        const manualEnvelope = ManualTriggerEnvelopeSchema.parse({
+            kind: 'scheduled-task-manual',
+            sealId: randomUUID(),
+            taskId,
+            machineId: task.machineId,
+            createdAt: Date.now(),
+        });
+        const manualTriggerSeal = sealManualTrigger(manualEnvelope, key);
+        const triggerRes = await axios.post(
+            `${configuration.serverUrl}/v1/scheduled-tasks/${encodeURIComponent(taskId)}/trigger`,
+            { manualTriggerSeal },
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        return {
+            taskId,
+            machineId: task.machineId,
+            title: env?.title ?? null,
+            run: formatScheduledTaskRunRow(triggerRes.data?.run, key),
+        };
+    }
+
+    async scheduledTaskCancelRun(runId: string): Promise<{
+        runId: string;
+        run: Record<string, unknown>;
+    }> {
+        const key = await this.loadOrchestratorKey();
+        const response = await axios.post(
+            `${configuration.serverUrl}/v1/scheduled-tasks/runs/${encodeURIComponent(runId)}/cancel`,
+            {},
+            {
+                headers: this.orchestratorHeaders(),
+                timeout: 30_000,
+            },
+        );
+        return {
+            runId,
+            run: formatScheduledTaskRunRow(response.data?.run, key),
+        };
     }
 
     async scheduledTaskUpdate(input: {
@@ -2947,6 +3212,32 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    async setCompletionDismissed(opts?: { unread?: boolean }): Promise<{
+        sessionId: string;
+        completionDismissedAt: number;
+        unread: boolean;
+    }> {
+        const taskCompleted = this.agentState?.taskCompleted ?? 0;
+        const existing = this.metadata?.completionDismissedAt ?? 0;
+        const nextDismissedAt = opts?.unread === true
+            ? 0
+            : Math.max(Date.now(), taskCompleted, existing);
+        await this.updateMetadataAsync((current) => ({
+            ...current,
+            completionDismissedAt: nextDismissedAt,
+        }));
+        return {
+            sessionId: this.sessionId,
+            completionDismissedAt: nextDismissedAt,
+            unread: isSessionCompletionUnread({
+                active: true,
+                lifecycleState: this.metadata?.lifecycleState,
+                taskCompleted: this.agentState?.taskCompleted,
+                completionDismissedAt: nextDismissedAt,
+            }),
+        };
+    }
+
     /**
      * Send an explicit inbox notice for the user (and optionally bypass session
      * Do Not Disturb to deliver mobile push & desktop system notifications).
@@ -3122,6 +3413,14 @@ export class ApiSessionClient extends EventEmitter {
             lastError: subMeta?.lastError ?? null,
             nativeSessionId: this.extractNativeSessionId(this.metadata),
             qoderBuild: this.metadata?.qoderBuild ?? null,
+            taskCompleted: this.agentState?.taskCompleted ?? null,
+            completionDismissedAt: this.metadata?.completionDismissedAt ?? null,
+            unread: isSessionCompletionUnread({
+                active: true,
+                lifecycleState: this.metadata?.lifecycleState,
+                taskCompleted: this.agentState?.taskCompleted,
+                completionDismissedAt: this.metadata?.completionDismissedAt,
+            }),
         };
         return sealPeerPayload({ v: 1, purpose: 'session-peer-response', info }, accountKey);
     }
@@ -3333,15 +3632,18 @@ export class ApiSessionClient extends EventEmitter {
         const req = openPeerPayload<{
             fromSessionId: string;
             asParent?: boolean;
-            action: 'stop' | 'archive' | 'mute';
+            action: 'stop' | 'archive' | 'mute' | 'mark-read';
             muted?: boolean;
+            unread?: boolean;
+            scope?: 'subsession' | 'session';
         }>(rawParams, accountKey, {
             purpose: 'session-peer-control',
             targetSessionId: this.sessionId,
         });
 
+        const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
+
         if (req.action === 'mute') {
-            const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
             if (!isParent && this.isPeerPrivate()) {
                 return sealPeerPayload({
                     v: 1,
@@ -3371,8 +3673,31 @@ export class ApiSessionClient extends EventEmitter {
             }, accountKey);
         }
 
+        if (req.action === 'mark-read') {
+            if (!isParent && this.isPeerPrivate()) {
+                return sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: false,
+                    code: 'session_private',
+                    error: 'Target session is marked private and cannot be modified by other sessions.',
+                }, accountKey);
+            }
+            const dismissed = await this.setCompletionDismissed({ unread: req.unread === true });
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: true,
+                sessionId: this.sessionId,
+                action: 'mark-read',
+                completionDismissedAt: dismissed.completionDismissedAt,
+                unread: dismissed.unread,
+            }, accountKey);
+        }
+
         const subMeta = this.getSubsessionMetadata();
-        if (!subMeta) {
+        const isSessionScope = req.scope === 'session';
+        if (!isSessionScope && !subMeta) {
             return sealPeerPayload({
                 v: 1,
                 purpose: 'session-peer-response',
@@ -3381,12 +3706,23 @@ export class ApiSessionClient extends EventEmitter {
                 error: 'Target session is not a subsession and cannot be controlled via subsession commands.',
             }, accountKey);
         }
+        if (isSessionScope && !isParent && this.isPeerPrivate()) {
+            return sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-response',
+                ok: false,
+                code: 'session_private',
+                error: 'Target session is marked private and cannot be controlled by other sessions.',
+            }, accountKey);
+        }
 
         if (req.action === 'stop') {
             if (this.thinking) {
                 await this.rpcHandlerManager.invokeLocal('abort').catch(() => {});
             }
-            this.reportSubsessionOutcome('stopped');
+            if (subMeta) {
+                this.reportSubsessionOutcome('stopped');
+            }
             return sealPeerPayload({
                 v: 1,
                 purpose: 'session-peer-response',
@@ -3400,7 +3736,9 @@ export class ApiSessionClient extends EventEmitter {
         if (req.action === 'archive') {
             // Suppress any in-flight or close()-time 'stopped' outcome report so it cannot race
             // and overwrite the server's subsessionStatus='archived' back to 'stopped'.
-            this.subsessionTurnActive = false;
+            if (subMeta) {
+                this.subsessionTurnActive = false;
+            }
             if (this.thinking) {
                 await this.rpcHandlerManager.invokeLocal('abort').catch(() => {});
             }
@@ -3430,6 +3768,37 @@ export class ApiSessionClient extends EventEmitter {
             code: 'invalid_action',
             error: `Unsupported control action: ${String(req.action)}`,
         }, accountKey);
+    }
+
+    private resolveOfflineSessionCipher(sessionId: string): { key: Uint8Array; variant: 'legacy' | 'dataKey' } | null {
+        if (this.encryptionVariant === 'legacy') {
+            return { key: this.encryptionKey, variant: 'legacy' };
+        }
+        try {
+            const snapshot = readPersistentResumeSnapshot(sessionId) ?? readHibernatedSessionSnapshot(sessionId);
+            if (snapshot?.encryptionKeyBase64) {
+                return { key: decodeBase64(snapshot.encryptionKeyBase64), variant: 'dataKey' };
+            }
+        } catch {
+            // Ignore unreadable local resume snapshot files
+        }
+        return null;
+    }
+
+    private tryDecryptSessionBlob<T>(sessionId: string, raw: string | null | undefined): T | null {
+        if (typeof raw !== 'string' || !raw) {
+            return null;
+        }
+        const cipher = this.resolveOfflineSessionCipher(sessionId);
+        if (!cipher) {
+            return null;
+        }
+        try {
+            const dec = decrypt(cipher.key, cipher.variant, decodeBase64(raw));
+            return dec && typeof dec === 'object' ? (dec as T) : null;
+        } catch {
+            return null;
+        }
     }
 
     private tryDecryptLegacyMetadata(raw: string | undefined): Metadata | null {
@@ -3873,6 +4242,7 @@ export class ApiSessionClient extends EventEmitter {
     async peerListSessions(opts?: {
         activeOnly?: boolean;
         peersOnly?: boolean;
+        unreadOnly?: boolean;
         machineId?: string;
         limit?: number;
         includeSelf?: boolean;
@@ -3885,6 +4255,9 @@ export class ApiSessionClient extends EventEmitter {
             onlinePeer: boolean;
             busy: boolean | null;
             busyReason: string | null;
+            unread: boolean | null;
+            taskCompleted: number | null;
+            completionDismissedAt: number | null;
             title: string | null;
             flavor: string | null;
             machineId: string | null;
@@ -3906,6 +4279,7 @@ export class ApiSessionClient extends EventEmitter {
             updatedAt: number;
             lastMessageAt: number | null;
             metadata?: string;
+            agentState?: string | null;
         }> = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
 
         const accountKey = await this.loadOrchestratorKey();
@@ -3916,7 +4290,7 @@ export class ApiSessionClient extends EventEmitter {
         const localHost = this.metadata?.host ?? hostname();
 
         const filteredRows = rows.filter((row) => {
-            if (opts?.activeOnly && !row.active) return false;
+            if ((opts?.activeOnly || opts?.unreadOnly) && !row.active) return false;
             if (opts?.peersOnly && !row.active) return false;
             if (!opts?.includeSelf && row.id === this.sessionId) return false;
             return true;
@@ -3929,6 +4303,9 @@ export class ApiSessionClient extends EventEmitter {
             onlinePeer: boolean;
             busy: boolean | null;
             busyReason: string | null;
+            unread: boolean | null;
+            taskCompleted: number | null;
+            completionDismissedAt: number | null;
             title: string | null;
             flavor: string | null;
             machineId: string | null;
@@ -3949,6 +4326,14 @@ export class ApiSessionClient extends EventEmitter {
                         continue;
                     }
                     const busyState = this.getPeerBusyState();
+                    const ownTaskCompleted = this.agentState?.taskCompleted ?? null;
+                    const ownCompletionDismissedAt = this.metadata?.completionDismissedAt ?? null;
+                    const ownUnread = isSessionCompletionUnread({
+                        active: true,
+                        lifecycleState: this.metadata?.lifecycleState,
+                        taskCompleted: ownTaskCompleted,
+                        completionDismissedAt: ownCompletionDismissedAt,
+                    });
                     const ownEntry = {
                         sessionId: this.sessionId,
                         title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
@@ -3959,6 +4344,12 @@ export class ApiSessionClient extends EventEmitter {
                         updatedAt: row.updatedAt,
                     };
                     cacheUpserts.push(ownEntry);
+                    if (opts?.machineId && ownEntry.machineId !== opts.machineId) {
+                        continue;
+                    }
+                    if (opts?.unreadOnly && !ownUnread) {
+                        continue;
+                    }
                     results.push({
                         sessionId: this.sessionId,
                         isCurrent: true,
@@ -3966,6 +4357,9 @@ export class ApiSessionClient extends EventEmitter {
                         onlinePeer: true,
                         busy: busyState.busy,
                         busyReason: busyState.reason,
+                        unread: ownUnread,
+                        taskCompleted: ownTaskCompleted,
+                        completionDismissedAt: ownCompletionDismissedAt,
                         title: ownEntry.title,
                         flavor: ownEntry.flavor,
                         machineId: ownEntry.machineId,
@@ -4019,12 +4413,15 @@ export class ApiSessionClient extends EventEmitter {
                 }
 
                 // Fallback for offline or older-CLI sessions:
-                // 1) legacy-encryption server metadata, 2) sealed local peer cache, 3) local session binding
-                const fallbackMeta = !peerInfo ? this.tryDecryptLegacyMetadata(row.metadata) : null;
+                // 1) decryptable server metadata (legacy or local dataKey snapshot), 2) sealed local peer cache, 3) local session binding
+                const fallbackMeta = !peerInfo ? this.tryDecryptSessionBlob<Metadata>(row.id, row.metadata) : null;
                 if (fallbackMeta?.peerAccess === 'private') {
                     cacheRemovals.push(row.id);
                     continue;
                 }
+                const fallbackAgentState = !peerInfo && row.active
+                    ? this.tryDecryptSessionBlob<AgentState>(row.id, row.agentState)
+                    : null;
 
                 const cached = !peerInfo ? cachedDirectory[row.id] ?? null : null;
                 let localBinding: { provider?: string; cwd?: string } | null = null;
@@ -4044,6 +4441,32 @@ export class ApiSessionClient extends EventEmitter {
                     continue;
                 }
 
+                const taskCompleted = peerInfo?.taskCompleted !== undefined
+                    ? peerInfo.taskCompleted
+                    : (fallbackAgentState?.taskCompleted ?? null);
+                const completionDismissedAt = peerInfo?.completionDismissedAt !== undefined
+                    ? peerInfo.completionDismissedAt
+                    : (fallbackMeta?.completionDismissedAt ?? null);
+                let unread: boolean | null;
+                if (!row.active) {
+                    unread = false;
+                } else if (typeof peerInfo?.unread === 'boolean') {
+                    unread = peerInfo.unread;
+                } else if (fallbackMeta || fallbackAgentState) {
+                    unread = isSessionCompletionUnread({
+                        active: row.active,
+                        lifecycleState: fallbackMeta?.lifecycleState,
+                        taskCompleted,
+                        completionDismissedAt,
+                    });
+                } else {
+                    unread = null;
+                }
+
+                if (opts?.unreadOnly && unread !== true) {
+                    continue;
+                }
+
                 results.push({
                     sessionId: row.id,
                     isCurrent: false,
@@ -4051,6 +4474,9 @@ export class ApiSessionClient extends EventEmitter {
                     onlinePeer: peerInfo !== null,
                     busy: peerInfo ? Boolean(peerInfo.busy) : null,
                     busyReason: peerInfo?.busyReason ?? null,
+                    unread,
+                    taskCompleted,
+                    completionDismissedAt,
                     title: peerInfo?.title ?? fallbackMeta?.summary?.text ?? fallbackMeta?.name ?? cached?.title ?? null,
                     flavor: peerInfo?.flavor ?? fallbackMeta?.flavor ?? cached?.flavor ?? localBinding?.provider ?? null,
                     machineId,
@@ -4601,6 +5027,7 @@ export class ApiSessionClient extends EventEmitter {
 
     async subsessionList(opts?: {
         activeOnly?: boolean;
+        unreadOnly?: boolean;
         batchId?: string;
         limit?: number;
     }): Promise<{
@@ -4623,6 +5050,9 @@ export class ApiSessionClient extends EventEmitter {
             online: boolean;
             busy: boolean | null;
             busyReason: string | null;
+            unread: boolean | null;
+            taskCompleted: number | null;
+            completionDismissedAt: number | null;
             title: string | null;
             flavor: string | null;
             modelMode: string | null;
@@ -4643,7 +5073,7 @@ export class ApiSessionClient extends EventEmitter {
             params: {
                 parentSessionId: this.sessionId,
                 ...(opts?.batchId ? { batchId: opts.batchId } : {}),
-                includeArchived: opts?.activeOnly ? false : true,
+                includeArchived: (opts?.activeOnly || opts?.unreadOnly) ? false : true,
                 limit: Math.min(200, Math.max(1, opts?.limit ?? 50)),
             },
             timeout: 15_000,
@@ -4659,6 +5089,7 @@ export class ApiSessionClient extends EventEmitter {
             updatedAt: number;
             lastMessageAt: number | null;
             metadata?: string;
+            agentState?: string | null;
             sealedSummary?: string | null;
             lastEndedAt?: number | null;
         }> = Array.isArray(res.data?.data?.subsessions) ? res.data.data.subsessions : [];
@@ -4727,6 +5158,32 @@ export class ApiSessionClient extends EventEmitter {
                 });
             }
 
+            const fallbackMeta = !peerInfo ? this.tryDecryptSessionBlob<Metadata>(row.id, row.metadata) : null;
+            const fallbackAgentState = !peerInfo && row.active
+                ? this.tryDecryptSessionBlob<AgentState>(row.id, row.agentState)
+                : null;
+            const taskCompleted = peerInfo?.taskCompleted !== undefined
+                ? peerInfo.taskCompleted
+                : (fallbackAgentState?.taskCompleted ?? null);
+            const completionDismissedAt = peerInfo?.completionDismissedAt !== undefined
+                ? peerInfo.completionDismissedAt
+                : (fallbackMeta?.completionDismissedAt ?? null);
+            let unread: boolean | null;
+            if (!row.active || row.status === 'archived') {
+                unread = false;
+            } else if (typeof peerInfo?.unread === 'boolean') {
+                unread = peerInfo.unread;
+            } else if (fallbackMeta || fallbackAgentState) {
+                unread = isSessionCompletionUnread({
+                    active: row.active,
+                    lifecycleState: fallbackMeta?.lifecycleState,
+                    taskCompleted,
+                    completionDismissedAt,
+                });
+            } else {
+                unread = null;
+            }
+
             return {
                 sessionId: row.id,
                 parentSessionId: row.parentSessionId,
@@ -4737,6 +5194,9 @@ export class ApiSessionClient extends EventEmitter {
                 online: peerInfo !== null,
                 busy: peerInfo ? Boolean(peerInfo.busy) : null,
                 busyReason: peerInfo?.busyReason ?? null,
+                unread,
+                taskCompleted,
+                completionDismissedAt,
                 title: snap.title,
                 flavor: snap.flavor,
                 modelMode: snap.modelMode,
@@ -4757,15 +5217,19 @@ export class ApiSessionClient extends EventEmitter {
             updatePeerDirectoryCache(accountKey, { upsert: cacheUpserts });
         }
 
+        const filteredSubsessions = opts?.unreadOnly
+            ? subsessions.filter((sub) => sub.unread === true)
+            : subsessions;
+
         const summary = {
-            total: subsessions.length,
+            total: filteredSubsessions.length,
             running: 0,
             completed: 0,
             failed: 0,
             stopped: 0,
             archived: 0,
         };
-        for (const sub of subsessions) {
+        for (const sub of filteredSubsessions) {
             switch (sub.status) {
                 case 'running':
                     summary.running += 1;
@@ -4788,7 +5252,7 @@ export class ApiSessionClient extends EventEmitter {
         return {
             parentSessionId: this.sessionId,
             summary,
-            subsessions,
+            subsessions: filteredSubsessions,
         };
     }
 
@@ -5120,8 +5584,9 @@ export class ApiSessionClient extends EventEmitter {
         };
     }
 
-    private async archiveOfflineSessionMetadata(sessionId: string): Promise<void> {
-        if (this.encryptionVariant !== 'legacy') {
+    private async archiveOfflineSessionMetadata(sessionId: string, archiveReason: string = 'Archived by parent session'): Promise<void> {
+        const cipher = this.resolveOfflineSessionCipher(sessionId);
+        if (!cipher) {
             return;
         }
         try {
@@ -5141,7 +5606,7 @@ export class ApiSessionClient extends EventEmitter {
             let expectedVersion: number = rawVersion;
 
             for (let attempt = 0; attempt < 2; attempt += 1) {
-                const decrypted = decrypt(this.encryptionKey, 'legacy', decodeBase64(encoded));
+                const decrypted = decrypt(cipher.key, cipher.variant, decodeBase64(encoded));
                 if (!decrypted || typeof decrypted !== 'object') {
                     return;
                 }
@@ -5154,12 +5619,12 @@ export class ApiSessionClient extends EventEmitter {
                     lifecycleState: 'archived',
                     lifecycleStateSince: Date.now(),
                     archivedBy: 'cli',
-                    archiveReason: 'Archived by parent session',
+                    archiveReason,
                 };
                 const answer: any = await this.socket.timeout(10_000).emitWithAck('update-metadata', {
                     sid: sessionId,
                     expectedVersion,
-                    metadata: encodeBase64(encrypt(this.encryptionKey, 'legacy', updated)),
+                    metadata: encodeBase64(encrypt(cipher.key, cipher.variant, updated)),
                 });
                 if (answer?.result === 'success') {
                     return;
@@ -5172,7 +5637,358 @@ export class ApiSessionClient extends EventEmitter {
                 return;
             }
         } catch (error) {
-            logger.debug(`[SUBSESSION] Failed to persist archived metadata for offline subsession ${sessionId}:`, error);
+            logger.debug(`[SESSION] Failed to persist archived metadata for offline session ${sessionId}:`, error);
+        }
+    }
+
+    private async updateOfflineSessionCompletionDismissed(
+        sessionId: string,
+        opts?: { unread?: boolean },
+    ): Promise<{
+        sessionId: string;
+        completionDismissedAt: number | null;
+        unread: boolean;
+        status: string;
+    } | null> {
+        try {
+            const response = await axios.get<{
+                metadata?: string;
+                metadataVersion?: number;
+                active?: boolean;
+                agentState?: string | null;
+            }>(
+                `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(sessionId)}/metadata`,
+                {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                    timeout: 10_000,
+                },
+            );
+            if (response.data?.active === false && opts?.unread !== true) {
+                return {
+                    sessionId,
+                    completionDismissedAt: null,
+                    unread: false,
+                    status: 'already_inactive',
+                };
+            }
+            const cipher = this.resolveOfflineSessionCipher(sessionId);
+            if (!cipher) {
+                return null;
+            }
+            const rawEncoded = response.data?.metadata;
+            const rawVersion = response.data?.metadataVersion;
+            if (typeof rawEncoded !== 'string' || typeof rawVersion !== 'number') {
+                return null;
+            }
+            const decryptedAgentState = typeof response.data?.agentState === 'string' && response.data.agentState
+                ? (() => {
+                    try {
+                        const dec = decrypt(cipher.key, cipher.variant, decodeBase64(response.data.agentState));
+                        return dec && typeof dec === 'object' ? (dec as AgentState) : null;
+                    } catch {
+                        return null;
+                    }
+                })()
+                : null;
+            const taskCompleted = decryptedAgentState?.taskCompleted ?? 0;
+
+            let encoded: string = rawEncoded;
+            let expectedVersion: number = rawVersion;
+
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                const decrypted = decrypt(cipher.key, cipher.variant, decodeBase64(encoded));
+                if (!decrypted || typeof decrypted !== 'object') {
+                    return null;
+                }
+                const current = decrypted as Metadata;
+                if (current.peerAccess === 'private') {
+                    const err = new Error('Target session is marked private and cannot be modified by other sessions.');
+                    (err as any).code = 'session_private';
+                    throw err;
+                }
+                const nextDismissedAt = opts?.unread === true
+                    ? 0
+                    : Math.max(Date.now(), taskCompleted, current.completionDismissedAt ?? 0);
+                const updated: Metadata = {
+                    ...current,
+                    completionDismissedAt: nextDismissedAt,
+                };
+                const answer: any = await this.socket.timeout(10_000).emitWithAck('update-metadata', {
+                    sid: sessionId,
+                    expectedVersion,
+                    metadata: encodeBase64(encrypt(cipher.key, cipher.variant, updated)),
+                });
+                if (answer?.result === 'success') {
+                    return {
+                        sessionId,
+                        completionDismissedAt: nextDismissedAt,
+                        unread: isSessionCompletionUnread({
+                            active: response.data?.active ?? true,
+                            lifecycleState: updated.lifecycleState,
+                            taskCompleted,
+                            completionDismissedAt: nextDismissedAt,
+                        }),
+                        status: opts?.unread === true ? 'marked_unread_offline' : 'marked_read_offline',
+                    };
+                }
+                if (answer?.result === 'version-mismatch' && typeof answer.metadata === 'string' && typeof answer.version === 'number') {
+                    encoded = answer.metadata;
+                    expectedVersion = answer.version;
+                    continue;
+                }
+                return null;
+            }
+            return null;
+        } catch (error: any) {
+            if (error?.code === 'session_private') {
+                throw error;
+            }
+            if (error?.response?.status === 404) {
+                const err = new Error(`Session "${sessionId}" was not found.`);
+                (err as any).code = 'session_not_found';
+                throw err;
+            }
+            return null;
+        }
+    }
+
+    async peerMarkSessionRead(
+        targetSessionId: string,
+        opts?: { unread?: boolean; asParent?: boolean },
+    ): Promise<{
+        sessionId: string;
+        completionDismissedAt: number | null;
+        unread: boolean;
+        status: string;
+    }> {
+        if (targetSessionId === this.sessionId) {
+            const res = await this.setCompletionDismissed({ unread: opts?.unread });
+            return {
+                ...res,
+                status: opts?.unread === true ? 'marked_unread' : 'marked_read',
+            };
+        }
+
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: this.sessionId,
+            targetSessionId,
+            ...(opts?.asParent ? { asParent: true } : {}),
+            action: 'mark-read',
+            ...(opts?.unread === true ? { unread: true } : {}),
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        try {
+            const sealedRes = await this.callMachineRpc(`${targetSessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            if (sealedRes && typeof sealedRes === 'object' && 'error' in (sealedRes as any) && !('sealed' in (sealedRes as any))) {
+                const err = new Error(String((sealedRes as any).error || `Failed to update read state for session ${targetSessionId}`));
+                (err as any).code = 'session_mark_read_failed';
+                throw err;
+            }
+            const opened = openPeerPayload<
+                | { ok: true; sessionId: string; action: 'mark-read'; completionDismissedAt: number; unread: boolean }
+                | { ok: false; code?: string; error?: string }
+            >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+            if (!opened.ok) {
+                const err = new Error(opened.error || `Failed to update read state for session ${targetSessionId}`);
+                (err as any).code = opened.code || 'session_mark_read_failed';
+                throw err;
+            }
+            return {
+                sessionId: opened.sessionId,
+                completionDismissedAt: opened.completionDismissedAt,
+                unread: opened.unread,
+                status: opts?.unread === true ? 'marked_unread' : 'marked_read',
+            };
+        } catch (error: any) {
+            const message = typeof error?.message === 'string' ? error.message : '';
+            const isTargetOffline = message.includes('RPC method not available');
+            if (!isTargetOffline) {
+                throw error;
+            }
+            const offlineRes = await this.updateOfflineSessionCompletionDismissed(targetSessionId, opts);
+            if (offlineRes) {
+                return offlineRes;
+            }
+            const err = new Error(
+                `Session "${targetSessionId}" is offline and its encryption key is not available on this machine; wake the session first or mark it read in the Happy app.`,
+            );
+            (err as any).code = 'session_offline';
+            throw err;
+        }
+    }
+
+    async peerMarkAllSessionsRead(opts?: {
+        machineId?: string;
+        includeSelf?: boolean;
+    }): Promise<{
+        all: true;
+        updatedCount: number;
+        updated: Array<{
+            sessionId: string;
+            completionDismissedAt: number | null;
+            unread: boolean;
+            status: string;
+        }>;
+        failed?: Array<{ sessionId: string; error: string; code?: string }>;
+    }> {
+        const listed = await this.peerListSessions({
+            activeOnly: true,
+            unreadOnly: true,
+            machineId: opts?.machineId,
+            includeSelf: opts?.includeSelf ?? true,
+            limit: 200,
+        });
+        const targets = listed.sessions.map((s) => s.sessionId);
+        if (targets.length === 0) {
+            return { all: true, updatedCount: 0, updated: [] };
+        }
+        const updated: Array<{
+            sessionId: string;
+            completionDismissedAt: number | null;
+            unread: boolean;
+            status: string;
+        }> = [];
+        const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+        const concurrency = 6;
+        let cursor = 0;
+        const worker = async () => {
+            while (cursor < targets.length) {
+                const sessionId = targets[cursor++];
+                try {
+                    const res = await this.peerMarkSessionRead(sessionId);
+                    updated.push(res);
+                } catch (error: any) {
+                    failed.push({
+                        sessionId,
+                        error: error instanceof Error ? error.message : String(error),
+                        ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+                    });
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+        return {
+            all: true,
+            updatedCount: updated.length,
+            updated,
+            ...(failed.length > 0 ? { failed } : {}),
+        };
+    }
+
+    async peerSessionControl(
+        targetSessionId: string,
+        action: 'stop' | 'archive',
+    ): Promise<{
+        ok: true;
+        sessionId: string;
+        action: 'stop' | 'archive';
+        status: string;
+    }> {
+        if (targetSessionId === this.sessionId) {
+            if (action === 'stop') {
+                const err = new Error('Cannot stop the current session from within itself.');
+                (err as any).code = 'self_call_not_allowed';
+                throw err;
+            }
+            if (this.getSubsessionMetadata()) {
+                this.subsessionTurnActive = false;
+            }
+            setTimeout(() => {
+                void (async () => {
+                    const killed = await this.rpcHandlerManager.invokeLocal('killSession').catch(() => false);
+                    if (!killed) {
+                        await stopDaemonSession(this.sessionId).catch(() => {});
+                    }
+                })();
+            }, 250).unref();
+            return {
+                ok: true,
+                sessionId: this.sessionId,
+                action: 'archive',
+                status: 'archiving',
+            };
+        }
+
+        const accountKey = await this.loadOrchestratorKey();
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: this.sessionId,
+            targetSessionId,
+            action,
+            scope: 'session',
+            issuedAt: Date.now(),
+        }, accountKey);
+
+        try {
+            const sealedRes = await this.callMachineRpc(`${targetSessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            if (sealedRes && typeof sealedRes === 'object' && 'error' in (sealedRes as any) && !('sealed' in (sealedRes as any))) {
+                const err = new Error(String((sealedRes as any).error || `Failed to ${action} session ${targetSessionId}`));
+                (err as any).code = action === 'stop' ? 'session_stop_failed' : 'session_archive_failed';
+                throw err;
+            }
+            const opened = openPeerPayload<
+                | { ok: true; sessionId: string; action: 'stop' | 'archive'; status: string }
+                | { ok: false; code?: string; error?: string }
+            >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+            if (!opened.ok) {
+                const err = new Error(opened.error || `Failed to ${action} session ${targetSessionId}`);
+                (err as any).code = opened.code || (action === 'stop' ? 'session_stop_failed' : 'session_archive_failed');
+                throw err;
+            }
+            if (action === 'archive') {
+                // If target happens to be a subsession, keep server subsessionStatus='archived' in sync too.
+                await axios.post(
+                    `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(targetSessionId)}/archive`,
+                    {},
+                    { headers: { Authorization: `Bearer ${this.token}` }, timeout: 10_000 },
+                ).catch(() => {});
+            }
+            return opened;
+        } catch (error: any) {
+            const message = typeof error?.message === 'string' ? error.message : '';
+            const isTargetOffline = message.includes('RPC method not available');
+            if (!isTargetOffline) {
+                throw error;
+            }
+            if (action === 'stop') {
+                return {
+                    ok: true,
+                    sessionId: targetSessionId,
+                    action: 'stop',
+                    status: 'already_offline',
+                };
+            }
+            try {
+                await axios.post(
+                    `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(targetSessionId)}/end`,
+                    {},
+                    { headers: { Authorization: `Bearer ${this.token}` }, timeout: 15_000 },
+                );
+            } catch (endError: any) {
+                if (endError?.response?.status === 404) {
+                    const err = new Error(`Session "${targetSessionId}" was not found.`);
+                    (err as any).code = 'session_not_found';
+                    throw err;
+                }
+                throw endError;
+            }
+            await axios.post(
+                `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(targetSessionId)}/archive`,
+                {},
+                { headers: { Authorization: `Bearer ${this.token}` }, timeout: 10_000 },
+            ).catch(() => {});
+            await this.archiveOfflineSessionMetadata(targetSessionId, 'Archived via CLI');
+            return {
+                ok: true,
+                sessionId: targetSessionId,
+                action: 'archive',
+                status: 'archived_offline',
+            };
         }
     }
 

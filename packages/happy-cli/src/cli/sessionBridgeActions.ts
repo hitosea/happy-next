@@ -20,9 +20,13 @@ import {
 } from '@/orchestrator/actionSchemas';
 import {
     buildScheduleSpecFromArgs,
+    SCHEDULED_TASK_CANCEL_RUN_INPUT_SCHEMA,
     SCHEDULED_TASK_CREATE_INPUT_SCHEMA,
     SCHEDULED_TASK_DELETE_INPUT_SCHEMA,
     SCHEDULED_TASK_LIST_INPUT_SCHEMA,
+    SCHEDULED_TASK_MARK_READ_INPUT_SCHEMA,
+    SCHEDULED_TASK_RUNS_INPUT_SCHEMA,
+    SCHEDULED_TASK_TRIGGER_INPUT_SCHEMA,
     SCHEDULED_TASK_UPDATE_INPUT_SCHEMA,
 } from '@/scheduledTasks/actionSchemas';
 import {
@@ -113,6 +117,8 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         || explicitCode === 'subsession_archived'
         || explicitCode === 'not_a_subsession'
         || explicitCode === 'session_offline'
+        || explicitCode === 'session_not_found'
+        || explicitCode === 'scheduled_task_not_found'
         || explicitCode === 'invalid_arguments';
     throw new SessionBridgeActionError(
         explicitCode,
@@ -120,9 +126,11 @@ function wrapActionError(code: string, prefix: string, error: unknown): never {
         {
             statusCode: explicitCode === 'invalid_arguments'
                 ? 400
-                : explicitCode === 'notify_rate_limited'
-                    ? 429
-                    : (isClientRefusal ? 409 : 500),
+                : (explicitCode === 'session_not_found' || explicitCode === 'scheduled_task_not_found')
+                    ? 404
+                    : explicitCode === 'notify_rate_limited'
+                        ? 429
+                        : (isClientRefusal ? 409 : 500),
             ...(details !== undefined ? { details } : {}),
         },
     );
@@ -367,10 +375,76 @@ export function registerPlatformSessionBridgeActions(
             const tasks = await client.scheduledTaskList({
                 machineId: args.machineId,
                 includeDisabled: args.includeDisabled,
+                unreadOnly: args.unreadOnly,
             });
             return { tasks };
         } catch (error) {
             wrapActionError('schedule_list_failed', 'Failed to list scheduled tasks', error);
+        }
+    });
+
+    actions.set('schedule.summary', async (_rawArgs, { client }) => {
+        try {
+            return await client.scheduledTaskSummary();
+        } catch (error) {
+            wrapActionError('schedule_summary_failed', 'Failed to fetch scheduled tasks summary', error);
+        }
+    });
+
+    actions.set('schedule.mark-read', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_MARK_READ_INPUT_SCHEMA, rawArgs);
+        if (!args.all && !args.taskId && (!args.taskIds || args.taskIds.length === 0)) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass taskId, taskIds, or --all.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            return await client.scheduledTaskMarkRead(args);
+        } catch (error) {
+            wrapActionError('schedule_mark_read_failed', 'Failed to mark scheduled task(s) as read', error);
+        }
+    });
+
+    actions.set('schedule.runs', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_RUNS_INPUT_SCHEMA, rawArgs);
+        try {
+            return await client.scheduledTaskRuns(args);
+        } catch (error) {
+            wrapActionError('schedule_runs_failed', 'Failed to fetch scheduled task runs', error);
+        }
+    });
+
+    actions.set('schedule.trigger', async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_TRIGGER_INPUT_SCHEMA, rawArgs);
+        try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const targetMachineId = await resolveScheduledTaskMachineId(client, args.taskId);
+                if (targetMachineId) {
+                    await enforceCrossMachinePolicy(client, {
+                        capability: 'schedule',
+                        actionName: 'schedule.trigger',
+                        targetMachineIds: [targetMachineId],
+                        summary: `schedule.trigger: ${args.taskId}`,
+                        signal,
+                        policy: activePolicy,
+                    });
+                }
+            }
+            return await client.scheduledTaskTrigger(args.taskId);
+        } catch (error) {
+            wrapActionError('schedule_trigger_failed', 'Failed to trigger scheduled task', error);
+        }
+    });
+
+    actions.set('schedule.cancel', async (rawArgs, { client }) => {
+        const args = parseActionArgs(SCHEDULED_TASK_CANCEL_RUN_INPUT_SCHEMA, rawArgs);
+        try {
+            return await client.scheduledTaskCancelRun(args.runId);
+        } catch (error) {
+            wrapActionError('schedule_cancel_failed', 'Failed to cancel scheduled task run', error);
         }
     });
 
@@ -495,6 +569,7 @@ export function registerPlatformSessionBridgeActions(
         const args = parseActionArgs({
             activeOnly: z.boolean().optional(),
             peersOnly: z.boolean().optional(),
+            unreadOnly: z.boolean().optional(),
             machineId: z.string().min(1).optional(),
             limit: z.number().int().min(1).max(200).optional(),
             includeSelf: z.boolean().optional(),
@@ -684,6 +759,157 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
+    actions.set('session.mark-read', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            sessionId: z.string().min(1).optional(),
+            sessionIds: z.array(z.string().min(1)).min(1).max(200).optional(),
+            all: z.boolean().optional(),
+            self: z.boolean().optional(),
+            unread: z.boolean().optional(),
+            machineId: z.string().min(1).optional(),
+            includeSelf: z.boolean().optional(),
+        }, rawArgs);
+        if (args.all && args.unread) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Cannot combine --all with --unread.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            if (args.all) {
+                return await client.peerMarkAllSessionsRead({
+                    machineId: args.machineId,
+                    includeSelf: args.includeSelf ?? true,
+                });
+            }
+            const explicitIds = [...new Set([
+                ...(args.self ? [client.sessionId] : []),
+                ...(args.sessionId ? [args.sessionId] : []),
+                ...(args.sessionIds ?? []),
+            ])];
+            if (explicitIds.length === 0) {
+                throw new SessionBridgeActionError(
+                    'invalid_arguments',
+                    'Pass sessionId, sessionIds, --self, or --all.',
+                    { statusCode: 400 },
+                );
+            }
+            if (explicitIds.length === 1) {
+                return await client.peerMarkSessionRead(explicitIds[0], { unread: args.unread });
+            }
+            const settled = await Promise.allSettled(
+                explicitIds.map((id) => client.peerMarkSessionRead(id, { unread: args.unread })),
+            );
+            const results: Array<{
+                sessionId: string;
+                completionDismissedAt: number | null;
+                unread: boolean;
+                status: string;
+            }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = explicitIds[idx];
+                if (entry.status === 'fulfilled') {
+                    results.push(entry.value);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError('session_mark_read_failed', 'Failed to update session read state', error);
+        }
+    });
+
+    const handleSessionControl = (action: 'stop' | 'archive'): SessionBridgeActionHandler => async (rawArgs, { client, signal }) => {
+        const args = parseActionArgs({
+            sessionId: z.string().min(1).optional(),
+            sessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
+            self: z.boolean().optional(),
+        }, rawArgs);
+        const targetIds = [...new Set([
+            ...(args.self ? [client.sessionId] : []),
+            ...(args.sessionId ? [args.sessionId] : []),
+            ...(args.sessionIds ?? []),
+        ])];
+        if (targetIds.length === 0) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass sessionId, sessionIds, or --self.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            const activePolicy = await loadActiveCrossMachinePolicy(client);
+            if (activePolicy) {
+                const nonSelfIds = targetIds.filter((id) => id !== client.sessionId);
+                if (nonSelfIds.length > 0) {
+                    const resolvedMachines = await Promise.all(
+                        nonSelfIds.map((id) => resolveSessionMachineId(client, id)),
+                    );
+                    const targetMachineIds = [...new Set(resolvedMachines.filter((m): m is string => Boolean(m)))];
+                    if (targetMachineIds.length > 0) {
+                        await enforceCrossMachinePolicy(client, {
+                            capability: 'session',
+                            actionName: `session.${action}`,
+                            targetMachineIds,
+                            summary: `session.${action} -> ${nonSelfIds.join(', ')}`,
+                            signal,
+                            policy: activePolicy,
+                        });
+                    }
+                }
+            }
+            if (targetIds.length === 1) {
+                const res = await client.peerSessionControl(targetIds[0], action);
+                const { ok: _ok, ...rest } = res;
+                return rest;
+            }
+            const settled = await Promise.allSettled(
+                targetIds.map((id) => client.peerSessionControl(id, action)),
+            );
+            const results: Array<{ sessionId: string; action: 'stop' | 'archive'; status: string }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = targetIds[idx];
+                if (entry.status === 'fulfilled') {
+                    const { ok: _ok, ...rest } = entry.value;
+                    results.push(rest);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                action,
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError(
+                action === 'stop' ? 'session_stop_failed' : 'session_archive_failed',
+                `Failed to ${action} session`,
+                error,
+            );
+        }
+    };
+
+    actions.set('session.stop', handleSessionControl('stop'));
+    actions.set('session.archive', handleSessionControl('archive'));
+
     // ─── First-Class Subsessions (`happy subsession`) ─────────────────────
     const subsessionPermissionModeSchema = z.preprocess(
         (val) => {
@@ -776,6 +1002,7 @@ export function registerPlatformSessionBridgeActions(
     actions.set('subsession.list', async (rawArgs, { client }) => {
         const args = parseActionArgs({
             activeOnly: z.boolean().optional(),
+            unreadOnly: z.boolean().optional(),
             batchId: z.string().min(1).optional(),
             limit: z.number().int().min(1).max(200).optional(),
         }, rawArgs);
@@ -1002,6 +1229,92 @@ export function registerPlatformSessionBridgeActions(
             };
         } catch (error) {
             wrapActionError('subsession_mute_failed', 'Failed to update subsession notification mute state', error);
+        }
+    });
+
+    actions.set('subsession.mark-read', async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1).optional(),
+            subsessionIds: z.array(z.string().min(1)).min(1).max(200).optional(),
+            batchId: z.string().min(1).optional(),
+            all: z.boolean().optional(),
+            unread: z.boolean().optional(),
+        }, rawArgs);
+        if (args.all && args.unread) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Cannot combine --all with --unread.',
+                { statusCode: 400 },
+            );
+        }
+        const explicitIds = [...new Set([
+            ...(args.subsessionId ? [args.subsessionId] : []),
+            ...(args.subsessionIds ?? []),
+        ])];
+        if (explicitIds.length === 0 && !args.batchId && !args.all) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass subsessionId, subsessionIds, --batch, or --all.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            if (!args.batchId && !args.all && explicitIds.length === 1) {
+                return await client.peerMarkSessionRead(explicitIds[0], { unread: args.unread, asParent: true });
+            }
+            let targetIds = explicitIds;
+            if (args.batchId || args.all) {
+                const listed = await client.subsessionList({
+                    activeOnly: true,
+                    ...(args.batchId ? { batchId: args.batchId } : {}),
+                    ...(args.all && !args.batchId ? { unreadOnly: true } : {}),
+                    limit: 200,
+                });
+                const selectedIds = listed.subsessions
+                    .filter((s) => (args.unread || args.all ? true : s.unread !== false))
+                    .map((s) => s.sessionId);
+                targetIds = [...new Set([...targetIds, ...selectedIds])];
+            }
+            if (targetIds.length === 0) {
+                return {
+                    ...(args.all ? { all: true } : {}),
+                    ...(args.batchId ? { batchId: args.batchId } : {}),
+                    updatedCount: 0,
+                    results: [],
+                };
+            }
+            const settled = await Promise.allSettled(
+                targetIds.map((id) => client.peerMarkSessionRead(id, { unread: args.unread, asParent: true })),
+            );
+            const results: Array<{
+                sessionId: string;
+                completionDismissedAt: number | null;
+                unread: boolean;
+                status: string;
+            }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = targetIds[idx];
+                if (entry.status === 'fulfilled') {
+                    results.push(entry.value);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                ...(args.all ? { all: true } : {}),
+                ...(args.batchId ? { batchId: args.batchId } : {}),
+                updatedCount: results.length,
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError('subsession_mark_read_failed', 'Failed to update subsession read state', error);
         }
     });
 

@@ -21,7 +21,7 @@ export const HAPPY_CLI_SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
     'run_shell_command',
 ]);
 
-export type HappyCliCommandKind = 'not-happy' | 'read-only' | 'notify' | 'write' | 'unsafe';
+export type HappyCliCommandKind = 'not-happy' | 'read-only' | 'notify' | 'mark-read' | 'write' | 'unsafe';
 
 export interface HappyCliCommandClassification {
     kind: HappyCliCommandKind;
@@ -115,6 +115,8 @@ const READ_ONLY_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['subsession', 'read'],
     ['subsession', 'show'],
     ['schedule', 'list'],
+    ['schedule', 'runs'],
+    ['schedule', 'summary'],
 ];
 
 const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
@@ -128,6 +130,9 @@ const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['session', 'rename'],
     ['session', 'mute'],
     ['session', 'unmute'],
+    ['session', 'stop'],
+    ['session', 'cancel'],
+    ['session', 'archive'],
     ['subsession', 'create'],
     ['subsession', 'spawn'],
     ['subsession', 'send'],
@@ -139,6 +144,9 @@ const WRITE_SUBCOMMANDS: readonly (readonly string[])[] = [
     ['schedule', 'create'],
     ['schedule', 'update'],
     ['schedule', 'delete'],
+    ['schedule', 'trigger'],
+    ['schedule', 'run'],
+    ['schedule', 'cancel'],
 ];
 
 const FORBIDDEN_FLAGS_RE = /^--(out|output|write|exec|eval)(=|$)/;
@@ -437,6 +445,21 @@ export function classifyHappyCliCommand(
         return { kind: readsFile ? 'write' : 'notify', subcommand: ['notify'] };
     }
 
+    // `happy session mark-read`, `happy subsession mark-read`, and `happy schedule mark-read` (alias: `viewed`)
+    // dismiss unread indicators during automated ops workflows. Auto-approved unless `--input-file` is passed
+    // (which reads arbitrary files from disk).
+    if (
+        matchesSubcommandPrefix(args, ['session', 'mark-read'])
+        || matchesSubcommandPrefix(args, ['subsession', 'mark-read'])
+        || matchesSubcommandPrefix(args, ['schedule', 'mark-read'])
+        || matchesSubcommandPrefix(args, ['schedule', 'viewed'])
+    ) {
+        const readsFile = args.slice(2).some((arg) =>
+            arg === '--input-file' || arg.startsWith('--input-file='),
+        );
+        return { kind: readsFile ? 'write' : 'mark-read', subcommand: [args[0], args[1]] };
+    }
+
     // `happy session privacy` without mutating flags (--private / --public / --input*) is a pure read-only query.
     if (matchesSubcommandPrefix(args, ['session', 'privacy'])) {
         const rest = args.slice(2);
@@ -473,7 +496,7 @@ export function isAutoApprovedHappyCliCommand(
     env: NodeJS.ProcessEnv = process.env,
 ): boolean {
     const kind = classifyHappyCliCommand(rawCommand, env).kind;
-    return kind === 'read-only' || kind === 'notify';
+    return kind === 'read-only' || kind === 'notify' || kind === 'mark-read';
 }
 
 function extractRawCommandFromToolInput(input: unknown): string | readonly string[] | null {

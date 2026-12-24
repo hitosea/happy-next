@@ -201,4 +201,60 @@ describe('happyCliPermissions (fail-closed read-only CLI allowlist)', () => {
         expect(isAutoApprovedHappyCliCommand('happy notify --input-file=/etc/passwd')).toBe(false);
         expect(isAutoApprovedHappyCliCommand('happy notify -p "hi" && rm -rf /')).toBe(false);
     });
+
+    it('auto-approves session/schedule mark-read and read-only schedule queries while gating mutating ops commands', () => {
+        const autoApprovedMarkRead = [
+            'happy session mark-read s1',
+            'happy session mark-read s1 s2 --pretty',
+            'happy session mark-read --all',
+            'happy session mark-read --self',
+            'happy subsession mark-read sub-1',
+            'happy subsession mark-read --batch batch-1',
+            'happy subsession mark-read --all',
+            'happy schedule mark-read task-1',
+            'happy schedule mark-read --all',
+            'happy schedule viewed task-1 task-2',
+            ['/bin/bash', '-lc', 'happy session mark-read --all'],
+            ['happy', 'schedule', 'mark-read', '--all'],
+        ];
+        for (const cmd of autoApprovedMarkRead) {
+            expect(classifyHappyCliCommand(cmd).kind, String(cmd)).toBe('mark-read');
+            expect(isAutoApprovedHappyCliCommand(cmd), String(cmd)).toBe(true);
+        }
+
+        // `--input-file` and shell operators remain blocked from auto-approval
+        expect(classifyHappyCliCommand('happy session mark-read --input-file /etc/passwd').kind).toBe('write');
+        expect(isAutoApprovedHappyCliCommand('happy session mark-read --input-file /etc/passwd')).toBe(false);
+        expect(classifyHappyCliCommand('happy subsession mark-read --input-file /etc/passwd').kind).toBe('write');
+        expect(isAutoApprovedHappyCliCommand('happy subsession mark-read --input-file /etc/passwd')).toBe(false);
+        expect(classifyHappyCliCommand('happy schedule mark-read --input-file=/etc/passwd').kind).toBe('write');
+        expect(isAutoApprovedHappyCliCommand('happy schedule mark-read --input-file=/etc/passwd')).toBe(false);
+        expect(isAutoApprovedHappyCliCommand('happy session mark-read --all && rm -rf /')).toBe(false);
+
+        // New read-only schedule commands are auto-approved
+        for (const cmd of [
+            'happy schedule summary',
+            'happy schedule summary --pretty',
+            'happy schedule runs task-1 --limit 5',
+            'happy session list --unread-only',
+            'happy schedule list --unread-only',
+        ]) {
+            expect(classifyHappyCliCommand(cmd).kind, cmd).toBe('read-only');
+            expect(isAutoApprovedHappyCliCommand(cmd), cmd).toBe(true);
+        }
+
+        // Mutating session/schedule ops commands remain classified as write (not auto-approved)
+        for (const cmd of [
+            'happy session stop s1',
+            'happy session cancel s1',
+            'happy session archive s1',
+            'happy session archive --self',
+            'happy schedule trigger task-1',
+            'happy schedule run task-1',
+            'happy schedule cancel run-1',
+        ]) {
+            expect(classifyHappyCliCommand(cmd).kind, cmd).toBe('write');
+            expect(isAutoApprovedHappyCliCommand(cmd), cmd).toBe(false);
+        }
+    });
 });

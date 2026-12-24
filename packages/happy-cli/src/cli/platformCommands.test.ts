@@ -91,4 +91,32 @@ describe('remote machine CLI --help consistency', () => {
         expect(scheduleListHelp).toContain(expected);
         expect(scheduleListHelp).not.toContain('\nOptions:\n');
     });
+
+    it('exposes help text for mark-read, session stop/archive, and schedule ops subcommands', async () => {
+        const sessionHelp = await capturePlatformHelp('session', ['--help']);
+        expect(sessionHelp).toContain('mark-read');
+        expect(sessionHelp).toContain('stop');
+        expect(sessionHelp).toContain('archive');
+
+        expect(await capturePlatformHelp('session', ['mark-read', '--help'])).toContain('--all');
+        expect(await capturePlatformHelp('session', ['stop', '--help'])).toContain('Abort the currently running turn');
+        expect(await capturePlatformHelp('session', ['archive', '--help'])).toContain('--self');
+
+        const subsessionHelp = await capturePlatformHelp('subsession', ['--help']);
+        expect(subsessionHelp).toContain('mark-read');
+        expect(await capturePlatformHelp('subsession', ['mark-read', '--help'])).toContain('--batch');
+        expect(await capturePlatformHelp('subsession', ['list', '--help'])).toContain('--unread-only');
+
+        const scheduleHelp = await capturePlatformHelp('schedule', ['--help']);
+        for (const sub of ['summary', 'mark-read', 'runs', 'trigger', 'cancel']) {
+            expect(scheduleHelp).toContain(sub);
+        }
+        expect(await capturePlatformHelp('schedule', ['mark-read', '--help'])).toContain('--all');
+        expect(await capturePlatformHelp('schedule', ['viewed', '--help'])).toContain('Alias for `happy schedule mark-read`');
+        expect(await capturePlatformHelp('schedule', ['summary', '--help'])).toContain('unreadCount');
+        expect(await capturePlatformHelp('schedule', ['runs', '--help'])).toContain('--before-id');
+        expect(await capturePlatformHelp('schedule', ['trigger', '--help'])).toContain('Run now');
+        expect(await capturePlatformHelp('schedule', ['run', '--help'])).toContain('Alias for `happy schedule trigger`');
+        expect(await capturePlatformHelp('schedule', ['cancel', '--help'])).toContain('--run-id');
+    });
 });

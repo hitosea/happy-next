@@ -41,6 +41,7 @@ export const SCHEDULED_TASK_CREATE_INPUT_SCHEMA = {
 export const SCHEDULED_TASK_LIST_INPUT_SCHEMA = {
     machineId: z.string().min(1).max(128).optional(),
     includeDisabled: z.boolean().optional(),
+    unreadOnly: z.boolean().optional(),
 };
 
 export const SCHEDULED_TASK_UPDATE_INPUT_SCHEMA = {
@@ -69,6 +70,26 @@ export const SCHEDULED_TASK_UPDATE_INPUT_SCHEMA = {
 
 export const SCHEDULED_TASK_DELETE_INPUT_SCHEMA = {
     taskId: z.string().min(1).max(128),
+};
+
+export const SCHEDULED_TASK_MARK_READ_INPUT_SCHEMA = {
+    taskId: z.string().min(1).max(128).optional(),
+    taskIds: z.array(z.string().min(1).max(128)).min(1).max(500).optional(),
+    all: z.boolean().optional(),
+};
+
+export const SCHEDULED_TASK_RUNS_INPUT_SCHEMA = {
+    taskId: z.string().min(1).max(128),
+    limit: z.number().int().min(1).max(100).optional(),
+    beforeId: z.string().min(1).max(128).optional(),
+};
+
+export const SCHEDULED_TASK_TRIGGER_INPUT_SCHEMA = {
+    taskId: z.string().min(1).max(128),
+};
+
+export const SCHEDULED_TASK_CANCEL_RUN_INPUT_SCHEMA = {
+    runId: z.string().min(1).max(128),
 };
 
 export interface ScheduleInputFields {

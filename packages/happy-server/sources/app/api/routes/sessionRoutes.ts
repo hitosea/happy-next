@@ -670,13 +670,23 @@ export function sessionRoutes(app: Fastify) {
 
         const session = await db.session.findUnique({
             where: { id: sessionId, accountId: userId },
-            select: { metadata: true, metadataVersion: true }
+            select: {
+                metadata: true,
+                metadataVersion: true,
+                active: true,
+                agentState: true,
+            }
         });
         if (!session) {
             return reply.code(404).send({ error: 'Session not found' });
         }
 
-        return reply.send({ metadata: session.metadata, metadataVersion: session.metadataVersion });
+        return reply.send({
+            metadata: session.metadata,
+            metadataVersion: session.metadataVersion,
+            active: session.active,
+            agentState: session.agentState,
+        });
     });
 
     app.put('/v1/sessions/:sessionId/capabilities', {

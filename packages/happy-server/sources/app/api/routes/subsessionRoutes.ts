@@ -30,6 +30,7 @@ const SUBSESSION_SELECT = {
     createdAt: true,
     updatedAt: true,
     metadata: true,
+    agentState: true,
     dataEncryptionKey: true,
 } as const;
 
@@ -48,6 +49,7 @@ function formatSubsessionRow(
         createdAt: Date;
         updatedAt: Date;
         metadata: string;
+        agentState: string | null;
         dataEncryptionKey: Uint8Array | null;
     },
     cb?: { sealedSummary: string | null; endedAt: Date } | null,
@@ -66,6 +68,7 @@ function formatSubsessionRow(
         createdAt: row.createdAt.getTime(),
         updatedAt: row.updatedAt.getTime(),
         metadata: row.metadata,
+        agentState: row.agentState,
         dataEncryptionKey: row.dataEncryptionKey ? Buffer.from(row.dataEncryptionKey).toString('base64') : null,
         sealedSummary: cb?.sealedSummary ?? null,
         lastEndedAt: cb?.endedAt.getTime() ?? null,

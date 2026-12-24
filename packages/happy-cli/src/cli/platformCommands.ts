@@ -63,20 +63,24 @@ const SESSION_HELP = `Usage: happy session <subcommand> [options]
 Cross-session discovery and collaboration commands.
 
 Subcommands:
-  list      List visible non-private sessions across machines (shows online/busy status)
-  read      Read recent messages from another online session (wrapped in <quoted_session_data>)
-  send      Send a message to an idle session (rejects if busy, private, or hop limit reached)
-  create    Start a new native session on a target machine
-  rename    Rename the current session title (pins by default; pass --unpin to allow auto-updates)
-  privacy   View or set this session's cross-session privacy boundary (--private | --public)
-  mute      View or set push notification Do Not Disturb (--on | --off; alias: unmute)
+  list       List visible non-private sessions across machines (shows online/busy/unread status)
+  read       Read recent messages from another online session (wrapped in <quoted_session_data>)
+  send       Send a message to an idle session (rejects if busy, private, or hop limit reached)
+  create     Start a new native session on a target machine
+  rename     Rename the current session title (pins by default; pass --unpin to allow auto-updates)
+  privacy    View or set this session's cross-session privacy boundary (--private | --public)
+  mute       View or set push notification Do Not Disturb (--on | --off; alias: unmute)
+  mark-read  Dismiss unread completion dots for one, several, or all sessions (--all | --self)
+  stop       Abort a running turn in one or more sessions (alias: cancel)
+  archive    Stop (if running) and archive one or more sessions
 
 Run \`happy session <subcommand> --help\` for detailed options.`;
 
 const SESSION_SUBCOMMAND_HELP: Record<string, string> = {
-    list: `Usage: happy session list [--active-only] [--peers-only] [--machine <id>] [--limit <n>] [--include-self] [--pretty]
+    list: `Usage: happy session list [--active-only] [--peers-only] [--unread-only] [--machine <id>] [--limit <n>] [--include-self] [--pretty]
 
 List non-private sessions on this account across all machines (callable online peers first).
+Pass \`--unread-only\` to list only active sessions with an unread completion dot.
 ${MACHINE_ID_FILTER_NOTE}`,
     read: `Usage: happy session read <sessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages] [--pretty]
    or: happy session read --session-id <sessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages]
@@ -141,6 +145,32 @@ Rename the current session title and sync it to the App and active local agent.
 Options:
   --title <text>               New session title (alias: --name)
   --unpin                      Do not pin the title (allow AI / backend auto-updates afterwards)`,
+    'mark-read': `Usage: happy session mark-read <sessionId...> [--unread] [--pretty]
+   or: happy session mark-read --self [--unread] [--pretty]
+   or: happy session mark-read --all [--machine <id>] [--pretty]
+   or: happy session mark-read (--input '<json>' | --input - | --input-file <path>)
+
+Mark one, several, or all unread sessions as read across devices (updates synced completionDismissedAt).
+Options:
+  --session-id <id>            Target session ID (repeatable, or pass positional IDs; alias: --id)
+  --self                       Target the current session
+  --all                        Mark all currently unread active sessions as read
+  --machine <id>               With --all: filter by machine ID
+  --unread                     Re-mark the target session(s) as unread (cannot combine with --all)`,
+    stop: `Usage: happy session stop <sessionId...> [--pretty]
+   or: happy session stop --session-id <sessionId> [--pretty]
+   or: happy session stop (--input '<json>' | --input - | --input-file <path>)
+
+Abort the currently running turn in one or more sessions (keeps sessions intact).`,
+    cancel: `Alias for \`happy session stop\`. Run \`happy session stop --help\` for options.`,
+    archive: `Usage: happy session archive <sessionId...> [--pretty]
+   or: happy session archive --self [--pretty]
+   or: happy session archive (--input '<json>' | --input - | --input-file <path>)
+
+Stop (if running) and archive one or more sessions (works for both online and offline/hibernated sessions).
+Options:
+  --session-id <id>            Target session ID (repeatable, or pass positional IDs; alias: --id)
+  --self                       Archive the current session`,
 };
 
 const SUBSESSION_HELP = `Usage: happy subsession <subcommand> [options]
@@ -150,13 +180,14 @@ Subsessions appear in a tree under this session in the App and automatically del
 <subsession-callback> when each turn finishes, fails, or is stopped — do not poll.
 
 Subcommands:
-  create    Spawn one or more parallel first-class subsessions (alias: spawn)
-  list      List subsessions owned by this session and their live status
-  read      Read recent messages from a subsession (alias: show)
-  send      Send a follow-up task to an idle subsession (auto-callbacks when done)
-  mute      Enable or disable push notification Do Not Disturb on subsessions (alias: unmute)
-  stop      Abort a running subsession turn (alias: cancel)
-  archive   Stop and archive a subsession
+  create     Spawn one or more parallel first-class subsessions (alias: spawn)
+  list       List subsessions owned by this session and their live/unread status
+  read       Read recent messages from a subsession (alias: show)
+  send       Send a follow-up task to an idle subsession (auto-callbacks when done)
+  mute       Enable or disable push notification Do Not Disturb on subsessions (alias: unmute)
+  mark-read  Dismiss unread completion dots on one, several, a batch, or all subsessions
+  stop       Abort a running subsession turn (alias: cancel)
+  archive    Stop and archive a subsession
 
 Run \`happy subsession <subcommand> --help\` for detailed flags and JSON examples.`;
 
@@ -184,9 +215,9 @@ Parallel batch JSON (via --input / --input-file):
   Pass either an array [{ "title": "...", "agent": "codex", "prompt": "...", "useWorktree": true, "notificationsMuted": false }, ...]
   or { "tasks": [ ... ] } (up to 32 parallel subsessions).`,
     spawn: `Alias for \`happy subsession create\`. Run \`happy subsession create --help\` for options.`,
-    list: `Usage: happy subsession list [--active-only] [--batch <batchId>] [--limit <n>] [--pretty]
+    list: `Usage: happy subsession list [--active-only] [--unread-only] [--batch <batchId>] [--limit <n>] [--pretty]
 
-List subsessions owned by this session (including live status, summary counts, errors, and metadata).`,
+List subsessions owned by this session (including live status, unread state, summary counts, errors, and metadata).`,
     read: `Usage: happy subsession read <subsessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages] [--pretty]
    or: happy subsession read --subsession-id <subsessionId> [--limit <n>] [--after-seq <n> | --before-seq <n> | --seq <n>] [--char-offset <n>] [--max-chars <n>] [--include-messages]
 
@@ -227,6 +258,16 @@ Options:
   --off / --unmute / --no-mute Disable Do Not Disturb (enable push notifications)
   --batch <batchId>            Apply to all subsessions in a batch`,
     unmute: `Alias for \`happy subsession mute --off\`. Run \`happy subsession mute --help\` for options.`,
+    'mark-read': `Usage: happy subsession mark-read <subsessionId...> [--unread] [--pretty]
+   or: happy subsession mark-read --batch <batchId> [--unread] [--pretty]
+   or: happy subsession mark-read --all [--pretty]
+
+Dismiss unread completion dots for one, several, a batch, or all unread subsessions owned by this session.
+Options:
+  --subsession-id <id>         Target subsession ID (repeatable, or pass positional IDs; aliases: --session-id, --id)
+  --batch <batchId>            Apply to all active subsessions in a batch
+  --all                        Mark all currently unread subsessions owned by this session as read
+  --unread                     Re-mark the target subsession(s) as unread (cannot combine with --all)`,
 };
 
 const CONTEXT_HELP = `Usage: happy context [--machine <id>] [--pretty]
@@ -309,18 +350,26 @@ const SCHEDULE_HELP = `Usage: happy schedule <subcommand> [options]
 Manage scheduled tasks.
 
 Subcommands:
-  list      List scheduled tasks
-  create    Create a scheduled task
-  update    Update an existing scheduled task
-  delete    Delete a scheduled task
+  list       List scheduled tasks (shows lastViewedAt and unread status)
+  summary    Get account-level scheduled task counts, dot severity, and unread count
+  create     Create a scheduled task
+  update     Update an existing scheduled task
+  delete     Delete a scheduled task
+  mark-read  Mark one, several, or all scheduled tasks as read (alias: viewed)
+  runs       List execution history for a scheduled task
+  trigger    Manually trigger a scheduled task immediately (alias: run)
+  cancel     Cancel an active scheduled task run
 
 Run \`happy schedule <subcommand> --help\` for detailed flags and JSON payload examples.`;
 
 const SCHEDULE_SUBCOMMAND_HELP: Record<string, string> = {
-    list: `Usage: happy schedule list [--machine <id>] [--include-disabled[=true|false]] [--pretty]
+    list: `Usage: happy schedule list [--machine <id>] [--include-disabled[=true|false]] [--unread-only] [--pretty]
 
-List scheduled tasks (includes disabled tasks by default; pass --include-disabled=false to show only enabled tasks).
+List scheduled tasks (includes disabled tasks by default; pass --include-disabled=false to show only enabled tasks, or --unread-only to show only unread tasks).
 ${MACHINE_ID_FILTER_NOTE}`,
+    summary: `Usage: happy schedule summary [--pretty]
+
+Fetch account-level scheduled task summary (enabled/inactive counts, unreadCount, dot severity, hasRunning).`,
     create: `Usage: happy schedule create (--input '<json>' | --input - | --input-file <path>)
    or: happy schedule create --title <t> --prompt <p> --schedule-kind <daily|weekly|monthly|interval|cron|once> [options]
 
@@ -372,6 +421,32 @@ Updatable options:
    or: happy schedule delete --task-id <taskId>
 
 Permanently delete a scheduled task.`,
+    'mark-read': `Usage: happy schedule mark-read <taskId...> [--pretty]
+   or: happy schedule mark-read --all [--pretty]
+   or: happy schedule mark-read (--input '<json>' | --input - | --input-file <path>)
+
+Mark one, several, or all unread scheduled tasks as read across devices.
+Options:
+  --task-id <id>               Target scheduled task ID (repeatable, or pass positional IDs; alias: --id)
+  --all                        Mark all unread terminal scheduled tasks as read`,
+    viewed: `Alias for \`happy schedule mark-read\`. Run \`happy schedule mark-read --help\` for options.`,
+    runs: `Usage: happy schedule runs <taskId> [--limit <n>] [--before-id <runId>] [--pretty]
+   or: happy schedule runs --task-id <taskId> [--limit <n>] [--before-id <runId>]
+
+List execution runs for a scheduled task (including decrypted summary/errorMessage and linked sessionId).
+Options:
+  --task-id <id>               Target scheduled task ID (alias: --id)
+  --limit <n>                  Max runs to return (1-100, default 10)
+  --before-id <runId>          Cursor for pagination (older runs before this run ID)`,
+    trigger: `Usage: happy schedule trigger <taskId> [--pretty]
+   or: happy schedule trigger --task-id <taskId>
+
+Immediately trigger a scheduled task manually ("Run now").`,
+    run: `Alias for \`happy schedule trigger\`. Run \`happy schedule trigger --help\` for options.`,
+    cancel: `Usage: happy schedule cancel <runId> [--pretty]
+   or: happy schedule cancel --run-id <runId>
+
+Cancel an active (dispatching/queued/running) scheduled task run.`,
 };
 
 function isPidRunning(pid: number | undefined): boolean {
@@ -635,6 +710,8 @@ export async function handleScheduleCommand(argv: readonly string[]): Promise<nu
     const rest = argv.slice(1);
     const booleanFlags = new Set([
         'include-disabled',
+        'unread-only',
+        'all',
         'weekdays-only',
         'reuse-current-session',
         'use-worktree',
@@ -642,9 +719,12 @@ export async function handleScheduleCommand(argv: readonly string[]): Promise<nu
         'disabled',
         'disable',
     ]);
+    const repeatableFlags = (subcommand === 'mark-read' || subcommand === 'viewed')
+        ? new Set(['task-id', 'id'])
+        : undefined;
     let parsed: ParsedPlatformArgs;
     try {
-        parsed = parsePlatformArgs(rest, { booleanFlags });
+        parsed = parsePlatformArgs(rest, { booleanFlags, repeatableFlags });
     } catch (error) {
         return writeCliError(error, { json: true });
     }
@@ -709,9 +789,70 @@ export async function handleScheduleCommand(argv: readonly string[]): Promise<nu
                     ...pickDefined({
                         machineId: getStringFlag(parsed.flags, 'machine', 'machine-id'),
                         includeDisabled: getBoolFlag(parsed.flags, 'include-disabled'),
+                        unreadOnly: getBoolFlag(parsed.flags, 'unread-only'),
                     }),
                 };
                 const data = await invokeSessionBridgeAction('schedule.list', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'summary': {
+                const data = await invokeSessionBridgeAction('schedule.summary', jsonInput ?? {}, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'mark-read':
+            case 'viewed': {
+                const flagIds = getStringListFlag(parsed.flags, 'task-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const all = getBoolFlag(parsed.flags, 'all');
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        all,
+                        ...(combinedIds.length === 1
+                            ? { taskId: combinedIds[0] }
+                            : combinedIds.length > 1
+                                ? { taskIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('schedule.mark-read', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'runs': {
+                const taskId = getStringFlag(parsed.flags, 'task-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        taskId,
+                        limit: getIntFlag(parsed.flags, 'limit'),
+                        beforeId: getStringFlag(parsed.flags, 'before-id'),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('schedule.runs', args, { timeoutMs: 20_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'trigger':
+            case 'run': {
+                const taskId = getStringFlag(parsed.flags, 'task-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ taskId }),
+                };
+                const data = await invokeSessionBridgeAction('schedule.trigger', args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'cancel': {
+                const runId = getStringFlag(parsed.flags, 'run-id', 'id') ?? parsed.positionals[0];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({ runId }),
+                };
+                const data = await invokeSessionBridgeAction('schedule.cancel', args, { timeoutMs: 20_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }
@@ -772,8 +913,12 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
         'active-only',
         'peers-only',
         'online-only',
+        'unread-only',
         'include-self',
         'include-messages',
+        'all',
+        'self',
+        'unread',
         'private',
         'public',
         'pin',
@@ -789,9 +934,12 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
         'create-directory',
         'use-worktree',
     ]);
+    const repeatableFlags = (subcommand === 'mark-read' || subcommand === 'stop' || subcommand === 'cancel' || subcommand === 'archive')
+        ? new Set(['session-id', 'id'])
+        : undefined;
     let parsed: ParsedPlatformArgs;
     try {
-        parsed = parsePlatformArgs(rest, { booleanFlags });
+        parsed = parsePlatformArgs(rest, { booleanFlags, repeatableFlags });
     } catch (error) {
         return writeCliError(error, { json: true });
     }
@@ -819,6 +967,7 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
                     ...pickDefined({
                         activeOnly: getBoolFlag(parsed.flags, 'active-only'),
                         peersOnly: getBoolFlag(parsed.flags, 'peers-only', 'online-only'),
+                        unreadOnly: getBoolFlag(parsed.flags, 'unread-only'),
                         machineId: getStringFlag(parsed.flags, 'machine', 'machine-id'),
                         limit: getIntFlag(parsed.flags, 'limit'),
                         includeSelf: getBoolFlag(parsed.flags, 'include-self'),
@@ -945,6 +1094,49 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }
+            case 'mark-read': {
+                const flagIds = getStringListFlag(parsed.flags, 'session-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        all: getBoolFlag(parsed.flags, 'all'),
+                        self: getBoolFlag(parsed.flags, 'self'),
+                        unread: getBoolFlag(parsed.flags, 'unread'),
+                        machineId: getStringFlag(parsed.flags, 'machine', 'machine-id'),
+                        includeSelf: getBoolFlag(parsed.flags, 'include-self'),
+                        ...(combinedIds.length === 1
+                            ? { sessionId: combinedIds[0] }
+                            : combinedIds.length > 1
+                                ? { sessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('session.mark-read', args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'stop':
+            case 'cancel':
+            case 'archive': {
+                const actionName = subcommand === 'archive' ? 'session.archive' : 'session.stop';
+                const flagIds = getStringListFlag(parsed.flags, 'session-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        self: getBoolFlag(parsed.flags, 'self'),
+                        ...(combinedIds.length === 1
+                            ? { sessionId: combinedIds[0] }
+                            : combinedIds.length > 1
+                                ? { sessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction(actionName, args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
             default:
                 throw new HappyCliError(
                     'unknown_subcommand',
@@ -970,6 +1162,9 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
     const rest = argv.slice(1);
     const booleanFlags = new Set([
         'active-only',
+        'unread-only',
+        'all',
+        'unread',
         'create-dir',
         'create-directory',
         'use-worktree',
@@ -982,7 +1177,7 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
         'on',
         'off',
     ]);
-    const repeatableFlags = (subcommand === 'stop' || subcommand === 'cancel' || subcommand === 'archive' || subcommand === 'mute' || subcommand === 'unmute')
+    const repeatableFlags = (subcommand === 'stop' || subcommand === 'cancel' || subcommand === 'archive' || subcommand === 'mute' || subcommand === 'unmute' || subcommand === 'mark-read')
         ? new Set(['subsession-id', 'session-id', 'id'])
         : undefined;
     let parsed: ParsedPlatformArgs;
@@ -1068,6 +1263,7 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                     ...(jsonInput ?? {}),
                     ...pickDefined({
                         activeOnly: getBoolFlag(parsed.flags, 'active-only'),
+                        unreadOnly: getBoolFlag(parsed.flags, 'unread-only'),
                         batchId: getStringFlag(parsed.flags, 'batch', 'batch-id'),
                         limit: getIntFlag(parsed.flags, 'limit'),
                     }),
@@ -1171,6 +1367,28 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                     }),
                 };
                 const data = await invokeSessionBridgeAction('subsession.mute', args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'mark-read': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const flagIds = getStringListFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const batchId = getStringFlag(parsed.flags, 'batch', 'batch-id');
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        batchId,
+                        all: getBoolFlag(parsed.flags, 'all'),
+                        unread: getBoolFlag(parsed.flags, 'unread'),
+                        ...(combinedIds.length === 1 && !batchId
+                            ? { subsessionId: combinedIds[0] }
+                            : combinedIds.length > 0
+                                ? { subsessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.mark-read', args, { timeoutMs: 30_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }
