@@ -167,7 +167,7 @@ export const ApiRelationshipUpdatedSchema = z.object({
     timestamp: z.number()
 });
 
-// Feed update schema
+// Feed update schemas
 export const ApiNewFeedPostSchema = z.object({
     t: z.literal('new-feed-post'),
     id: z.string(),
@@ -177,6 +177,17 @@ export const ApiNewFeedPostSchema = z.object({
     repeatKey: z.string().nullable().optional(),
     badge: z.boolean().optional(),
     meta: z.record(z.unknown()).nullable().optional()
+});
+
+export const ApiUpdateFeedPostSchema = z.object({
+    t: z.literal('update-feed-post'),
+    id: z.string(),
+    badge: z.boolean(),
+});
+
+export const ApiDeleteFeedPostSchema = z.object({
+    t: z.literal('delete-feed-post'),
+    id: z.string(),
 });
 
 // KV batch update schema - kept for protocol compatibility (server may still emit these)
@@ -257,6 +268,8 @@ export const ApiUpdateSchema = z.discriminatedUnion('t', [
     ApiUpdateMachineStateSchema,
     ApiRelationshipUpdatedSchema,
     ApiNewFeedPostSchema,
+    ApiUpdateFeedPostSchema,
+    ApiDeleteFeedPostSchema,
     ApiKvBatchUpdateSchema,
     ApiSessionSharedSchema,
     ApiSessionShareUpdatedSchema,

@@ -3,9 +3,12 @@ import { Fastify } from "../types";
 import { FeedBodySchema } from "@/app/feed/types";
 import { feedGet } from "@/app/feed/feedGet";
 import { feedPost } from "@/app/feed/feedPost";
+import { buildDeleteFeedPostUpdate, buildUpdateFeedPostUpdate, eventRouter } from "@/app/events/eventRouter";
 import { Context } from "@/context";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
+import { allocateUserSeq } from "@/storage/seq";
+import { randomKeyNaked } from "@/utils/randomKeyNaked";
 
 const feedItemResponseSchema = z.object({
     id: z.string(),
@@ -103,13 +106,21 @@ export function feedRoutes(app: Fastify) {
                 }
             }
         }, async (request, reply) => {
-            await db.userFeedItem.updateMany({
+            const updated = await db.userFeedItem.updateMany({
                 where: {
                     id: request.params.id,
                     userId: request.userId
                 },
                 data: { badge }
             });
+            if (updated.count > 0) {
+                const updateSeq = await allocateUserSeq(request.userId);
+                eventRouter.emitUpdate({
+                    userId: request.userId,
+                    payload: buildUpdateFeedPostUpdate(request.params.id, badge, updateSeq, randomKeyNaked(12)),
+                    recipientFilter: { type: 'user-scoped-only' }
+                });
+            }
             return reply.send({ ok: true });
         });
     };
@@ -128,12 +139,20 @@ export function feedRoutes(app: Fastify) {
             }
         }
     }, async (request, reply) => {
-        await db.userFeedItem.deleteMany({
+        const deleted = await db.userFeedItem.deleteMany({
             where: {
                 id: request.params.id,
                 userId: request.userId
             }
         });
+        if (deleted.count > 0) {
+            const updateSeq = await allocateUserSeq(request.userId);
+            eventRouter.emitUpdate({
+                userId: request.userId,
+                payload: buildDeleteFeedPostUpdate(request.params.id, updateSeq, randomKeyNaked(12)),
+                recipientFilter: { type: 'user-scoped-only' }
+            });
+        }
         return reply.send({ ok: true });
     });
 }

@@ -135,6 +135,13 @@ export type UpdateEvent = {
     badge: boolean;
     meta: Record<string, unknown> | null;
 } | {
+    type: 'update-feed-post';
+    id: string;
+    badge: boolean;
+} | {
+    type: 'delete-feed-post';
+    id: string;
+} | {
     type: 'kv-batch-update';
     changes: Array<{
         key: string;
@@ -928,6 +935,40 @@ export function buildNewFeedPostUpdate(feedItem: {
             repeatKey: feedItem.repeatKey,
             badge: feedItem.badge,
             meta: feedItem.meta
+        },
+        createdAt: Date.now()
+    };
+}
+
+export function buildUpdateFeedPostUpdate(
+    feedItemId: string,
+    badge: boolean,
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'update-feed-post',
+            id: feedItemId,
+            badge,
+        },
+        createdAt: Date.now()
+    };
+}
+
+export function buildDeleteFeedPostUpdate(
+    feedItemId: string,
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'delete-feed-post',
+            id: feedItemId,
         },
         createdAt: Date.now()
     };

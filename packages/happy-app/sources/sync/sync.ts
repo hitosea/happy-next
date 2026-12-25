@@ -518,6 +518,7 @@ class Sync {
                 this.nativeUpdateSync.invalidate();
                 this.friendsSync.invalidate();
                 this.friendRequestsSync.invalidate();
+                this.feedFullRefresh = true;
                 this.feedSync.invalidate();
                 this.scheduledSessionsSync.invalidate();
                 this.sharedSessionsSync.invalidate();
@@ -3181,32 +3182,30 @@ class Sync {
     private fetchFeed = async () => {
         if (!this.credentials) return;
 
-        try {
-            // Full refresh mode: treat as fresh load (ignore existing cursors)
-            const isFullRefresh = this.feedFullRefresh;
-            this.feedFullRefresh = false;
+        // Full refresh mode: treat as fresh load (ignore existing cursors) so cross-device
+        // read/unread/delete changes made while offline or backgrounded are reconciled.
+        const isFullRefresh = this.feedFullRefresh;
+        this.feedFullRefresh = false;
 
+        try {
             log.log('📰 Fetching feed...' + (isFullRefresh ? ' (full refresh)' : ''));
             const state = storage.getState();
             const existingItems = state.feedItems;
             const head = isFullRefresh ? null : state.feedHead;
 
-            // Load feed items - if we have a head, load newer items
             let allItems: FeedItem[] = [];
             let hasMore = true;
-            let cursor = head ? { after: head } : undefined;
+            let cursor: { before?: string; after?: string } | undefined = head ? { after: head } : undefined;
             let loadedCount = 0;
             const maxItems = 500;
 
-            // Keep loading until we reach known items or hit max limit
             while (hasMore && loadedCount < maxItems) {
                 const response = await fetchFeed(this.credentials, {
                     limit: 100,
                     ...cursor
                 });
 
-                // Check if we reached known items
-                const foundKnown = response.items.some(item =>
+                const foundKnown = !!head && response.items.some(item =>
                     existingItems.some(existing => existing.id === item.id)
                 );
 
@@ -3214,24 +3213,12 @@ class Sync {
                 loadedCount += response.items.length;
                 hasMore = response.hasMore && !foundKnown;
 
-                // Update cursor for next page
                 if (response.items.length > 0) {
                     const lastItem = response.items[response.items.length - 1];
-                    cursor = { after: lastItem.cursor };
+                    cursor = head ? { after: lastItem.cursor } : { before: lastItem.cursor };
+                } else {
+                    hasMore = false;
                 }
-            }
-
-            // If this is initial load (no head), also load older items
-            if (!head && allItems.length < 100) {
-                const response = await fetchFeed(this.credentials, {
-                    limit: 100
-                });
-                const existingIds = new Set(allItems.map(i => i.id));
-                response.items.forEach(item => {
-                    if (!existingIds.has(item.id)) {
-                        allItems.push(item);
-                    }
-                });
             }
             
             // Collect user IDs from friend-related feed items
@@ -3271,6 +3258,9 @@ class Sync {
             }
             log.log(`📰 fetchFeed completed - loaded ${compatibleItems.length} compatible items (${allItems.length - compatibleItems.length} filtered)${isFullRefresh ? ' (replaced)' : ''}`);
         } catch (error) {
+            if (isFullRefresh) {
+                this.feedFullRefresh = true;
+            }
             console.error('Failed to fetch feed:', error);
         }
     }
@@ -5189,6 +5179,7 @@ class Sync {
             this.machinesSync.invalidate();
             this.friendsSync.invalidate();
             this.friendRequestsSync.invalidate();
+            this.feedFullRefresh = true;
             this.feedSync.invalidate();
             this.scheduledSessionsSync.invalidate();
             if (this.viewingSessionId) {
@@ -5661,6 +5652,16 @@ class Sync {
                     urgency: feedItem.meta?.urgency === 'urgent' ? 'urgent' : 'normal',
                 });
             }
+        } else if (updateData.body.t === 'update-feed-post') {
+            log.log(`📰 Received update-feed-post update: ${updateData.body.id} badge=${updateData.body.badge}`);
+            if (updateData.body.badge) {
+                storage.getState().markFeedItemUnread(updateData.body.id);
+            } else {
+                storage.getState().markFeedItemRead(updateData.body.id);
+            }
+        } else if (updateData.body.t === 'delete-feed-post') {
+            log.log(`📰 Received delete-feed-post update: ${updateData.body.id}`);
+            storage.getState().removeFeedItem(updateData.body.id);
         }
     }
 

@@ -3,12 +3,14 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Fastify } from '../types';
 
-const { feedGetMock, feedPostMock, inTxMock, updateManyMock, deleteManyMock } = vi.hoisted(() => ({
+const { feedGetMock, feedPostMock, inTxMock, updateManyMock, deleteManyMock, allocateUserSeqMock, emitUpdateMock } = vi.hoisted(() => ({
     feedGetMock: vi.fn(),
     feedPostMock: vi.fn(),
     inTxMock: vi.fn(),
     updateManyMock: vi.fn(),
     deleteManyMock: vi.fn(),
+    allocateUserSeqMock: vi.fn(),
+    emitUpdateMock: vi.fn(),
 }));
 
 vi.mock('@/storage/db', () => ({
@@ -22,6 +24,22 @@ vi.mock('@/storage/db', () => ({
 vi.mock('@/storage/inTx', () => ({
     inTx: inTxMock,
 }));
+vi.mock('@/storage/seq', () => ({
+    allocateUserSeq: allocateUserSeqMock,
+}));
+vi.mock('@/storage/files', () => ({
+    getPublicUrl: (path: string) => path,
+}));
+vi.mock('@/app/events/eventRouter', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/app/events/eventRouter')>();
+    return {
+        ...actual,
+        eventRouter: {
+            ...actual.eventRouter,
+            emitUpdate: emitUpdateMock,
+        },
+    };
+});
 vi.mock('@/app/feed/feedGet', () => ({
     feedGet: feedGetMock,
 }));
@@ -40,6 +58,9 @@ describe('POST /v1/feed/notice', () => {
         inTxMock.mockReset();
         updateManyMock.mockReset();
         deleteManyMock.mockReset();
+        allocateUserSeqMock.mockReset();
+        emitUpdateMock.mockReset();
+        allocateUserSeqMock.mockResolvedValue(42);
         inTxMock.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({ __tx: true }));
 
         app = fastify();
@@ -164,7 +185,7 @@ describe('POST /v1/feed/notice', () => {
         expect(feedPostMock).not.toHaveBeenCalled();
     });
 
-    it('marks a feed item as read via PATCH /v1/feed/:id/read', async () => {
+    it('marks a feed item as read via PATCH /v1/feed/:id/read and broadcasts update-feed-post', async () => {
         updateManyMock.mockResolvedValue({ count: 1 });
 
         const response = await app.inject({
@@ -181,9 +202,22 @@ describe('POST /v1/feed/notice', () => {
             },
             data: { badge: false },
         });
+        expect(allocateUserSeqMock).toHaveBeenCalledWith('account-1');
+        expect(emitUpdateMock).toHaveBeenCalledWith({
+            userId: 'account-1',
+            payload: expect.objectContaining({
+                seq: 42,
+                body: {
+                    t: 'update-feed-post',
+                    id: 'feed-1',
+                    badge: false,
+                },
+            }),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
     });
 
-    it('marks a feed item as unread via PATCH /v1/feed/:id/unread', async () => {
+    it('marks a feed item as unread via PATCH /v1/feed/:id/unread and broadcasts update-feed-post', async () => {
         updateManyMock.mockResolvedValue({ count: 1 });
 
         const response = await app.inject({
@@ -200,5 +234,58 @@ describe('POST /v1/feed/notice', () => {
             },
             data: { badge: true },
         });
+        expect(emitUpdateMock).toHaveBeenCalledWith({
+            userId: 'account-1',
+            payload: expect.objectContaining({
+                seq: 42,
+                body: {
+                    t: 'update-feed-post',
+                    id: 'feed-1',
+                    badge: true,
+                },
+            }),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+    });
+
+    it('deletes a feed item via DELETE /v1/feed/:id and broadcasts delete-feed-post', async () => {
+        deleteManyMock.mockResolvedValue({ count: 1 });
+
+        const response = await app.inject({
+            method: 'DELETE',
+            url: '/v1/feed/feed-1',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ ok: true });
+        expect(deleteManyMock).toHaveBeenCalledWith({
+            where: {
+                id: 'feed-1',
+                userId: 'account-1',
+            },
+        });
+        expect(emitUpdateMock).toHaveBeenCalledWith({
+            userId: 'account-1',
+            payload: expect.objectContaining({
+                seq: 42,
+                body: {
+                    t: 'delete-feed-post',
+                    id: 'feed-1',
+                },
+            }),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+    });
+
+    it('does not broadcast when update or delete matches no feed items', async () => {
+        updateManyMock.mockResolvedValue({ count: 0 });
+        deleteManyMock.mockResolvedValue({ count: 0 });
+
+        const readRes = await app.inject({ method: 'PATCH', url: '/v1/feed/missing/read' });
+        const delRes = await app.inject({ method: 'DELETE', url: '/v1/feed/missing' });
+
+        expect(readRes.statusCode).toBe(200);
+        expect(delRes.statusCode).toBe(200);
+        expect(emitUpdateMock).not.toHaveBeenCalled();
     });
 });

@@ -54,11 +54,12 @@ export default memo(function NoticeDetailPage() {
         };
     }, [id, item]);
 
-    // Mark as read on mount (once per opened notice, unless explicitly marked unread)
+    // Mark as read on initial open (never re-mark if another device later marks it unread)
     React.useEffect(() => {
-        if (!item || !item.badge || !credentials) return;
+        if (!item || !credentials) return;
         if (skipAutoReadIdRef.current === item.id || autoMarkedReadIdRef.current === item.id) return;
         autoMarkedReadIdRef.current = item.id;
+        if (!item.badge) return;
         // Optimistic update
         storage.getState().markFeedItemRead(item.id);
         // Server call
