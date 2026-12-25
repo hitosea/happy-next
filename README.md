@@ -113,6 +113,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Terminals open in a dedicated desktop window with a tab bar of their own, titled by the directory the shell is in
 - Terminals on this computer are reached directly through the local daemon rather than the server, so typing is immediate and an open terminal keeps working while the server is down, falling back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - The macOS title bar is a compact toolbar
+- Desktop & web navigation puts terminal and remote-device toggles in the top-right header, groups Inbox, Scheduled Tasks, DooTask, GitHub, and Settings in the bottom-left rail with unified icons, and lets you right-click All, Shared, or any machine in the rail to mark items read
 
 ### Remote Devices Workbench (Desktop & Mobile)
 - Unified **Remote Devices** panel combining remote desktop control (macOS, Windows, Linux), mobile devices (Android AVDs, iOS Simulators, USB iOS devices), and remote terminal in one place
@@ -447,7 +448,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Project settings: a per-project hub (from the session list, session info, new session screen or Settings) edits agent-native host files — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — and E2E-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - Custom project display names synced across devices, with unified project naming everywhere
 - Idle session hibernation, seamless in-place CLI upgrades & in-place session revival: daemon-managed remote sessions hibernate after extended inactivity (controlled by a separate 90-minute idle hibernation toggle) to free memory down to 0 MB, stay listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) while waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a session's Happy CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) while Duplicate continues to fork
-- `#` session mention autocomplete in chat, DND-bypassing inbox notices from agents (`happy notify`), and one-click mark-all-read for unread sessions and scheduled tasks
+- `#` session mention autocomplete in chat, DND-bypassing inbox notices from agents (`happy notify`) with mark-unread, confirmed delete, and live cross-device read/unread/delete sync, plus one-click mark-all-read for unread sessions and scheduled tasks
 - Enriched session hover cards with inline two-step archive confirmation and GPU-accelerated hover motion, status dots on collapsed project and machine group headers, experimental global daemon CLI auto-update toggle, and Chinese in-app changelog support
 
 ### CLI

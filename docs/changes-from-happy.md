@@ -52,6 +52,7 @@ Happy Next now ships as a native-feeling desktop client instead of requiring a b
 - **Terminal windows**: a terminal opens in a window of its own with a tab bar, titled by the directory the shell is in
 - **Direct local terminals**: terminals on this computer are reached directly through the local daemon rather than the server — typing is immediate, an open terminal keeps working while the server is down, and it falls back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
 - **Compact macOS title bar**: the macOS title bar is a compact toolbar
+- **Streamlined desktop & web navigation**: terminal and remote-device toggles sit in the top-right header, Inbox, Scheduled Tasks, DooTask, GitHub, and Settings share unified icons in the bottom-left rail, and right-clicking All, Shared, or any machine in the rail offers one-click mark-all-read
 - **Direct terminal P2P**: terminals try a WebRTC DataChannel P2P / LAN direct connection to the daemon's machine before falling back to the encrypted server relay
 
 ## Remote Desktop (Computer Use)
@@ -536,7 +537,7 @@ Extensive improvements to the chat and session management experience.
 - **Custom project display names**: rename any project with the name synced across devices, with unified project naming across the app
 - **Idle session hibernation, in-place CLI upgrade & in-place revival**: daemon-managed remote sessions hibernate after extended inactivity (controlled by a dedicated 90-minute idle hibernation toggle) to free memory down to 0 MB while staying listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) and waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect tool diffs and tool outputs directly via the machine daemon without waking; upgrading a running session's CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) without forking or navigating away
 - **`#` session mention autocomplete**: type `#` in the composer to search and reference other sessions directly
-- **Inbox notices & mark-all-read**: agents can send DND-bypassing inbox notices via `happy notify` (delivering push and desktop alerts even when the session is muted), alongside one-click mark-all-read for unread sessions and scheduled tasks
+- **Inbox notices & mark-all-read**: agents can send DND-bypassing inbox notices via `happy notify` (delivering push and desktop alerts even when the session is muted), notices support mark-unread and confirmed delete from the detail or list menu with live cross-device sync, alongside one-click mark-all-read for unread sessions, scheduled tasks, and machine rail scopes
 - **Enriched hover cards & sidebar status**: desktop session hover cards show richer metadata with inline two-step archive confirmation and GPU-accelerated hover transitions; collapsed project and machine group headers display aggregated status dots
 - **Experimental daemon auto-update & Chinese changelog**: global experimental toggle to let daemons auto-update Happy CLI and agent CLIs, plus localized Chinese in-app changelog support
 

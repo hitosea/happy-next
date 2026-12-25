@@ -1,5 +1,15 @@
 # Changelog
 
+## Version 55 - 2026-12-25
+
+Happy Next v2.43.0 — Cross-device inbox notice sync, mark-unread & delete actions, and cleaner desktop navigation.
+
+- Notice actions menu: mark a notice as unread from its top-right menu or delete it with confirmation
+- Cross-device notice sync: read, unread, and delete changes sync live across devices, with list menu toggles
+- Cleaner desktop & web navigation: terminal and device buttons move top-right; bottom-left entries share unified icons
+- Machine rail mark-all-read: right-click All, Shared, or any machine in the rail to clear unread items
+- CLI: Happy CLI v0.34.0
+
 ## Version 54 - 2026-12-24
 
 Happy Next v2.42.0 — Redesigned scheduled tasks, inbox notices, session mentions, and smoother desktop navigation.

@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": 55,
+      "date": "2026-12-25",
+      "summary": "Happy Next v2.43.0 — Cross-device inbox notice sync, mark-unread & delete actions, and cleaner desktop navigation.",
+      "changes": [
+        "Notice actions menu: mark a notice as unread from its top-right menu or delete it with confirmation",
+        "Cross-device notice sync: read, unread, and delete changes sync live across devices, with list menu toggles",
+        "Cleaner desktop & web navigation: terminal and device buttons move top-right; bottom-left entries share unified icons",
+        "Machine rail mark-all-read: right-click All, Shared, or any machine in the rail to clear unread items",
+        "CLI: Happy CLI v0.34.0"
+      ],
+      "rawMarkdown": "## Version 55 - 2026-12-25\n\n\nHappy Next v2.43.0 — Cross-device inbox notice sync, mark-unread & delete actions, and cleaner desktop navigation.\n\n- Notice actions menu: mark a notice as unread from its top-right menu or delete it with confirmation\n- Cross-device notice sync: read, unread, and delete changes sync live across devices, with list menu toggles\n- Cleaner desktop & web navigation: terminal and device buttons move top-right; bottom-left entries share unified icons\n- Machine rail mark-all-read: right-click All, Shared, or any machine in the rail to clear unread items\n- CLI: Happy CLI v0.34.0"
+    },
+    {
       "version": 54,
       "date": "2026-12-24",
       "summary": "Happy Next v2.42.0 — Redesigned scheduled tasks, inbox notices, session mentions, and smoother desktop navigation.",
@@ -864,5 +877,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 54
+  "latestVersion": 55
 }
