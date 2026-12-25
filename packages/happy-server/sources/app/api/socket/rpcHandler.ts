@@ -47,7 +47,6 @@ const WAKE_ON_RPC_METHODS = new Set([
     'getSessionUsage',
     'session-peer-send',
     'session-peer-read',
-    'session-peer-info',
     'session-peer-control',
 ]);
 

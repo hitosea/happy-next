@@ -4252,6 +4252,7 @@ export class ApiSessionClient extends EventEmitter {
             sessionId: string;
             isCurrent: boolean;
             active: boolean;
+            hibernated: boolean;
             onlinePeer: boolean;
             busy: boolean | null;
             busyReason: string | null;
@@ -4276,6 +4277,8 @@ export class ApiSessionClient extends EventEmitter {
         const rows: Array<{
             id: string;
             active: boolean;
+            hibernated?: boolean;
+            hibernatedAt?: number | null;
             updatedAt: number;
             lastMessageAt: number | null;
             metadata?: string;
@@ -4300,6 +4303,7 @@ export class ApiSessionClient extends EventEmitter {
             sessionId: string;
             isCurrent: boolean;
             active: boolean;
+            hibernated: boolean;
             onlinePeer: boolean;
             busy: boolean | null;
             busyReason: string | null;
@@ -4354,6 +4358,7 @@ export class ApiSessionClient extends EventEmitter {
                         sessionId: this.sessionId,
                         isCurrent: true,
                         active: true,
+                        hibernated: false,
                         onlinePeer: true,
                         busy: busyState.busy,
                         busyReason: busyState.reason,
@@ -4371,8 +4376,11 @@ export class ApiSessionClient extends EventEmitter {
                     continue;
                 }
 
+                const isHibernated = Boolean(row.hibernated);
                 let peerInfo: PeerSessionInfo | null = null;
-                if (row.active) {
+                // Never probe hibernated sessions with session-peer-info: they are already idle
+                // and asleep on disk, and probing them must not wake their CLI processes.
+                if (row.active && !isHibernated) {
                     try {
                         const sealedReq = sealPeerPayload({
                             v: 1,
@@ -4396,7 +4404,8 @@ export class ApiSessionClient extends EventEmitter {
                     continue;
                 }
 
-                if (opts?.peersOnly && peerInfo === null) {
+                const isOnlinePeer = peerInfo !== null || (row.active && isHibernated);
+                if (opts?.peersOnly && !isOnlinePeer) {
                     continue;
                 }
 
@@ -4471,8 +4480,9 @@ export class ApiSessionClient extends EventEmitter {
                     sessionId: row.id,
                     isCurrent: false,
                     active: row.active,
-                    onlinePeer: peerInfo !== null,
-                    busy: peerInfo ? Boolean(peerInfo.busy) : null,
+                    hibernated: isHibernated,
+                    onlinePeer: isOnlinePeer,
+                    busy: peerInfo ? Boolean(peerInfo.busy) : (isHibernated ? false : null),
                     busyReason: peerInfo?.busyReason ?? null,
                     unread,
                     taskCompleted,
@@ -5085,6 +5095,7 @@ export class ApiSessionClient extends EventEmitter {
             batchId: string | null;
             status: string;
             active: boolean;
+            hibernated?: boolean;
             createdAt: number;
             updatedAt: number;
             lastMessageAt: number | null;
@@ -5105,7 +5116,7 @@ export class ApiSessionClient extends EventEmitter {
 
         const subsessions = await Promise.all(rows.map(async (row) => {
             let peerInfo: PeerSessionInfo | null = null;
-            if (row.active) {
+            if (row.active && !row.hibernated) {
                 try {
                     const sealedReq = sealPeerPayload({
                         v: 1,

@@ -12,7 +12,7 @@ import os from 'node:os';
 import { ApiClient } from '@/api/api';
 import { IdleSubprocessController } from '@/utils/idleSubprocessStop';
 import { IdleSessionHibernateController, registerInPlaceRestartRpc } from '@/utils/idleSessionHibernate';
-import { captureHibernationExtraEnv, resolveSessionTag } from '@/daemon/hibernatedSessions';
+import { captureHibernationExtraEnv, isWakeInPlace, resolveSessionTag } from '@/daemon/hibernatedSessions';
 import { logger } from '@/ui/logger';
 import { isDebug } from '@/utils/env';
 import { Credentials, readSettings } from '@/persistence';
@@ -113,8 +113,9 @@ export async function runGemini(opts: {
   //
 
   // A resumed or copied session whose history is backfilled into the app once it starts
+  const wakingInPlace = isWakeInPlace();
   const geminiResumeSessionId = process.env.HAPPY_GEMINI_RESUME_SESSION_ID?.trim();
-  const shouldBackfill = !!geminiResumeSessionId && ['1', 'true', 'yes'].includes(String(process.env.HAPPY_GEMINI_BACKFILL).toLowerCase());
+  const shouldBackfill = !!geminiResumeSessionId && !wakingInPlace && ['1', 'true', 'yes'].includes(String(process.env.HAPPY_GEMINI_BACKFILL).toLowerCase());
   const { state, metadata } = createSessionMetadata({
     flavor: 'gemini',
     machineId,
@@ -1059,9 +1060,10 @@ export async function runGemini(opts: {
   // Note: Backend will be created dynamically in the main loop based on model from first message
   // This allows us to support model changes by recreating the backend
 
-  // Resume support: load session history from disk if env var is set
+  // Resume support: load session history from disk if env var is set (skipped on in-place wake,
+  // where native ACP `loadSession` resumes the session directly on the first message).
   let resumeContextPrefix = '';
-  if (geminiResumeSessionId) {
+  if (geminiResumeSessionId && !wakingInPlace) {
     try {
       const resumeLines = await readGeminiSessionLog(geminiResumeSessionId);
       if (resumeLines.length > 0) {
@@ -1103,7 +1105,7 @@ export async function runGemini(opts: {
   let sessionGuidance = firstTurnInstruction;
   let appliedAppendSystemPrompt: string | undefined = undefined;
 
-  let idleResumeSessionId: string | undefined;
+  let idleResumeSessionId: string | undefined = wakingInPlace ? geminiResumeSessionId : undefined;
   let idleSubprocess: IdleSubprocessController | null = null;
   let idleHibernate: IdleSessionHibernateController | null = null;
 
@@ -1188,6 +1190,12 @@ export async function runGemini(opts: {
       },
       onLog: (m) => logger.debug(`[Gemini] ${m}`),
     });
+
+    // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+    // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+    if (!shouldExit && messageQueue.size() === 0) {
+      idleSubprocess.arm();
+    }
 
     while (!shouldExit) {
       let message: { message: string; mode: GeminiMode; isolate: boolean; hash: string } | null = pending;
@@ -1343,7 +1351,6 @@ export async function runGemini(opts: {
           // First message or session not created yet - create backend and start session
           if (!geminiBackend) {
             const resumeAfterIdle = idleResumeSessionId;
-            idleResumeSessionId = undefined;
             const modelToUse = message.mode?.model === undefined ? undefined : (message.mode.model || null);
             const backendResult = createGeminiBackend({
               cwd: process.cwd(),
@@ -1379,6 +1386,7 @@ export async function runGemini(opts: {
             // Update permission handler with current permission mode before starting session
             updatePermissionMode(message.mode.permissionMode);
             const { sessionId } = await geminiBackend.startSession();
+            idleResumeSessionId = undefined;
             acpSessionId = sessionId;
             session.recordNativeSessionId(sessionId);
             logger.debug(`[gemini] ACP session started: ${acpSessionId}`);

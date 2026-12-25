@@ -989,45 +989,54 @@ export async function runAntigravity(opts: {
   // Start agy up front so the app gets the account's models right away and a resumed
   // session shows its history before the first new message. Only a resume reports
   // thinking: the server queues messages sent meanwhile until its history is in.
+  // When waking a hibernated session in place, defer spawning the heavy inner `agy`
+  // subprocess until the first real user message arrives (metadata/models/history are intact).
   //
 
-  try {
-    setThinking(!!resumeSessionId && !wakingInPlace);
-    const replayed = await startBackend(resumeSessionId);
-    const restored = !!resumeSessionId && antigravityBackend!.getSessionId() === resumeSessionId;
-    if (restored) {
-      hasSessionHistory = true;
-      for (let i = 0; i < 150 && !session.isConnected(); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      if (!wakingInPlace) {
+  let idleResumeSessionId: string | undefined = wakingInPlace ? resumeSessionId : undefined;
+  if (!wakingInPlace) {
+    try {
+      setThinking(!!resumeSessionId);
+      const replayed = await startBackend(resumeSessionId);
+      const restored = !!resumeSessionId && antigravityBackend!.getSessionId() === resumeSessionId;
+      if (restored) {
+        hasSessionHistory = true;
+        for (let i = 0; i < 150 && !session.isConnected(); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
         await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'antigravity'), 'replace');
+        contextUsageTracker.initFromReplayed(replayed);
+        sendContextUsage();
+        messageBuffer.addMessage('Resumed previous Antigravity conversation', 'status');
+      } else if (resumeSessionId) {
+        sendAgentText('The previous Antigravity conversation could not be restored, so this session starts fresh.');
       }
-      contextUsageTracker.initFromReplayed(replayed);
-      sendContextUsage();
-      messageBuffer.addMessage('Resumed previous Antigravity conversation', 'status');
-    } else if (resumeSessionId) {
-      sendAgentText('The previous Antigravity conversation could not be restored, so this session starts fresh.');
+    } catch (error) {
+      logger.debug('[Antigravity] Failed to start agy', error);
+      // If a user message is already queued, the turn loop will immediately retry startup
+      // and report the failure once instead of sending duplicate error messages.
+      if (messageQueue.size() === 0) {
+        sendAgentText(describeError(error));
+      }
+    } finally {
+      setThinking(false);
+      if (resumeSessionId) {
+        session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
+      }
     }
-  } catch (error) {
-    logger.debug('[Antigravity] Failed to start agy', error);
-    // If a user message is already queued, the turn loop will immediately retry startup
-    // and report the failure once instead of sending duplicate error messages.
-    if (messageQueue.size() === 0) {
-      sendAgentText(describeError(error));
+  } else {
+    if (resumeSessionId) {
+      hasSessionHistory = true;
     }
-  } finally {
-    setThinking(false);
-    if (resumeSessionId && !wakingInPlace) {
-      session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
-    }
+    logger.debug('[Antigravity] Waking in place: deferring agy subprocess startup until first message', {
+      resumeSessionId,
+    });
   }
 
   //
   // Main loop
   //
 
-  let idleResumeSessionId: string | undefined;
   const idleHibernate = new IdleSessionHibernateController({
     eligible: opts.startedBy === 'daemon',
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
@@ -1100,6 +1109,12 @@ export async function runAntigravity(opts: {
     },
     onLog: (m) => logger.debug(`[Antigravity] ${m}`),
   });
+
+  // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+  // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+  if (!shouldExit && messageQueue.size() === 0) {
+    idleSubprocess.arm();
+  }
 
   try {
     while (!shouldExit) {
@@ -1176,8 +1191,8 @@ export async function runAntigravity(opts: {
         }
         if (!antigravityBackend) {
           const resumeAfterIdle = idleResumeSessionId;
-          idleResumeSessionId = undefined;
           await startBackend(resumeAfterIdle, batch.mode.appendSystemPrompt, 'resume');
+          idleResumeSessionId = undefined;
         }
         const backend = antigravityBackend!;
         const model = batch.mode.model ?? defaultModel;

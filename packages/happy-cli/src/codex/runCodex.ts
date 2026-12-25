@@ -1424,7 +1424,7 @@ export async function runCodex(opts: {
                 !pending &&
                 !sideQuestionController?.hasActiveRun() &&
                 messageQueue.size() === 0 &&
-                Boolean(backend?.getSessionId() ?? storedSessionIdForResume ?? session.getMetadataSnapshot()?.codexSessionId),
+                Boolean(backend?.getSessionId() ?? storedSessionIdForResume ?? session.getMetadataSnapshot()?.codexSessionId ?? resumedCodexSessionId),
             canRestartInPlace: () =>
                 !shouldExit &&
                 !thinking &&
@@ -1433,7 +1433,7 @@ export async function runCodex(opts: {
                 messageQueue.size() === 0,
             buildSnapshot: () => {
                 const snapMeta = session.getMetadataSnapshot();
-                const nativeSessionId = backend?.getSessionId() ?? storedSessionIdForResume ?? snapMeta?.codexSessionId ?? undefined;
+                const nativeSessionId = backend?.getSessionId() ?? storedSessionIdForResume ?? snapMeta?.codexSessionId ?? resumedCodexSessionId ?? undefined;
                 return {
                     version: 1,
                     sessionId: session.sessionId,
@@ -1492,6 +1492,12 @@ export async function runCodex(opts: {
             },
             onLog: (m) => logger.debug(`[Codex] ${m}`),
         });
+
+        // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+        // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+        if (!shouldExit && messageQueue.size() === 0) {
+            idleSubprocess.arm();
+        }
 
         while (!shouldExit) {
             logActiveHandles('loop-top');

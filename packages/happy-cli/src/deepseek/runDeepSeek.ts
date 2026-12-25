@@ -1080,35 +1080,41 @@ export async function runDeepSeek(opts: {
 
   //
   // Start dsh up front so the app immediately receives models and resumed sessions backfill history.
+  // When waking a hibernated session in place, defer spawning the heavy inner `dsh` subprocess until
+  // the first real user message or `/compact` arrives (metadata/models and history are already intact).
   //
 
-  try {
-    setThinking(!!resumeSessionId && !wakingInPlace);
-    const restored = await withBackendLock(() => startBackend(desiredPermissionMode));
-    if (restored && resumeSessionId) {
-      for (let i = 0; i < 150 && !session.isConnected(); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      if (!wakingInPlace) {
+  if (!wakingInPlace) {
+    try {
+      setThinking(!!resumeSessionId);
+      const restored = await withBackendLock(() => startBackend(desiredPermissionMode));
+      if (restored && resumeSessionId) {
+        for (let i = 0; i < 150 && !session.isConnected(); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
         const events = await readDeepSeekTranscript(resumeSessionId);
         const updates = deepSeekEventsToAcpUpdates(events);
         if (updates.length > 0) {
           await session.sendBackfillBatch(buildAcpBackfillMessages(updates, resumeSessionId, 'deepseek'), 'replace');
         }
+        sendContextUsage(true);
+        messageBuffer.addMessage('Resumed previous DeepSeek conversation', 'status');
       }
-      sendContextUsage(true);
-      messageBuffer.addMessage('Resumed previous DeepSeek conversation', 'status');
+    } catch (error) {
+      logger.debug('[DeepSeek] Failed to start dsh', error);
+      if (messageQueue.size() === 0) {
+        sendAgentText(describeError(error));
+      }
+    } finally {
+      setThinking(false);
+      if (resumeSessionId) {
+        session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
+      }
     }
-  } catch (error) {
-    logger.debug('[DeepSeek] Failed to start dsh', error);
-    if (messageQueue.size() === 0) {
-      sendAgentText(describeError(error));
-    }
-  } finally {
-    setThinking(false);
-    if (resumeSessionId && !wakingInPlace) {
-      session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
-    }
+  } else {
+    logger.debug('[DeepSeek] Waking in place: deferring dsh subprocess startup until first message', {
+      resumeSessionId,
+    });
   }
 
   //
@@ -1189,6 +1195,12 @@ export async function runDeepSeek(opts: {
     },
     onLog: (m) => logger.debug(`[DeepSeek] ${m}`),
   });
+
+  // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+  // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+  if (!shouldExit && messageQueue.size() === 0) {
+    idleSubprocess.arm();
+  }
 
   try {
     while (!shouldExit) {

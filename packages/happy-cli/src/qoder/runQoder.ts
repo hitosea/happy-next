@@ -748,42 +748,51 @@ export async function runQoder(opts: {
   // resumed session shows its history before the first new message. Only a resume
   // reports thinking: the server queues messages sent meanwhile until its history is
   // in. A new session takes the first message at once and the main loop waits here.
+  // When waking a hibernated session in place, defer spawning the heavy inner `qodercli`
+  // subprocess until the first real user message arrives (metadata/models/history are intact).
   //
 
-  try {
-    setThinking(!!resumeSessionId && !wakingInPlace);
-    const replayed = await startBackend(resumeSessionId);
-    const restored = !!resumeSessionId && qoderBackend!.getSessionId() === resumeSessionId;
-    if (restored) {
-      hasSessionHistory = true;
-      for (let i = 0; i < 150 && !session.isConnected(); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      if (!wakingInPlace) {
+  let idleResumeSessionId: string | undefined = wakingInPlace ? resumeSessionId : undefined;
+  if (!wakingInPlace) {
+    try {
+      setThinking(!!resumeSessionId);
+      const replayed = await startBackend(resumeSessionId);
+      const restored = !!resumeSessionId && qoderBackend!.getSessionId() === resumeSessionId;
+      if (restored) {
+        hasSessionHistory = true;
+        for (let i = 0; i < 150 && !session.isConnected(); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
         await session.sendBackfillBatch(buildAcpBackfillMessages(replayed, resumeSessionId, 'qoder'), 'replace');
+        await sendContextUsage();
+        messageBuffer.addMessage('Resumed previous Qoder conversation', 'status');
+      } else if (resumeSessionId) {
+        sendAgentText('The previous Qoder conversation could not be restored, so this session starts fresh.');
       }
-      await sendContextUsage();
-      messageBuffer.addMessage('Resumed previous Qoder conversation', 'status');
-    } else if (resumeSessionId) {
-      sendAgentText('The previous Qoder conversation could not be restored, so this session starts fresh.');
+    } catch (error) {
+      logger.debug('[Qoder] Failed to start qodercli', error);
+      if (messageQueue.size() === 0) {
+        sendAgentText(describeError(error));
+      }
+    } finally {
+      setThinking(false);
+      if (resumeSessionId) {
+        session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
+      }
     }
-  } catch (error) {
-    logger.debug('[Qoder] Failed to start qodercli', error);
-    if (messageQueue.size() === 0) {
-      sendAgentText(describeError(error));
+  } else {
+    if (resumeSessionId) {
+      hasSessionHistory = true;
     }
-  } finally {
-    setThinking(false);
-    if (resumeSessionId && !wakingInPlace) {
-      session.updateMetadata((current) => ({ ...current, historyBackfill: 'done' }));
-    }
+    logger.debug('[Qoder] Waking in place: deferring qodercli subprocess startup until first message', {
+      resumeSessionId,
+    });
   }
 
   //
   // Main loop
   //
 
-  let idleResumeSessionId: string | undefined;
   const idleHibernate = new IdleSessionHibernateController({
     eligible: opts.startedBy === 'daemon',
     isEnabled: async () => (await session.getRuntimeFeatureFlags()).idleSessionHibernateEnabled,
@@ -857,6 +866,12 @@ export async function runQoder(opts: {
     },
     onLog: (m) => logger.debug(`[Qoder] ${m}`),
   });
+
+  // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+  // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+  if (!shouldExit && messageQueue.size() === 0) {
+    idleSubprocess.arm();
+  }
 
   try {
     while (!shouldExit) {
@@ -954,8 +969,8 @@ export async function runQoder(opts: {
         }
         if (!qoderBackend) {
           const resumeAfterIdle = idleResumeSessionId;
-          idleResumeSessionId = undefined;
           await startBackend(resumeAfterIdle, launch, batch.mode.appendSystemPrompt);
+          idleResumeSessionId = undefined;
         }
         const backend = qoderBackend!;
         await applyPermissionMode(backend, batch.mode.permissionMode);

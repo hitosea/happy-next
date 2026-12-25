@@ -749,6 +749,12 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             onLog: (m) => logger.debug(m),
         });
 
+        // Arm idle timers immediately on startup/wake so sessions woken without receiving a
+        // chat message (e.g. via a non-chat RPC) still release/hibernate once idle.
+        if (!exitReason && !pending && session.queue.size() === 0) {
+            idleSubprocess.arm();
+        }
+
         try {
         while (!exitReason) {
             idleStopTriggered = false;

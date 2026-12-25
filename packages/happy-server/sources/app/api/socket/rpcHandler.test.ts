@@ -8,9 +8,12 @@ vi.mock('@/storage/db', () => ({ db: { session: { findUnique: vi.fn().mockResolv
 vi.mock('./rpcRegistry', () => ({ getOrCreateUserRpcListeners: vi.fn() }));
 vi.mock('@/app/presence/sessionTurnRuntime', () => ({ updateThinkingState: vi.fn(() => ({ turnEnded: false })) }));
 vi.mock('@/app/session/pendingMessageAutoDispatch', () => ({ dispatchNextPendingIfPossible: vi.fn() }));
+vi.mock('@/app/session/sessionWakeService', () => ({ ensureSessionAwake: vi.fn() }));
 import { forwardRpcCall, rpcHandler } from './rpcHandler';
 import { checkSessionAccess } from '@/app/share/accessControl';
 import { getOrCreateUserRpcListeners } from './rpcRegistry';
+import { db } from '@/storage/db';
+import { ensureSessionAwake } from '@/app/session/sessionWakeService';
 
 describe('RPC native history timeouts', () => {
     it.each([
@@ -90,5 +93,46 @@ describe('RPC over HTTP', () => {
     it('rejects a call without a method', async () => {
         const result = await forwardRpcCall('owner', { params: 'encrypted-params' }, new Map(), null);
         expect(result).toEqual({ ok: false, error: 'Invalid parameters: method is required' });
+    });
+});
+
+describe('hibernated session wake on RPC', () => {
+    it('does not wake a hibernated session for session-peer-info probes', async () => {
+        vi.mocked(checkSessionAccess).mockResolvedValue({ level: 'owner', isOwner: true } as any);
+        vi.mocked(ensureSessionAwake).mockClear();
+        vi.mocked(db.session.findUnique).mockResolvedValue({
+            accountId: 'owner',
+            hibernatedMachineId: 'machine-1',
+        } as any);
+
+        const result = await forwardRpcCall(
+            'owner',
+            { method: 'sess-hibernated:session-peer-info', params: 'encrypted-params' },
+            new Map(),
+            null,
+        );
+
+        expect(result).toEqual({ ok: false, error: 'RPC method not available' });
+        expect(ensureSessionAwake).not.toHaveBeenCalled();
+    });
+
+    it('still wakes a hibernated session for session-peer-send', async () => {
+        vi.mocked(checkSessionAccess).mockResolvedValue({ level: 'owner', isOwner: true } as any);
+        vi.mocked(ensureSessionAwake).mockReset();
+        vi.mocked(ensureSessionAwake).mockResolvedValue({ ok: false, reason: 'wake_failed' } as any);
+        vi.mocked(db.session.findUnique).mockResolvedValue({
+            accountId: 'owner',
+            hibernatedMachineId: 'machine-1',
+        } as any);
+
+        const result = await forwardRpcCall(
+            'owner',
+            { method: 'sess-hibernated:session-peer-send', params: 'encrypted-params' },
+            new Map(),
+            null,
+        );
+
+        expect(ensureSessionAwake).toHaveBeenCalledWith('owner', 'sess-hibernated');
+        expect(result).toEqual({ ok: false, error: 'RPC method not available' });
     });
 });

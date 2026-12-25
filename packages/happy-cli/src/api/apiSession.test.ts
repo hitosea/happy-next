@@ -2687,4 +2687,125 @@ describe('ApiSessionClient subsessionControl', () => {
         await subClient.setNotificationsMuted(false);
         expect(subClient.isNotificationsMuted()).toBe(false);
     });
+
+    it('skips session-peer-info RPC for hibernated sessions in peerListSessions and subsessionList', async () => {
+        const rpcMethods: string[] = [];
+        const { sealPeerPayload } = await import('@/cli/sessionPeer');
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'rpc-call') {
+                rpcMethods.push(payload.method);
+                if (payload.method === 'sess-live:session-peer-info') {
+                    return {
+                        ok: true,
+                        result: sealPeerPayload({
+                            v: 1,
+                            purpose: 'session-peer-response',
+                            info: {
+                                sessionId: 'sess-live',
+                                peerPrivate: false,
+                                title: 'Live Session',
+                                flavor: 'deepseek',
+                                machineId: 'm-1',
+                                host: 'ajax001',
+                                path: '/repo',
+                                active: true,
+                                busy: false,
+                                busyReason: null,
+                            },
+                        }, key),
+                    };
+                }
+            }
+            return { ok: true };
+        });
+
+        const get = vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
+            if (url.endsWith('/v1/sessions')) {
+                return {
+                    data: {
+                        sessions: [
+                            {
+                                id: 'sess-hibernated',
+                                active: true,
+                                hibernated: true,
+                                hibernatedAt: 1700000000000,
+                                updatedAt: 2000,
+                                lastMessageAt: 1500,
+                                metadata: sealMeta({
+                                    path: '/repo/hibernated',
+                                    host: 'ajax001',
+                                    machineId: 'm-1',
+                                    flavor: 'deepseek',
+                                    summary: { text: 'Hibernated Session', updatedAt: 1500 },
+                                }),
+                                agentState: null,
+                            },
+                            {
+                                id: 'sess-live',
+                                active: true,
+                                hibernated: false,
+                                hibernatedAt: null,
+                                updatedAt: 1000,
+                                lastMessageAt: 900,
+                                metadata: sealMeta({ path: '/repo', host: 'ajax001', machineId: 'm-1', flavor: 'deepseek' }),
+                                agentState: null,
+                            },
+                        ],
+                    },
+                };
+            }
+            if (url.includes('/subsessions')) {
+                return {
+                    data: {
+                        ok: true,
+                        data: {
+                            subsessions: [
+                                {
+                                    id: 'sub-hibernated',
+                                    parentSessionId: 'sess-1',
+                                    depth: 1,
+                                    batchId: 'b-1',
+                                    status: 'completed',
+                                    active: true,
+                                    hibernated: true,
+                                    createdAt: 1000,
+                                    updatedAt: 2000,
+                                    lastMessageAt: 1500,
+                                    metadata: sealMeta({ path: '/repo/sub', host: 'ajax001', machineId: 'm-1', flavor: 'deepseek' }),
+                                    agentState: null,
+                                    sealedSummary: null,
+                                    lastEndedAt: 1500,
+                                },
+                            ],
+                        },
+                    },
+                };
+            }
+            return { data: {} };
+        });
+
+        const client = createClient('legacy');
+        const listed = await client.peerListSessions({ peersOnly: true });
+        expect(get).toHaveBeenCalled();
+        expect(rpcMethods).toEqual(['sess-live:session-peer-info']);
+        expect(listed.sessions).toHaveLength(2);
+        const hib = listed.sessions.find((s) => s.sessionId === 'sess-hibernated');
+        expect(hib).toMatchObject({
+            sessionId: 'sess-hibernated',
+            active: true,
+            hibernated: true,
+            onlinePeer: true,
+            busy: false,
+            busyReason: null,
+            title: 'Hibernated Session',
+            flavor: 'deepseek',
+            machineId: 'm-1',
+        });
+
+        rpcMethods.length = 0;
+        const subs = await client.subsessionList({});
+        expect(rpcMethods).toEqual([]);
+        expect(subs.subsessions).toHaveLength(1);
+        expect(subs.subsessions[0].sessionId).toBe('sub-hibernated');
+    });
 });
