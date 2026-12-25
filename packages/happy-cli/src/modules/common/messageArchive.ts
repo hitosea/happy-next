@@ -1,11 +1,13 @@
 import { appendFile, mkdir, open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+    countMessageSubstringMatches,
     MESSAGE_ARCHIVE_VERSION,
     messageArchiveEntrySchema,
     messageMatchesSearchQuery,
     messageSearchSnippet,
     normalizeMessageSearchText,
+    visibleMessageSearchText,
     type MessageArchiveEntry,
     type MessageArchiveHeader,
     type MessageSearchHit,
@@ -58,12 +60,16 @@ export class MessageArchiveWriter {
     }
 }
 
-type IndexedEntry = MessageArchiveEntry & { normalizedText: string };
+type IndexedEntry = MessageArchiveEntry & {
+    normalizedText: string;
+    visibleText: string;
+};
 
 // Parsed archives by file, reused until the file changes, so repeated searches only read what grew.
 // They take about twice the archive's size in memory, so they are dropped once searching goes quiet.
 const parsedArchives = new Map<string, { mtimeMs: number; size: number; entries: IndexedEntry[] }>();
 const PARSED_ARCHIVES_IDLE_MS = 10 * 60 * 1000;
+const VALID_SESSION_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 let releaseTimer: NodeJS.Timeout | null = null;
 
 async function readArchiveEntries(file: string): Promise<IndexedEntry[]> {
@@ -83,18 +89,95 @@ async function readArchiveEntries(file: string): Promise<IndexedEntry[]> {
             continue;
         }
         const entry = messageArchiveEntrySchema.safeParse(parsed);
-        if (entry.success) byId.set(entry.data.id, { ...entry.data, normalizedText: normalizeMessageSearchText(entry.data.text) });
+        if (entry.success) {
+            byId.set(entry.data.id, {
+                ...entry.data,
+                normalizedText: normalizeMessageSearchText(entry.data.text),
+                visibleText: visibleMessageSearchText(entry.data.text),
+            });
+        }
     }
     const entries = [...byId.values()].sort((a, b) => a.seq - b.seq);
     parsedArchives.set(file, { mtimeMs, size, entries });
     return entries;
 }
 
+function searchEntriesForSession(
+    sessionId: string,
+    entries: IndexedEntry[],
+    request: SearchMessagesRequest,
+    perSessionLimit: number,
+): MessageSearchHit[] {
+    const matchMode = request.matchMode ?? 'tokens';
+    const caseSensitive = request.caseSensitive === true;
+    const hits: MessageSearchHit[] = [];
+
+    for (let index = entries.length - 1; index >= 0 && hits.length < perSessionLimit; index--) {
+        const entry = entries[index];
+        if (matchMode === 'substring') {
+            const matchCount = countMessageSubstringMatches(entry.visibleText, request.query, { caseSensitive });
+            if (matchCount === 0) continue;
+            hits.push({
+                sessionId,
+                id: entry.id,
+                seq: entry.seq,
+                localId: entry.localId,
+                role: entry.role,
+                snippet: messageSearchSnippet(entry.text, request.query),
+                createdAt: entry.createdAt,
+                matchCount,
+            });
+        } else {
+            if (!messageMatchesSearchQuery(entry.normalizedText, request.query)) continue;
+            hits.push({
+                sessionId,
+                id: entry.id,
+                seq: entry.seq,
+                localId: entry.localId,
+                role: entry.role,
+                snippet: messageSearchSnippet(entry.text, request.query),
+                createdAt: entry.createdAt,
+            });
+        }
+    }
+    return hits;
+}
+
 /** Newest hits first: sessions by their newest hit, and up to `perSessionLimit` hits within each. */
 export async function searchMessageArchive(request: SearchMessagesRequest): Promise<SearchMessagesResponse> {
-    if (normalizeMessageSearchText(request.query).length < 2) return { hits: [] };
+    const matchMode = request.matchMode ?? 'tokens';
+    if (matchMode === 'substring') {
+        if (!request.query.trim()) return { hits: [] };
+    } else if (normalizeMessageSearchText(request.query).length < 2) {
+        return { hits: [] };
+    }
+
     if (releaseTimer) clearTimeout(releaseTimer);
     releaseTimer = setTimeout(() => parsedArchives.clear(), PARSED_ARCHIVES_IDLE_MS).unref();
+
+    // Single-session O(1) fast path: open only `<sessionId>.jsonl` without scanning the directory.
+    if (request.sessionId !== undefined) {
+        if (!VALID_SESSION_ID_REGEX.test(request.sessionId)) return { hits: [] };
+        const defaultLimit = 500;
+        const limit = request.limit ?? defaultLimit;
+        const perSessionLimit = Math.min(request.perSessionLimit ?? defaultLimit, limit);
+        const file = join(archiveDir(), `${request.sessionId}${ARCHIVE_EXTENSION}`);
+        let entries: IndexedEntry[];
+        try {
+            entries = await readArchiveEntries(file);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                parsedArchives.delete(file);
+                return { hits: [] };
+            }
+            logger.warn(`[MessageArchive] Failed to read ${request.sessionId}${ARCHIVE_EXTENSION}:`, error);
+            return { hits: [] };
+        }
+        return {
+            hits: searchEntriesForSession(request.sessionId, entries, request, perSessionLimit).slice(0, limit),
+        };
+    }
+
     const limit = request.limit ?? 50;
     const perSessionLimit = request.perSessionLimit ?? 10;
 
@@ -116,21 +199,7 @@ export async function searchMessageArchive(request: SearchMessagesRequest): Prom
             logger.warn(`[MessageArchive] Failed to read ${name}:`, error);
             return [];
         });
-        const hits: MessageSearchHit[] = [];
-        for (let index = entries.length - 1; index >= 0 && hits.length < perSessionLimit; index--) {
-            const entry = entries[index];
-            if (!messageMatchesSearchQuery(entry.normalizedText, request.query)) continue;
-            hits.push({
-                sessionId,
-                id: entry.id,
-                seq: entry.seq,
-                localId: entry.localId,
-                role: entry.role,
-                snippet: messageSearchSnippet(entry.text, request.query),
-                createdAt: entry.createdAt,
-            });
-        }
-        return hits;
+        return searchEntriesForSession(sessionId, entries, request, perSessionLimit);
     }));
 
     return {

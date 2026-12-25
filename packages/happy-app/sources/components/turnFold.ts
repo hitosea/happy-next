@@ -189,3 +189,51 @@ export function foldedLineKeepsRow(params: {
     if (!params.folded) return false;
     return params.answer || params.mustKeep;
 }
+
+/**
+ * Computes the minimal turn & segment override maps required to reveal `rowId` when jumping to it
+ * (e.g. from in-session `⌘F` or command-palette message search). Opens both the enclosing turn and
+ * any folded segment inside it so the row renders with its full height in a single commit.
+ */
+export function revealFoldedRowOverrides(params: {
+    rowId: string;
+    foldById: ReadonlyMap<string, TurnProcess>;
+    resolution: TurnFoldResolution;
+    turnOverrides: ReadonlyMap<string, boolean>;
+    segmentOverrides: ReadonlyMap<string, boolean>;
+}): {
+    changed: boolean;
+    turnOverrides: ReadonlyMap<string, boolean>;
+    segmentOverrides: ReadonlyMap<string, boolean>;
+} {
+    const { rowId, foldById, resolution, turnOverrides, segmentOverrides } = params;
+    let nextTurn: Map<string, boolean> | null = null;
+    let nextSegment: Map<string, boolean> | null = null;
+
+    for (const [headerId, process] of foldById) {
+        let matchedSegment = false;
+        for (const segment of process.segments) {
+            if (segment.startId === rowId || segment.hiddenIds.includes(rowId)) {
+                matchedSegment = true;
+                const segControl = resolution.segmentControlByStartId.get(segment.startId);
+                if (segControl?.folded) {
+                    nextSegment ??= new Map(segmentOverrides);
+                    nextSegment.set(segment.startId, false);
+                }
+            }
+        }
+        const turnControl = resolution.controlByHeaderId.get(headerId);
+        const hiddenByTurnBody = headerId === rowId && process.answerId !== rowId && !process.headerConcludes;
+        const inTurnProcess = matchedSegment || hiddenByTurnBody || process.hiddenIds.includes(rowId);
+        if (inTurnProcess && turnControl?.folded) {
+            nextTurn ??= new Map(turnOverrides);
+            nextTurn.set(headerId, false);
+        }
+    }
+
+    return {
+        changed: nextTurn !== null || nextSegment !== null,
+        turnOverrides: nextTurn ?? turnOverrides,
+        segmentOverrides: nextSegment ?? segmentOverrides,
+    };
+}

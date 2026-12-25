@@ -5,6 +5,7 @@ import { Modal } from '@/modal';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteModal } from './CommandPaletteModal';
 import { useGlobalKeyboard } from '@/hooks/useGlobalKeyboard';
+import { invokeFindShortcut } from '@/hooks/useFindShortcut';
 import { useAuth } from '@/auth/AuthContext';
 import { OPEN_COMMAND_PALETTE_EVENT } from './events';
 import { useModal } from '@/modal';
@@ -57,9 +58,23 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         hideModal(currentModal.id);
     }, [currentModal, hideModal]);
 
+    const handleFind = useCallback((source: 'browser' | 'desktop'): boolean => {
+        if (invokeFindShortcut()) {
+            // If the global palette was sitting open, get it out of the way of in-session find.
+            setPalette((current) => current?.visible ? { ...current, visible: false } : current);
+            return true;
+        }
+        if (source === 'desktop') {
+            openCommandPalette();
+            return true;
+        }
+        return false;
+    }, [openCommandPalette]);
+
     const shortcutHandlers = useMemo(() => ({
         enabled: isAuthenticated,
         onSearch: openCommandPalette,
+        onFind: handleFind,
         onNewSession: () => router.push('/new'),
         onSettings: () => router.navigate('/settings'),
         onSessions: () => router.navigate('/'),
@@ -68,7 +83,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         onBack: () => window.history.back(),
         onForward: () => window.history.forward(),
         onEscape: currentModal ? closeTopModal : undefined,
-    }), [currentModal, closeTopModal, isAuthenticated, openCommandPalette, router]);
+    }), [currentModal, closeTopModal, handleFind, isAuthenticated, openCommandPalette, router]);
 
     useGlobalKeyboard(shortcutHandlers);
 

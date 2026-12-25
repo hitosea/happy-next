@@ -166,6 +166,8 @@ import type { MessageIndexPage, MessagePage, SessionMessageCacheState, SessionMe
 import {
     cachedMessageMatchesQuery,
     cachedMessageSnippet,
+    cachedVisibleMessageSearchText,
+    countCachedMessageSubstringMatches,
     extractCachedMessageText,
     isReasoningRecord,
     normalizeCachedMessageSearchText,
@@ -4463,10 +4465,12 @@ class Sync {
                     if (!text) continue;
                     entries.push({
                         id: item.id,
+                        localId: item.localId,
                         role: normalized.role === 'user' ? 'user' : 'agent',
                         text,
                         createdAt: item.createdAt,
                         normalizedText: normalizeCachedMessageSearchText(text),
+                        visibleText: cachedVisibleMessageSearchText(text),
                         seq: item.seq ?? 0,
                     });
                 }
@@ -4521,6 +4525,39 @@ class Sync {
             }
         }
         return matches;
+    }
+
+    /**
+     * Scoped contiguous-substring search across all locally cached encrypted pages of a single session,
+     * used by the in-session `⌘F` find bar (works offline without network requests).
+     */
+    searchSessionCachedMessages = async (
+        sessionId: string,
+        rawQuery: string,
+        options?: { caseSensitive?: boolean; limit?: number },
+    ): Promise<CachedMessageSearchMatch[]> => {
+        if (!rawQuery || !rawQuery.trim() || !sessionId) return [];
+        const caseSensitive = options?.caseSensitive === true;
+        const limit = options?.limit ?? 500;
+        const entries = await this.getCachedMessageSearchEntries(sessionId);
+        const hits: CachedMessageSearchMatch[] = [];
+        for (const entry of entries) {
+            const visible = entry.visibleText ?? cachedVisibleMessageSearchText(entry.text);
+            const matchCount = countCachedMessageSubstringMatches(visible, rawQuery, { caseSensitive });
+            if (matchCount === 0) continue;
+            hits.push({
+                sessionId,
+                snippet: cachedMessageSnippet(entry.text, rawQuery),
+                messageId: entry.id,
+                localId: entry.localId ?? null,
+                role: entry.role,
+                seq: entry.seq,
+                createdAt: entry.createdAt,
+                matchCount,
+            });
+            if (hits.length >= limit) break;
+        }
+        return hits;
     }
 
     private decryptAndNormalizeMessages = async (
