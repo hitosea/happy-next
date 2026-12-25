@@ -2,6 +2,7 @@ import type { DesktopPlatform } from './desktopWindowUtils';
 
 export type DesktopKeyboardShortcutAction =
     | 'search'
+    | 'find'
     | 'newSession'
     | 'settings'
     | 'sessions'
@@ -19,6 +20,8 @@ export function desktopKeyboardShortcutLabel(
     switch (action) {
         case 'search':
             return `${primary}K`;
+        case 'find':
+            return `${primary}F`;
         case 'newSession':
             return `${primary}N`;
         case 'sessions':
@@ -48,8 +51,9 @@ export function desktopKeyboardShortcutAction(
     if (primaryModifier && !event.altKey) {
         switch (key) {
             case 'k':
-            case 'f':
                 return 'search';
+            case 'f':
+                return 'find';
             case ',':
             case '4':
                 return 'settings';

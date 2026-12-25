@@ -9,6 +9,8 @@ import { getSuggestions } from '@/components/autocomplete/suggestions';
 import { ChatHeaderTitle } from '@/components/ChatHeaderTitle';
 import { HeaderBackButton } from '@/components/navigation/Header';
 import { ChatList, type ForkMessageRequest } from '@/components/ChatList';
+import { SessionFindBar } from '@/components/SessionFindBar';
+import { useSessionFind } from '@/hooks/useSessionFind';
 import { SessionImageGalleryProvider } from '@/components/SessionImageGalleryProvider';
 import { ConversationMinimap, type ConversationMinimapEdgeTouch, type ConversationMinimapItem } from '@/components/ConversationMinimap';
 import type { MessageJumpTarget, MinimapMessage } from '@/sync/typesMessage';
@@ -356,8 +358,16 @@ export const SessionView = React.memo((props: { id: string }) => {
     // The + opens /new pre-filled with this session's machine and path, which only works on a
     // machine of my own — a session shared with me points at the owner's.
     const headerNewSession = isSharedSession ? undefined : handleNewSession;
+    const openFindRef = React.useRef<(() => void) | null>(null);
+    const handleRegisterOpenFind = React.useCallback((fn: (() => void) | null) => {
+        openFindRef.current = fn;
+    }, []);
+    const handleFindInSessionMenu = React.useCallback(() => {
+        openFindRef.current?.();
+    }, []);
     const { items: headerMenu, archiveMenu: headerArchiveMenu } = useChatHeaderMenu(session, {
         onDetails: headerProps.onAvatarPress,
+        onFindInSession: Platform.OS === 'web' && hasSession ? handleFindInSessionMenu : undefined,
         onNewSessionHere: headerNewSession,
         cliUpgrade: headerCliUpgrade,
         subsessionAutoCallback: hasSubsessionLinkControl ? subsessionAutoCallback : null,
@@ -518,7 +528,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                     </View>
                 ) : session ? (
                     // Normal session view
-                    <SessionViewLoaded key={sessionId} sessionId={sessionId} session={session} headerInset={headerInset} listUnderHeader={listUnderHeader} />
+                    <SessionViewLoaded key={sessionId} sessionId={sessionId} session={session} headerInset={headerInset} listUnderHeader={listUnderHeader} onRegisterOpenFind={handleRegisterOpenFind} />
                 ) : null}
                 <BackgroundTasksDropdown
                     visible={backgroundTasksOpen && hasIdleBackgroundTasks}
@@ -538,7 +548,7 @@ export const SessionView = React.memo((props: { id: string }) => {
  * `headerInset` is the height of a header drawn over this view (the transparent iOS header), zero
  * otherwise; `listUnderHeader` says whether the conversation starts under it or below a fixed row.
  */
-function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }: { sessionId: string, session: Session, headerInset: number, listUnderHeader: boolean }) {
+function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, onRegisterOpenFind }: { sessionId: string, session: Session, headerInset: number, listUnderHeader: boolean, onRegisterOpenFind?: (fn: (() => void) | null) => void }) {
     const { theme } = useUnistyles();
     // iOS (not Catalyst) and Android use the safe-area chat layout: the composer rides the keyboard
     // (a margin above the home indicator on iOS), and the list lifts its content natively to follow.
@@ -1463,6 +1473,18 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
     const [minimapLoadingMore, setMinimapLoadingMore] = React.useState(false);
     const minimapLoadingMoreRef = React.useRef(false);
     const [contentAreaWidth, setContentAreaWidth] = React.useState(0);
+    const sessionFind = useSessionFind({
+        sessionId,
+        session,
+        messages,
+        isFocused,
+        topOffset: headerInset + 8,
+        contentWidth: contentAreaWidth,
+    });
+    React.useEffect(() => {
+        onRegisterOpenFind?.(sessionFind.open);
+        return () => onRegisterOpenFind?.(null);
+    }, [onRegisterOpenFind, sessionFind.open]);
     const minimapJumpRef = React.useRef<((target: MessageJumpTarget) => void | Promise<void>) | null>(null);
     const [isJumpReady, setIsJumpReady] = React.useState(false);
     const handleRegisterMinimapJump = React.useCallback((jump: ((target: MessageJumpTarget) => void | Promise<void>) | null) => {
@@ -1647,6 +1669,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                         onMinimapItemsChange={setMinimapItems}
                         onActiveMessageIdChange={setMinimapActiveMessageId}
                         onRegisterMinimapJump={handleRegisterMinimapJump}
+                        onRegisterFindController={sessionFind.registerListController}
                         headerOverlayInset={listUnderHeader ? headerInset : 0}
                         keyboardChatScroll={useNativeChatLayout}
                         composerInset={useFloatingComposer ? composerHeight : undefined}
@@ -2210,6 +2233,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader }:
                     input={input}
                     betweenContentAndInput={pendingQueuePanel}
                 />
+                <SessionFindBar {...sessionFind.barProps} />
                 {isDraggingFile && (
                     <View
                         pointerEvents="none"

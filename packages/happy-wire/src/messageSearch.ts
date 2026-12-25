@@ -21,6 +21,54 @@ export function messageMatchesSearchQuery(normalizedText: string, rawQuery: stri
     return tokens.length > 0 && tokens.every((token) => normalizedText.includes(token));
 }
 
+/**
+ * Visible text of a markdown message for in-session substring find: strips fence headers, link target
+ * URLs, `<options>` chrome and emphasis delimiters while keeping code, TypeScript `<Generics>` and JSX.
+ */
+export function visibleMessageSearchText(text: string): string {
+    return text
+        .replace(/^\s*```[^\n]*\n?/gm, '')
+        .replace(/<\/?(?:options|option)(?:\s+[^>]*)?>/gi, ' ')
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/(\*\*|__|`)/g, '');
+}
+
+function normalizeSubstringTarget(value: string, caseSensitive: boolean): string {
+    if (caseSensitive) {
+        return value.normalize('NFC');
+    }
+    return value
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase();
+}
+
+/**
+ * Counts non-overlapping contiguous substring occurrences of `rawQuery` inside `visibleText`.
+ * Whitespace-only queries match nothing so typing a space never lights up every word boundary.
+ */
+export function countMessageSubstringMatches(
+    visibleText: string,
+    rawQuery: string,
+    options?: { caseSensitive?: boolean },
+): number {
+    if (!rawQuery || !rawQuery.trim()) return 0;
+    const caseSensitive = options?.caseSensitive === true;
+    const haystack = normalizeSubstringTarget(visibleText, caseSensitive);
+    const needle = normalizeSubstringTarget(rawQuery, caseSensitive);
+    if (!needle || needle.length > haystack.length) return 0;
+
+    let count = 0;
+    let index = 0;
+    while (index <= haystack.length - needle.length) {
+        const found = haystack.indexOf(needle, index);
+        if (found === -1) break;
+        count++;
+        index = found + needle.length;
+    }
+    return count;
+}
+
 // Drops markdown and tag syntax so a snippet reads as plain prose instead of `**`, backticks and <options> markup
 function plainSnippetText(text: string): string {
     return text
@@ -109,10 +157,16 @@ export type MessageArchiveEntry = z.infer<typeof messageArchiveEntrySchema>;
 // search-messages machine RPC
 //
 
+export const messageSearchMatchModeSchema = z.enum(['tokens', 'substring']);
+export type MessageSearchMatchMode = z.infer<typeof messageSearchMatchModeSchema>;
+
 export const searchMessagesRequestSchema = z.object({
     query: z.string(),
-    limit: z.number().int().positive().max(500).optional(),
-    perSessionLimit: z.number().int().positive().max(100).optional(),
+    sessionId: z.string().optional(),
+    matchMode: messageSearchMatchModeSchema.optional(),
+    caseSensitive: z.boolean().optional(),
+    limit: z.number().int().positive().max(1000).optional(),
+    perSessionLimit: z.number().int().positive().max(1000).optional(),
 });
 export type SearchMessagesRequest = z.infer<typeof searchMessagesRequestSchema>;
 
@@ -124,6 +178,7 @@ export const messageSearchHitSchema = z.object({
     role: z.enum(['user', 'agent']),
     snippet: z.string(),
     createdAt: z.number(),
+    matchCount: z.number().int().positive().optional(),
 });
 export type MessageSearchHit = z.infer<typeof messageSearchHitSchema>;
 

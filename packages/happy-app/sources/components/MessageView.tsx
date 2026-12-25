@@ -154,7 +154,7 @@ export const MessageView = (props: {
   // below it is a row of its own. Nothing here is dropped from the list — the process rows were
   // filtered out upstream — so the row keeps its id and only its content changes.
   const header = props.isTurnStart && props.turnStartedAt != null ? (
-    <View style={styles.turnHeaderRow}>
+    <View style={styles.turnHeaderRow} {...(Platform.OS === 'web' ? ({ dataSet: { findIgnore: 'true' } } as any) : {})}>
       <TurnHeader
         startedAt={props.turnStartedAt}
         completedAt={props.turnCompletedAt ?? null}
@@ -194,7 +194,7 @@ export const MessageView = (props: {
     : body;
   // In the same gutter as the turn's line, which is what lines the two up with the text between them.
   const segmentLine = segmentFolded === undefined ? null : (
-    <View style={styles.turnHeaderRow}>
+    <View style={styles.turnHeaderRow} {...(Platform.OS === 'web' ? ({ dataSet: { findIgnore: 'true' } } as any) : {})}>
       <SegmentFoldLine
         folded={segmentFolded}
         steps={props.segmentSteps ?? 0}
@@ -280,6 +280,7 @@ function MessageActionBar(props: {
   );
   return (
     <View
+      {...(Platform.OS === 'web' ? ({ dataSet: { findIgnore: 'true' } } as any) : {})}
       style={[
         styles.actionBar,
         props.side === 'right' ? styles.actionBarRight : styles.actionBarLeft,

@@ -1,12 +1,20 @@
-import { messageMatchesSearchQuery, messageSearchSnippet, normalizeMessageSearchText } from 'happy-wire';
+import {
+    countMessageSubstringMatches,
+    messageMatchesSearchQuery,
+    messageSearchSnippet,
+    normalizeMessageSearchText,
+    visibleMessageSearchText,
+} from 'happy-wire';
 import type { NormalizedMessage } from '../typesRaw';
 
 export type CachedMessageSearchEntry = {
     id: string;
+    localId?: string | null;
     role: 'user' | 'agent';
     text: string;
     createdAt: number;
     normalizedText: string;
+    visibleText?: string;
     seq: number;
 };
 
@@ -15,9 +23,11 @@ export type CachedMessageSearchMatch = {
     snippet: string;
     // The matched message, so opening the hit can scroll to it
     messageId: string;
+    localId?: string | null;
     role: 'user' | 'agent';
     seq: number;
     createdAt: number;
+    matchCount?: number;
 };
 
 // Shared with the CLI's message archive, so local and machine search find and quote the same messages
@@ -48,3 +58,7 @@ export function isReasoningRecord(raw: unknown): boolean {
 export const cachedMessageMatchesQuery = messageMatchesSearchQuery;
 
 export const cachedMessageSnippet = messageSearchSnippet;
+
+export const cachedVisibleMessageSearchText = visibleMessageSearchText;
+
+export const countCachedMessageSubstringMatches = countMessageSubstringMatches;
