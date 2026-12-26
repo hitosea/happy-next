@@ -247,7 +247,9 @@ export function pickCompensationAnchor(args: {
     return null;
 }
 
-// Distance that centers the entry in the viewport.
+// Distance that centers the entry in the viewport, clamped to the reachable scroll range
+// `[0, totalHeightPx - viewportHeightPx]` so jumping to the very first/topmost entry never asks
+// for an unreachable scroll offset beyond the top edge.
 export function distanceToCenterEntry(args: {
     layout: LayoutModel;
     key: string;
@@ -255,9 +257,13 @@ export function distanceToCenterEntry(args: {
 }): number | null {
     const index = args.layout.indexByKey.get(args.key);
     if (index == null) return null;
-    return Math.max(
-        0,
-        (args.layout.bottomOffsetsPx[index] ?? 0) - args.viewportHeightPx / 2 + (args.layout.heightsPx[index] ?? 0) / 2,
+    const maxDistance = Math.max(0, args.layout.totalHeightPx - args.viewportHeightPx);
+    return Math.min(
+        maxDistance,
+        Math.max(
+            0,
+            (args.layout.bottomOffsetsPx[index] ?? 0) - args.viewportHeightPx / 2 + (args.layout.heightsPx[index] ?? 0) / 2,
+        ),
     );
 }
 

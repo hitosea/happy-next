@@ -30,6 +30,7 @@ import { createProxyScrollIntent } from './proxyScrollIntent';
 import { createScrollDistanceController } from './scrollDistanceController';
 import { proxyStripWidthPx } from './proxyScrollbarWidth';
 import { t } from '@/text';
+import type { SessionFindListController } from '@/utils/sessionFindTypes';
 import {
     buildLayoutModel,
     computeVisibleRange,
@@ -141,7 +142,7 @@ export interface ForkMessageRequest {
 // A loaded user message paired with its index in the newest-first `listedMessages`.
 type LoadedUserMessage = { message: UserTextMessage; index: number };
 
-export const ChatList = React.memo((props: { session: Session; onFillInput?: (text: string, allOptions?: string[]) => void; onLoadMore?: () => void; onForkMessage?: (request: ForkMessageRequest) => void; forkingMessageId?: string | null; minimapCachedUserMessages?: MinimapMessage[]; onMinimapItemsChange?: (items: ConversationMinimapItem[]) => void; onActiveMessageIdChange?: (id: string | null) => void; onRegisterMinimapJump?: (jump: ((target: MessageJumpTarget) => void) | null) => void; emptyComponent?: React.ReactElement | null }) => {
+export const ChatList = React.memo((props: { session: Session; onFillInput?: (text: string, allOptions?: string[]) => void; onLoadMore?: () => void; onForkMessage?: (request: ForkMessageRequest) => void; forkingMessageId?: string | null; minimapCachedUserMessages?: MinimapMessage[]; onMinimapItemsChange?: (items: ConversationMinimapItem[]) => void; onActiveMessageIdChange?: (id: string | null) => void; onRegisterMinimapJump?: (jump: ((target: MessageJumpTarget) => void) | null) => void; onRegisterFindController?: (controller: SessionFindListController | null) => void; emptyComponent?: React.ReactElement | null }) => {
     const { messages, hasMore } = useSessionMessages(props.session.id);
     const profile = useProfile();
     const isSharedSession = !!(props.session.isShared || props.session.accessLevel);
@@ -172,6 +173,7 @@ export const ChatList = React.memo((props: { session: Session; onFillInput?: (te
             onMinimapItemsChange={props.onMinimapItemsChange}
             onActiveMessageIdChange={props.onActiveMessageIdChange}
             onRegisterMinimapJump={props.onRegisterMinimapJump}
+            onRegisterFindController={props.onRegisterFindController}
             emptyComponent={props.emptyComponent}
         />
     )
@@ -381,6 +383,18 @@ const contentColumnStyle = {
 const windowColumnStyle = {
     display: 'flex',
     flexDirection: 'column',
+    position: 'relative',
+} as React.CSSProperties;
+
+const findOverlayLayerStyle = {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    pointerEvents: 'none',
+    overflow: 'hidden',
+    zIndex: 4,
 } as React.CSSProperties;
 
 const rowOuterStyle = {
@@ -473,9 +487,16 @@ const ChatRow = React.memo((props: {
     const outerStyle = props.constrainedHeightPx != null
         ? { height: props.constrainedHeightPx, overflow: 'hidden', flexShrink: 0 } as React.CSSProperties
         : rowOuterStyle;
+    const isBodyFolded = (props.foldFolded === true && !props.foldKeepsRow)
+        || (props.segmentFolded === true && !props.segmentKeepsRow);
     return (
         <div ref={props.outerRefCallback} style={outerStyle}>
-            <div ref={props.refCallback} style={rowInnerStyle}>
+            <div
+                ref={props.refCallback}
+                data-message-id={message.id}
+                data-message-folded={isBodyFolded ? 'true' : undefined}
+                style={rowInnerStyle}
+            >
                 <MessageView
                     message={message}
                     metadata={props.metadata}
@@ -603,6 +624,7 @@ const ChatListInternal = React.memo((props: {
     /** The landmark the rail should mark as the reader's — see `currentLandmark`. */
     onActiveMessageIdChange?: (id: string | null) => void,
     onRegisterMinimapJump?: (jump: ((target: MessageJumpTarget) => void) | null) => void,
+    onRegisterFindController?: (controller: SessionFindListController | null) => void,
     /** Shown in place of the list while there are no rows (loading, or a session with no messages). */
     emptyComponent?: React.ReactElement | null,
 }) => {
@@ -888,6 +910,8 @@ const ChatListInternal = React.memo((props: {
     // drawn rather than the model (see `handleFoldFrame`).
     const foldFollowRef = useRef<FoldFollow | null>(null);
     const canvasElRef = useRef<HTMLDivElement | null>(null);
+    const windowElRef = useRef<HTMLDivElement | null>(null);
+    const renderedWindowListenersRef = useRef<Set<() => void>>(new Set());
     const minimumCanvasPxRef = useRef(minimumCanvasPx);
     minimumCanvasPxRef.current = minimumCanvasPx;
     const heldCanvasHeightPx = canvasHoldPxRef.current ?? naturalCanvasHeightPx;
@@ -1879,12 +1903,16 @@ const ChatListInternal = React.memo((props: {
     // Start a jump for a target that is in memory: teleport the window to the
     // target and position it instantly from the model — the same single path
     // whether or not the row happens to be mounted. No animation, ever.
-    const startJump = (target: MessageJumpTarget): boolean => {
-        const message = listedMessagesRef.current.find((m) => messageMatchesTarget(m, target));
+    const startJump = (target: MessageJumpTarget, silent = false): boolean => {
+        // Match exact reducer message ID first (multiple rows can share one server `seq`),
+        // falling back to `seq`/`localId` for external cache/archive targets whose IDs are API IDs.
+        const message = listedMessagesRef.current.find((m) => m.id === target.id)
+            ?? listedMessagesRef.current.find((m) => messageMatchesTarget(m, target));
         if (!message) return false;
+        folding.reveal(message.id);
         cancelScrollAnimation();
         pendingRestoreRef.current = null;
-        const jump: PendingJump = { key: message.id, nonce: ++jumpNonceRef.current, silent: false };
+        const jump: PendingJump = { key: message.id, nonce: ++jumpNonceRef.current, silent };
         pendingJumpRef.current = jump;
         setPendingJump(jump);
         return true;
@@ -1978,15 +2006,16 @@ const ChatListInternal = React.memo((props: {
     // The target of the in-flight jump. A second minimap click updates this so the running paging
     // loop retargets instead of the click being silently dropped.
     const activeJumpTargetRef = useRef<MessageJumpTarget | null>(null);
-    const handleJumpToMessage = useCallback(async (target: MessageJumpTarget) => {
+    const jumpToMessageWithOptions = useCallback(async (target: MessageJumpTarget, options?: { silent?: boolean }): Promise<boolean> => {
+        const silent = options?.silent === true;
         proxyScrollIntentRef.current.cancel();
         activeJumpTargetRef.current = target;
         // A paging jump is already running — it will pick up the new target above. Keep the hint.
-        if (isJumpingRef.current) return;
+        if (isJumpingRef.current) return false;
         // Already loaded → jump straight away.
-        if (startJumpRef.current(target)) return;
+        if (startJumpRef.current(target, silent)) return true;
         isJumpingRef.current = true;
-        setIsLocating(true);
+        if (!silent) setIsLocating(true);
         try {
             // Page older messages until the (possibly retargeted) message enters the list, there's
             // nothing older left, or a load can't make progress.
@@ -2017,15 +2046,20 @@ const ChatListInternal = React.memo((props: {
                 // can resolve the row — retry on a bounded schedule instead of a single tick.
                 const MAX_ATTEMPTS = 20; // ~1s at 50ms
                 for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-                    if (startJumpRef.current(finalTarget)) break;
+                    if (startJumpRef.current(finalTarget, silent)) return true;
                     await new Promise<void>((resolve) => setTimeout(resolve, 50));
                 }
             }
+            return false;
         } finally {
             isJumpingRef.current = false;
             setIsLocating(false);
         }
     }, [props.onLoadMore]);
+
+    const handleJumpToMessage = useCallback(async (target: MessageJumpTarget) => {
+        await jumpToMessageWithOptions(target);
+    }, [jumpToMessageWithOptions]);
 
     // Where a pending jump wants the viewport, for both the render override below (which mounts
     // the target in the same commit that asked for it) and the landing effect (which positions it
@@ -2377,6 +2411,58 @@ const ChatListInternal = React.memo((props: {
         props.onRegisterMinimapJump?.(handleJumpToMessage);
         return () => props.onRegisterMinimapJump?.(null);
     }, [props.onRegisterMinimapJump, handleJumpToMessage]);
+
+    React.useLayoutEffect(() => {
+        if (renderedWindowListenersRef.current.size === 0) return;
+        renderedWindowListenersRef.current.forEach((listener) => listener());
+    }, [renderedRange.startIndex, renderedRange.endIndex, layout, listedMessages]);
+
+    React.useEffect(() => {
+        if (!props.onRegisterFindController) return;
+        const controller: SessionFindListController = {
+            getContainerElement: () => windowElRef.current,
+            getScrollerElement: () => scrollerElRef.current,
+            getViewportSnapshot: () => {
+                const currentLayout = layoutRef.current;
+                const currentViewport = viewportRef.current;
+                const visible = computeVisibleRange({
+                    layout: currentLayout,
+                    distanceFromBottomPx: currentViewport.distanceFromBottomPx,
+                    viewportHeightPx: currentViewport.viewportHeightPx,
+                    overscanCount: 0,
+                });
+                return {
+                    visibleIds: currentLayout.keys.slice(visible.startIndex, visible.endIndex),
+                    olderAnchorId: visible.startIndex > 0 ? (currentLayout.keys[visible.startIndex - 1] ?? null) : null,
+                };
+            },
+            subscribeRenderedWindow: (listener) => {
+                renderedWindowListenersRef.current.add(listener);
+                return () => {
+                    renderedWindowListenersRef.current.delete(listener);
+                };
+            },
+            jumpToMessage: (target, options) => jumpToMessageWithOptions(target, options),
+            nudgeScrollDistancePx: (deltaDistanceFromBottomPx) => {
+                const scroller = scrollerElRef.current;
+                if (!scroller || Math.abs(deltaDistanceFromBottomPx) < 1) return;
+                pendingRestoreRef.current = null;
+                activeJumpTargetRef.current = null;
+                if (pendingJumpRef.current) {
+                    pendingJumpRef.current = null;
+                    setPendingJump(null);
+                }
+                cancelScrollAnimation();
+                const maxRawPx = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+                const nextRawPx = Math.max(0, Math.min(maxRawPx, scrollDistance.readDistancePx() + deltaDistanceFromBottomPx));
+                setRawDistance(nextRawPx);
+                updateViewportRef.current(Math.abs(scroller.scrollTop), scroller.clientHeight);
+                syncProxyFromRealRef.current();
+            },
+        };
+        props.onRegisterFindController(controller);
+        return () => props.onRegisterFindController?.(null);
+    }, [props.onRegisterFindController, jumpToMessageWithOptions]);
 
     // Keyboard scrolling (arrows / paging keys) drives the same native scroll
     // animation as the wheel, so it must count as user input for the geometry
@@ -2812,8 +2898,9 @@ const ChatListInternal = React.memo((props: {
                             reaches every row. overflow:clip keeps transient window overflow out of
                             scrollHeight. */}
                         <div ref={canvasElRef} style={{ height: canvasHeightPx, position: 'relative', overflow: 'clip', flexShrink: 0 }}>
-                            <div style={{ ...windowColumnStyle, marginTop: windowMarginTopPx }}>
+                            <div ref={windowElRef} style={{ ...windowColumnStyle, marginTop: windowMarginTopPx }}>
                                 {rows}
+                                <div data-find-overlay="true" data-find-ignore="true" style={findOverlayLayerStyle} />
                             </div>
                         </div>
                         <div ref={handleFooterEl} style={{ flexShrink: 0 }}>

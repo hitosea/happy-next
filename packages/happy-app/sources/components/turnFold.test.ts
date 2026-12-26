@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldedLineKeepsRow, resolveTurnFolding, segmentFoldControl, turnFoldControl } from './turnFold';
+import { foldedLineKeepsRow, resolveTurnFolding, revealFoldedRowOverrides, segmentFoldControl, turnFoldControl } from './turnFold';
 import type { TurnProcess, TurnSegment } from './messageTurnTiming';
 
 /** A process that hides `hidden` rows, `steps` of them tool calls. */
@@ -265,5 +265,42 @@ describe('foldedLineKeepsRow', () => {
 
     it('keeps nothing back when the turn is not folded', () => {
         expect(foldedLineKeepsRow({ folded: false, answer: true, mustKeep: true })).toBe(false);
+    });
+});
+
+describe('revealFoldedRowOverrides', () => {
+    it('opens both a folded turn and the folded segment inside it so a hidden tool or intermediate row becomes visible', () => {
+        const proc = process(4, 3, [segment('s1', ['s2'])]);
+        const foldById = new Map([['h0', proc]]);
+        const initial = resolveTurnFolding({
+            foldById,
+            newestHeaderId: 'newest',
+            watchedHeaderIds: new Set(),
+            enabled: true,
+            turnOverrides: new Map(),
+            segmentOverrides: new Map(),
+        });
+        expect(initial.controlByHeaderId.get('h0')?.folded).toBe(true);
+
+        const revealed = revealFoldedRowOverrides({
+            rowId: 's2',
+            foldById,
+            resolution: initial,
+            turnOverrides: new Map(),
+            segmentOverrides: new Map(),
+        });
+        expect(revealed.changed).toBe(true);
+
+        const after = resolveTurnFolding({
+            foldById,
+            newestHeaderId: 'newest',
+            watchedHeaderIds: new Set(),
+            enabled: true,
+            turnOverrides: revealed.turnOverrides,
+            segmentOverrides: revealed.segmentOverrides,
+        });
+        expect(after.controlByHeaderId.get('h0')?.folded).toBe(false);
+        expect(after.segmentControlByStartId.get('s1')?.folded).toBe(false);
+        expect(after.hiddenIds.has('s2')).toBe(false);
     });
 });

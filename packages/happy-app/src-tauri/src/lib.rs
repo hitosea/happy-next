@@ -948,7 +948,8 @@ fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 fn handle_application_menu_event(app: &AppHandle, id: &str) {
     let action = match id {
         MENU_NEW_SESSION_ID => "newSession",
-        MENU_SEARCH_ID | MENU_FIND_ID => "search",
+        MENU_SEARCH_ID => "search",
+        MENU_FIND_ID => "find",
         MENU_SESSIONS_ID => "sessions",
         MENU_INBOX_ID => "inbox",
         MENU_DOOTASK_ID => "dootask",

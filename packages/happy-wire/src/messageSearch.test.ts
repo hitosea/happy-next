@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { extractSearchableMessage, messageMatchesSearchQuery, normalizeMessageSearchText } from './messageSearch';
+import {
+    countMessageSubstringMatches,
+    extractSearchableMessage,
+    messageMatchesSearchQuery,
+    normalizeMessageSearchText,
+    searchMessagesRequestSchema,
+    visibleMessageSearchText,
+} from './messageSearch';
 
 describe('extractSearchableMessage', () => {
     it('keeps what the user typed', () => {
@@ -44,5 +51,46 @@ describe('messageMatchesSearchQuery', () => {
         const text = normalizeMessageSearchText('Déployer le TOKEN');
         expect(messageMatchesSearchQuery(text, 'deployer token')).toBe(true);
         expect(messageMatchesSearchQuery(text, 'deployer secret')).toBe(false);
+    });
+});
+
+describe('countMessageSubstringMatches & visibleMessageSearchText', () => {
+    it('strips hidden markdown link URLs and options tags while keeping TypeScript generics and code', () => {
+        const md = [
+            'Check [docs](https://example.com/authToken) for `Promise<AuthToken>`.',
+            '```ts',
+            'const authToken = getAuthToken();',
+            '```',
+            '<options><option>authToken</option></options>',
+        ].join('\n');
+        const visible = visibleMessageSearchText(md);
+        expect(visible).not.toContain('https://example.com/authToken');
+        expect(visible).toContain('Promise<AuthToken>');
+        // Matches: <AuthToken>, authToken, getAuthToken, and option text authToken = 4 case-insensitive
+        expect(countMessageSubstringMatches(visible, 'authToken')).toBe(4);
+        // Case-sensitive: only exact lowercase-leading `authToken` (const authToken + option authToken) = 2
+        expect(countMessageSubstringMatches(visible, 'authToken', { caseSensitive: true })).toBe(2);
+        expect(countMessageSubstringMatches(visible, 'AuthToken', { caseSensitive: true })).toBe(2);
+    });
+
+    it('supports single-character CJK queries and ignores pure whitespace', () => {
+        expect(countMessageSubstringMatches('分布式锁与乐观锁', '锁')).toBe(2);
+        expect(countMessageSubstringMatches('hello world', '   ')).toBe(0);
+    });
+
+    it('parses scoped substring search requests cleanly', () => {
+        const parsed = searchMessagesRequestSchema.parse({
+            query: 'authToken',
+            sessionId: 'sess_123',
+            matchMode: 'substring',
+            caseSensitive: true,
+            limit: 500,
+            perSessionLimit: 500,
+        });
+        expect(parsed).toMatchObject({
+            sessionId: 'sess_123',
+            matchMode: 'substring',
+            caseSensitive: true,
+        });
     });
 });

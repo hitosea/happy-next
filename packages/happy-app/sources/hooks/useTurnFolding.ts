@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { TurnProcess } from '@/components/messageTurnTiming';
-import { resolveTurnFolding, type TurnFoldResolution } from '@/components/turnFold';
+import { resolveTurnFolding, revealFoldedRowOverrides, type TurnFoldResolution } from '@/components/turnFold';
 
 const NO_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
@@ -9,6 +9,8 @@ export type TurnFolding = TurnFoldResolution & {
     toggle: (headerId: string) => void;
     /** Flip one run's line. Stable, for the same reason. */
     toggleSegment: (startId: string) => void;
+    /** Opens any folded turn and/or segment hiding `rowId`. Returns true when an override changed. */
+    reveal: (rowId: string) => boolean;
     /**
      * The rows a tap on a turn's line (`turn`) or a run's line (`segment`) would show or hide, which
      * is not simply the rows that line stands for: a row an open run keeps folded under a turn that
@@ -71,6 +73,21 @@ export function useTurnFolding(params: {
         setSegmentOverrides((prev) => new Map(prev).set(startId, !folded));
     }, []);
 
+    const reveal = React.useCallback((rowId: string): boolean => {
+        const { foldById: currentFolds, resolution: currentRes, turnOverrides: currentTurns, segmentOverrides: currentSegs } = latestRef.current;
+        const next = revealFoldedRowOverrides({
+            rowId,
+            foldById: currentFolds,
+            resolution: currentRes,
+            turnOverrides: currentTurns,
+            segmentOverrides: currentSegs,
+        });
+        if (!next.changed) return false;
+        if (next.turnOverrides !== currentTurns) setTurnOverrides(next.turnOverrides);
+        if (next.segmentOverrides !== currentSegs) setSegmentOverrides(next.segmentOverrides);
+        return true;
+    }, []);
+
     const idsChangedBy = React.useCallback((tap: { turn: string } | { segment: string }): string[] => {
         const { foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides, segmentOverrides, resolution } = latestRef.current;
         let next: TurnFoldResolution;
@@ -105,5 +122,5 @@ export function useTurnFolding(params: {
         return changed;
     }, []);
 
-    return { ...resolution, toggle, toggleSegment, idsChangedBy };
+    return { ...resolution, toggle, toggleSegment, reveal, idsChangedBy };
 }

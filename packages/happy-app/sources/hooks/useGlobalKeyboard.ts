@@ -8,6 +8,8 @@ import { isTauriDesktop } from '@/utils/tauri';
 type KeyboardShortcutHandlers = {
     enabled: boolean;
     onSearch: () => void;
+    /** Returns true when a focused local screen handled ⌘F / Ctrl+F; false lets regular browsers keep native find. */
+    onFind: (source: 'browser' | 'desktop') => boolean;
     onNewSession: () => void;
     onSettings: () => void;
     onSessions: () => void;
@@ -32,13 +34,21 @@ export function useGlobalKeyboard(handlers: KeyboardShortcutHandlers) {
             const desktop = isTauriDesktop();
             const key = event.key.toLowerCase();
 
-            // Keep the command-palette shortcut available in regular browsers.
-            // The remaining shortcuts are desktop-app only.
+            // Keep the command-palette shortcut (and custom in-session find when a virtualized chat
+            // screen is focused) available in regular browsers. The remaining shortcuts are desktop-app only.
             if (!desktop) {
-                if ((event.metaKey || event.ctrlKey) && key === 'k') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    handlers.onSearch();
+                if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+                    if (key === 'k') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        handlers.onSearch();
+                        return;
+                    }
+                    if (key === 'f' && handlers.enabled && handlers.onFind('browser')) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                    }
                 }
                 return;
             }
@@ -65,6 +75,7 @@ export function useGlobalKeyboard(handlers: KeyboardShortcutHandlers) {
 
             const actions: Record<DesktopKeyboardShortcutAction, () => void> = {
                 search: handlers.onSearch,
+                find: () => { handlers.onFind('desktop'); },
                 newSession: handlers.onNewSession,
                 settings: handlers.onSettings,
                 sessions: handlers.onSessions,
@@ -97,6 +108,7 @@ export function useGlobalKeyboard(handlers: KeyboardShortcutHandlers) {
                 }
                 const actions: Record<DesktopKeyboardShortcutAction, () => void> = {
                     search: handlers.onSearch,
+                    find: () => { handlers.onFind('desktop'); },
                     newSession: handlers.onNewSession,
                     settings: handlers.onSettings,
                     sessions: handlers.onSessions,

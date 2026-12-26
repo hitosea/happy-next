@@ -224,10 +224,13 @@ describe('pickCompensationAnchor', () => {
 });
 
 describe('distanceToCenterEntry', () => {
-    it('centers an entry in the viewport', () => {
+    it('centers an entry in the viewport and clamps topmost entries to reachable scroll range', () => {
         const layout = uniformLayout();
         // C spans 200–300 from the bottom; centered in a 150px viewport → [175, 325].
         expect(distanceToCenterEntry({ layout, key: 'C', viewportHeightPx: 150 })).toBe(175);
+        // A is the topmost row (400–500 from bottom); centering would ask for 375, which exceeds
+        // max reachable distance (500 - 150 = 350) and would trap pendingJump against the top clamp.
+        expect(distanceToCenterEntry({ layout, key: 'A', viewportHeightPx: 150 })).toBe(350);
         expect(distanceToCenterEntry({ layout, key: 'Z', viewportHeightPx: 150 })).toBeNull();
     });
 });

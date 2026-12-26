@@ -29,12 +29,61 @@ export async function searchMachineMessages(
             sessionId: hit.sessionId,
             snippet: hit.snippet,
             messageId: hit.id,
+            localId: hit.localId,
             role: hit.role,
             seq: hit.seq,
             createdAt: hit.createdAt,
+            matchCount: hit.matchCount,
         }));
     } catch (error) {
         console.warn(`[MessageSearch] Machine ${machineId} search failed:`, error);
+        return [];
+    }
+}
+
+/**
+ * Search a single session's message archive on the machine that ran it, using contiguous substring
+ * matching for the in-session `⌘F` find bar. Filters by `sessionId` client-side as well so older
+ * CLIs that ignore `sessionId` still stay safely scoped.
+ */
+export async function searchMachineSessionMessages(
+    machineId: string,
+    sessionId: string,
+    query: string,
+    options?: { caseSensitive?: boolean; limit?: number },
+): Promise<CachedMessageSearchMatch[]> {
+    if (!query || !query.trim() || !machineId || !sessionId) return [];
+    const limit = options?.limit ?? 500;
+    try {
+        const response = await apiSocket.machineRPC<unknown, SearchMessagesRequest>(
+            machineId,
+            'search-messages',
+            {
+                query,
+                sessionId,
+                matchMode: 'substring',
+                caseSensitive: options?.caseSensitive === true,
+                limit,
+                perSessionLimit: limit,
+            },
+            MACHINE_SEARCH_TIMEOUT_MS,
+        );
+        const parsed = searchMessagesResponseSchema.safeParse(response);
+        if (!parsed.success) return [];
+        return parsed.data.hits
+            .filter((hit) => hit.sessionId === sessionId)
+            .map((hit) => ({
+                sessionId: hit.sessionId,
+                snippet: hit.snippet,
+                messageId: hit.id,
+                localId: hit.localId,
+                role: hit.role,
+                seq: hit.seq,
+                createdAt: hit.createdAt,
+                matchCount: hit.matchCount ?? 1,
+            }));
+    } catch (error) {
+        console.warn(`[MessageSearch] Scoped session search on machine ${machineId} failed:`, error);
         return [];
     }
 }

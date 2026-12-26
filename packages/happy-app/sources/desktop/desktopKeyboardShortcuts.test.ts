@@ -11,9 +11,10 @@ const event = (key: string, modifiers: Partial<KeyboardEvent> = {}) => ({
 });
 
 describe('desktopKeyboardShortcutAction', () => {
-    it('maps both standard search shortcuts', () => {
+    it('maps search and find shortcuts independently', () => {
         expect(desktopKeyboardShortcutAction(event('k', { metaKey: true }), 'macos')).toBe('search');
-        expect(desktopKeyboardShortcutAction(event('f', { ctrlKey: true }), 'windows')).toBe('search');
+        expect(desktopKeyboardShortcutAction(event('f', { metaKey: true }), 'macos')).toBe('find');
+        expect(desktopKeyboardShortcutAction(event('f', { ctrlKey: true }), 'windows')).toBe('find');
     });
 
     it('maps navigation and creation shortcuts', () => {
@@ -40,6 +41,8 @@ describe('desktopKeyboardShortcutAction', () => {
 describe('desktopKeyboardShortcutLabel', () => {
     it('uses native-looking labels for each desktop platform', () => {
         expect(desktopKeyboardShortcutLabel('search', 'macos')).toBe('⌘K');
+        expect(desktopKeyboardShortcutLabel('find', 'macos')).toBe('⌘F');
+        expect(desktopKeyboardShortcutLabel('find', 'windows')).toBe('Ctrl+F');
         expect(desktopKeyboardShortcutLabel('settings', 'macos')).toBe('⌘,');
         expect(desktopKeyboardShortcutLabel('newSession', 'windows')).toBe('Ctrl+N');
         expect(desktopKeyboardShortcutLabel('back', 'windows')).toBe('Alt+Left');

@@ -115,4 +115,58 @@ describe('messageArchive', () => {
         expect(reads).toHaveBeenCalledTimes(1);
         expect(hits.map((hit) => hit.id)).toEqual(['m1']);
     });
+
+    it('reads only the requested session archive and counts contiguous substring matches with case sensitivity', async () => {
+        const other = writerFor('session-other');
+        other.append([message('x1', 1, 'authToken authToken')]);
+        await flush(other);
+
+        const target = writerFor('session-target');
+        target.append([
+            message('t1', 1, 'Check authToken and AuthToken in [link](https://x.test/authToken)'),
+            message('t2', 2, 'auth without token separated'),
+            message('t3', 3, '分布式锁测试', 'agent'),
+        ]);
+        await flush(target);
+
+        const reads = vi.mocked(readFile);
+        reads.mockClear();
+
+        const insensitive = await searchMessageArchive({
+            query: 'authToken',
+            sessionId: 'session-target',
+            matchMode: 'substring',
+        });
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(insensitive.hits).toHaveLength(1);
+        expect(insensitive.hits[0]).toMatchObject({
+            sessionId: 'session-target',
+            id: 't1',
+            matchCount: 2,
+        });
+
+        const sensitive = await searchMessageArchive({
+            query: 'AuthToken',
+            sessionId: 'session-target',
+            matchMode: 'substring',
+            caseSensitive: true,
+        });
+        expect(sensitive.hits).toHaveLength(1);
+        expect(sensitive.hits[0]?.matchCount).toBe(1);
+
+        // Single CJK character works in substring mode
+        const singleCjk = await searchMessageArchive({
+            query: '锁',
+            sessionId: 'session-target',
+            matchMode: 'substring',
+        });
+        expect(singleCjk.hits.map((h) => h.id)).toEqual(['t3']);
+
+        // Rejects path-traversal sessionIds cleanly
+        expect(await searchMessageArchive({
+            query: 'authToken',
+            sessionId: '../session-other',
+            matchMode: 'substring',
+        })).toEqual({ hits: [] });
+    });
 });
