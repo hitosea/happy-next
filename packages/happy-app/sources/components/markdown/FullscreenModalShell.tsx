@@ -12,6 +12,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { Typography } from '@/constants/Typography';
 import { ToastHost } from '@/components/Toast';
+import {
+    getDesktopPlatform,
+    getDesktopTitleBarDragProps,
+    MACOS_TITLE_BAR_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_GUTTER,
+} from '@/desktop/desktopWindowUtils';
+import { useDesktopWindowFullscreen } from '@/desktop/useDesktopWindowFullscreen';
 import { t } from '@/text';
 
 export type FullscreenModalShellProps = {
@@ -47,6 +54,10 @@ export const FullscreenModalShell = React.memo(function FullscreenModalShell({
     const [iosModalVisible, setIosModalVisible] = React.useState(false);
 
     const modalVisible = Platform.OS === 'ios' ? iosModalVisible : visible;
+    const isMacOSDesktop = getDesktopPlatform() === 'macos';
+    const isDesktopWindowFullscreen = useDesktopWindowFullscreen(isMacOSDesktop && modalVisible);
+    const reserveMacOSTrafficLights = isMacOSDesktop && !isDesktopWindowFullscreen;
+    const desktopHeaderDragProps = getDesktopTitleBarDragProps(isMacOSDesktop, { allowMaximize: true });
 
     React.useEffect(() => {
         if (Platform.OS !== 'ios') return;
@@ -95,15 +106,21 @@ export const FullscreenModalShell = React.memo(function FullscreenModalShell({
             <View style={[styles.root, { backgroundColor }]}>
                 {/* Header toolbar */}
                 <View
+                    {...desktopHeaderDragProps}
                     style={[
                         styles.header,
                         {
-                            paddingTop: Math.max(insets.top, 8) + 4,
-                            paddingLeft: Math.max(insets.left, 12),
+                            paddingTop: isMacOSDesktop ? 0 : Math.max(insets.top, 8) + 4,
+                            paddingBottom: isMacOSDesktop ? 0 : 8,
+                            height: isMacOSDesktop ? MACOS_TITLE_BAR_HEIGHT : undefined,
+                            paddingLeft: reserveMacOSTrafficLights
+                                ? MACOS_TRAFFIC_LIGHT_GUTTER
+                                : Math.max(insets.left, 12),
                             paddingRight: Math.max(insets.right, 12),
                             backgroundColor: theme.colors.surface,
                             borderBottomColor: theme.colors.divider,
                         },
+                        isMacOSDesktop && ({ userSelect: 'none' } as any),
                     ]}
                 >
                     <View style={styles.headerLeft}>

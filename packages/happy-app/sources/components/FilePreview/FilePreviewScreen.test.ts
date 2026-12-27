@@ -4,31 +4,47 @@ import React, { act } from 'react';
 import { create } from 'react-test-renderer';
 import type { LoadedFilePreview } from './loadFilePreview';
 
-const state = vi.hoisted(() => ({
-    dark: false,
-    loaded: null as LoadedFilePreview | null,
-    loadMermaidScript: vi.fn(async () => 'window.mermaid={};'),
-    session: { metadata: { path: '/repo', machineId: 'machine-1' } } as {
-        accessLevel?: 'view' | 'edit' | 'admin';
-        metadata: { path: string; machineId?: string; homeDir?: string };
-    },
-    sessionOpenFilePreview: vi.fn(),
-    machineOpenFilePreview: vi.fn(),
-    setStringAsync: vi.fn(async () => {}),
-    hapticsLight: vi.fn(),
-    showCopiedToast: vi.fn(),
-    useFileDownload: vi.fn((..._args: unknown[]) => ({
-        start: vi.fn(),
-        cancel: vi.fn(),
-        downloading: false,
-        progress: null,
-    })),
-    loadFilePreview: vi.fn(async (_request: unknown, rpc: { open: (req: unknown) => Promise<unknown> }) => {
-        await rpc.open(_request);
-        return state.loaded;
-    }),
-    router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
-}));
+const state = vi.hoisted(() => {
+    const fullscreenListeners = new Set<(value: boolean) => void>();
+    return {
+        dark: false,
+        desktopPlatform: null as 'macos' | 'windows' | null,
+        desktopWindowFullscreen: false,
+        setDesktopWindowFullscreen(value: boolean) {
+            this.desktopWindowFullscreen = value;
+            fullscreenListeners.forEach((listener) => listener(value));
+        },
+        subscribeDesktopWindowFullscreen(listener: (value: boolean) => void) {
+            fullscreenListeners.add(listener);
+            return () => {
+                fullscreenListeners.delete(listener);
+            };
+        },
+        handleTitleBarMouseDown: vi.fn(),
+        loaded: null as LoadedFilePreview | null,
+        loadMermaidScript: vi.fn(async () => 'window.mermaid={};'),
+        session: { metadata: { path: '/repo', machineId: 'machine-1' } } as {
+            accessLevel?: 'view' | 'edit' | 'admin';
+            metadata: { path: string; machineId?: string; homeDir?: string };
+        },
+        sessionOpenFilePreview: vi.fn(),
+        machineOpenFilePreview: vi.fn(),
+        setStringAsync: vi.fn(async () => {}),
+        hapticsLight: vi.fn(),
+        showCopiedToast: vi.fn(),
+        useFileDownload: vi.fn((..._args: unknown[]) => ({
+            start: vi.fn(),
+            cancel: vi.fn(),
+            downloading: false,
+            progress: null,
+        })),
+        loadFilePreview: vi.fn(async (_request: unknown, rpc: { open: (req: unknown) => Promise<unknown> }) => {
+            await rpc.open(_request);
+            return state.loaded;
+        }),
+        router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
+    };
+});
 
 vi.mock('react-native', () => ({
     ActivityIndicator: 'ActivityIndicator',
@@ -96,6 +112,14 @@ vi.mock('@/sync/ops', () => ({
     machineOpenFilePreview: (...args: unknown[]) => state.machineOpenFilePreview(...args),
     machineReadFilePreviewChunk: vi.fn(),
     machineCloseFilePreview: vi.fn(),
+    createSessionFilePreviewRpc: (sessionId: string, preferredMachineId?: string | null) => ({
+        open: (request: unknown) =>
+            preferredMachineId
+                ? state.machineOpenFilePreview(preferredMachineId, request)
+                : state.sessionOpenFilePreview(sessionId, request),
+        chunk: vi.fn(),
+        close: vi.fn(),
+    }),
 }));
 vi.mock('@/utils/workspaceRepos', () => ({ getWorkspaceRepos: () => [] }));
 vi.mock('@/utils/sessionDirectoryNavigation', () => ({
@@ -133,6 +157,32 @@ vi.mock('@/components/markdown/mermaidAsset', () => ({
 }));
 vi.mock('@/components/markdown/MermaidFullscreenModal', () => ({
     MermaidFullscreenModal: 'MermaidFullscreenModal',
+}));
+vi.mock('@/desktop/desktopWindowUtils', () => ({
+    MACOS_TITLE_BAR_HEIGHT: 38,
+    MACOS_TRAFFIC_LIGHT_GUTTER: 86,
+    getDesktopPlatform: () => state.desktopPlatform,
+    getDesktopTitleBarDragProps: (enabled: boolean) =>
+        enabled
+            ? {
+                'data-tauri-drag-region': true,
+                onMouseDown: (...args: unknown[]) => state.handleTitleBarMouseDown(...args),
+            }
+            : {},
+}));
+vi.mock('@/desktop/useDesktopWindowFullscreen', () => ({
+    useDesktopWindowFullscreen: (enabled: boolean) => {
+        const [value, setValue] = React.useState(enabled ? state.desktopWindowFullscreen : false);
+        React.useEffect(() => {
+            if (!enabled) {
+                setValue(false);
+                return;
+            }
+            setValue(state.desktopWindowFullscreen);
+            return state.subscribeDesktopWindowFullscreen(setValue);
+        }, [enabled]);
+        return value;
+    },
 }));
 vi.mock('./loadFilePreview', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./loadFilePreview')>();
@@ -200,6 +250,9 @@ async function renderScreen(filePath: string) {
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     state.dark = false;
+    state.desktopPlatform = null;
+    state.desktopWindowFullscreen = false;
+    state.handleTitleBarMouseDown.mockClear();
     state.loaded = makeLoaded('markdown');
     state.session = { metadata: { path: '/repo', machineId: 'machine-1' } };
     state.loadMermaidScript.mockClear();
@@ -404,5 +457,42 @@ describe('FilePreviewScreen theme', () => {
             revision: undefined,
             compare: false,
         });
+    });
+
+    it('aligns the fullscreen preview top bar with the macOS desktop title bar', async () => {
+        state.desktopPlatform = 'macos';
+        state.desktopWindowFullscreen = false;
+        const tree = await renderScreen('/repo/report.md');
+
+        const expandButton = tree.root.find(
+            (node: { type: string; props: { accessibilityLabel?: string } }) =>
+                node.type === 'Pressable' && node.props.accessibilityLabel === 'files.preview.fullscreen'
+        );
+        act(() => {
+            expandButton.props.onPress();
+        });
+
+        const findFullscreenHeader = () => {
+            const modal = tree.root.find(
+                (node: { type: string; props: { visible?: boolean } }) =>
+                    node.type === 'NativeModal' && node.props.visible === true
+            );
+            return modal.find(
+                (node: { type: string; props: Record<string, unknown> }) =>
+                    node.type === 'View' && node.props['data-tauri-drag-region'] === true
+            );
+        };
+
+        const windowedHeader = findFullscreenHeader();
+        expect(windowedHeader.props.style.height).toBe(38);
+        expect(windowedHeader.props.style.paddingLeft).toBe(86);
+
+        act(() => {
+            state.setDesktopWindowFullscreen(true);
+        });
+
+        const nativeFullscreenHeader = findFullscreenHeader();
+        expect(nativeFullscreenHeader.props.style.height).toBe(38);
+        expect(nativeFullscreenHeader.props.style.paddingLeft).toBe(12);
     });
 });

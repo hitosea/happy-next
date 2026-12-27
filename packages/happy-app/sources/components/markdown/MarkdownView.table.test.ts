@@ -8,6 +8,24 @@ const mockPlatform = vi.hoisted(() => ({
     select: (options: Record<string, unknown>) =>
         (mockPlatform.OS === 'web' ? options.web : options.ios) ?? options.default,
 }));
+const mockDesktop = vi.hoisted(() => {
+    const listeners = new Set<(value: boolean) => void>();
+    return {
+        platform: null as 'macos' | 'windows' | null,
+        isWindowFullscreen: false,
+        setWindowFullscreen(value: boolean) {
+            this.isWindowFullscreen = value;
+            listeners.forEach((listener) => listener(value));
+        },
+        subscribeFullscreen(listener: (value: boolean) => void) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        handleTitleBarMouseDown: vi.fn(),
+    };
+});
 
 vi.mock('react-native', () => ({
     ActivityIndicator: 'ActivityIndicator',
@@ -106,6 +124,32 @@ vi.mock('happy-wire', () => ({
     showsAsImage: () => false,
     localImagePathFromMarkdownUrl: () => null,
 }));
+vi.mock('@/desktop/desktopWindowUtils', () => ({
+    MACOS_TITLE_BAR_HEIGHT: 38,
+    MACOS_TRAFFIC_LIGHT_GUTTER: 86,
+    getDesktopPlatform: () => mockDesktop.platform,
+    getDesktopTitleBarDragProps: (enabled: boolean) =>
+        enabled
+            ? {
+                'data-tauri-drag-region': true,
+                onMouseDown: (...args: unknown[]) => mockDesktop.handleTitleBarMouseDown(...args),
+            }
+            : {},
+}));
+vi.mock('@/desktop/useDesktopWindowFullscreen', () => ({
+    useDesktopWindowFullscreen: (enabled: boolean) => {
+        const [value, setValue] = React.useState(enabled ? mockDesktop.isWindowFullscreen : false);
+        React.useEffect(() => {
+            if (!enabled) {
+                setValue(false);
+                return;
+            }
+            setValue(mockDesktop.isWindowFullscreen);
+            return mockDesktop.subscribeFullscreen(setValue);
+        }, [enabled]);
+        return value;
+    },
+}));
 
 import { MarkdownView } from './MarkdownView';
 
@@ -133,6 +177,10 @@ function getSyncedMinHeights(root: ReactTestInstance): (number | undefined)[] {
 describe('MarkdownView table row alignment', () => {
     beforeEach(() => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        mockPlatform.OS = 'web';
+        mockDesktop.platform = null;
+        mockDesktop.isWindowFullscreen = false;
+        mockDesktop.handleTitleBarMouseDown.mockClear();
         mockPlatform.OS = 'ios';
         mockSetStringAsync.mockClear();
         mockShowCopiedToast.mockClear();
@@ -454,6 +502,57 @@ describe('MarkdownView table row alignment', () => {
         });
         expect(mockSetStringAsync).toHaveBeenCalledTimes(3);
         expect(mockSetStringAsync).toHaveBeenLastCalledWith(markdown);
+
+        act(() => {
+            renderer.unmount();
+        });
+    });
+
+    it('clears macOS desktop traffic lights in the fullscreen modal header and drops the gutter in native fullscreen', () => {
+        mockDesktop.platform = 'macos';
+        mockDesktop.isWindowFullscreen = false;
+        const markdown = '| A | B |\n|---|---|\n| 1 | 2 |';
+
+        let renderer!: ReturnType<typeof create>;
+        act(() => {
+            renderer = create(React.createElement(MarkdownView, { markdown }));
+        });
+
+        const expandButton = renderer.root.find(
+            (node: ReactTestInstance) =>
+                node.type === 'Pressable' && node.props.accessibilityLabel === 'files.preview.fullscreen'
+        );
+        act(() => {
+            expandButton.props.onPress();
+        });
+
+        const readHeaderStyle = () => {
+            const modal = renderer.root.find(
+                (node: ReactTestInstance) => node.type === 'NativeModal' && node.props.visible === true
+            );
+            const header = modal.find(
+                (node: ReactTestInstance) => node.type === 'View' && node.props['data-tauri-drag-region'] === true
+            );
+            const merged = Object.assign(
+                {},
+                ...(Array.isArray(header.props.style) ? header.props.style : [header.props.style]).filter(Boolean)
+            );
+            return { header, merged };
+        };
+
+        const windowed = readHeaderStyle();
+        expect(windowed.merged.height).toBe(38);
+        expect(windowed.merged.paddingLeft).toBe(86);
+        expect(windowed.merged.paddingTop).toBe(0);
+        expect(windowed.merged.paddingBottom).toBe(0);
+
+        act(() => {
+            mockDesktop.setWindowFullscreen(true);
+        });
+
+        const nativeFullscreen = readHeaderStyle();
+        expect(nativeFullscreen.merged.height).toBe(38);
+        expect(nativeFullscreen.merged.paddingLeft).toBe(12);
 
         act(() => {
             renderer.unmount();

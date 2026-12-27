@@ -4,17 +4,26 @@ const mocks = vi.hoisted(() => ({
     isTauriDesktop: vi.fn(),
     invoke: vi.fn(),
     toggleMaximize: vi.fn(),
+    isFullscreen: vi.fn(),
+    setFullscreen: vi.fn(),
 }));
 
 vi.mock('@/utils/tauri', () => ({ isTauriDesktop: mocks.isTauriDesktop }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/api/window', () => ({
-    getCurrentWindow: () => ({ toggleMaximize: mocks.toggleMaximize }),
+    getCurrentWindow: () => ({
+        toggleMaximize: mocks.toggleMaximize,
+        isFullscreen: mocks.isFullscreen,
+        setFullscreen: mocks.setFullscreen,
+    }),
 }));
 
 import {
     getDesktopPlatform,
+    getDesktopTitleBarDragProps,
+    getDesktopWindowFullscreen,
     handleDesktopTitleBarMouseDown,
+    setDesktopWindowFullscreen,
     startDesktopWindowDragging,
 } from './desktopWindowUtils';
 
@@ -24,6 +33,8 @@ describe('desktop window platform detection', () => {
         mocks.isTauriDesktop.mockReturnValue(true);
         mocks.invoke.mockResolvedValue(undefined);
         mocks.toggleMaximize.mockResolvedValue(undefined);
+        mocks.isFullscreen.mockResolvedValue(false);
+        mocks.setFullscreen.mockResolvedValue(undefined);
     });
 
     it('detects macOS WebViews', () => {
@@ -101,5 +112,38 @@ describe('desktop window platform detection', () => {
 
         expect(mocks.toggleMaximize).not.toHaveBeenCalled();
         expect(mocks.invoke).not.toHaveBeenCalled();
+    });
+
+    it('reads and updates Tauri window fullscreen only inside Tauri', async () => {
+        mocks.isFullscreen.mockResolvedValueOnce(true);
+        await expect(getDesktopWindowFullscreen()).resolves.toBe(true);
+        await expect(setDesktopWindowFullscreen(true)).resolves.toBe(true);
+        expect(mocks.setFullscreen).toHaveBeenCalledWith(true);
+
+        mocks.isFullscreen.mockClear();
+        mocks.setFullscreen.mockClear();
+        mocks.isTauriDesktop.mockReturnValue(false);
+
+        await expect(getDesktopWindowFullscreen()).resolves.toBe(false);
+        await expect(setDesktopWindowFullscreen(true)).resolves.toBe(false);
+        expect(mocks.isFullscreen).not.toHaveBeenCalled();
+        expect(mocks.setFullscreen).not.toHaveBeenCalled();
+    });
+
+    it('builds desktop title bar drag props only when enabled', () => {
+        expect(getDesktopTitleBarDragProps(false)).toEqual({});
+
+        const dragProps = getDesktopTitleBarDragProps(true, { allowMaximize: true });
+        expect(dragProps['data-tauri-drag-region']).toBe(true);
+        expect(typeof dragProps.onMouseDown).toBe('function');
+
+        (dragProps.onMouseDown as (event: unknown) => void)({
+            button: 0,
+            detail: 1,
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+            target: { closest: vi.fn().mockReturnValue(null) },
+        });
+        expect(mocks.invoke).toHaveBeenCalledWith('start_desktop_window_dragging');
     });
 });

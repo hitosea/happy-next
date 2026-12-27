@@ -14,14 +14,16 @@ import { StatusDot } from '@/components/StatusDot';
 import { WorkbenchPanelButtons } from '@/components/WorkbenchPanelButtons';
 import { DesktopUpdateButton } from './DesktopUpdateButton';
 import { DesktopWindowControls, WINDOWS_TITLE_BAR_HEIGHT } from './DesktopWindowControls';
-import { getDesktopPlatform, handleDesktopTitleBarMouseDown, isTerminalWindow } from './desktopWindowUtils';
+import {
+    getDesktopPlatform,
+    handleDesktopTitleBarMouseDown,
+    isTerminalWindow,
+    MACOS_TITLE_BAR_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_GUTTER,
+} from './desktopWindowUtils';
 import { useDesktopWindowFullscreen } from './useDesktopWindowFullscreen';
 
 const MACOS_RIGHT_DRAG_STRIP_LEFT = 360;
-// Kept in step with AUTHENTICATED_TRAFFIC_LIGHT_X/Y in src-tauri/src/lib.rs. A compact
-// macOS toolbar, as tall as the terminal window's tab row.
-const MACOS_TITLE_BAR_HEIGHT = 38;
-const MACOS_TRAFFIC_LIGHT_GUTTER = 86;
 const PANEL_INSET = 5;
 const PANEL_RADIUS = 10;
 const WINDOWS_NAVIGATION_BUTTON_SIZE = 30;

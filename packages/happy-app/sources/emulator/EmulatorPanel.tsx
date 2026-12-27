@@ -14,6 +14,15 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
 import { useAllMachines, useLocalSetting, useLocalSettingMutable } from '@/sync/storage';
 import { useHeaderHeight } from '@/utils/responsive';
+import {
+    getDesktopPlatform,
+    getDesktopTitleBarDragProps,
+    getDesktopWindowFullscreen,
+    MACOS_TITLE_BAR_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_GUTTER,
+    setDesktopWindowFullscreen,
+} from '@/desktop/desktopWindowUtils';
+import { useDesktopWindowFullscreen } from '@/desktop/useDesktopWindowFullscreen';
 import { StatusDot } from '@/components/StatusDot';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
@@ -81,6 +90,7 @@ import {
     RotateOrientationIcon,
     TerminalDeviceIcon,
 } from './EmulatorIcons';
+import { EmulatorFullscreenPortal } from './EmulatorFullscreenPortal';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { ComputerMonitorIcon } from '@/computer/ComputerIcons';
 import { ComputerDeviceView, type ComputerDeviceStatus } from '@/computer/ComputerDeviceView';
@@ -633,9 +643,26 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
     const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
     const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
+    const desktopPlatform = getDesktopPlatform();
+    const isDesktopApp = desktopPlatform !== null;
+    const isMacOSDesktop = desktopPlatform === 'macos';
+    const isMacOSFallbackFullscreen = isMacOSDesktop && isFallbackFullscreen;
+    const isDesktopWindowFullscreen = useDesktopWindowFullscreen(isDesktopApp && isFallbackFullscreen);
+    const reserveMacOSTrafficLights = isMacOSFallbackFullscreen && !isDesktopWindowFullscreen;
+    const effectiveHeaderHeight = isMacOSFallbackFullscreen ? MACOS_TITLE_BAR_HEIGHT : headerHeight;
+    const ownsDesktopWindowFullscreenRef = useRef(false);
+    const observedDesktopFullscreenRef = useRef(false);
+    const desktopFullscreenRequestRef = useRef(0);
+    const desktopHeaderDragProps = getDesktopTitleBarDragProps(isMacOSFallbackFullscreen, { allowMaximize: true });
 
     const exitFullscreenIfActive = useCallback(() => {
+        desktopFullscreenRequestRef.current += 1;
         setIsFallbackFullscreen(false);
+        if (ownsDesktopWindowFullscreenRef.current) {
+            ownsDesktopWindowFullscreenRef.current = false;
+            observedDesktopFullscreenRef.current = false;
+            void setDesktopWindowFullscreen(false);
+        }
         if (typeof document === 'undefined') return;
         const doc = document as Document & {
             webkitFullscreenElement?: Element | null;
@@ -658,6 +685,34 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
         setOpenPopover('none');
         if (isFullscreen) {
             exitFullscreenIfActive();
+            return;
+        }
+        if (isDesktopApp) {
+            const requestId = ++desktopFullscreenRequestRef.current;
+            observedDesktopFullscreenRef.current = false;
+            setIsFallbackFullscreen(true);
+            void (async () => {
+                const alreadyFullscreen = await getDesktopWindowFullscreen();
+                if (desktopFullscreenRequestRef.current !== requestId) {
+                    return;
+                }
+                if (alreadyFullscreen) {
+                    ownsDesktopWindowFullscreenRef.current = false;
+                    return;
+                }
+                ownsDesktopWindowFullscreenRef.current = true;
+                const entered = await setDesktopWindowFullscreen(true);
+                if (!entered) {
+                    if (desktopFullscreenRequestRef.current === requestId) {
+                        ownsDesktopWindowFullscreenRef.current = false;
+                    }
+                    return;
+                }
+                if (desktopFullscreenRequestRef.current !== requestId) {
+                    ownsDesktopWindowFullscreenRef.current = false;
+                    void setDesktopWindowFullscreen(false);
+                }
+            })();
             return;
         }
         if (typeof document === 'undefined') {
@@ -689,7 +744,7 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
             }
         }
         setIsFallbackFullscreen(true);
-    }, [exitFullscreenIfActive, isFullscreen]);
+    }, [exitFullscreenIfActive, isDesktopApp, isFullscreen]);
 
     useEffect(() => {
         if (typeof document === 'undefined') return;
@@ -707,21 +762,48 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     }, []);
 
     useEffect(() => {
+        if (!isFallbackFullscreen || !ownsDesktopWindowFullscreenRef.current) {
+            observedDesktopFullscreenRef.current = false;
+            return;
+        }
+        if (isDesktopWindowFullscreen) {
+            observedDesktopFullscreenRef.current = true;
+            return;
+        }
+        if (observedDesktopFullscreenRef.current) {
+            ownsDesktopWindowFullscreenRef.current = false;
+            observedDesktopFullscreenRef.current = false;
+            setIsFallbackFullscreen(false);
+        }
+    }, [isFallbackFullscreen, isDesktopWindowFullscreen]);
+
+    useEffect(() => {
         if (!isFallbackFullscreen || typeof window === 'undefined') return;
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setIsFallbackFullscreen(false);
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+                exitFullscreenIfActive();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isFallbackFullscreen]);
+    }, [isFallbackFullscreen, exitFullscreenIfActive]);
 
     useEffect(() => {
         if (!open) {
             exitFullscreenIfActive();
         }
     }, [open, exitFullscreenIfActive]);
+
+    useEffect(() => {
+        return () => {
+            desktopFullscreenRequestRef.current += 1;
+            if (ownsDesktopWindowFullscreenRef.current) {
+                ownsDesktopWindowFullscreenRef.current = false;
+                observedDesktopFullscreenRef.current = false;
+                void setDesktopWindowFullscreen(false);
+            }
+        };
+    }, []);
 
     // Clear stale stream stats whenever active machine/device changes or disconnects.
     useEffect(() => {
@@ -1511,36 +1593,18 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
     };
 
     return (
-        <View
-            ref={panelRef}
-            onLayout={(e) => setPanelLayoutWidth(e.nativeEvent.layout.width)}
-            style={[
-                styles.panel,
-                isFullscreen
-                    ? {
-                        width: '100%',
-                        height: '100%',
-                        borderLeftWidth: 0,
-                        ...(isFallbackFullscreen && Platform.OS === 'web'
-                            ? ({
-                                position: 'fixed',
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                zIndex: 1000,
-                            } as any)
-                            : {}),
-                    }
-                    : {
-                        width,
-                        borderLeftColor: theme.colors.divider,
-                    },
-                {
-                    backgroundColor: theme.colors.groupped.background,
-                },
-            ]}
-        >
+        <EmulatorFullscreenPortal fullscreen={isFallbackFullscreen} width={width}>
+            <View
+                ref={panelRef}
+                onLayout={(e) => setPanelLayoutWidth(e.nativeEvent.layout.width)}
+                style={[
+                    styles.panel,
+                    isFullscreen
+                        ? { borderLeftWidth: 0 }
+                        : { borderLeftColor: theme.colors.divider },
+                    { backgroundColor: theme.colors.groupped.background },
+                ]}
+            >
             {/* Left Edge Resize Handle (hidden while fullscreen) */}
             {!isFullscreen ? (
                 <View
@@ -1572,13 +1636,16 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
 
             {/* Plan A Header — Clean Single-Line Apple Native Bar */}
             <View
+                {...desktopHeaderDragProps}
                 style={[
                     styles.header,
                     {
-                        height: headerHeight,
+                        height: effectiveHeaderHeight,
                         backgroundColor: theme.colors.header.background,
                         borderBottomColor: theme.colors.divider,
                     },
+                    reserveMacOSTrafficLights && { paddingLeft: MACOS_TRAFFIC_LIGHT_GUTTER },
+                    isMacOSFallbackFullscreen && ({ userSelect: 'none' } as any),
                 ]}
             >
                 {isDesktopSelected && activeMachine ? (
@@ -1791,7 +1858,7 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                         styles.popover,
                         styles.popoverFullWidth,
                         {
-                            top: headerHeight + 8,
+                            top: effectiveHeaderHeight + 8,
                             backgroundColor: theme.colors.surface,
                             borderColor: theme.colors.divider,
                         },
@@ -2900,7 +2967,8 @@ export const EmulatorPanel = memo(({ open, containerWidth }: { open: boolean; co
                     </View>
                 </View>
             ) : null}
-        </View>
+            </View>
+        </EmulatorFullscreenPortal>
     );
 });
 
@@ -2908,6 +2976,7 @@ const HANDLE_SIZE = 10;
 
 const styles = StyleSheet.create({
     panel: {
+        width: '100%',
         height: '100%',
         borderLeftWidth: StyleSheet.hairlineWidth,
         position: 'relative',

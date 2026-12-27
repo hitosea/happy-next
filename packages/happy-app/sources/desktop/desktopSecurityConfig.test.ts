@@ -70,6 +70,7 @@ describe('desktop security configuration', () => {
             'core:window:allow-is-fullscreen',
             'core:window:allow-is-maximized',
             'core:window:allow-minimize',
+            'core:window:allow-set-fullscreen',
             'core:window:allow-start-dragging',
             'core:window:allow-toggle-maximize',
         ]));

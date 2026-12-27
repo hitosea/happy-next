@@ -43,6 +43,13 @@ import {
 } from '@/utils/sessionDirectoryNavigation';
 import { shellEscape } from '@/utils/shellEscape';
 import { showCopiedToast } from '@/components/Toast';
+import {
+    getDesktopPlatform,
+    getDesktopTitleBarDragProps,
+    MACOS_TITLE_BAR_HEIGHT,
+    MACOS_TRAFFIC_LIGHT_GUTTER,
+} from '@/desktop/desktopWindowUtils';
+import { useDesktopWindowFullscreen } from '@/desktop/useDesktopWindowFullscreen';
 import { hapticsLight } from '@/components/haptics';
 import {
     loadFilePreview,
@@ -117,6 +124,10 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
     );
     const [renderError, setRenderError] = React.useState(false);
     const [fullscreen, setFullscreen] = React.useState(false);
+    const isMacOSDesktop = getDesktopPlatform() === 'macos';
+    const isDesktopWindowFullscreen = useDesktopWindowFullscreen(isMacOSDesktop && fullscreen);
+    const reserveMacOSTrafficLights = isMacOSDesktop && !isDesktopWindowFullscreen;
+    const desktopFullscreenHeaderDragProps = getDesktopTitleBarDragProps(isMacOSDesktop, { allowMaximize: true });
     const [imageVisible, setImageVisible] = React.useState(false);
     const [darkBackgroundOverride, setDarkBackgroundOverride] = React.useState<
         boolean | null
@@ -839,11 +850,24 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                     }}
                 >
                     <View
+                        {...desktopFullscreenHeaderDragProps}
                         style={{
                             flexDirection: 'row',
                             justifyContent: 'flex-end',
                             alignItems: 'center',
-                        }}
+                            ...(isMacOSDesktop
+                                ? {
+                                    height: MACOS_TITLE_BAR_HEIGHT,
+                                    paddingLeft: reserveMacOSTrafficLights
+                                        ? MACOS_TRAFFIC_LIGHT_GUTTER
+                                        : 12,
+                                    paddingRight: 12,
+                                    borderBottomWidth: StyleSheet.hairlineWidth,
+                                    borderBottomColor: theme.colors.divider,
+                                    userSelect: 'none',
+                                }
+                                : {}),
+                        } as any}
                     >
                         {imageTools}
                         {icon('close-outline', t('common.cancel'), () =>

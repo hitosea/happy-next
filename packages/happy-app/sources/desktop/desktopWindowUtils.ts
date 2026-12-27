@@ -4,6 +4,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type DesktopPlatform = 'macos' | 'windows';
 
+// Kept in step with AUTHENTICATED_TRAFFIC_LIGHT_X/Y and TITLE_ROW_HEIGHT in src-tauri/src/lib.rs.
+// A compact macOS toolbar, as tall as the terminal window's tab row.
+export const MACOS_TITLE_BAR_HEIGHT = 38;
+export const MACOS_TRAFFIC_LIGHT_GUTTER = 86;
+
 export function getDesktopPlatform(): DesktopPlatform | null {
     if (!isTauriDesktop() || typeof navigator === 'undefined') {
         return null;
@@ -40,6 +45,33 @@ export function toggleDesktopWindowMaximized(): void {
         .catch((error) => console.warn('Failed to toggle desktop window maximized state:', error));
 }
 
+export async function getDesktopWindowFullscreen(): Promise<boolean> {
+    if (!isTauriDesktop()) {
+        return false;
+    }
+
+    try {
+        return await getCurrentWindow().isFullscreen();
+    } catch (error) {
+        console.warn('Failed to read desktop window fullscreen state:', error);
+        return false;
+    }
+}
+
+export async function setDesktopWindowFullscreen(fullscreen: boolean): Promise<boolean> {
+    if (!isTauriDesktop()) {
+        return false;
+    }
+
+    try {
+        await getCurrentWindow().setFullscreen(fullscreen);
+        return true;
+    } catch (error) {
+        console.warn('Failed to set desktop window fullscreen state:', error);
+        return false;
+    }
+}
+
 export function handleDesktopTitleBarMouseDown(
     event: any,
     options: { allowMaximize?: boolean } = {},
@@ -64,6 +96,20 @@ export function handleDesktopTitleBarMouseDown(
     }
 
     startDesktopWindowDragging();
+}
+
+export function getDesktopTitleBarDragProps(
+    enabled: boolean,
+    options: { allowMaximize?: boolean } = {},
+): Record<string, unknown> {
+    if (!enabled) {
+        return {};
+    }
+
+    return {
+        'data-tauri-drag-region': true,
+        onMouseDown: (event: unknown) => handleDesktopTitleBarMouseDown(event, options),
+    };
 }
 
 const TERMINAL_WINDOW_LABEL = 'terminal';
