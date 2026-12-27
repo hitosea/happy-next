@@ -1,9 +1,7 @@
 import * as React from 'react';
 import { useFocusEffect } from 'expo-router';
 import { sync } from '@/sync/sync';
-import { subscribeSessionResources, type SessionResourcesState } from '@/sync/sessionResources';
-
-const EMPTY: SessionResourcesState = { resources: [], loading: true, partial: false };
+import { peekSessionResources, subscribeSessionResources, type SessionResourcesState } from '@/sync/sessionResources';
 
 /**
  * A session's images, files, HTML previews and agent-read images across its whole history. Each
@@ -11,7 +9,7 @@ const EMPTY: SessionResourcesState = { resources: [], loading: true, partial: fa
  * this app run — and the list grows as it goes.
  */
 export function useSessionResources(sessionId: string): SessionResourcesState {
-    const [state, setState] = React.useState<SessionResourcesState>(EMPTY);
+    const [state, setState] = React.useState<SessionResourcesState>(() => peekSessionResources(sessionId));
     useFocusEffect(React.useCallback(() => (
         subscribeSessionResources(sessionId, sync.resourcePages, setState)
     ), [sessionId]));

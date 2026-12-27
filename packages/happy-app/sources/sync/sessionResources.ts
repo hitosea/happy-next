@@ -112,6 +112,8 @@ export type SessionResourcesState = {
     resources: SessionResource[];
     /** Still reading history; what is listed so far may grow. */
     loading: boolean;
+    /** True once at least one scan pass has completed in this app run. */
+    loaded: boolean;
     /** Older history is still unread; the next visit carries on from where this one stopped. */
     partial: boolean;
 };
@@ -126,6 +128,7 @@ type Entry = {
     failed: Set<string>;
     /** The seq range this app run has read, through landmarks or in full; null before any. */
     covered: { lo: number; hi: number } | null;
+    loaded: boolean;
     partial: boolean;
     state: SessionResourcesState;
     running: Promise<void> | null;
@@ -141,8 +144,9 @@ function entryFor(sessionId: string): Entry {
             found: new Map(),
             failed: new Set(),
             covered: null,
+            loaded: false,
             partial: false,
-            state: { resources: [], loading: true, partial: false },
+            state: { resources: [], loading: true, loaded: false, partial: false },
             running: null,
             listeners: new Set(),
         };
@@ -166,10 +170,11 @@ function collect(entry: Entry, rows: ResourcePageRow[]) {
 }
 
 function publish(entry: Entry, loading: boolean) {
+    if (!loading) entry.loaded = true;
     const resources = [...entry.found.values()]
         .filter((resource) => resource.kind !== 'read' || !entry.failed.has(resource.callId))
         .sort((a, b) => (b.seq ?? Number.MAX_SAFE_INTEGER) - (a.seq ?? Number.MAX_SAFE_INTEGER) || b.createdAt - a.createdAt);
-    entry.state = { resources, loading, partial: entry.partial };
+    entry.state = { resources, loading, loaded: entry.loaded, partial: entry.partial };
     for (const listener of entry.listeners) listener(entry.state);
 }
 
@@ -254,6 +259,11 @@ async function scan(sessionId: string, source: ResourcePageSource, entry: Entry)
         entry.covered = { lo: range.fromSeq, hi: entry.covered?.hi ?? range.toSeq };
     }
     entry.partial = entry.covered !== null && entry.covered.lo !== 0;
+}
+
+/** Return the latest in-memory resources state without starting a scan. */
+export function peekSessionResources(sessionId: string): SessionResourcesState {
+    return entries.get(sessionId)?.state ?? { resources: [], loading: true, loaded: false, partial: false };
 }
 
 /**

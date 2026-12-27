@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { View, Text, Pressable, Platform, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, Pressable, Platform, ScrollView } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from '@expo/vector-icons';
@@ -1018,9 +1018,7 @@ function SessionInfoContent({
                     )}
                     <Item
                         title={t('sessionInfo.resources')}
-                        detail={resourceCount > 0 ? String(resourceCount) : sessionResources.loading ? undefined : t('sessionResources.none')}
-                        // Not `loading`: that would disable the row while history is still being searched
-                        rightElement={resourceCount === 0 && sessionResources.loading ? <ActivityIndicator size="small" color={theme.colors.textSecondary} style={{ marginRight: 6 }} /> : undefined}
+                        detail={resourceCount > 0 ? String(resourceCount) : sessionResources.loaded ? t('sessionResources.none') : undefined}
                         icon={<Ionicons name="attach-outline" size={29} color="#007AFF" />}
                         onPress={() => router.push(`/session/${session.id}/resources`)}
                     />

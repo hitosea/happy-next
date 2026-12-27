@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NormalizedMessage } from './typesRaw';
-import { messageResources, subscribeSessionResources, type ResourcePageRow, type ResourcePageSource, type SeqRange, type SessionResourcesState } from './sessionResources';
+import { messageResources, peekSessionResources, subscribeSessionResources, type ResourcePageRow, type ResourcePageSource, type SeqRange, type SessionResourcesState } from './sessionResources';
 
 const image = { path: '/tmp/a.png', name: 'a.png', size: 10, image: { width: 1, height: 1 }, thumbnail: true, version: 'v1' };
 const zip = { path: '/tmp/b.zip', name: 'b.zip', size: 10, version: 'v1' };
@@ -112,5 +112,27 @@ describe('subscribeSessionResources', () => {
         const state = await settle('s-viewer', server.source);
         expect(state.resources.map((r) => r.key)).toEqual(['read:c-b', 'read:c-a']);
         expect(state.partial).toBe(false);
+    });
+
+    it('keeps loaded=true across subsequent visits even when a session has zero resources', async () => {
+        expect(peekSessionResources('s-empty').loaded).toBe(false);
+        const server = fakeServer([text('t1', 1)], null);
+        const first = await settle('s-empty', server.source);
+        expect(first.resources).toEqual([]);
+        expect(first.loaded).toBe(true);
+        expect(peekSessionResources('s-empty').loaded).toBe(true);
+
+        const emissions: SessionResourcesState[] = [];
+        await new Promise<void>((resolve) => {
+            const stop = subscribeSessionResources('s-empty', server.source, (next) => {
+                emissions.push(next);
+                if (!next.loading) {
+                    stop();
+                    resolve();
+                }
+            });
+        });
+        expect(emissions.length).toBeGreaterThanOrEqual(2);
+        expect(emissions.every((s) => s.loaded)).toBe(true);
     });
 });
