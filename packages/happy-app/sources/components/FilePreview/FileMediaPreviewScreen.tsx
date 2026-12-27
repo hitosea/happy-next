@@ -25,13 +25,8 @@ import { Modal } from '@/modal';
 import { t } from '@/text';
 import { useSession } from '@/sync/storage';
 import {
+    createSessionFileDownloadRpc,
     sessionBash,
-    sessionOpenFileDownload,
-    sessionReadFileDownloadChunk,
-    sessionCloseFileDownload,
-    machineOpenFileDownload,
-    machineReadFileDownloadChunk,
-    machineCloseFileDownload,
 } from '@/sync/ops';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
 import { formatDisplayFilePath, resolveFileReadTarget } from '@/utils/sessionFileAccess';
@@ -146,17 +141,7 @@ export function FileMediaPreviewScreen({
                 revision: effectiveRevision,
                 compare,
             },
-            externalMachineId
-                ? {
-                      open: (request) => machineOpenFileDownload(externalMachineId, request),
-                      chunk: (token, offset) => machineReadFileDownloadChunk(externalMachineId, token, offset),
-                      close: (token) => machineCloseFileDownload(externalMachineId, token),
-                  }
-                : {
-                      open: (request) => sessionOpenFileDownload(sessionId, request),
-                      chunk: (token, offset) => sessionReadFileDownloadChunk(sessionId, token, offset),
-                      close: (token) => sessionCloseFileDownload(sessionId, token),
-                  },
+            createSessionFileDownloadRpc(sessionId, externalMachineId),
             fileName,
             media.mimeType,
             controller.signal,

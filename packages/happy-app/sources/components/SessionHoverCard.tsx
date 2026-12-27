@@ -14,6 +14,7 @@ import {
 import { Text } from '@/components/StyledText';
 import { Modal } from '@/modal';
 import { sessionSetNotificationsMuted, sessionUpdateSummary } from '@/sync/ops';
+import { gitStatusSync } from '@/sync/gitStatusSync';
 import { Typography } from '@/constants/Typography';
 import {
     storage,
@@ -34,6 +35,7 @@ import { SessionContextMenuPortal } from './SessionContextMenuPortal';
 import { sessionHoverCard, type HoverAnchorRect } from './sessionHoverCardController';
 import { canLocateSessionProject, locateSessionProject } from './sessionProjectLocate';
 import { canArchiveSession } from '@/utils/sessionLifecycle';
+import { isMachineOnline } from '@/utils/machineUtils';
 import { formatScheduleCountdown, getPendingScheduleInfo } from './pendingQueuePanelUtils';
 import { sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
 import { formatNextRunFromIso, formatScheduleSummary } from './scheduledTasks/scheduleDisplay';
@@ -559,7 +561,7 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
                 hasDraft: Boolean(state.drafts[session.id]),
                 nextScheduledAt: state.scheduledSessions[session.id] ?? null,
                 pendingMessages: state.sessionPendingMessages[session.id] ?? EMPTY_PENDING_MESSAGES,
-                gitStatus: state.sessionGitStatus[session.id] ?? null,
+                gitStatus: state.getSessionProjectGitStatus(session.id) ?? state.sessionGitStatus[session.id] ?? null,
                 allScheduledTasks: state.scheduledTasks,
                 scheduledTasksLoaded: state.scheduledTasksLoaded,
                 isPinned: state.sessionAppearance.sessions[session.id]?.pinnedAt !== undefined,
@@ -593,8 +595,16 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
 
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
-    const canOpenRepository = isAdmin && Boolean(session.metadata?.path) && status.isConnected;
+    const canAccessViaDaemon = isOwner && Boolean(machine && isMachineOnline(machine));
+    const canOpenRepository = isAdmin && Boolean(session.metadata?.path) && (status.isConnected || canAccessViaDaemon);
     const encodedSessionId = encodeURIComponent(session.id);
+
+    // Silently refresh stale git status via daemon on hover (zero-wake for hibernated/offline/archived sessions).
+    React.useEffect(() => {
+        if (!session.metadata?.path) return;
+        if (!canAccessViaDaemon && (!status.isConnected || session.hibernated)) return;
+        gitStatusSync.invalidateIfStale(session.id, 15_000);
+    }, [session.id, session.metadata?.path, canAccessViaDaemon, status.isConnected, session.hibernated]);
 
     const [sessionScheduledLoadedId, setSessionScheduledLoadedId] = React.useState<string | null>(null);
     const originScheduledTaskId = session.metadata?.scheduledTask?.taskId;

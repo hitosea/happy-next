@@ -8,7 +8,9 @@ import { Item } from '@/components/Item';
 import { ItemGroup, type ItemGroupHeaderAction } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
-import { useSession, useSessionGitStatus, useIsDataReady, useMachine, useScheduledTasks, storage } from '@/sync/storage';
+import { useSession, useSessionGitStatus, useSessionProjectGitStatus, useIsDataReady, useMachine, useScheduledTasks, storage } from '@/sync/storage';
+import { gitStatusSync } from '@/sync/gitStatusSync';
+import { isMachineOnline } from '@/utils/machineUtils';
 import { compareSubsessions, getSessionParentId } from '@/components/subsessionTree';
 import { formatScheduleSummary } from '@/components/scheduledTasks/scheduleDisplay';
 import { getSessionLinkedScheduledTasks } from '@/utils/scheduledTaskSessions';
@@ -195,7 +197,10 @@ function SessionInfoContent({
     }, [subsessionPartition.hasArchived]);
     const isOwner = !session.accessLevel;
     const isAdmin = isOwner || session.accessLevel === 'admin';
-    const showRepository = isAdmin && !!session.metadata?.path && sessionStatus.isConnected;
+    const machineId = session.metadata?.machineId;
+    const machine = useMachine(machineId ?? '');
+    const canAccessViaDaemon = isOwner && Boolean(machine && isMachineOnline(machine));
+    const showRepository = isAdmin && !!session.metadata?.path && (sessionStatus.isConnected || canAccessViaDaemon);
     const projectSettingsMachineId = session.metadata?.machineId;
     const projectSettingsPath = session.metadata?.worktreeBasePath || session.metadata?.path;
     const canOpenProjectSettings = isAdmin && Boolean(projectSettingsMachineId && session.metadata?.path && projectSettingsPath);
@@ -204,7 +209,15 @@ function SessionInfoContent({
     });
     const sessionResources = useSessionResources(session.id);
     const resourceCount = sessionResources.resources.length;
-    const gitStatus = useSessionGitStatus(session.id);
+    const projectGitStatus = useSessionProjectGitStatus(session.id);
+    const sessionGitStatus = useSessionGitStatus(session.id);
+    const gitStatus = projectGitStatus ?? sessionGitStatus;
+
+    React.useEffect(() => {
+        if (!showRepository) return;
+        if (!canAccessViaDaemon && session.hibernated) return;
+        gitStatusSync.invalidateIfStale(session.id, 15_000);
+    }, [session.id, showRepository, canAccessViaDaemon, session.hibernated]);
     const isSharedSession = !isOwner;
     const localModelDisplay = React.useMemo(() => resolveLocalModelDisplay(session.modelMode), [session.modelMode]);
     const modelDisplay = React.useMemo(() => {
@@ -228,8 +241,6 @@ function SessionInfoContent({
     const geminiSessionId = session.metadata?.flavor === 'gemini' ? session.id : undefined;
     
     // The machine's daemon runs a newer CLI than this session: the session can restart on it
-    const machineId = session.metadata?.machineId;
-    const machine = useMachine(machineId ?? '');
     const isUpgradeAvailable = !!getSessionCliUpgrade(session.metadata?.version, machine);
     const scheduledTaskMeta = session.metadata?.scheduledTask;
     const allScheduledTasks = useScheduledTasks();

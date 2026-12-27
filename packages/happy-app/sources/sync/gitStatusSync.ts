@@ -4,7 +4,8 @@
  */
 
 import { InvalidateSync } from '@/utils/sync';
-import { sessionBash } from './ops';
+import { machineBash, sessionBash } from './ops';
+import { canUseSessionDaemon } from './sessionDaemonRouting';
 import { GitStatus, Session } from './storageTypes';
 import { storage, getSession } from './storage';
 import { parseStatusSummary, getStatusCounts, isDirty } from './git-parsers/parseStatus';
@@ -24,10 +25,10 @@ export class GitStatusSync {
     private sessionToProjectKey = new Map<string, string>();
     // Reverse index for fast lookup of live session by project key
     private projectToSessionIds = new Map<string, Set<string>>();
-    // Limit concurrent git status fetches to avoid shell request bursts
-    private inFlightFetches = 0;
-    private fetchWaiters: Array<() => void> = [];
-    private readonly maxConcurrentFetches = 3;
+    // Limit concurrent git status fetches per machine to avoid shell request bursts
+    private inFlightFetchesByMachine = new Map<string, number>();
+    private fetchWaitersByMachine = new Map<string, Array<() => void>>();
+    private readonly maxConcurrentFetchesPerMachine = 3;
     // Debounced retry timers for transient RPC/network failures
     private retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     // Automatic retry attempts per project (for transient failures)
@@ -139,19 +140,34 @@ export class GitStatusSync {
         return selectPreferredGitStatusSession(candidates, projectKey);
     }
 
-    private async withFetchSlot<T>(task: () => Promise<T>): Promise<T> {
-        if (this.inFlightFetches >= this.maxConcurrentFetches) {
+    private async withFetchSlot<T>(machineKey: string, task: () => Promise<T>): Promise<T> {
+        const current = this.inFlightFetchesByMachine.get(machineKey) ?? 0;
+        if (current >= this.maxConcurrentFetchesPerMachine) {
             await new Promise<void>((resolve) => {
-                this.fetchWaiters.push(resolve);
+                let waiters = this.fetchWaitersByMachine.get(machineKey);
+                if (!waiters) {
+                    waiters = [];
+                    this.fetchWaitersByMachine.set(machineKey, waiters);
+                }
+                waiters.push(resolve);
             });
         }
 
-        this.inFlightFetches++;
+        this.inFlightFetchesByMachine.set(machineKey, (this.inFlightFetchesByMachine.get(machineKey) ?? 0) + 1);
         try {
             return await task();
         } finally {
-            this.inFlightFetches = Math.max(0, this.inFlightFetches - 1);
-            const next = this.fetchWaiters.shift();
+            const nextCount = Math.max(0, (this.inFlightFetchesByMachine.get(machineKey) ?? 1) - 1);
+            if (nextCount === 0) {
+                this.inFlightFetchesByMachine.delete(machineKey);
+            } else {
+                this.inFlightFetchesByMachine.set(machineKey, nextCount);
+            }
+            const waiters = this.fetchWaitersByMachine.get(machineKey);
+            const next = waiters?.shift();
+            if (waiters && waiters.length === 0) {
+                this.fetchWaitersByMachine.delete(machineKey);
+            }
             if (next) {
                 next();
             }
@@ -297,6 +313,18 @@ export class GitStatusSync {
         return text.includes('rpc method not available');
     }
 
+    private isMissingDirectoryResult(result: {
+        stdout?: string;
+        stderr?: string;
+        error?: string;
+    }): boolean {
+        if (result.stdout && result.stdout.trim().length > 0) {
+            return false;
+        }
+        const text = this.getGitErrorText(result);
+        return text.includes('enoent') || text.includes('no such file or directory');
+    }
+
     /**
      * Get or create git status sync for a session (creates project-based sync)
      */
@@ -356,16 +384,49 @@ export class GitStatusSync {
     }
 
     /**
-     * Invalidate git status for multiple sessions (deduped by project key)
+     * Invalidate git status for a session only when it has not been fetched recently.
+     * Ideal for hover cards and info views that want fresh status without redundant bursts.
+     */
+    invalidateIfStale(sessionId: string, maxAgeMs: number = 15_000): void {
+        const currentProjectKey = this.getProjectKeyForSession(sessionId);
+        if (currentProjectKey) {
+            this.linkSessionToProject(sessionId, currentProjectKey);
+        }
+
+        const projectKey = currentProjectKey || this.sessionToProjectKey.get(sessionId);
+        if (!projectKey) {
+            return;
+        }
+
+        const lastFetch = this.lastFetchCompletedAt.get(projectKey);
+        if (lastFetch && Date.now() - lastFetch < maxAgeMs) {
+            return;
+        }
+
+        this.invalidate(sessionId);
+    }
+
+    /**
+     * Invalidate git status for multiple sessions (deduped by project key).
+     * Links all sessions to their projects so siblings receive updates, while only
+     * bulk-polling projects that have at least one active (including hibernated) session
+     * to avoid flooding daemons with dozens of old archived/offline projects on reconnect.
      */
     invalidateForSessions(sessionIds: string[]): void {
-        const seenProjectKeys = new Set<string>();
+        const state = storage.getState();
+        const projectsToRefresh = new Map<string, string>();
         for (const sessionId of sessionIds) {
             const projectKey = this.getProjectKeyForSession(sessionId);
-            if (!projectKey || seenProjectKeys.has(projectKey)) {
+            if (!projectKey) {
                 continue;
             }
-            seenProjectKeys.add(projectKey);
+            this.linkSessionToProject(sessionId, projectKey);
+            const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
+            if (session?.active && !projectsToRefresh.has(projectKey)) {
+                projectsToRefresh.set(projectKey, sessionId);
+            }
+        }
+        for (const sessionId of projectsToRefresh.values()) {
             this.invalidate(sessionId);
         }
     }
@@ -410,36 +471,86 @@ export class GitStatusSync {
     }
 
     /**
-     * Fetch git status for a project using any session in that project
+     * Fetch git status for a project, preferring the machine daemon so hibernated, offline,
+     * and archived sessions can refresh without waking a session CLI process.
      */
     private async fetchGitStatusForProject(projectKey: string): Promise<void> {
+        const machineKey = projectKey.slice(0, projectKey.indexOf(':')) || '__unknown__';
         try {
-            await this.withFetchSlot(async () => {
+            await this.withFetchSlot(machineKey, async () => {
                 const liveSession = this.getLiveSessionForProject(projectKey);
                 if (!liveSession) {
                     return;
                 }
                 const { sessionId: targetSessionId, session: targetSession } = liveSession;
-                // Do not wake hibernated CLI processes just for background git status polling
-                if (targetSession.hibernated) {
-                    return;
-                }
                 const metadata = targetSession.metadata;
                 if (!metadata?.path) {
                     this.unlinkSession(targetSessionId);
                     return;
                 }
 
-                if (!sync.getSessionDataKey(targetSessionId)) {
-                    return;
+                let state = storage.getState();
+                let ownSession = state.sessions[targetSessionId] ?? null;
+                if (
+                    ownSession &&
+                    !ownSession.accessLevel &&
+                    metadata.machineId &&
+                    (!state.machines?.[metadata.machineId] || !sync.encryption?.getMachineEncryption(metadata.machineId)) &&
+                    typeof sync.ensureMachineReady === 'function'
+                ) {
+                    await sync.ensureMachineReady(metadata.machineId).catch(() => false);
+                    state = storage.getState();
+                    ownSession = state.sessions[targetSessionId] ?? ownSession;
                 }
+                const machine = metadata.machineId ? (state.machines?.[metadata.machineId] ?? null) : null;
+                const daemonMachineId = canUseSessionDaemon({
+                    session: ownSession,
+                    machine,
+                    hasMachineEncryption: Boolean(
+                        metadata.machineId && sync.encryption?.getMachineEncryption(metadata.machineId)
+                    ),
+                });
+
+                if (!daemonMachineId) {
+                    // Never wake hibernated CLI processes or hammer offline sessions when daemon isn't available
+                    if (targetSession.hibernated || !targetSession.active) {
+                        this.clearRetryState(projectKey);
+                        return;
+                    }
+                    if (!sync.getSessionDataKey(targetSessionId)) {
+                        return;
+                    }
+                }
+
+                const runGitCommand = (command: string, cwd: string) =>
+                    daemonMachineId
+                        ? machineBash(daemonMachineId, command, cwd, GitStatusSync.COMBINED_GIT_TIMEOUT)
+                        : sessionBash(targetSessionId, {
+                            command,
+                            cwd,
+                            timeout: GitStatusSync.COMBINED_GIT_TIMEOUT,
+                        });
+
+                const shouldScheduleRetry = (): boolean => {
+                    if (daemonMachineId) {
+                        const latestMachine = storage.getState().machines?.[daemonMachineId];
+                        return Boolean(latestMachine?.active);
+                    }
+                    const latestState = storage.getState();
+                    const latestSession = latestState.sessions[targetSessionId] ?? latestState.sharedSessions[targetSessionId];
+                    return Boolean(latestSession?.active && !latestSession.hibernated);
+                };
 
                 // Multi-repo workspace: aggregate git status across all repos
                 const workspaceRepos = getWorkspaceRepos(metadata);
                 if (workspaceRepos.length > 0) {
-                    const aggregated = await this.fetchMultiRepoGitStatus(targetSessionId, workspaceRepos);
+                    const aggregated = await this.fetchMultiRepoGitStatus(runGitCommand, workspaceRepos);
                     if (aggregated === 'retry') {
-                        this.scheduleRetry(projectKey);
+                        if (shouldScheduleRetry()) {
+                            this.scheduleRetry(projectKey);
+                        } else {
+                            this.clearRetryState(projectKey);
+                        }
                         return;
                     }
                     storage.getState().applyGitStatus(targetSessionId, aggregated);
@@ -455,22 +566,30 @@ export class GitStatusSync {
                 // Single-repo path: run all git commands in a single shell call
                 // to reduce RPC overhead (4 calls → 1 call).
                 const combinedCommand = this.buildCombinedGitCommand();
-
-                const result = await sessionBash(targetSessionId, {
-                    command: combinedCommand,
-                    cwd: metadata.path,
-                    timeout: GitStatusSync.COMBINED_GIT_TIMEOUT
-                });
+                const result = await runGitCommand(combinedCommand, metadata.path);
 
                 if (!result.success || result.exitCode !== 0) {
                     if (this.isNotGitRepositoryResult(result)) {
                         this.handleNotGitRepository(projectKey, targetSessionId, metadata);
                         return;
                     }
+                    if (this.isMissingDirectoryResult(result)) {
+                        storage.getState().applyGitStatus(targetSessionId, null);
+                        if (metadata.machineId && metadata.path) {
+                            const targetProjectKey = createProjectKey(metadata.machineId, metadata.path);
+                            projectManager.updateProjectGitStatus(targetProjectKey, null);
+                        }
+                        this.clearRetryState(projectKey);
+                        return;
+                    }
                     if (!this.isRpcNotAvailable(result)) {
                         console.warn('Transient git status failure, keeping previous status:', result.error || result.stderr);
                     }
-                    this.scheduleRetry(projectKey);
+                    if (shouldScheduleRetry()) {
+                        this.scheduleRetry(projectKey);
+                    } else {
+                        this.clearRetryState(projectKey);
+                    }
                     return;
                 }
 
@@ -478,7 +597,11 @@ export class GitStatusSync {
                 const sections = result.stdout.split(GitStatusSync.GIT_SECTION_DELIMITER);
                 if (sections.length !== GitStatusSync.EXPECTED_SECTION_COUNT) {
                     console.warn('Unexpected git combined output format, retrying');
-                    this.scheduleRetry(projectKey);
+                    if (shouldScheduleRetry()) {
+                        this.scheduleRetry(projectKey);
+                    } else {
+                        this.clearRetryState(projectKey);
+                    }
                     return;
                 }
 
@@ -512,7 +635,13 @@ export class GitStatusSync {
      * Returns aggregated GitStatus, or 'retry' on transient failure.
      */
     private async fetchMultiRepoGitStatus(
-        sessionId: string,
+        runGitCommand: (command: string, cwd: string) => Promise<{
+            success: boolean;
+            stdout: string;
+            stderr: string;
+            exitCode: number;
+            error?: string;
+        }>,
         repos: WorkspaceRepo[],
     ): Promise<GitStatus | 'retry'> {
         const statuses: GitStatus[] = [];
@@ -521,16 +650,12 @@ export class GitStatusSync {
         const repoResults = await Promise.all(repos.map(repo => {
             const repoPath = shellEscape(repo.path);
             const gitPrefix = `git -C ${repoPath}`;
-            return sessionBash(sessionId, {
-                command: this.buildCombinedGitCommand(gitPrefix),
-                cwd: '/',
-                timeout: GitStatusSync.COMBINED_GIT_TIMEOUT,
-            });
+            return runGitCommand(this.buildCombinedGitCommand(gitPrefix), '/');
         }));
 
         for (const result of repoResults) {
             if (!result.success || result.exitCode !== 0) {
-                if (this.isNotGitRepositoryResult(result)) continue;
+                if (this.isNotGitRepositoryResult(result) || this.isMissingDirectoryResult(result)) continue;
                 return 'retry';
             }
 

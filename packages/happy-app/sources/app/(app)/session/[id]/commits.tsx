@@ -91,7 +91,8 @@ export default function CommitsScreen() {
     const statusRepoPath = workspaceRepos.length > 1 ? null : (workspaceRepos[0]?.path || sessionPath);
     const cachedDiffStats = React.useCallback((cwd: string | null) => {
         if (!statusRepoPath || cwd !== statusRepoPath) return null;
-        const status = storage.getState().sessionGitStatus[sessionId];
+        const state = storage.getState();
+        const status = state.getSessionProjectGitStatus(sessionId) ?? state.sessionGitStatus[sessionId];
         if (!status || (status.linesAdded === 0 && status.linesRemoved === 0)) return null;
         return { insertions: status.linesAdded, deletions: status.linesRemoved };
     }, [statusRepoPath, sessionId]);

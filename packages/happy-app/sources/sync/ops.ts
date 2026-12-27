@@ -33,6 +33,140 @@ import {
 } from 'happy-wire';
 import type { AgentChoice, QoderBuild } from '@/utils/agentChoice';
 import { buildAppendSystemPrompt } from './prompt/systemPrompt';
+import {
+    canUseSessionDaemon,
+    resolveSessionPathForDaemon,
+    shouldFallbackFromDaemonRpc,
+} from './sessionDaemonRouting';
+
+export interface SessionDaemonContext {
+    machineId: string | null;
+    sessionPath: string | null;
+    session: { active: boolean; hibernated?: boolean; accessLevel?: 'view' | 'edit' | 'admin' } | null;
+}
+
+/**
+ * Resolve whether an owner session can route lightweight filesystem/git RPCs through its
+ * machine daemon without touching (or waking) the session's own CLI process.
+ * On cold loads / deep-links, waits for `machinesSync` if the machine record or encryption
+ * key is not yet in memory so we do not prematurely fall back to `sessionRPC`.
+ */
+export async function resolveSessionDaemonContext(sessionId: string): Promise<SessionDaemonContext> {
+    let state = storage.getState();
+    let ownSession = state.sessions[sessionId] ?? null;
+    let session = ownSession ?? state.sharedSessions[sessionId] ?? null;
+    const sessionPath = session?.metadata?.path ?? null;
+    if (!ownSession || ownSession.accessLevel) {
+        return { machineId: null, sessionPath, session };
+    }
+    const rawMachineId = ownSession.metadata?.machineId;
+    if (
+        rawMachineId &&
+        (!state.machines?.[rawMachineId] || !sync.encryption?.getMachineEncryption(rawMachineId)) &&
+        typeof sync.ensureMachineReady === 'function'
+    ) {
+        await sync.ensureMachineReady(rawMachineId).catch(() => false);
+        state = storage.getState();
+        ownSession = state.sessions[sessionId] ?? ownSession;
+    }
+    const machine = rawMachineId ? (state.machines?.[rawMachineId] ?? null) : null;
+    const hasMachineEncryption = Boolean(rawMachineId && sync.encryption?.getMachineEncryption(rawMachineId));
+    const machineId = canUseSessionDaemon({
+        session: ownSession,
+        machine,
+        hasMachineEncryption,
+    });
+    return { machineId, sessionPath: ownSession?.metadata?.path ?? sessionPath, session: ownSession };
+}
+
+function canFallbackToSessionRpc(ctx: SessionDaemonContext): boolean {
+    if (!ctx.session || ctx.session.accessLevel) {
+        return true;
+    }
+    return Boolean(ctx.session.active && !ctx.session.hibernated);
+}
+
+export function createSessionFilePreviewRpc(sessionId: string, preferredMachineId?: string | null) {
+    let activeMachineId: string | null = preferredMachineId ?? null;
+    return {
+        open: async (request: OpenFilePreviewRequest): Promise<OpenFilePreviewResponse> => {
+            if (preferredMachineId) {
+                activeMachineId = preferredMachineId;
+                return machineOpenFilePreview(preferredMachineId, request);
+            }
+            const ctx = await resolveSessionDaemonContext(sessionId);
+            const resolvedRepoPath = resolveSessionPathForDaemon(request.repoPath, ctx.sessionPath);
+            if (ctx.machineId && resolvedRepoPath) {
+                try {
+                    const response = await machineOpenFilePreview(ctx.machineId, {
+                        ...request,
+                        repoPath: resolvedRepoPath,
+                    });
+                    if (typeof response?.success === 'boolean') {
+                        activeMachineId = ctx.machineId;
+                        return response;
+                    }
+                } catch (error) {
+                    if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                        throw error;
+                    }
+                }
+            }
+            if (!canFallbackToSessionRpc(ctx)) {
+                return { success: false, code: 'unavailable', error: 'Machine daemon is offline' };
+            }
+            activeMachineId = null;
+            return sessionOpenFilePreview(sessionId, request);
+        },
+        chunk: (token: string, offset: number) => activeMachineId
+            ? machineReadFilePreviewChunk(activeMachineId, token, offset)
+            : sessionReadFilePreviewChunk(sessionId, token, offset),
+        close: (token: string) => activeMachineId
+            ? machineCloseFilePreview(activeMachineId, token)
+            : sessionCloseFilePreview(sessionId, token),
+    };
+}
+
+export function createSessionFileDownloadRpc(sessionId: string, preferredMachineId?: string | null) {
+    let activeMachineId: string | null = preferredMachineId ?? null;
+    return {
+        open: async (request: OpenFileDownloadRequest): Promise<OpenFileDownloadResponse> => {
+            if (preferredMachineId) {
+                activeMachineId = preferredMachineId;
+                return machineOpenFileDownload(preferredMachineId, request);
+            }
+            const ctx = await resolveSessionDaemonContext(sessionId);
+            const resolvedRepoPath = resolveSessionPathForDaemon(request.repoPath, ctx.sessionPath);
+            if (ctx.machineId && resolvedRepoPath) {
+                try {
+                    const response = await machineOpenFileDownload(ctx.machineId, {
+                        ...request,
+                        repoPath: resolvedRepoPath,
+                    });
+                    if (typeof response?.success === 'boolean') {
+                        activeMachineId = ctx.machineId;
+                        return response;
+                    }
+                } catch (error) {
+                    if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                        throw error;
+                    }
+                }
+            }
+            if (!canFallbackToSessionRpc(ctx)) {
+                return { success: false, code: 'unavailable', error: 'Machine daemon is offline' };
+            }
+            activeMachineId = null;
+            return sessionOpenFileDownload(sessionId, request);
+        },
+        chunk: (token: string, offset: number) => activeMachineId
+            ? machineReadFileDownloadChunk(activeMachineId, token, offset)
+            : sessionReadFileDownloadChunk(sessionId, token, offset),
+        close: (token: string) => activeMachineId
+            ? machineCloseFileDownload(activeMachineId, token)
+            : sessionCloseFileDownload(sessionId, token),
+    };
+}
 
 export async function sessionOpenFileDownload(sessionId: string, request: OpenFileDownloadRequest) {
     return apiSocket.sessionRPC<OpenFileDownloadResponse, OpenFileDownloadRequest>(sessionId, 'openFileDownload', request, 65000);
@@ -758,34 +892,43 @@ export async function machineGetCodexSessionPreview(
 export async function machineBash(
     machineId: string,
     command: string,
-    cwd: string
+    cwd: string,
+    timeout?: number
 ): Promise<{
     success: boolean;
     stdout: string;
     stderr: string;
     exitCode: number;
+    error?: string;
 }> {
     try {
+        const rpcTimeout = (timeout || 30000) + 5000;
+        const payload = timeout !== undefined ? { command, cwd, timeout } : { command, cwd };
         const result = await apiSocket.machineRPC<{
             success: boolean;
             stdout: string;
             stderr: string;
             exitCode: number;
+            error?: string;
         }, {
             command: string;
             cwd: string;
+            timeout?: number;
         }>(
             machineId,
             'bash',
-            { command, cwd }
+            payload,
+            rpcTimeout
         );
         return result;
     } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
         return {
             success: false,
             stdout: '',
-            stderr: error instanceof Error ? error.message : 'Unknown error',
-            exitCode: -1
+            stderr: message,
+            exitCode: -1,
+            error: message
         };
     }
 }
@@ -1156,12 +1299,41 @@ export async function sessionSwitch(sessionId: string, to: 'remote' | 'local'): 
 }
 
 /**
- * Execute a bash command in the session
+ * Execute a bash command in the session (prefers the machine daemon for owner sessions so
+ * hibernated/offline/archived sessions run without waking a session CLI process).
  */
 export async function sessionBash(sessionId: string, request: SessionBashRequest): Promise<SessionBashResponse> {
     try {
         // RPC timeout = command timeout + 5s buffer for network round-trip
         const rpcTimeout = (request.timeout || 30000) + 5000;
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedCwd = resolveSessionPathForDaemon(request.cwd, ctx.sessionPath);
+        if (ctx.machineId && resolvedCwd) {
+            try {
+                const response = await apiSocket.machineRPC<SessionBashResponse, SessionBashRequest>(
+                    ctx.machineId,
+                    'bash',
+                    { ...request, cwd: resolvedCwd },
+                    rpcTimeout
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return {
+                success: false,
+                stdout: '',
+                stderr: 'Machine daemon is offline',
+                exitCode: -1,
+                error: 'Machine daemon is offline'
+            };
+        }
         const response = await apiSocket.sessionRPC<SessionBashResponse, SessionBashRequest>(
             sessionId,
             'bash',
@@ -1181,10 +1353,31 @@ export async function sessionBash(sessionId: string, request: SessionBashRequest
 }
 
 /**
- * Read a file from the session
+ * Read a file from the session (prefers the machine daemon for owner sessions).
  */
 export async function sessionReadFile(sessionId: string, path: string): Promise<SessionReadFileResponse> {
     try {
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedPath = resolveSessionPathForDaemon(path, ctx.sessionPath);
+        if (ctx.machineId && resolvedPath) {
+            try {
+                const response = await apiSocket.machineRPC<SessionReadFileResponse, SessionReadFileRequest>(
+                    ctx.machineId,
+                    'readFile',
+                    { path: resolvedPath }
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return { success: false, error: 'Machine daemon is offline' };
+        }
         const request: SessionReadFileRequest = { path };
         const response = await apiSocket.sessionRPC<SessionReadFileResponse, SessionReadFileRequest>(
             sessionId,
@@ -1221,7 +1414,7 @@ export async function machineReadFile(machineId: string, path: string): Promise<
 }
 
 /**
- * Write a file to the session
+ * Write a file to the session (prefers the machine daemon for owner sessions).
  */
 export async function sessionWriteFile(
     sessionId: string,
@@ -1230,6 +1423,27 @@ export async function sessionWriteFile(
     expectedHash?: string | null
 ): Promise<SessionWriteFileResponse> {
     try {
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedPath = resolveSessionPathForDaemon(path, ctx.sessionPath);
+        if (ctx.machineId && resolvedPath) {
+            try {
+                const response = await apiSocket.machineRPC<SessionWriteFileResponse, SessionWriteFileRequest>(
+                    ctx.machineId,
+                    'writeFile',
+                    { path: resolvedPath, content, expectedHash }
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return { success: false, error: 'Machine daemon is offline' };
+        }
         const request: SessionWriteFileRequest = { path, content, expectedHash };
         const response = await apiSocket.sessionRPC<SessionWriteFileResponse, SessionWriteFileRequest>(
             sessionId,
@@ -1246,10 +1460,31 @@ export async function sessionWriteFile(
 }
 
 /**
- * List directory contents in the session
+ * List directory contents in the session (prefers the machine daemon for owner sessions).
  */
 export async function sessionListDirectory(sessionId: string, path: string): Promise<SessionListDirectoryResponse> {
     try {
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedPath = resolveSessionPathForDaemon(path, ctx.sessionPath);
+        if (ctx.machineId && resolvedPath) {
+            try {
+                const response = await apiSocket.machineRPC<SessionListDirectoryResponse, SessionListDirectoryRequest>(
+                    ctx.machineId,
+                    'listDirectory',
+                    { path: resolvedPath }
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return { success: false, error: 'Machine daemon is offline' };
+        }
         const request: SessionListDirectoryRequest = { path };
         const response = await apiSocket.sessionRPC<SessionListDirectoryResponse, SessionListDirectoryRequest>(
             sessionId,
@@ -1266,7 +1501,7 @@ export async function sessionListDirectory(sessionId: string, path: string): Pro
 }
 
 /**
- * Get directory tree from the session
+ * Get directory tree from the session (prefers the machine daemon for owner sessions).
  */
 export async function sessionGetDirectoryTree(
     sessionId: string,
@@ -1274,6 +1509,27 @@ export async function sessionGetDirectoryTree(
     maxDepth: number
 ): Promise<SessionGetDirectoryTreeResponse> {
     try {
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedPath = resolveSessionPathForDaemon(path, ctx.sessionPath);
+        if (ctx.machineId && resolvedPath) {
+            try {
+                const response = await apiSocket.machineRPC<SessionGetDirectoryTreeResponse, SessionGetDirectoryTreeRequest>(
+                    ctx.machineId,
+                    'getDirectoryTree',
+                    { path: resolvedPath, maxDepth }
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return { success: false, error: 'Machine daemon is offline' };
+        }
         const request: SessionGetDirectoryTreeRequest = { path, maxDepth };
         const response = await apiSocket.sessionRPC<SessionGetDirectoryTreeResponse, SessionGetDirectoryTreeRequest>(
             sessionId,
@@ -1290,7 +1546,7 @@ export async function sessionGetDirectoryTree(
 }
 
 /**
- * Run ripgrep in the session
+ * Run ripgrep in the session (prefers the machine daemon for owner sessions).
  */
 export async function sessionRipgrep(
     sessionId: string,
@@ -1298,6 +1554,27 @@ export async function sessionRipgrep(
     cwd?: string
 ): Promise<SessionRipgrepResponse> {
     try {
+        const ctx = await resolveSessionDaemonContext(sessionId);
+        const resolvedCwd = resolveSessionPathForDaemon(cwd, ctx.sessionPath);
+        if (ctx.machineId && resolvedCwd) {
+            try {
+                const response = await apiSocket.machineRPC<SessionRipgrepResponse, SessionRipgrepRequest>(
+                    ctx.machineId,
+                    'ripgrep',
+                    { args, cwd: resolvedCwd }
+                );
+                if (typeof response?.success === 'boolean') {
+                    return response;
+                }
+            } catch (error) {
+                if (!shouldFallbackFromDaemonRpc(error, ctx.session)) {
+                    throw error;
+                }
+            }
+        }
+        if (!canFallbackToSessionRpc(ctx)) {
+            return { success: false, error: 'Machine daemon is offline' };
+        }
         const request: SessionRipgrepRequest = { args, cwd };
         const response = await apiSocket.sessionRPC<SessionRipgrepResponse, SessionRipgrepRequest>(
             sessionId,

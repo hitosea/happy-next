@@ -6,12 +6,7 @@ import type { OpenFileDownloadRequest } from 'happy-wire';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import {
-    sessionOpenFileDownload,
-    sessionReadFileDownloadChunk,
-    sessionCloseFileDownload,
-    machineOpenFileDownload,
-    machineReadFileDownloadChunk,
-    machineCloseFileDownload,
+    createSessionFileDownloadRpc,
 } from '@/sync/ops';
 import { downloadFile, downloadFileName, type DownloadMetadata, type DownloadProgress, type DownloadSink } from './downloadFile';
 import { FilePreviewLoadError, type LoadedFilePreview } from './loadFilePreview';
@@ -23,15 +18,13 @@ export function useFileDownload(
     cached?: LoadedFilePreview | null,
     machineId?: string | null
 ) {
-    const download = React.useCallback((signal: AbortSignal, sink: DownloadSink, onProgress: (progress: DownloadProgress) => void) => downloadFile(request, machineId ? {
-        open: (input) => machineOpenFileDownload(machineId, input),
-        chunk: (token, offset) => machineReadFileDownloadChunk(machineId, token, offset),
-        close: (token) => machineCloseFileDownload(machineId, token),
-    } : {
-        open: (input) => sessionOpenFileDownload(sessionId, input),
-        chunk: (token, offset) => sessionReadFileDownloadChunk(sessionId, token, offset),
-        close: (token) => sessionCloseFileDownload(sessionId, token),
-    }, signal, sink, onProgress), [sessionId, machineId, request]);
+    const download = React.useCallback((signal: AbortSignal, sink: DownloadSink, onProgress: (progress: DownloadProgress) => void) => downloadFile(
+        request,
+        createSessionFileDownloadRpc(sessionId, machineId),
+        signal,
+        sink,
+        onProgress,
+    ), [sessionId, machineId, request]);
     const resetKey = [sessionId, machineId ?? '', request.path, request.repoPath, request.version, request.revision, request.compare].join('\0');
     return useDownloadAndShare(resetKey, download, cached);
 }

@@ -856,6 +856,21 @@ class Sync {
         return !!this.encryption?.getSessionEncryption(sessionId);
     }
 
+    /**
+     * Ensure a machine's metadata and encryption key are loaded in memory before deciding
+     * whether a session RPC can route through its daemon. Prevents cold-load / deep-link
+     * routes from prematurely falling back to `sessionRPC` (and waking hibernated sessions)
+     * while `machinesSync` is still bootstrapping.
+     */
+    ensureMachineReady = async (machineId: string): Promise<boolean> => {
+        if (storage.getState().machines[machineId] && this.encryption?.getMachineEncryption(machineId)) {
+            return true;
+        }
+        this.machinesSync.invalidate();
+        await this.machinesSync.awaitQueue();
+        return Boolean(storage.getState().machines[machineId] && this.encryption?.getMachineEncryption(machineId));
+    }
+
     onSessionVisible = (sessionId: string, userInitiated: boolean = false) => {
         // When user navigates into a session, decide between a full bootstrap and an
         // incremental catch-up. If the message list is already loaded in memory and we
@@ -6306,12 +6321,21 @@ class Sync {
             // Update machine's active status and lastActiveAt
             const machine = storage.getState().machines[updateData.id];
             if (machine) {
+                const becameOnline = !machine.active && updateData.active;
                 const updatedMachine: Machine = {
                     ...machine,
                     active: updateData.active,
                     activeAt: updateData.activeAt
                 };
                 storage.getState().applyMachines([updatedMachine]);
+                if (becameOnline) {
+                    const sessionIds = Object.values(storage.getState().sessions)
+                        .filter((s) => s.active && s.metadata?.machineId === updateData.id)
+                        .map((s) => s.id);
+                    if (sessionIds.length > 0) {
+                        gitStatusSync.invalidateForSessions(sessionIds);
+                    }
+                }
             } else if (updateData.active) {
                 // Machine not in store yet (e.g. just registered) — re-fetch all machines
                 this.machinesSync.invalidate();

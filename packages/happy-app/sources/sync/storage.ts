@@ -1535,12 +1535,20 @@ export const storage = create<StorageState>()((set, get) => {
             // Update project git status as well
             projectManager.updateSessionProjectGitStatus(sessionId, status);
 
+            const nextSessionGitStatus: Record<string, GitStatus | null> = {
+                ...state.sessionGitStatus,
+                [sessionId]: status,
+            };
+            const project = projectManager.getProjectForSession(sessionId);
+            if (project) {
+                for (const siblingId of project.sessionIds) {
+                    nextSessionGitStatus[siblingId] = status;
+                }
+            }
+
             return {
                 ...state,
-                sessionGitStatus: {
-                    ...state.sessionGitStatus,
-                    [sessionId]: status
-                }
+                sessionGitStatus: nextSessionGitStatus,
             };
         }),
         applyNativeUpdateStatus: (status: { available: boolean; updateUrl?: string } | null) => set((state) => ({

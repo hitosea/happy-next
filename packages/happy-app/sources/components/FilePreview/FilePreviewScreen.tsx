@@ -30,13 +30,8 @@ import { Modal } from '@/modal';
 import { t } from '@/text';
 import { useSession } from '@/sync/storage';
 import {
+    createSessionFilePreviewRpc,
     sessionBash,
-    sessionOpenFilePreview,
-    sessionReadFilePreviewChunk,
-    sessionCloseFilePreview,
-    machineOpenFilePreview,
-    machineReadFilePreviewChunk,
-    machineCloseFilePreview,
 } from '@/sync/ops';
 import { getWorkspaceRepos } from '@/utils/workspaceRepos';
 import { formatDisplayFilePath, resolveFileReadTarget } from '@/utils/sessionFileAccess';
@@ -157,31 +152,7 @@ export function FilePreviewScreen({ filePath }: { filePath: string }) {
                 revision: effectiveRevision,
                 compare,
             },
-            externalMachineId
-                ? {
-                      open: (request) =>
-                          machineOpenFilePreview(externalMachineId, request),
-                      chunk: (token, offset) =>
-                          machineReadFilePreviewChunk(
-                              externalMachineId,
-                              token,
-                              offset
-                          ),
-                      close: (token) =>
-                          machineCloseFilePreview(externalMachineId, token),
-                  }
-                : {
-                      open: (request) =>
-                          sessionOpenFilePreview(sessionId, request),
-                      chunk: (token, offset) =>
-                          sessionReadFilePreviewChunk(
-                              sessionId,
-                              token,
-                              offset
-                          ),
-                      close: (token) =>
-                          sessionCloseFilePreview(sessionId, token),
-                  },
+            createSessionFilePreviewRpc(sessionId, externalMachineId),
             controller.signal
         )
             .then((result) => {
