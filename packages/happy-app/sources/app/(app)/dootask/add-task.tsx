@@ -1,20 +1,18 @@
 import * as React from 'react';
-import { View, Text, ScrollView, TextInput, Pressable, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native';
+import { View, Text, ScrollView, TextInput, Pressable, ActivityIndicator, Platform } from 'react-native';
 import { DatePickerSheet } from '@/components/dootask/DatePickerSheet';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
-import { useHeaderHeight } from '@react-navigation/elements';
-import Constants from 'expo-constants';
-import { isRunningOnMac } from '@/utils/platform';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import { showToast } from '@/components/Toast';
 import { Switch } from '@/components/Switch';
 import { layout } from '@/components/layout';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { ItemGroup } from '@/components/ItemGroup';
 import { storage, useDootaskProfile, useDootaskProjects, useDootaskLastSelection, useDootaskPriorities, useDootaskColumns } from '@/sync/storage';
 import {
@@ -151,8 +149,6 @@ const InlinePicker = React.memo(<T extends { id: number; name: string }>({
 export default React.memo(function AddTaskPage() {
     const router = useRouter();
     const { theme } = useUnistyles();
-    const headerHeight = useHeaderHeight();
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const safeArea = useSafeAreaInsets();
     const profile = useDootaskProfile();
     const projects = useDootaskProjects();
@@ -348,16 +344,10 @@ export default React.memo(function AddTaskPage() {
     const noProjects = projects.length === 0;
 
     return (
-        <KeyboardAvoidingView
-            enabled={!useNativeKeyboardInsets}
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? Constants.statusBarHeight + headerHeight : 0}
-        >
+        <AppKeyboardAvoidingView style={styles.container}>
             <ScrollView
                 style={styles.scrollView}
                 contentInsetAdjustmentBehavior="automatic"
-                automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: safeArea.bottom + 24 }]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -639,7 +629,7 @@ export default React.memo(function AddTaskPage() {
                     title={activePickerField === 'start' ? t('dootask.setStartTime') : t('dootask.setEndTime')}
                 />
             )}
-        </KeyboardAvoidingView>
+        </AppKeyboardAvoidingView>
     );
 });
 

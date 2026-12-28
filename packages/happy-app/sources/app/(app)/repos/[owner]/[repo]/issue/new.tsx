@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { View, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
-import { isRunningOnMac } from '@/utils/platform';
+import { View, ScrollView, TextInput, Pressable, Platform } from 'react-native';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { softHeaderOptions } from '@/components/navigation/softHeader';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -265,15 +265,12 @@ export default function NewIssueScreen() {
         <View style={styles.container}>
             <Stack.Screen options={{ ...softHeaderOptions, headerTitle: t('lab.newIssue') }} />
 
-            <KeyboardAvoidingView
+            <AppKeyboardAvoidingView
                 style={{ flex: 1 }}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={88}
-                enabled={Platform.OS !== 'ios' || isRunningOnMac()}
             >
                 <ScrollView
                     contentInsetAdjustmentBehavior="automatic"
-                    automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && !isRunningOnMac()}
                     contentContainerStyle={[
                         styles.content,
                         { maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' },
@@ -460,7 +457,7 @@ export default function NewIssueScreen() {
                         </Text>
                     </Pressable>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </AppKeyboardAvoidingView>
         </View>
     );
 }

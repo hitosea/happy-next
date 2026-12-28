@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import {
     type CrossMachineAction,
     type CrossMachineAgent,
@@ -16,7 +17,6 @@ import { Switch } from '@/components/Switch';
 import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
 import { useAllMachines, useSettingMutable } from '@/sync/storage';
-import { isRunningOnMac } from '@/utils/platform';
 import { t } from '@/text';
 import { ActionSegmentedControl } from '@/components/crossMachine/ActionSegmentedControl';
 import {
@@ -49,7 +49,6 @@ export default React.memo(function CrossMachineRuleEditScreen() {
     const { theme } = useUnistyles();
     const styles = stylesheet;
     const router = useRouter();
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const machines = useAllMachines();
     const machineNameMap = React.useMemo(() => buildMachineNameMap(machines), [machines]);
     const [policy, setPolicy] = useSettingMutable('crossMachinePolicy');
@@ -214,15 +213,10 @@ export default React.memo(function CrossMachineRuleEditScreen() {
                 }}
             />
 
-            <KeyboardAvoidingView
-                enabled={!useNativeKeyboardInsets}
-                style={styles.keyboardAvoidingView}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
+            <AppKeyboardAvoidingView style={styles.keyboardAvoidingView}>
                 <ItemList
                     style={{ flex: 1, paddingTop: 0 }}
                     keyboardShouldPersistTaps="handled"
-                    automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
                 >
                     {/* Action */}
                     <ItemGroup title={t('settingsCrossMachine.actionLabel')}>
@@ -324,7 +318,7 @@ export default React.memo(function CrossMachineRuleEditScreen() {
                         </ItemGroup>
                     )}
                 </ItemList>
-            </KeyboardAvoidingView>
+            </AppKeyboardAvoidingView>
 
             {!isDefault && (
                 <CrossMachinePickerSheet

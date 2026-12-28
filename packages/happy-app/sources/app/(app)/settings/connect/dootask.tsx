@@ -14,19 +14,16 @@ import {
     TextInput,
     Pressable,
     ActivityIndicator,
-    KeyboardAvoidingView,
     Platform,
     Image,
 } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
-import { useHeaderHeight } from '@react-navigation/elements';
-import Constants from 'expo-constants';
-import { isRunningOnMac } from '@/utils/platform';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { randomUUID } from 'expo-crypto';
 import { Typography } from '@/constants/Typography';
 import { layout } from '@/components/layout';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { ItemGroup } from '@/components/ItemGroup';
 import { QRCode } from '@/components/qr';
 import { storage } from '@/sync/storage';
@@ -55,8 +52,6 @@ function isValidServerUrl(url: string): boolean {
 export default React.memo(function DooTaskConnectPage() {
     const router = useRouter();
     const { theme } = useUnistyles();
-    const headerHeight = useHeaderHeight();
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const safeArea = useSafeAreaInsets();
 
     // Form state
@@ -266,16 +261,10 @@ export default React.memo(function DooTaskConnectPage() {
     }, [finishLogin, loginMode, qrCode, serverUrl, serverUrlValid]);
 
     return (
-        <KeyboardAvoidingView
-            enabled={!useNativeKeyboardInsets}
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? Constants.statusBarHeight + headerHeight : 0}
-        >
+        <AppKeyboardAvoidingView style={styles.container}>
             <ScrollView
                 style={styles.scrollView}
                 contentInsetAdjustmentBehavior="automatic"
-                automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: safeArea.bottom + 24 }]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -413,7 +402,7 @@ export default React.memo(function DooTaskConnectPage() {
                 </>
                 )}
             </ScrollView>
-        </KeyboardAvoidingView>
+        </AppKeyboardAvoidingView>
     );
 });
 

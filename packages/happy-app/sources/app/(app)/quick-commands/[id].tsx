@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons, Octicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -11,7 +12,6 @@ import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
 import { useSettingMutable } from '@/sync/storage';
 import { t } from '@/text';
-import { isRunningOnMac } from '@/utils/platform';
 import {
     MAX_QUICK_COMMAND_CONTENT_LENGTH,
     MAX_QUICK_COMMAND_NAME_LENGTH,
@@ -45,7 +45,6 @@ export default React.memo(function QuickCommandEditScreen() {
     const { theme } = useUnistyles();
     const styles = stylesheet;
     const router = useRouter();
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const [quickCommands, setQuickCommands] = useSettingMutable('quickCommands');
 
     const isNew = !id || id === 'new';
@@ -120,15 +119,10 @@ export default React.memo(function QuickCommandEditScreen() {
                 }}
             />
 
-            <KeyboardAvoidingView
-                enabled={!useNativeKeyboardInsets}
-                style={styles.keyboardAvoidingView}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
+            <AppKeyboardAvoidingView style={styles.keyboardAvoidingView}>
                 <ItemList
                     style={{ flex: 1 }}
                     keyboardShouldPersistTaps="handled"
-                    automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
                 >
                     {/* Name & Content */}
                     <ItemGroup footer={formError ?? undefined}>
@@ -252,7 +246,7 @@ export default React.memo(function QuickCommandEditScreen() {
                         </ItemGroup>
                     )}
                 </ItemList>
-            </KeyboardAvoidingView>
+            </AppKeyboardAvoidingView>
         </>
     );
 });

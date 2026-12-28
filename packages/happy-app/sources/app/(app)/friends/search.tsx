@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
-import { View, Text, ActivityIndicator, KeyboardAvoidingView, Platform, FlatList } from 'react-native';
+import { View, Text, ActivityIndicator, FlatList } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { UserSearchResult } from '@/components/UserSearchResult';
 import { searchUsersByUsername, sendFriendRequest } from '@/sync/apiFriends';
 import { useAuth } from '@/auth/AuthContext';
@@ -14,7 +15,6 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { useSearch } from '@/hooks/useSearch';
 import { useProfile } from '@/sync/storage';
 import { sync } from '@/sync/sync';
-import { isRunningOnMac } from '@/utils/platform';
 import { SearchField } from '@/components/SearchField';
 import { layout } from '@/components/layout';
 
@@ -24,7 +24,6 @@ export default function SearchFriendsScreen() {
     const hasGithub = !!profile.github;
     const [searchQuery, setSearchQuery] = useState('');
     const [processingUserId, setProcessingUserId] = useState<string | null>(null);
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     
     // Use the new search hook
     const { results: searchResults, isSearching } = useSearch(
@@ -78,15 +77,10 @@ export default function SearchFriendsScreen() {
     const hasSearched = searchQuery.trim().length > 0;
 
     return (
-        <KeyboardAvoidingView
-            enabled={!useNativeKeyboardInsets}
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
+        <AppKeyboardAvoidingView style={styles.container}>
             <ItemList
                 style={{ paddingTop: 0 }}
                 keyboardShouldPersistTaps="handled"
-                automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
             >
                 {!hasGithub ? (
                     <ItemGroup style={styles.resultsGroup}>
@@ -153,7 +147,7 @@ export default function SearchFriendsScreen() {
                     </>
                 )}
             </ItemList>
-        </KeyboardAvoidingView>
+        </AppKeyboardAvoidingView>
     );
 }
 

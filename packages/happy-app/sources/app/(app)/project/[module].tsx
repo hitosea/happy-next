@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import {
     normalizeProjectPath,
     type ProjectConfigMutateAction,
@@ -190,7 +191,7 @@ export default React.memo(function ProjectSettingsModuleScreen() {
         );
     }, [showAddButton, handleToggleAdd, addFormOpen, headerTintColor]);
 
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
+    const useSoftHeader = Platform.OS === 'ios' && !isRunningOnMac();
 
     const screenOptions = React.useMemo(
         () => ({
@@ -237,7 +238,6 @@ export default React.memo(function ProjectSettingsModuleScreen() {
     const listContent = (
         <ItemList
             keyboardShouldPersistTaps="handled"
-            automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
             refreshControl={
                 supportsPullRefresh ? (
                     <RefreshControl
@@ -272,7 +272,13 @@ export default React.memo(function ProjectSettingsModuleScreen() {
     return (
         <>
             <Stack.Screen options={screenOptions} />
-            {listContent}
+            <AppKeyboardAvoidingView
+                enabled={useSoftHeader}
+                style={{ flex: 1, backgroundColor: theme.colors.groupped.background }}
+                behavior="padding"
+            >
+                {listContent}
+            </AppKeyboardAvoidingView>
         </>
     );
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, TextInput } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
@@ -14,7 +14,7 @@ import {
     hasCustomWelcomeMessage,
 } from '@/sync/voiceConfig';
 import { StyleSheet } from 'react-native-unistyles';
-import { isRunningOnMac } from '@/utils/platform';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 
 const stylesheet = StyleSheet.create((theme) => ({
     keyboardAvoidingView: { flex: 1 },
@@ -62,7 +62,6 @@ const stylesheet = StyleSheet.create((theme) => ({
 export default function WelcomeMessageScreen() {
     const router = useRouter();
     const styles = stylesheet;
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const isCustom = hasCustomWelcomeMessage();
     const [input, setInput] = useState(isCustom ? (getWelcomeMessage() ?? '') : '');
 
@@ -77,15 +76,10 @@ export default function WelcomeMessageScreen() {
     };
 
     return (
-        <KeyboardAvoidingView
-            enabled={!useNativeKeyboardInsets}
-            style={styles.keyboardAvoidingView}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
+        <AppKeyboardAvoidingView style={styles.keyboardAvoidingView}>
             <ItemList
                 style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
-                automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
             >
                 <ItemGroup footer={t('settingsVoice.welcomeMessageDescription')}>
                     <View style={styles.contentContainer}>
@@ -125,6 +119,6 @@ export default function WelcomeMessageScreen() {
                     </View>
                 </ItemGroup>
             </ItemList>
-        </KeyboardAvoidingView>
+        </AppKeyboardAvoidingView>
     );
 }

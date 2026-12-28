@@ -17,6 +17,7 @@ import { formatPathRelativeToHome } from '@/utils/sessionUtils';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { sync } from '@/sync/sync';
 import { useUnistyles, StyleSheet } from 'react-native-unistyles';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { t } from '@/text';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { machineSpawnNewSession } from '@/sync/ops';
@@ -797,10 +798,14 @@ export default function MachineDetailScreen() {
                     ),
                 }}
             />
+            <AppKeyboardAvoidingView
+                enabled={useNativeSoftHeader}
+                style={{ flex: 1, backgroundColor: theme.colors.groupped.background }}
+                behavior="padding"
+            >
             <ItemList
                 ref={listRef}
                 onContentSizeChange={scrollToCliGroup}
-                automaticallyAdjustKeyboardInsets={useNativeSoftHeader}
                 refreshControl={
                     <RefreshControl
                         refreshing={isRefreshing}
@@ -1156,6 +1161,7 @@ export default function MachineDetailScreen() {
                         />
                 </ItemGroup>
             </ItemList>
+            </AppKeyboardAvoidingView>
 
             {/* Agent picker for session launch */}
             <ActionMenuModal

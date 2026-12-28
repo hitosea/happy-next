@@ -6,19 +6,17 @@
  */
 
 import * as React from 'react';
-import { View, Text, ScrollView, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, ScrollView, TextInput, Pressable, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
-import { useHeaderHeight } from '@react-navigation/elements';
-import Constants from 'expo-constants';
-import { isRunningOnMac } from '@/utils/platform';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import { showToast } from '@/components/Toast';
 import { Switch } from '@/components/Switch';
 import { layout } from '@/components/layout';
+import { AppKeyboardAvoidingView } from '@/components/AppKeyboardAvoidingView';
 import { ItemGroup } from '@/components/ItemGroup';
 import { storage, useDootaskProfile } from '@/sync/storage';
 import { dootaskFetchColumnTemplates, dootaskCreateProject, isTokenExpired } from '@/sync/dootask/api';
@@ -149,8 +147,6 @@ const styles = StyleSheet.create((theme) => ({
 export default function AddProjectPage() {
     const router = useRouter();
     const { theme } = useUnistyles();
-    const headerHeight = useHeaderHeight();
-    const useNativeKeyboardInsets = Platform.OS === 'ios' && !isRunningOnMac();
     const safeArea = useSafeAreaInsets();
     const profile = useDootaskProfile();
 
@@ -238,16 +234,10 @@ export default function AddProjectPage() {
     if (!profile) return null;
 
     return (
-        <KeyboardAvoidingView
-            enabled={!useNativeKeyboardInsets}
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? Constants.statusBarHeight + headerHeight : 0}
-        >
+        <AppKeyboardAvoidingView style={styles.container}>
             <ScrollView
                 style={styles.scrollView}
                 contentInsetAdjustmentBehavior="automatic"
-                automaticallyAdjustKeyboardInsets={useNativeKeyboardInsets}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: safeArea.bottom + 24 }]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -412,6 +402,6 @@ export default function AddProjectPage() {
                     )}
                 </Pressable>
             </ScrollView>
-        </KeyboardAvoidingView>
+        </AppKeyboardAvoidingView>
     );
 }
