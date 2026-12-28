@@ -249,6 +249,7 @@ describe('getNewSessionSuggestions', () => {
     beforeEach(() => {
         getCapabilityCommands.mockReset();
         searchCapabilitySkills.mockReset();
+        quickCommandsList.length = 0;
         getCapabilityCommands.mockReturnValue([
             { command: 'release', description: 'Cut a release', scope: 'REPO', kind: 'skill' },
             { command: 'orchestrator:codex', description: 'Delegate work', scope: 'SYSTEM', kind: 'command' },
@@ -329,5 +330,34 @@ describe('getNewSessionSuggestions', () => {
         expect(newSessionMentions.map((s) => ({ text: s.text, sectionLabel: s.sectionLabel }))).toEqual([
             { text: '#Main Repo(other-1)', sectionLabel: undefined },
         ]);
+    });
+
+    it('surfaces matching agent-prompt Quick Commands in / autocomplete for new sessions (including without capabilities)', () => {
+        quickCommandsList.push(
+            { id: 'qc-repo', name: 'Review Diff', scope: 'repo', repoKey: 'org/repo', action: 'agent-prompt', content: 'Review my diff', autoSubmit: false },
+            { id: 'qc-global', name: 'Summarize Repo', scope: 'global', action: 'agent-prompt', content: 'Summarize repository', autoSubmit: true },
+            { id: 'qc-other', name: 'Other Repo', scope: 'repo', repoKey: 'org/other', action: 'agent-prompt', content: 'Other repo prompt' },
+            { id: 'qc-term', name: 'Run Shell', scope: 'global', action: 'terminal-command', content: 'yarn test', autoSubmit: true },
+        );
+
+        const withCaps = getNewSessionSuggestions(capabilities, 'claude', '/', { repoKeys: ['org/repo', '/repo'] });
+        expect(withCaps.map((s) => s.key)).toEqual([
+            'cmd-skill-REPO--release',
+            'skill-USER-/skills/imagegen/SKILL.md',
+            'cmd-orchestrator:codex',
+            'quick-qc-repo',
+            'quick-qc-global',
+        ]);
+        expect(withCaps[3].kind).toBe('quick-command');
+        expect(withCaps[3].quickCommand?.id).toBe('qc-repo');
+
+        // Still returns matching Quick Commands when daemon capabilities are unavailable
+        const withoutCaps = getNewSessionSuggestions(null, 'claude', '/rev', { repoKeys: ['org/repo'] });
+        expect(withoutCaps.map((s) => s.key)).toEqual(['quick-qc-repo']);
+
+        // Only matches Quick Command names (not content) and hides after whitespace
+        expect(getNewSessionSuggestions(null, 'claude', '/repository', { repoKeys: ['org/repo'] })).toEqual([]);
+        expect(getNewSessionSuggestions(null, 'claude', '/rev now', { repoKeys: ['org/repo'] })).toEqual([]);
+        expect(getNewSessionSuggestions(null, 'claude', '$img')).toEqual([]);
     });
 });

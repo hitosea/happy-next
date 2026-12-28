@@ -8,6 +8,7 @@ import {
     MAX_QUICK_COMMANDS,
     QuickCommandSchema,
     removeQuickCommand,
+    resolveNewSessionRepoKeys,
     resolveSessionRepoKey,
     resolveSessionRepoKeys,
     resolveTerminalRepoKeys,
@@ -170,6 +171,39 @@ describe('quickCommands schema, guardrails & CRUD', () => {
             path: '/home/dev/happy-next',
         });
         expect(fallbackKeys).toEqual(['hitosea/happy-next', '/home/dev/happy-next']);
+    });
+
+    it('resolves new-session repoKeys preferring explicit or same-machine session githubRepo before paths', () => {
+        const keys = resolveNewSessionRepoKeys({
+            paths: ['/home/dev/happy-next/'],
+            machineId: 'machine-1',
+            sessions: [
+                {
+                    metadata: {
+                        machineId: 'machine-2',
+                        githubRepo: 'other/repo',
+                        path: '/home/dev/happy-next',
+                    },
+                },
+                {
+                    metadata: {
+                        machineId: 'machine-1',
+                        githubRepo: 'hitosea/happy-next',
+                        worktreeBasePath: '/home/dev/happy-next',
+                        path: '/home/dev/happy-next/.wt/feat',
+                    },
+                },
+            ],
+        });
+        expect(keys).toEqual(['hitosea/happy-next', '/home/dev/happy-next']);
+
+        const explicitKeys = resolveNewSessionRepoKeys({
+            githubRepo: 'explicit/repo',
+            paths: ['/home/dev/repo-a', '/home/dev/repo-b/', '/home/dev/repo-a'],
+            machineId: 'machine-1',
+            sessions: [],
+        });
+        expect(explicitKeys).toEqual(['explicit/repo', '/home/dev/repo-a', '/home/dev/repo-b']);
     });
 
     it('resolves repoKey and formats labels cleanly', () => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Platform, Pressable, useWindowDimensions } from 'react-native';
+import { Keyboard, View, Text, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Typography } from '@/constants/Typography';
 import { useShallow } from 'zustand/react/shallow';
 import { useAllMachines, storage, useLocalSetting, useScheduledTask, useSession, useSessionModeLastUsed, useSetting } from '@/sync/storage';
@@ -30,6 +30,10 @@ import { saveRegisteredRepos, loadRegisteredRepos } from '@/sync/repoStore';
 import { getTempData, type NewSessionData } from '@/utils/tempDataStore';
 import { PermissionMode, ModelMode } from '@/components/PermissionModeSelector';
 import { AgentInput } from '@/components/AgentInput';
+import type { MultiTextInputHandle } from '@/components/MultiTextInput';
+import type { ActiveSuggestionItem } from '@/components/autocomplete/useActiveSuggestions';
+import { QuickCommandsSheet } from '@/components/QuickCommandsSheet';
+import { resolveNewSessionRepoKeys, type QuickCommand } from '@/utils/quickCommands';
 import { StyleSheet } from 'react-native-unistyles';
 import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
@@ -511,13 +515,40 @@ function NewSessionWizard() {
         didApplyDooTaskProjectDefaultsRef.current = true;
     }, [tempSessionData, dooTaskProjectRecentConfig, selectedMachineId, selectedPath]);
 
+    const newSessionRepoPaths = React.useMemo(() => {
+        if (sessionType === 'worktree' && selectedRepos.length > 0) {
+            return selectedRepos.map((sr) => sr.repo.path);
+        }
+        return selectedPath ? [selectedPath] : [];
+    }, [sessionType, selectedRepos, selectedPath]);
+
+    const newSessionRepoKeys = storage(useShallow((state) => resolveNewSessionRepoKeys({
+        githubRepo: activeTempData?.githubRepo,
+        paths: newSessionRepoPaths,
+        machineId: selectedMachineId,
+        sessions: Object.values(state.sessions),
+    })));
+    const newSessionRepoKey = newSessionRepoKeys[0];
+
     // Worktrees aren't created until send; their source repo has the same .claude/.codex files
     const autocomplete = useNewSessionAutocomplete(
         selectedMachineId,
         sessionType === 'worktree' && selectedRepos.length > 0 ? selectedRepos[0].repo.path : selectedPath,
         agentType,
         qoderBuild,
+        newSessionRepoKeys,
     );
+
+    const inputRef = React.useRef<MultiTextInputHandle>(null);
+    const [quickCommandsVisible, setQuickCommandsVisible] = React.useState(false);
+    const handleOpenQuickCommands = React.useCallback(() => {
+        inputRef.current?.blur();
+        Keyboard.dismiss();
+        setQuickCommandsVisible(true);
+    }, []);
+    const handleCloseQuickCommands = React.useCallback(() => {
+        setQuickCommandsVisible(false);
+    }, []);
 
     const { inputHistory, rememberSentInput } = useInputHistory();
     const [sessionPrompt, setSessionPrompt] = React.useState(() => {
@@ -1627,6 +1658,26 @@ function NewSessionWizard() {
         }
     }, [selectedMachineId, selectedPath, sessionPrompt, sessionType, agentType, agentChoice, qoderBuild, permissionMode, modelMode, fastMode, recentMachinePaths, router, images, clearImages, waitForImages, fileAttachments.files.length, fileAttachments.clearFiles, uploadStaged, activeTempData, externalContextDismissed, selectedRepos, isScheduleMode, scheduleSpec, scheduleTimezone, schedulePolicies, editScheduledTaskId, editingScheduledTask, boundReuseSessionId, linkedDooTaskContext, dooTaskActionsDraft, currentProjectManagedSettings, projectDefaultPermissionMode, projectDefaultModelMode, isDooTaskTaskEntry, isDootaskConnected, isGitHubConnected, dootaskProfile, auth.credentials, effectiveDooTaskMcpEnabled, effectiveGitHubMcpEnabled, mcpDraft.dootaskEnabled, mcpDraft.githubEnabled, mcpDraft.enabledCustomIds, lastUsedSessionMcpDooTask, lastUsedSessionMcpGitHub, lastUsedSessionMcpIds, customMcpServers]);
 
+    const canAutoSubmitQuickCommand = !isScheduleMode && canCreate && !isCreating;
+
+    const handleTriggerQuickCommand = React.useCallback((cmd: QuickCommand) => {
+        if (cmd.autoSubmit && canAutoSubmitQuickCommand) {
+            void handleCreateSession(cmd.content);
+            return;
+        }
+        setSessionPrompt((prev) => (prev.trim() ? `${prev}\n${cmd.content}` : cmd.content));
+        if (Platform.OS === 'web') {
+            inputRef.current?.focus();
+        }
+    }, [canAutoSubmitQuickCommand, handleCreateSession]);
+
+    const handleAutocompleteSuggestionSelect = React.useCallback((suggestion: ActiveSuggestionItem) => {
+        if (canAutoSubmitQuickCommand && suggestion.kind === 'quick-command' && suggestion.quickCommand?.autoSubmit) {
+            setSessionPrompt('');
+            void handleCreateSession(suggestion.quickCommand.content);
+        }
+    }, [canAutoSubmitQuickCommand, handleCreateSession]);
+
     const screenWidth = useWindowDimensions().width;
 
     // Machine online status for AgentInput (DRY - reused in info box too)
@@ -1998,6 +2049,7 @@ function NewSessionWizard() {
                 {/* AgentInput with inline chips - sticky at bottom */}
                 <View style={{ paddingBottom: safeArea.bottom + (Platform.OS === 'web' ? 8 : 0) }}>
                     <AgentInput
+                        ref={inputRef}
                         panelSideMargin
                         rememberedModelMode={lastUsedSessionMode?.lastModelMode}
                         contextHeader={agentInputContextHeader}
@@ -2012,6 +2064,9 @@ function NewSessionWizard() {
                         placeholder={isScheduleMode ? t('scheduledTasks.promptPlaceholder') : t('session.initialMessage')}
                         autocompletePrefixes={autocomplete.prefixes}
                         autocompleteSuggestions={autocomplete.suggestions}
+                        onSuggestionSelect={handleAutocompleteSuggestionSelect}
+                        onQuickCommandsPress={handleOpenQuickCommands}
+                        disableQuickCommandAutoSubmit={!canAutoSubmitQuickCommand}
                         agentType={agentType}
                         qoderBuild={qoderBuild}
                         agentModels={agentModels}
@@ -2101,6 +2156,15 @@ function NewSessionWizard() {
                     onSelect={handleFolderSelected}
                 />
             )}
+
+            <QuickCommandsSheet
+                visible={quickCommandsVisible}
+                mode="agent-prompt"
+                repoKey={newSessionRepoKey}
+                repoKeys={newSessionRepoKeys}
+                onTrigger={handleTriggerQuickCommand}
+                onClose={handleCloseQuickCommands}
+            />
         </View>
     );
 }
