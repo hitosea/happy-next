@@ -19,11 +19,10 @@ import { sync } from '@/sync/sync';
 import { useUnistyles } from 'react-native-unistyles';
 import { Switch } from '@/components/Switch';
 import { useUnifiedScanner } from '@/hooks/useUnifiedScanner';
-import { getDisplayName, getAvatarUrl } from '@/sync/profile';
+import { getDisplayName } from '@/sync/profile';
 import { Image } from 'expo-image';
-import { useHappyAction } from '@/hooks/useHappyAction';
-import { disconnectGitHub } from '@/sync/apiGithub';
 import { disconnectService } from '@/sync/apiServices';
+import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
 
 export default React.memo(() => {
     const { theme } = useUnistyles();
@@ -43,19 +42,25 @@ export default React.memo(() => {
 
     // Profile display values
     const displayName = getDisplayName(profile);
-    const githubUsername = profile.github?.login;
 
-    // GitHub disconnection
-    const [disconnecting, handleDisconnectGitHub] = useHappyAction(async () => {
-        const confirmed = await Modal.confirm(
-            t('modals.disconnectGithub'),
-            t('modals.disconnectGithubConfirm'),
-            { confirmText: t('modals.disconnect'), destructive: true }
-        );
-        if (confirmed) {
-            await disconnectGitHub(auth.credentials!);
-        }
-    });
+    // Connected account integrations
+    const {
+        isGitHubConnected,
+        githubLogin,
+        connectingGitHub,
+        disconnectingGitHub,
+        connectGitHub,
+        handleDisconnectGitHub,
+    } = useGitHubConnection();
+
+    const {
+        isDootaskConnected,
+        dootaskProfile,
+        connectingDootask,
+        disconnectingDootask,
+        connectDootask,
+        handleDisconnectDootask,
+    } = useDooTaskConnection();
 
     // Service disconnection
     const [disconnectingService, setDisconnectingService] = useState<string | null>(null);
@@ -125,6 +130,16 @@ export default React.memo(() => {
         }
     };
 
+    // Connected AI services
+    const knownServices = {
+        anthropic: { name: 'Claude Code', icon: require('@/assets/images/icon-claude.png'), tintColor: null },
+        gemini: { name: 'Google Gemini', icon: require('@/assets/images/icon-gemini.png'), tintColor: null },
+        openai: { name: 'OpenAI Codex', icon: require('@/assets/images/icon-gpt.png'), tintColor: theme.colors.text },
+    } as const;
+    const displayServices = (profile.connectedServices ?? []).filter(
+        (service): service is keyof typeof knownServices => service in knownServices
+    );
+
     return (
         <>
             <ItemList>
@@ -160,85 +175,77 @@ export default React.memo(() => {
                 </ItemGroup>
 
                 {/* Profile Section */}
-                {(displayName || githubUsername || profile.avatar) && (
+                {displayName && (
                     <ItemGroup title={t('settingsAccount.profile')}>
-                        {displayName && (
-                            <Item
-                                title={t('settingsAccount.name')}
-                                detail={displayName}
-                                showChevron={false}
-                            />
-                        )}
-                        {githubUsername && (
-                            <Item
-                                title={t('settingsAccount.github')}
-                                detail={`@${githubUsername}`}
-                                subtitle={t('settingsAccount.tapToDisconnect')}
-                                onPress={handleDisconnectGitHub}
-                                loading={disconnecting}
-                                showChevron={false}
-                                icon={profile.avatar?.url ? (
-                                    <Image
-                                        source={{ uri: profile.avatar.url }}
-                                        style={{ width: 29, height: 29, borderRadius: 14.5 }}
-                                        placeholder={{ thumbhash: profile.avatar.thumbhash }}
-                                        contentFit="cover"
-                                        transition={200}
-                                        cachePolicy="memory-disk"
-                                    />
-                                ) : (
-                                    <Ionicons name="logo-github" size={29} color={theme.colors.textSecondary} />
-                                )}
-                            />
-                        )}
+                        <Item
+                            title={t('settingsAccount.name')}
+                            detail={displayName}
+                            showChevron={false}
+                        />
                     </ItemGroup>
                 )}
 
-                {/* Connected Services Section */}
-                {profile.connectedServices && profile.connectedServices.length > 0 && (() => {
-                    // Map of service IDs to display names and icons
-                    const knownServices = {
-                        anthropic: { name: 'Claude Code', icon: require('@/assets/images/icon-claude.png'), tintColor: null },
-                        gemini: { name: 'Google Gemini', icon: require('@/assets/images/icon-gemini.png'), tintColor: null },
-                        openai: { name: 'OpenAI Codex', icon: require('@/assets/images/icon-gpt.png'), tintColor: theme.colors.text }
-                    };
-                    
-                    // Filter to only known services
-                    const displayServices = profile.connectedServices.filter(
-                        service => service in knownServices
-                    );
-                    
-                    if (displayServices.length === 0) return null;
-                    
-                    return (
-                        <ItemGroup title={t('settings.connectedAccounts')}>
-                            {displayServices.map(service => {
-                                const serviceInfo = knownServices[service as keyof typeof knownServices];
-                                const isDisconnecting = disconnectingService === service;
-                                return (
-                                    <Item
-                                        key={service}
-                                        title={serviceInfo.name}
-                                        detail={t('settingsAccount.statusActive')}
-                                        subtitle={t('settingsAccount.tapToDisconnect')}
-                                        onPress={() => handleDisconnectService(service, serviceInfo.name)}
-                                        loading={isDisconnecting}
-                                        disabled={isDisconnecting}
-                                        showChevron={false}
-                                        icon={
-                                            <Image
-                                                source={serviceInfo.icon}
-                                                style={{ width: 29, height: 29 }}
-                                                tintColor={serviceInfo.tintColor}
-                                                contentFit="contain"
-                                            />
-                                        }
+                {/* Connected Accounts Section */}
+                <ItemGroup title={t('settings.connectedAccounts')}>
+                    <Item
+                        title={t('settings.github')}
+                        subtitle={isGitHubConnected && githubLogin
+                            ? t('settings.githubConnected', { login: githubLogin })
+                            : t('settings.connectGithubAccount')
+                        }
+                        icon={
+                            <Ionicons
+                                name="logo-github"
+                                size={29}
+                                color={isGitHubConnected ? theme.colors.status.connected : theme.colors.textSecondary}
+                            />
+                        }
+                        onPress={isGitHubConnected ? handleDisconnectGitHub : connectGitHub}
+                        loading={connectingGitHub || disconnectingGitHub}
+                        showChevron={false}
+                    />
+                    <Item
+                        title={t('dootask.title')}
+                        subtitle={isDootaskConnected && dootaskProfile
+                            ? t('settings.dootaskConnected', { username: dootaskProfile.username })
+                            : t('settings.connectDootask')
+                        }
+                        icon={
+                            <Image
+                                source={require('@/assets/images/icon-dootask-outline.png')}
+                                style={{ width: 29, height: 29 }}
+                                contentFit="contain"
+                            />
+                        }
+                        onPress={isDootaskConnected ? handleDisconnectDootask : connectDootask}
+                        loading={connectingDootask || disconnectingDootask}
+                        showChevron={false}
+                    />
+                    {displayServices.map(service => {
+                        const serviceInfo = knownServices[service];
+                        const isDisconnecting = disconnectingService === service;
+                        return (
+                            <Item
+                                key={service}
+                                title={serviceInfo.name}
+                                detail={t('settingsAccount.statusActive')}
+                                subtitle={t('settingsAccount.tapToDisconnect')}
+                                onPress={() => handleDisconnectService(service, serviceInfo.name)}
+                                loading={isDisconnecting}
+                                disabled={isDisconnecting}
+                                showChevron={false}
+                                icon={
+                                    <Image
+                                        source={serviceInfo.icon}
+                                        style={{ width: 29, height: 29 }}
+                                        tintColor={serviceInfo.tintColor}
+                                        contentFit="contain"
                                     />
-                                );
-                            })}
-                        </ItemGroup>
-                    );
-                })()}
+                                }
+                            />
+                        );
+                    })}
+                </ItemGroup>
 
                 {/* Backup Section */}
                 <ItemGroup

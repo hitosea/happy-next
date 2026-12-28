@@ -28,7 +28,6 @@ import { openExternalUrl } from '@/utils/tauri';
 import { useIsTablet } from '@/utils/responsive';
 import { getMachineUpdates } from '@/utils/cliUpdate';
 import { CliUpdateIcon } from '@/components/CliUpdateIndicator';
-import { useDooTaskConnection, useGitHubConnection } from '@/hooks/useConnectedIntegrations';
 
 const machineKey = (machine: Machine) => machine.id;
 // A machine's CLI update icon stands where Item's chevron would be, centered on it
@@ -144,23 +143,6 @@ export const SettingsView = React.memo(function SettingsView() {
         resetTimeout: 2000
     });
 
-    const {
-        isGitHubConnected,
-        connectingGitHub,
-        disconnectingGitHub,
-        connectGitHub,
-        handleDisconnectGitHub,
-    } = useGitHubConnection();
-
-    const {
-        isDootaskConnected,
-        dootaskProfile,
-        connectingDootask,
-        disconnectingDootask,
-        connectDootask,
-        handleDisconnectDootask,
-    } = useDooTaskConnection();
-
     return (
         <ItemList style={{ paddingTop: 0 }} containerStyle={{ paddingBottom: tabBottomPadding }}>
             {/* App Info Header */}
@@ -198,46 +180,6 @@ export const SettingsView = React.memo(function SettingsView() {
                     )}
                 </View>
             </View>
-
-            {/* Connected Accounts (on phone these live in the Workspace tab; kept here on tablet/desktop where there is no Workspace tab) */}
-            {isTablet && (
-                <ItemGroup title={t('settings.connectedAccounts')}>
-                    <Item
-                        title={t('settings.github')}
-                        subtitle={isGitHubConnected
-                            ? t('settings.githubConnected', { login: profile.github?.login! })
-                            : t('settings.connectGithubAccount')
-                        }
-                        icon={
-                            <Ionicons
-                                name="logo-github"
-                                size={29}
-                                color={isGitHubConnected ? theme.colors.status.connected : theme.colors.textSecondary}
-                            />
-                        }
-                        onPress={isGitHubConnected ? handleDisconnectGitHub : connectGitHub}
-                        loading={connectingGitHub || disconnectingGitHub}
-                        showChevron={false}
-                    />
-                    <Item
-                        title={t('dootask.title')}
-                        subtitle={isDootaskConnected
-                            ? t('settings.dootaskConnected', { username: dootaskProfile!.username })
-                            : t('settings.connectDootask')
-                        }
-                        icon={
-                            <Image
-                                source={require('@/assets/images/icon-dootask-outline.png')}
-                                style={{ width: 29, height: 29 }}
-                                contentFit="contain"
-                            />
-                        }
-                        onPress={isDootaskConnected ? handleDisconnectDootask : connectDootask}
-                        loading={connectingDootask || disconnectingDootask}
-                        showChevron={false}
-                    />
-                </ItemGroup>
-            )}
 
             {/* Social */}
             {/* <ItemGroup title={t('settings.social')}>
