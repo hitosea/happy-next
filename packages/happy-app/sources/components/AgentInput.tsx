@@ -2748,7 +2748,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                             flexDirection: 'row',
                                             alignItems: 'center',
                                             borderRadius: Platform.select({ default: 16, android: 20 }),
-                                            paddingHorizontal: 10,
+                                            paddingHorizontal: 7,
                                             paddingVertical: 6,
                                             justifyContent: 'center',
                                             height: 32,
