@@ -1,5 +1,6 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text } from '@/components/StyledText';
@@ -10,6 +11,15 @@ import { sessionLastViewedAt } from '@/sync/sync';
 import { useMachineNameMap } from '@/hooks/useMachineNameMap';
 import { MACHINE_AVATAR_ICONS, resolveMachineAvatar } from './MachineAvatar';
 import { StatusDot } from './StatusDot';
+import type { ActionMenuItem } from './ActionMenu';
+import { ActionMenuModal } from './ActionMenuModal';
+import { ContextMenuView, nativeContextMenuAvailable, type ContextMenuSection } from './ContextMenuView';
+import {
+    MachineRailContextMenu,
+    type ContextMenuEvent,
+    type MachineRailMenu,
+    type MachineRailMenuItem,
+} from './MachineRailContextMenu';
 import {
     COMPACT_DOT_SLOT_GAP,
     COMPACT_DOT_SLOT_SIZE,
@@ -22,7 +32,12 @@ import {
 } from './CompactSessionRow';
 import {
     getCollapsedSubsessionsIndicator,
+    getNextSubsessionExpansion,
+    getSubsessionExpandMenuOptions,
+    getSubsessionExpansionForIndex,
     getSubsessionSliceLimits,
+    isSubsessionIndexExpanded,
+    resolveEffectiveSubsessionExpansion,
     sliceVisibleSubsessions,
     subtreeContainsSession,
     updateExpandedSubsessionBranches,
@@ -103,6 +118,7 @@ const styles = StyleSheet.create((theme) => ({
         height: MORE_ROW_HEIGHT,
         flexDirection: 'row',
         alignItems: 'center',
+        gap: 6,
         paddingRight: COMPACT_LIST_INSET - COMPACT_ROW_INSET,
     },
     moreRowCompactNested: {
@@ -119,6 +135,9 @@ const styles = StyleSheet.create((theme) => ({
         borderWidth: 1,
         backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(15, 23, 42, 0.055)',
         borderColor: theme.dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.08)',
+    },
+    foldPillPreview: {
+        borderRadius: 12,
     },
     foldPillHovered: {
         backgroundColor: theme.dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.095)',
@@ -304,8 +323,10 @@ export interface SubsessionTreeBranchProps {
 /**
  * Renders a parent session's subsessions as an always-expanded compact tree directly beneath
  * the parent row, reusing the exact `CompactSessionRow` styling and tree-rail geometry.
- * - Depth 1 (direct subsessions): <= 5 shows all; > 5 (6+) shows top 4 + "More (N)" / "Show less".
- * - Depth >= 2 (grandchildren+): <= 2 shows all; > 2 (3+) shows top 1 + "More (N)" / "Show less".
+ * - Depth 1 (direct subsessions): <= 5 shows all; > 5 (6+) shows top 4 + batched "More (N)" / "Show less".
+ * - Depth >= 2 (grandchildren+): <= 2 shows all; > 2 (3+) shows top 1 + batched "More (N)" / "Show less".
+ * Each click on "More (N)" reveals 10 more items (or all remaining if <= 15 remain hidden).
+ * Once expanded (partially or fully), "Show less" is shown and collapses all revealed items at once.
  * Expanded/collapsed state is persisted locally per parent session id.
  */
 export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
@@ -321,19 +342,27 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     const { theme } = useUnistyles();
     const machineNames = useMachineNameMap();
     const machineAvatars = useSetting('machineAvatars');
-    const persistedExpanded = storage((state) => state.localSettings.expandedSubsessionBranches[parentSession.id]);
+    const persistedExpansion = storage((state) => state.localSettings.expandedSubsessionBranches[parentSession.id]);
     const children = childrenByParentId?.get(parentSession.id);
     const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
-    const selectedInOverflow = React.useMemo(() => {
+    const selectedChildIndex = React.useMemo(() => {
         if (!selectedSessionId || !children || children.length <= overflowThreshold) {
-            return false;
+            return -1;
         }
-        return children
-            .slice(collapsedVisibleLimit)
-            .some((child) => subtreeContainsSession(child.id, selectedSessionId, childrenByParentId));
+        for (let i = collapsedVisibleLimit; i < children.length; i++) {
+            if (subtreeContainsSession(children[i].id, selectedSessionId, childrenByParentId)) {
+                return i;
+            }
+        }
+        return -1;
     }, [children, selectedSessionId, childrenByParentId, overflowThreshold, collapsedVisibleLimit]);
+    const selectedInOverflow = selectedChildIndex >= collapsedVisibleLimit;
+    const persistedCoversSelection = selectedInOverflow
+        && isSubsessionIndexExpanded(persistedExpansion, selectedChildIndex, depth);
     const [autoExpandedForSelection, setAutoExpandedForSelection] = React.useState<string | null>(() =>
-        persistedExpanded === undefined && selectedInOverflow ? (selectedSessionId ?? null) : null,
+        persistedExpansion !== false && !persistedCoversSelection && selectedInOverflow
+            ? (selectedSessionId ?? null)
+            : null,
     );
     const prevSelectedSessionIdRef = React.useRef<string | undefined>(selectedSessionId);
     React.useEffect(() => {
@@ -346,41 +375,213 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
             }
             return;
         }
-        if (persistedExpanded === true) {
+        if (persistedCoversSelection) {
+            if (autoExpandedForSelection !== null) {
+                setAutoExpandedForSelection(null);
+            }
             return;
         }
-        if (persistedExpanded === false && !selectionChanged) {
+        if (persistedExpansion !== undefined && !selectionChanged) {
             return;
         }
         if (autoExpandedForSelection !== selectedSessionId) {
             setAutoExpandedForSelection(selectedSessionId);
         }
-    }, [selectedSessionId, selectedInOverflow, persistedExpanded, autoExpandedForSelection]);
+    }, [
+        selectedSessionId,
+        selectedInOverflow,
+        persistedExpansion,
+        persistedCoversSelection,
+        autoExpandedForSelection,
+    ]);
 
-    const expanded = persistedExpanded === true
-        || (autoExpandedForSelection !== null && autoExpandedForSelection === selectedSessionId && selectedInOverflow);
+    const autoExpansion = autoExpandedForSelection !== null
+        && autoExpandedForSelection === selectedSessionId
+        && selectedInOverflow
+        && children
+        ? getSubsessionExpansionForIndex(children.length, selectedChildIndex, depth)
+        : null;
+    const effectiveExpansion = resolveEffectiveSubsessionExpansion(persistedExpansion, autoExpansion);
 
-    const handleToggleExpanded = React.useCallback(() => {
-        const nextExpanded = !expanded;
+    const childrenLength = children?.length ?? 0;
+    const { visible, hiddenCount, hasOverflow, isExpanded } = React.useMemo(
+        () => sliceVisibleSubsessions(children ?? [], effectiveExpansion, depth),
+        [children, effectiveExpansion, depth],
+    );
+    const expandMenuOptions = React.useMemo(
+        () => getSubsessionExpandMenuOptions(hiddenCount),
+        [hiddenCount],
+    );
+
+    const [nativeExpandMenuVisible, setNativeExpandMenuVisible] = React.useState(false);
+    const [webExpandMenu, setWebExpandMenu] = React.useState<MachineRailMenu | null>(null);
+    const lastMoreLongPressAtRef = React.useRef(0);
+    const closeWebExpandMenu = React.useCallback(() => setWebExpandMenu(null), []);
+    const closeNativeExpandMenu = React.useCallback(() => setNativeExpandMenuVisible(false), []);
+
+    React.useEffect(() => {
+        if (hiddenCount === 0) {
+            setNativeExpandMenuVisible(false);
+            setWebExpandMenu(null);
+        }
+    }, [hiddenCount]);
+
+    const handleExpandMore = React.useCallback(() => {
+        const nextExpansion = getNextSubsessionExpansion(childrenLength, effectiveExpansion, depth);
         setAutoExpandedForSelection(null);
         const current = storage.getState().localSettings.expandedSubsessionBranches;
         const next = updateExpandedSubsessionBranches(
             current,
             parentSession.id,
-            nextExpanded,
+            nextExpansion,
             selectedInOverflow,
         );
         storage.getState().applyLocalSettings({ expandedSubsessionBranches: next });
-    }, [expanded, parentSession.id, selectedInOverflow]);
+    }, [childrenLength, effectiveExpansion, depth, parentSession.id, selectedInOverflow]);
+
+    const handleExpandAll = React.useCallback(() => {
+        setAutoExpandedForSelection(null);
+        const current = storage.getState().localSettings.expandedSubsessionBranches;
+        const next = updateExpandedSubsessionBranches(
+            current,
+            parentSession.id,
+            true,
+            selectedInOverflow,
+        );
+        storage.getState().applyLocalSettings({ expandedSubsessionBranches: next });
+    }, [parentSession.id, selectedInOverflow]);
+
+    const handleCollapse = React.useCallback(() => {
+        setAutoExpandedForSelection(null);
+        const current = storage.getState().localSettings.expandedSubsessionBranches;
+        const next = updateExpandedSubsessionBranches(
+            current,
+            parentSession.id,
+            false,
+            selectedInOverflow,
+        );
+        storage.getState().applyLocalSettings({ expandedSubsessionBranches: next });
+    }, [parentSession.id, selectedInOverflow]);
+
+    const handleMorePress = React.useCallback(() => {
+        if (Date.now() - lastMoreLongPressAtRef.current < 1_000) {
+            return;
+        }
+        handleExpandMore();
+    }, [handleExpandMore]);
+
+    const openWebExpandMenuAt = React.useCallback((x: number, y: number) => {
+        const items: MachineRailMenuItem[] = [];
+        if (expandMenuOptions.batchCount !== null) {
+            items.push({
+                label: t('subsession.expandCount', { count: expandMenuOptions.batchCount }),
+                icon: 'chevron-down',
+                onPress: handleExpandMore,
+            });
+        }
+        if (expandMenuOptions.canExpandAll) {
+            items.push({
+                label: t('subsession.expandAll'),
+                icon: 'layers-outline',
+                onPress: handleExpandAll,
+            });
+        }
+        if (items.length > 0) {
+            setWebExpandMenu({ x, y, items });
+        }
+    }, [expandMenuOptions.batchCount, expandMenuOptions.canExpandAll, handleExpandMore, handleExpandAll]);
+
+    const handleMoreContextMenu = React.useCallback((event: ContextMenuEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openWebExpandMenuAt(
+            event.nativeEvent.clientX ?? event.nativeEvent.pageX,
+            event.nativeEvent.clientY ?? event.nativeEvent.pageY,
+        );
+    }, [openWebExpandMenuAt]);
+
+    const handleMoreLongPress = React.useCallback((event: any) => {
+        if (nativeContextMenuAvailable) {
+            return;
+        }
+        lastMoreLongPressAtRef.current = Date.now();
+        if (Platform.OS === 'web') {
+            const nativeEvent = event?.nativeEvent;
+            const x = typeof nativeEvent?.clientX === 'number'
+                ? nativeEvent.clientX
+                : typeof nativeEvent?.pageX === 'number'
+                    ? nativeEvent.pageX
+                    : 0;
+            const y = typeof nativeEvent?.clientY === 'number'
+                ? nativeEvent.clientY
+                : typeof nativeEvent?.pageY === 'number'
+                    ? nativeEvent.pageY
+                    : 0;
+            if (x > 0 || y > 0) {
+                openWebExpandMenuAt(x, y);
+                return;
+            }
+            const rect = (event?.currentTarget as HTMLElement | undefined)?.getBoundingClientRect?.();
+            if (rect) {
+                openWebExpandMenuAt(rect.left, rect.bottom + 4);
+            }
+            return;
+        }
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        setNativeExpandMenuVisible(true);
+    }, [openWebExpandMenuAt]);
+
+    const expandMenuSections = React.useMemo<ContextMenuSection[]>(() => {
+        if (!nativeContextMenuAvailable || hiddenCount === 0) {
+            return [];
+        }
+        const items: ContextMenuSection['items'] = [];
+        if (expandMenuOptions.batchCount !== null) {
+            items.push({
+                label: t('subsession.expandCount', { count: expandMenuOptions.batchCount }),
+                icon: 'chevron.down',
+                onPress: handleExpandMore,
+            });
+        }
+        if (expandMenuOptions.canExpandAll) {
+            items.push({
+                label: t('subsession.expandAll'),
+                icon: 'square.stack',
+                onPress: handleExpandAll,
+            });
+        }
+        return items.length > 0 ? [{ items }] : [];
+    }, [hiddenCount, expandMenuOptions.batchCount, expandMenuOptions.canExpandAll, handleExpandMore, handleExpandAll]);
+
+    const expandActionMenuItems = React.useMemo<ActionMenuItem[]>(() => {
+        if (Platform.OS === 'web' || nativeContextMenuAvailable || hiddenCount === 0) {
+            return [];
+        }
+        const items: ActionMenuItem[] = [];
+        if (expandMenuOptions.batchCount !== null) {
+            items.push({
+                label: t('subsession.expandCount', { count: expandMenuOptions.batchCount }),
+                icon: { ionicon: 'chevron-down', sfSymbol: 'chevron.down' },
+                onPress: handleExpandMore,
+            });
+        }
+        if (expandMenuOptions.canExpandAll) {
+            items.push({
+                label: t('subsession.expandAll'),
+                icon: { ionicon: 'layers-outline', sfSymbol: 'square.stack' },
+                onPress: handleExpandAll,
+            });
+        }
+        return items;
+    }, [hiddenCount, expandMenuOptions.batchCount, expandMenuOptions.canExpandAll, handleExpandMore, handleExpandAll]);
 
     if (!children || children.length === 0) {
         return null;
     }
 
-    const { visible, hiddenCount, hasOverflow } = sliceVisibleSubsessions(children, expanded, depth);
-    const collapsedIndicator: CollapsedSubsessionIndicator = !expanded && hasOverflow
+    const collapsedIndicator: CollapsedSubsessionIndicator = hiddenCount > 0
         ? getCollapsedSubsessionsIndicator(
-            children.slice(collapsedVisibleLimit),
+            children.slice(visible.length),
             childrenByParentId,
             (id) => sessionLastViewedAt.get(id) ?? 0,
         )
@@ -401,7 +602,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
         ? (depth >= 2 ? COMPACT_NESTED_SUBSESSION_TITLE_FONT_SIZE : COMPACT_SUBSESSION_TITLE_FONT_SIZE)
         : SUBSESSION_TITLE_FONT_SIZE;
 
-    const activeIndicator = !expanded ? collapsedIndicator : null;
+    const activeIndicator = hiddenCount > 0 ? collapsedIndicator : null;
     const isBluePill = activeIndicator === 'working' || activeIndicator === 'unread';
     const isAmberPill = activeIndicator === 'permission_required';
     const pillIconColor = isAmberPill
@@ -414,6 +615,53 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
         ? (depth === 1 ? styles.containerCompactRoot : styles.containerCompactBranch)
         : (depth === 1 ? styles.containerNormalRoot : undefined);
     const hasContinuingProjectRail = Boolean(compact && depth === 1 && ancestorRails && ancestorRails.length > 0);
+
+    const morePill = hiddenCount > 0 ? (
+        <Pressable
+            onPress={handleMorePress}
+            onLongPress={handleMoreLongPress}
+            delayLongPress={nativeContextMenuAvailable ? 350 : 450}
+            hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
+            // Spread rather than written inline: `onContextMenu` is a DOM prop the React Native types do not carry.
+            {...(Platform.OS === 'web' ? { onContextMenu: handleMoreContextMenu } : {})}
+            style={({ hovered, pressed }: any) => [
+                styles.foldPill,
+                isBluePill && styles.foldPillBlue,
+                isAmberPill && styles.foldPillAmber,
+                Platform.OS === 'web' && hovered && (
+                    isAmberPill
+                        ? styles.foldPillAmberHovered
+                        : isBluePill
+                            ? styles.foldPillBlueHovered
+                            : styles.foldPillHovered
+                ),
+                pressed && styles.foldPillPressed,
+            ]}
+        >
+            {activeIndicator === 'permission_required' ? (
+                <StatusDot color="#FF9500" isPulsing size={6} />
+            ) : activeIndicator === 'working' ? (
+                <StatusDot color="#007AFF" isPulsing size={6} />
+            ) : activeIndicator === 'unread' ? (
+                <View style={styles.pillUnreadDot} />
+            ) : null}
+            <Text
+                numberOfLines={1}
+                style={[
+                    styles.foldPillText,
+                    isBluePill && styles.foldPillTextBlue,
+                    isAmberPill && styles.foldPillTextAmber,
+                ]}
+            >
+                {t('subsession.expandMore', { count: hiddenCount })}
+            </Text>
+            <Ionicons
+                name="chevron-down"
+                size={11}
+                color={pillIconColor}
+            />
+        </Pressable>
+    ) : null;
 
     return (
         <View style={containerStyle}>
@@ -491,50 +739,55 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                                 { paddingLeft: pillPaddingLeft },
                             ]}
                         >
-                            <Pressable
-                                onPress={handleToggleExpanded}
-                                hitSlop={{ top: 4, bottom: 4, left: 6, right: 8 }}
-                                style={({ hovered, pressed }: any) => [
-                                    styles.foldPill,
-                                    isBluePill && styles.foldPillBlue,
-                                    isAmberPill && styles.foldPillAmber,
-                                    Platform.OS === 'web' && hovered && (
-                                        isAmberPill
-                                            ? styles.foldPillAmberHovered
-                                            : isBluePill
-                                                ? styles.foldPillBlueHovered
-                                                : styles.foldPillHovered
-                                    ),
-                                    pressed && styles.foldPillPressed,
-                                ]}
-                            >
-                                {activeIndicator === 'permission_required' ? (
-                                    <StatusDot color="#FF9500" isPulsing size={6} />
-                                ) : activeIndicator === 'working' ? (
-                                    <StatusDot color="#007AFF" isPulsing size={6} />
-                                ) : activeIndicator === 'unread' ? (
-                                    <View style={styles.pillUnreadDot} />
-                                ) : null}
-                                <Text
-                                    style={[
-                                        styles.foldPillText,
-                                        isBluePill && styles.foldPillTextBlue,
-                                        isAmberPill && styles.foldPillTextAmber,
+                            {morePill ? (
+                                nativeContextMenuAvailable ? (
+                                    <ContextMenuView
+                                        sections={expandMenuSections}
+                                        previewShape={styles.foldPillPreview}
+                                    >
+                                        {morePill}
+                                    </ContextMenuView>
+                                ) : morePill
+                            ) : null}
+                            {isExpanded ? (
+                                <Pressable
+                                    onPress={handleCollapse}
+                                    hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
+                                    style={({ hovered, pressed }: any) => [
+                                        styles.foldPill,
+                                        Platform.OS === 'web' && hovered && styles.foldPillHovered,
+                                        pressed && styles.foldPillPressed,
                                     ]}
                                 >
-                                    {expanded
-                                        ? t('subsession.collapse')
-                                        : t('subsession.expandMore', { count: hiddenCount })}
-                                </Text>
-                                <Ionicons
-                                    name={expanded ? 'chevron-up' : 'chevron-down'}
-                                    size={11}
-                                    color={pillIconColor}
-                                />
-                            </Pressable>
+                                    <Text numberOfLines={1} style={styles.foldPillText}>
+                                        {t('subsession.collapse')}
+                                    </Text>
+                                    <Ionicons
+                                        name="chevron-up"
+                                        size={11}
+                                        color={theme.colors.textSecondary}
+                                    />
+                                </Pressable>
+                            ) : null}
                         </View>
                     </View>
                 </View>
+            ) : null}
+
+            {Platform.OS !== 'web' && !nativeContextMenuAvailable && hasOverflow ? (
+                <ActionMenuModal
+                    visible={nativeExpandMenuVisible}
+                    items={expandActionMenuItems}
+                    onClose={closeNativeExpandMenu}
+                />
+            ) : null}
+
+            {Platform.OS === 'web' && webExpandMenu !== null ? (
+                <MachineRailContextMenu
+                    menu={webExpandMenu}
+                    onClose={closeWebExpandMenu}
+                    compact
+                />
             ) : null}
 
             {compact ? (

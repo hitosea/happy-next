@@ -20,6 +20,22 @@ export const SUBSESSION_VISIBLE_LIMIT = 4;
 export const NESTED_SUBSESSION_OVERFLOW_THRESHOLD = 2;
 export const NESTED_SUBSESSION_VISIBLE_LIMIT = 1;
 
+/**
+ * Each click on "More (N)" reveals this many additional subsessions, unless doing so
+ * would leave fewer than `SUBSESSION_EXPAND_MIN_REMAINING` hidden items (in which case
+ * all remaining subsessions are revealed at once).
+ */
+export const SUBSESSION_EXPAND_BATCH_SIZE = 10;
+export const SUBSESSION_EXPAND_MIN_REMAINING = 6;
+
+/**
+ * Expansion state for a parent session's subsession branch:
+ * - `true`: fully expanded (all children visible)
+ * - `false`: explicitly collapsed by the user (suppresses auto-expand until selection changes)
+ * - positive integer `n`: partially expanded by `n` extra items beyond `collapsedVisibleLimit`
+ */
+export type SubsessionBranchExpansion = boolean | number;
+
 export interface SubsessionSliceLimits {
     /** Maximum children shown inline without triggering the overflow toggle. */
     overflowThreshold: number;
@@ -191,16 +207,18 @@ export interface SubsessionSlice {
     visible: Session[];
     hiddenCount: number;
     hasOverflow: boolean;
+    /** True when the branch is currently showing more than `collapsedVisibleLimit` items. */
+    isExpanded: boolean;
 }
 
 /**
- * Slices a parent's subsessions according to its nesting depth:
- * - depth 1: <= 5 shows all; > 5 (6+) shows 4 + More (N) / Show less
- * - depth >= 2: <= 2 shows all; > 2 (3+) shows 1 + More (N) / Show less
+ * Slices a parent's subsessions according to its nesting depth and expansion state:
+ * - depth 1: <= 5 shows all; > 5 (6+) shows 4 initially, then expands in batches of 10
+ * - depth >= 2: <= 2 shows all; > 2 (3+) shows 1 initially, then expands in batches of 10
  */
 export function sliceVisibleSubsessions(
     children: readonly Session[],
-    expanded: boolean,
+    expansion: SubsessionBranchExpansion | undefined,
     depth: number = 1,
 ): SubsessionSlice {
     const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
@@ -209,31 +227,160 @@ export function sliceVisibleSubsessions(
             visible: [...children],
             hiddenCount: 0,
             hasOverflow: false,
+            isExpanded: false,
         };
     }
-    if (expanded) {
+    if (expansion === true) {
         return {
             visible: [...children],
             hiddenCount: 0,
             hasOverflow: true,
+            isExpanded: true,
+        };
+    }
+    const extraCount = typeof expansion === 'number' && Number.isFinite(expansion) && expansion > 0
+        ? Math.floor(expansion)
+        : 0;
+    if (extraCount > 0) {
+        const visibleCount = Math.min(children.length, collapsedVisibleLimit + extraCount);
+        return {
+            visible: children.slice(0, visibleCount),
+            hiddenCount: children.length - visibleCount,
+            hasOverflow: true,
+            isExpanded: true,
         };
     }
     return {
         visible: children.slice(0, collapsedVisibleLimit),
         hiddenCount: children.length - collapsedVisibleLimit,
         hasOverflow: true,
+        isExpanded: false,
     };
 }
 
+/**
+ * Computes the next expansion state when the user clicks "More (N)":
+ * reveals `SUBSESSION_EXPAND_BATCH_SIZE` (10) more items, or expands all (`true`)
+ * if doing so would leave fewer than `SUBSESSION_EXPAND_MIN_REMAINING` (6) items hidden
+ * (i.e. when remaining hidden count <= 15).
+ */
+export function getNextSubsessionExpansion(
+    totalCount: number,
+    currentExpansion: SubsessionBranchExpansion | undefined,
+    depth: number = 1,
+): SubsessionBranchExpansion {
+    const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
+    if (totalCount <= overflowThreshold || currentExpansion === true) {
+        return true;
+    }
+    const currentExtra = typeof currentExpansion === 'number' && Number.isFinite(currentExpansion) && currentExpansion > 0
+        ? Math.floor(currentExpansion)
+        : 0;
+    const currentVisible = Math.min(totalCount, collapsedVisibleLimit + currentExtra);
+    const hiddenCount = totalCount - currentVisible;
+    if (hiddenCount < SUBSESSION_EXPAND_BATCH_SIZE + SUBSESSION_EXPAND_MIN_REMAINING) {
+        return true;
+    }
+    return (currentVisible - collapsedVisibleLimit) + SUBSESSION_EXPAND_BATCH_SIZE;
+}
+
+export interface SubsessionExpandMenuOptions {
+    /** When non-null, offer "Expand N" (currently 10) before "Expand all". */
+    batchCount: number | null;
+    /** True whenever at least one subsession remains hidden. */
+    canExpandAll: boolean;
+}
+
+/**
+ * Resolves which actions appear in the "More (N)" long-press / right-click menu:
+ * - When `hiddenCount >= 16` (expanding 10 leaves >= 6 hidden): show "Expand 10" and "Expand all".
+ * - When `1 <= hiddenCount <= 15`: show only "Expand all".
+ * - When `hiddenCount <= 0`: no actions.
+ */
+export function getSubsessionExpandMenuOptions(hiddenCount: number): SubsessionExpandMenuOptions {
+    if (hiddenCount <= 0) {
+        return { batchCount: null, canExpandAll: false };
+    }
+    if (hiddenCount >= SUBSESSION_EXPAND_BATCH_SIZE + SUBSESSION_EXPAND_MIN_REMAINING) {
+        return { batchCount: SUBSESSION_EXPAND_BATCH_SIZE, canExpandAll: true };
+    }
+    return { batchCount: null, canExpandAll: true };
+}
+
+/**
+ * Computes the minimal batched expansion state needed so that `targetIndex` (0-based)
+ * is visible, stepping in increments of `SUBSESSION_EXPAND_BATCH_SIZE` (10) and expanding
+ * all (`true`) if fewer than `SUBSESSION_EXPAND_MIN_REMAINING` (6) items would remain hidden.
+ */
+export function getSubsessionExpansionForIndex(
+    totalCount: number,
+    targetIndex: number,
+    depth: number = 1,
+): SubsessionBranchExpansion {
+    const { overflowThreshold, collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
+    if (totalCount <= overflowThreshold || targetIndex < collapsedVisibleLimit) {
+        return false;
+    }
+    const neededExtra = targetIndex + 1 - collapsedVisibleLimit;
+    const batchedExtra = Math.ceil(neededExtra / SUBSESSION_EXPAND_BATCH_SIZE) * SUBSESSION_EXPAND_BATCH_SIZE;
+    const visibleCount = collapsedVisibleLimit + batchedExtra;
+    const remainingHidden = totalCount - visibleCount;
+    if (remainingHidden < SUBSESSION_EXPAND_MIN_REMAINING) {
+        return true;
+    }
+    return batchedExtra;
+}
+
+/**
+ * Returns true if `targetIndex` (0-based) is visible under the given `expansion` state.
+ */
+export function isSubsessionIndexExpanded(
+    expansion: SubsessionBranchExpansion | undefined,
+    targetIndex: number,
+    depth: number = 1,
+): boolean {
+    if (targetIndex < 0) return false;
+    const { collapsedVisibleLimit } = getSubsessionSliceLimits(depth);
+    if (targetIndex < collapsedVisibleLimit) return true;
+    if (expansion === true) return true;
+    if (typeof expansion === 'number' && Number.isFinite(expansion) && expansion > 0) {
+        return collapsedVisibleLimit + Math.floor(expansion) > targetIndex;
+    }
+    return false;
+}
+
+/**
+ * Combines persisted expansion state with temporary selection-driven auto-expansion,
+ * keeping whichever reveals more items.
+ */
+export function resolveEffectiveSubsessionExpansion(
+    persisted: SubsessionBranchExpansion | undefined,
+    autoExpanded: SubsessionBranchExpansion | null | undefined,
+): SubsessionBranchExpansion {
+    if (persisted === true || autoExpanded === true) {
+        return true;
+    }
+    const persistedExtra = typeof persisted === 'number' && Number.isFinite(persisted) && persisted > 0
+        ? Math.floor(persisted)
+        : 0;
+    const autoExtra = typeof autoExpanded === 'number' && Number.isFinite(autoExpanded) && autoExpanded > 0
+        ? Math.floor(autoExpanded)
+        : 0;
+    const maxExtra = Math.max(persistedExtra, autoExtra);
+    return maxExtra > 0 ? maxExtra : false;
+}
+
 export function updateExpandedSubsessionBranches(
-    current: Readonly<Record<string, boolean>>,
+    current: Readonly<Record<string, SubsessionBranchExpansion>>,
     parentSessionId: string,
-    nextExpanded: boolean,
+    nextExpansion: SubsessionBranchExpansion,
     preserveExplicitCollapse: boolean = false,
-): Record<string, boolean> {
+): Record<string, SubsessionBranchExpansion> {
     const next = { ...current };
-    if (nextExpanded) {
+    if (nextExpansion === true) {
         next[parentSessionId] = true;
+    } else if (typeof nextExpansion === 'number' && Number.isFinite(nextExpansion) && nextExpansion > 0) {
+        next[parentSessionId] = Math.floor(nextExpansion);
     } else if (preserveExplicitCollapse) {
         next[parentSessionId] = false;
     } else {

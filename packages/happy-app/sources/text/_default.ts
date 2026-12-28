@@ -3154,6 +3154,8 @@ export const en = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `More (${count})`,
+        expandCount: ({ count }: { count: number }) => `Expand ${count}`,
+        expandAll: 'Expand all',
         collapse: 'Show less',
         parentSession: 'Parent session',
         parentSessionBadge: ({ name }: { name: string }) => `Parent: ${name}`,

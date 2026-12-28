@@ -3131,6 +3131,8 @@ export const ca: TranslationStructure = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `Mostra'n més (${count} més)`,
+        expandCount: ({ count }: { count: number }) => `Desplega'n ${count}`,
+        expandAll: 'Desplega-ho tot',
         collapse: "Mostra'n menys",
         parentSession: 'Sessió principal',
         parentSessionBadge: ({ name }: { name: string }) => `Principal: ${name}`,

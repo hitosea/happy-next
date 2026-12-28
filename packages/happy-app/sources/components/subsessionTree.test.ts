@@ -6,12 +6,19 @@ import {
     collectDescendantSubsessions,
     collectUnreadDescendantSubsessions,
     getCollapsedSubsessionsIndicator,
+    getNextSubsessionExpansion,
+    getSubsessionExpandMenuOptions,
+    getSubsessionExpansionForIndex,
     getSubsessionSliceLimits,
     hasArchivableDescendantSubsession,
     hasUnreadDescendantSubsession,
+    isSubsessionIndexExpanded,
     NESTED_SUBSESSION_OVERFLOW_THRESHOLD,
     NESTED_SUBSESSION_VISIBLE_LIMIT,
+    resolveEffectiveSubsessionExpansion,
     sliceVisibleSubsessions,
+    SUBSESSION_EXPAND_BATCH_SIZE,
+    SUBSESSION_EXPAND_MIN_REMAINING,
     SUBSESSION_OVERFLOW_THRESHOLD,
     SUBSESSION_VISIBLE_LIMIT,
     subtreeContainsSession,
@@ -106,6 +113,7 @@ describe('subsessionTree', () => {
             visible: five,
             hiddenCount: 0,
             hasOverflow: false,
+            isExpanded: false,
         });
 
         const six = Array.from({ length: 6 }, (_, i) => makeSession({ id: `s-${i}` }));
@@ -113,17 +121,20 @@ describe('subsessionTree', () => {
         expect(collapsedSix.visible.map((s) => s.id)).toEqual(['s-0', 's-1', 's-2', 's-3']);
         expect(collapsedSix.hiddenCount).toBe(2);
         expect(collapsedSix.hasOverflow).toBe(true);
+        expect(collapsedSix.isExpanded).toBe(false);
 
         const expandedSix = sliceVisibleSubsessions(six, true);
         expect(expandedSix.visible).toHaveLength(6);
         expect(expandedSix.hiddenCount).toBe(0);
         expect(expandedSix.hasOverflow).toBe(true);
+        expect(expandedSix.isExpanded).toBe(true);
 
         const seven = Array.from({ length: 7 }, (_, i) => makeSession({ id: `s-${i}` }));
         const collapsedSeven = sliceVisibleSubsessions(seven, false);
         expect(collapsedSeven.visible).toHaveLength(4);
         expect(collapsedSeven.hiddenCount).toBe(3);
         expect(collapsedSeven.hasOverflow).toBe(true);
+        expect(collapsedSeven.isExpanded).toBe(false);
     });
 
     it('shows up to 2 nested (depth >= 2) subsessions without folding, and slices > 2 to 1 + more/collapse', () => {
@@ -138,6 +149,7 @@ describe('subsessionTree', () => {
             visible: two,
             hiddenCount: 0,
             hasOverflow: false,
+            isExpanded: false,
         });
 
         const three = Array.from({ length: 3 }, (_, i) => makeSession({ id: `g-${i}` }));
@@ -145,29 +157,131 @@ describe('subsessionTree', () => {
         expect(collapsedThree.visible.map((s) => s.id)).toEqual(['g-0']);
         expect(collapsedThree.hiddenCount).toBe(2);
         expect(collapsedThree.hasOverflow).toBe(true);
+        expect(collapsedThree.isExpanded).toBe(false);
 
         const expandedThree = sliceVisibleSubsessions(three, true, 2);
         expect(expandedThree.visible).toHaveLength(3);
         expect(expandedThree.hiddenCount).toBe(0);
         expect(expandedThree.hasOverflow).toBe(true);
+        expect(expandedThree.isExpanded).toBe(true);
 
         const six = Array.from({ length: 6 }, (_, i) => makeSession({ id: `gg-${i}` }));
         const collapsedDeep = sliceVisibleSubsessions(six, false, 3);
         expect(collapsedDeep.visible.map((s) => s.id)).toEqual(['gg-0']);
         expect(collapsedDeep.hiddenCount).toBe(5);
         expect(collapsedDeep.hasOverflow).toBe(true);
+        expect(collapsedDeep.isExpanded).toBe(false);
     });
 
-    it('updates persisted expandedSubsessionBranches map cleanly for expand and collapse', () => {
-        const expanded = updateExpandedSubsessionBranches({}, 'parent-1', true);
-        expect(expanded).toEqual({ 'parent-1': true });
+    it('expands in batches of 10 and expands all when <= 15 remain hidden (fewer than 6 left after +10)', () => {
+        expect(SUBSESSION_EXPAND_BATCH_SIZE).toBe(10);
+        expect(SUBSESSION_EXPAND_MIN_REMAINING).toBe(6);
 
-        const expandedChild = updateExpandedSubsessionBranches(expanded, 'child-1', true);
-        expect(expandedChild).toEqual({ 'parent-1': true, 'child-1': true });
+        // Depth 1, 30 items: 4 -> 14 (16 hidden) -> 24 (6 hidden) -> 30 (all)
+        const thirty = Array.from({ length: 30 }, (_, i) => makeSession({ id: `s-${i}` }));
+        const step1 = getNextSubsessionExpansion(30, undefined, 1);
+        expect(step1).toBe(10);
+        const slice1 = sliceVisibleSubsessions(thirty, step1, 1);
+        expect(slice1.visible).toHaveLength(14);
+        expect(slice1.hiddenCount).toBe(16);
+        expect(slice1.hasOverflow).toBe(true);
+        expect(slice1.isExpanded).toBe(true);
+
+        const step2 = getNextSubsessionExpansion(30, step1, 1);
+        expect(step2).toBe(20);
+        const slice2 = sliceVisibleSubsessions(thirty, step2, 1);
+        expect(slice2.visible).toHaveLength(24);
+        expect(slice2.hiddenCount).toBe(6);
+        expect(slice2.hasOverflow).toBe(true);
+        expect(slice2.isExpanded).toBe(true);
+
+        const step3 = getNextSubsessionExpansion(30, step2, 1);
+        expect(step3).toBe(true);
+        const slice3 = sliceVisibleSubsessions(thirty, step3, 1);
+        expect(slice3.visible).toHaveLength(30);
+        expect(slice3.hiddenCount).toBe(0);
+        expect(slice3.hasOverflow).toBe(true);
+        expect(slice3.isExpanded).toBe(true);
+
+        // Depth 1 boundary: 20 items (16 hidden) expands 10 leaving 6; 19 items (15 hidden) expands all
+        expect(getNextSubsessionExpansion(20, undefined, 1)).toBe(10);
+        expect(getNextSubsessionExpansion(20, 10, 1)).toBe(true);
+        expect(getNextSubsessionExpansion(19, undefined, 1)).toBe(true);
+
+        // Depth 1, 29 items (25 hidden): first click -> 10 (15 hidden), second click -> all
+        expect(getNextSubsessionExpansion(29, undefined, 1)).toBe(10);
+        expect(getNextSubsessionExpansion(29, 10, 1)).toBe(true);
+
+        // Depth 2 boundary: 17 items (16 hidden) expands 10 leaving 6; 16 items (15 hidden) expands all
+        expect(getNextSubsessionExpansion(17, undefined, 2)).toBe(10);
+        expect(getNextSubsessionExpansion(17, 10, 2)).toBe(true);
+        expect(getNextSubsessionExpansion(16, undefined, 2)).toBe(true);
+
+        // Context menu options: >= 16 hidden shows "Expand 10" + "Expand all"; 1..15 hidden shows only "Expand all"
+        expect(getSubsessionExpandMenuOptions(0)).toEqual({ batchCount: null, canExpandAll: false });
+        expect(getSubsessionExpandMenuOptions(1)).toEqual({ batchCount: null, canExpandAll: true });
+        expect(getSubsessionExpandMenuOptions(15)).toEqual({ batchCount: null, canExpandAll: true });
+        expect(getSubsessionExpandMenuOptions(16)).toEqual({ batchCount: 10, canExpandAll: true });
+        expect(getSubsessionExpandMenuOptions(26)).toEqual({ batchCount: 10, canExpandAll: true });
+
+        // Partial numeric expansion gracefully clamps when children list shrinks
+        const eight = Array.from({ length: 8 }, (_, i) => makeSession({ id: `s-${i}` }));
+        const clamped = sliceVisibleSubsessions(eight, 10, 1);
+        expect(clamped.visible).toHaveLength(8);
+        expect(clamped.hiddenCount).toBe(0);
+        expect(clamped.hasOverflow).toBe(true);
+        expect(clamped.isExpanded).toBe(true);
+    });
+
+    it('computes batched auto-expansion for a selected overflow index and resolves effective expansion', () => {
+        // Depth 1, 30 items (collapsed shows indices 0..3)
+        expect(getSubsessionExpansionForIndex(30, 3, 1)).toBe(false);
+        expect(getSubsessionExpansionForIndex(30, 4, 1)).toBe(10);  // reveals 0..13, 16 hidden
+        expect(getSubsessionExpansionForIndex(30, 13, 1)).toBe(10); // reveals 0..13, 16 hidden
+        expect(getSubsessionExpansionForIndex(30, 14, 1)).toBe(20); // reveals 0..23, 6 hidden
+        expect(getSubsessionExpansionForIndex(30, 23, 1)).toBe(20); // reveals 0..23, 6 hidden
+        expect(getSubsessionExpansionForIndex(30, 24, 1)).toBe(true); // would leave 0 (< 6)
+
+        // Tail absorption: 29 items, index 14 needs 20 extra -> visible 24, remaining 5 (< 6) -> expand all
+        expect(getSubsessionExpansionForIndex(29, 14, 1)).toBe(true);
+        // 19 items, index 4 needs 10 extra -> visible 14, remaining 5 (< 6) -> expand all
+        expect(getSubsessionExpansionForIndex(19, 4, 1)).toBe(true);
+
+        // Depth 2, 17 items (collapsed shows index 0)
+        expect(getSubsessionExpansionForIndex(17, 0, 2)).toBe(false);
+        expect(getSubsessionExpansionForIndex(17, 1, 2)).toBe(10); // reveals 0..10, 6 hidden
+        expect(getSubsessionExpansionForIndex(16, 1, 2)).toBe(true); // 5 hidden (< 6) -> expand all
+
+        expect(isSubsessionIndexExpanded(undefined, 3, 1)).toBe(true);
+        expect(isSubsessionIndexExpanded(undefined, 4, 1)).toBe(false);
+        expect(isSubsessionIndexExpanded(10, 13, 1)).toBe(true);
+        expect(isSubsessionIndexExpanded(10, 14, 1)).toBe(false);
+        expect(isSubsessionIndexExpanded(true, 29, 1)).toBe(true);
+
+        expect(resolveEffectiveSubsessionExpansion(undefined, null)).toBe(false);
+        expect(resolveEffectiveSubsessionExpansion(false, 10)).toBe(10);
+        expect(resolveEffectiveSubsessionExpansion(10, 20)).toBe(20);
+        expect(resolveEffectiveSubsessionExpansion(20, 10)).toBe(20);
+        expect(resolveEffectiveSubsessionExpansion(10, true)).toBe(true);
+        expect(resolveEffectiveSubsessionExpansion(true, 10)).toBe(true);
+    });
+
+    it('updates persisted expandedSubsessionBranches map cleanly for partial expand, full expand, and collapse', () => {
+        const partial = updateExpandedSubsessionBranches({}, 'parent-1', 10);
+        expect(partial).toEqual({ 'parent-1': 10 });
+
+        const expandedMore = updateExpandedSubsessionBranches(partial, 'parent-1', 20);
+        expect(expandedMore).toEqual({ 'parent-1': 20 });
+
+        const expandedAll = updateExpandedSubsessionBranches(expandedMore, 'parent-1', true);
+        expect(expandedAll).toEqual({ 'parent-1': true });
+
+        const expandedChild = updateExpandedSubsessionBranches(expandedAll, 'child-1', 10);
+        expect(expandedChild).toEqual({ 'parent-1': true, 'child-1': 10 });
 
         // Collapsing normally removes the entry to keep local settings compact
         const collapsedNormal = updateExpandedSubsessionBranches(expandedChild, 'parent-1', false, false);
-        expect(collapsedNormal).toEqual({ 'child-1': true });
+        expect(collapsedNormal).toEqual({ 'child-1': 10 });
 
         // Collapsing while an overflowed descendant is selected preserves explicit false
         const collapsedExplicit = updateExpandedSubsessionBranches(collapsedNormal, 'child-1', false, true);

@@ -43,19 +43,24 @@ export function menuAt(event: ContextMenuEvent, items: MachineRailMenuItem[]): M
 }
 
 const MENU_WIDTH = 212;
+const COMPACT_MENU_WIDTH = 160;
 const ITEM_HEIGHT = 42;
+const COMPACT_ITEM_HEIGHT = 32;
 const MENU_PADDING = 4;
 const SECTION_DIVIDER_HEIGHT = 9;
 const EDGE_GAP = 8;
 const ICON_SIZE = 18;
+const COMPACT_ICON_SIZE = 16;
 
-export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0 }: {
+export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0, compact = false }: {
     menu: MachineRailMenu | null;
     onClose: () => void;
     /** Drawn below the rows, as the session colour palette is in a row's menu. */
     footer?: React.ReactNode;
     /** The footer's height, counted into the menu so it still clamps against the window edge. */
     footerHeight?: number;
+    /** Compact sizing matching `DropdownMenu.web.tsx` for lightweight inline action menus. */
+    compact?: boolean;
 }) {
     const { theme } = useUnistyles();
     const { width, height } = useWindowDimensions();
@@ -97,10 +102,13 @@ export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0
 
     if (Platform.OS !== 'web' || menu === null) return null;
 
+    const menuWidth = compact ? COMPACT_MENU_WIDTH : MENU_WIDTH;
+    const itemHeight = compact ? COMPACT_ITEM_HEIGHT : ITEM_HEIGHT;
+    const iconSize = compact ? COMPACT_ICON_SIZE : ICON_SIZE;
     const dividerCount = menu.items.filter((item) => item.startsSection).length;
-    const menuHeight = menu.items.length * ITEM_HEIGHT + MENU_PADDING * 2
+    const menuHeight = menu.items.length * itemHeight + MENU_PADDING * 2
         + dividerCount * SECTION_DIVIDER_HEIGHT + (footer ? footerHeight : 0);
-    const left = Math.max(EDGE_GAP, Math.min(menu.x, width - MENU_WIDTH - EDGE_GAP));
+    const left = Math.max(EDGE_GAP, Math.min(menu.x, width - menuWidth - EDGE_GAP));
     const top = Math.max(EDGE_GAP, Math.min(menu.y, height - menuHeight - EDGE_GAP));
 
     return (
@@ -108,7 +116,7 @@ export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0
             <View
                 ref={(node) => { menuRef.current = node as unknown as HTMLElement | null; }}
                 pointerEvents="auto"
-                style={[styles.menu, { left, top }]}
+                style={[styles.menu, compact && styles.menuCompact, { left, top }]}
             >
                 {menu.items.map((item, index) => (
                     <React.Fragment key={item.label}>
@@ -124,12 +132,30 @@ export function MachineRailContextMenu({ menu, onClose, footer, footerHeight = 0
                             }}
                             style={({ pressed }) => [
                                 styles.item,
+                                compact && styles.itemCompact,
                                 (pressed || hovered === index) && { backgroundColor: theme.colors.surfacePressed },
                                 item.disabled && styles.disabled,
                             ]}
                         >
-                            <Ionicons name={item.icon} size={ICON_SIZE} color={item.destructive ? theme.colors.textDestructive : theme.colors.textSecondary} />
-                            <Text style={[styles.itemText, item.destructive && styles.destructiveText]} numberOfLines={1}>{item.label}</Text>
+                            <Ionicons
+                                name={item.icon}
+                                size={iconSize}
+                                color={item.destructive
+                                    ? theme.colors.textDestructive
+                                    : compact
+                                        ? theme.colors.text
+                                        : theme.colors.textSecondary}
+                            />
+                            <Text
+                                style={[
+                                    styles.itemText,
+                                    compact && styles.itemTextCompact,
+                                    item.destructive && styles.destructiveText,
+                                ]}
+                                numberOfLines={1}
+                            >
+                                {item.label}
+                            </Text>
                         </Pressable>
                     </React.Fragment>
                 ))}
@@ -155,6 +181,11 @@ const styles = StyleSheet.create((theme) => ({
         elevation: 12,
         overflow: 'hidden',
     },
+    menuCompact: {
+        width: COMPACT_MENU_WIDTH,
+        padding: MENU_PADDING,
+        backgroundColor: theme.dark ? theme.colors.surfaceHighest : theme.colors.surface,
+    },
     sectionDivider: {
         height: StyleSheet.hairlineWidth,
         marginVertical: 4,
@@ -167,11 +198,20 @@ const styles = StyleSheet.create((theme) => ({
         alignItems: 'center',
         gap: 10,
     },
+    itemCompact: {
+        height: COMPACT_ITEM_HEIGHT,
+        paddingHorizontal: 10,
+        gap: 8,
+        borderRadius: 6,
+    },
     itemText: {
         flex: 1,
         fontSize: 14,
         color: theme.colors.text,
         ...Typography.default(),
+    },
+    itemTextCompact: {
+        fontSize: 13,
     },
     destructiveText: {
         color: theme.colors.textDestructive,

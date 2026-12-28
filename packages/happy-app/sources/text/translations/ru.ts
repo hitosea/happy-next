@@ -3137,6 +3137,8 @@ export const ru: TranslationStructure = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `Показать ещё (${count})`,
+        expandCount: ({ count }: { count: number }) => `Развернуть ${count}`,
+        expandAll: 'Развернуть все',
         collapse: 'Свернуть',
         parentSession: 'Родительская сессия',
         parentSessionBadge: ({ name }: { name: string }) => `Родитель: ${name}`,

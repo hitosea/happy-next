@@ -3127,6 +3127,8 @@ export const zhHans: TranslationStructure = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `更多（${count}）`,
+        expandCount: ({ count }: { count: number }) => `展开 ${count} 条`,
+        expandAll: '展开全部',
         collapse: '收起',
         parentSession: '所属父会话',
         parentSessionBadge: ({ name }: { name: string }) => `父会话：${name}`,

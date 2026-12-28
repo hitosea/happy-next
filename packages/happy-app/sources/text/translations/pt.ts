@@ -3131,6 +3131,8 @@ export const pt: TranslationStructure = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `Mostrar mais (mais ${count})`,
+        expandCount: ({ count }: { count: number }) => `Expandir ${count}`,
+        expandAll: 'Expandir tudo',
         collapse: 'Mostrar menos',
         parentSession: 'Sessão principal',
         parentSessionBadge: ({ name }: { name: string }) => `Principal: ${name}`,

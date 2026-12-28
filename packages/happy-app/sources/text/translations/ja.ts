@@ -3129,6 +3129,8 @@ export const ja: TranslationStructure = {
 
     subsession: {
         expandMore: ({ count }: { count: number }) => `さらに表示（残り ${count} 件）`,
+        expandCount: ({ count }: { count: number }) => `${count} 件展開`,
+        expandAll: 'すべて展開',
         collapse: '折りたたむ',
         parentSession: '親セッション',
         parentSessionBadge: ({ name }: { name: string }) => `親：${name}`,

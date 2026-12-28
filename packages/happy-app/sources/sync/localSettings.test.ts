@@ -23,6 +23,7 @@ describe('localSettings session project collapse state', () => {
 
         const expandedSubsessionBranches = {
             'parent-1': true,
+            'parent-2': 10,
             'child-2': false,
         };
         expect(localSettingsParse({ expandedSubsessionBranches }).expandedSubsessionBranches)
