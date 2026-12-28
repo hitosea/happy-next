@@ -61,7 +61,7 @@ Happy Next 现在提供原生体验的桌面客户端，不再要求用户一直
 
 - **统一工作台**：将远程桌面、移动设备与远程终端整合在同一面板中，提供按平台区分的空状态提示与可滚动的机器标签页
 - **实时串流**：支持云端中继、局域网直连 WebSocket 与 WebRTC P2P（支持动态 ICE 服务器同步），macOS 使用原生 H.264，Windows / Linux 使用 FFmpeg H.264（支持硬编探测与缺 ffmpeg 提示），并提供 JPEG 回退
-- **完整桌面交互**：全屏鼠标与键盘控制、悬停光标追踪、物理键位映射、macOS 聚焦（Spotlight）/双击启动，以及设备页独立的 macOS 辅助功能 / 录屏权限状态行
+- **完整桌面交互**：全屏鼠标与键盘控制、悬停光标追踪、物理键位映射、桌面端原生全屏（全屏查看器避让 macOS 交通灯按钮）、macOS 聚焦（Spotlight）/双击启动，以及设备页独立的 macOS 辅助功能 / 录屏权限状态行
 - **扩展设备会话 Agent**：远程设备会话新增支持 Antigravity 与 DeepSeek，与 Claude、Codex、Qoder、Gemini 保持一致
 - **Agent CLI（`happy computer`）**：查看无障碍树快照（`state`），支持本机或远程（`--machine`）操控应用；默认不截图（显式 `--screenshot` 落盘保存），并支持通过 `batch` 在单次锁内连续执行最多 20 步操作
 
@@ -201,7 +201,7 @@ CLI 繁忙时发送的消息现在会自动排队并投递。
 - **ACP Agent 原生系统提示**：Antigravity、Qoder 和 DeepSeek 会话以原生方式接收 Happy 的系统提示
 - **Antigravity 压缩与任务清单**：上下文压缩时显示摘要并重置上下文用量；任务清单以勾选列表显示，并标出跳过和失败的步骤
 - **命令作用域徽标**：所有 Agent 的 `/` 命令和 `$` skill 都标注作用域（项目、用户、插件、内置）；DeepSeek 会话还会列出项目 `.dsh/skills`、`.agents/skills` 以及家目录下 `skills` 目录里的 skill
-- **客户端斜杠命令与快捷命令库**：内置 `/fork`、`/rename`、`/plan`、`/default`、`/model`、`/effort`、`/resume`、`/context`、`/new`、`/compact`、`/usage`（Codex / Antigravity / Claude / DeepSeek 账号额度查询）与 `/btw`（不打断主对话的 Claude / Codex 旁白提问），以及覆盖聊天、终端、工作台与设置的全局和仓库级快捷命令库
+- **客户端斜杠命令与快捷命令库**：内置 `/fork`、`/rename`、`/plan`、`/default`、`/model`、`/effort`、`/resume`、`/context`、`/new`、`/compact`、`/usage`（Codex / Antigravity / Claude / DeepSeek 账号额度查询）与 `/btw`（不打断主对话的 Claude / Codex 旁白提问），以及覆盖聊天、新建会话输入框与 `/` 补全、终端、工作台与设置的全局和仓库级快捷命令库
 - **原生压缩、空闲控制与显式 CLI 启动**：DeepSeek 与 Qoder 原生 `/compact`、ACP 按步实时上下文用量上报、可选的 Claude 空闲预压缩（54 分钟）与子进程释放（60 分钟），以及显式 `happy claude`、`happy qodercn` 与 `happy login` / `happy logout` 命令
 
 ## GitHub 集成
@@ -625,6 +625,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **Happy CLI v0.33.0**：新增两段式空闲会话休眠（60 分钟子进程释放 + 30 分钟空闲后退出外层进程至 0 MB）与原地透明唤醒、保留活跃 Codex/Claude 状态的原地无缝 CLI 升级、已断开与已归档会话原地复活（含 Codex 自动取消归档），以及延迟加载带来的 CLI 启动内存瘦身
 - **Happy CLI v0.33.1**：支持通过机器守护进程为休眠、离线与已归档会话直读持久化的工具 Diff 与工具输出详情（无需唤醒），补齐休眠快照保真与归档/worktree 生命周期闭环，并修复 Antigravity `/compact` 回合状态渲染问题
 - **Happy CLI v0.34.0**：新增 `happy notify` 穿透免打扰收件箱通知、`happy session mark-read/stop/archive` 与 `happy schedule` 运维命令、实验性全局 CLI 自动更新协调器、独立 90 分钟空闲休眠开关、绑定定时任务会话原地复活、macOS 钥匙串解锁与 Spotlight 应用启动支持，以及 ACP 加粗标题消息分段修复
+- **Happy CLI v0.35.0**：为会话内 `Cmd+F` / `Ctrl+F` 悬浮查找提供归档消息检索支持，防止 peer-info 引发休眠唤醒风暴并在启动时挂起空闲计时器与延迟唤醒后端，保持自标已读在回合结束后不触发完成提醒，并修复 Windows Node 24 构建脚本
 
 ## 服务端
 
@@ -683,6 +684,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **统一间距**：各页面 header 下方顶部内容间距统一为 12pt，会话列表搜索框距底部 12pt，项目侧栏和设置页更精致
 - **项目设置布局**：统一项目设置导航，移动端使用更清晰的中心/详情布局，桌面端采用双栏，编辑图标统一为 SVG
 - **用量设置**：移除设置 → 用量中的实时账户配额区块（仍可在聊天中使用 `/usage` 查看）
+- **会话内查找、子会话分批展开与零唤醒路由**：按 `Cmd+F` / `Ctrl+F` 调出悬浮查找栏检索当前与归档消息并高亮跳转；子会话按 10 条分批展开并支持右键一键展开全部；Git 状态与轻量会话操作直走守护进程不唤醒休眠会话；关联账号入口整合进账号设置页
 
 ## Bug 修复和稳定性
 

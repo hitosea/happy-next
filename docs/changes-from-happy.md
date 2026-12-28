@@ -61,7 +61,7 @@ Control macOS, Windows, and Linux desktops from any online machine inside the un
 
 - **Unified workbench**: combines remote desktop, mobile devices and remote terminal in one panel with platform-aware empty states and scrollable machine tabs
 - **Real-time streaming**: supports cloud relay, LAN direct WebSocket and WebRTC P2P (with dynamic ICE server sync), native H.264 on macOS, FFmpeg H.264 (with hardware encoder probing and missing-ffmpeg notice) on Windows/Linux, and JPEG fallback
-- **Full desktop interaction**: full-display mouse and keyboard control, hover cursor tracking, physical keyboard mapping, macOS Spotlight/double-click launch, and a dedicated macOS Accessibility / Screen Recording permissions status row on the machine page
+- **Full desktop interaction**: full-display mouse and keyboard control, hover cursor tracking, physical keyboard mapping, native Tauri desktop fullscreen (with macOS traffic-light clearance in fullscreen viewers), macOS Spotlight/double-click launch, and a dedicated macOS Accessibility / Screen Recording permissions status row on the machine page
 - **Expanded device agents**: remote device sessions support Antigravity and DeepSeek alongside Claude, Codex, Qoder, and Gemini
 - **Agent CLI (`happy computer`)**: inspect accessibility trees (`state`), drive apps locally or remotely (`--machine`), skip screenshots by default (opt in with `--screenshot` saved to disk), and execute up to 20 steps under one lock via `batch`
 
@@ -201,7 +201,7 @@ The original Happy only supported Claude Code. Happy Next treats Claude Code, Co
 - **Native system prompts for ACP agents**: Antigravity, Qoder and DeepSeek sessions receive Happy's system prompt natively
 - **Antigravity compaction and task list**: compaction shows a summary and resets context usage; the task list shows as a checklist with skipped and failed steps marked
 - **Command scope badges**: `/` commands and `$` skills are badged by scope (project, user, plugin, built-in) for every agent; DeepSeek sessions also list the skills under the project's `.dsh/skills` and `.agents/skills` and your home directory's `skills` folders
-- **Client slash commands & Quick Commands**: built-in `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude, and DeepSeek), and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, terminal, Workspace, and Settings
+- **Client slash commands & Quick Commands**: built-in `/fork`, `/rename`, `/plan`, `/default`, `/model`, `/effort`, `/resume`, `/context`, `/new`, `/compact`, `/usage` (account quota across Codex, Antigravity, Claude, and DeepSeek), and `/btw` (side questions without interrupting the main Claude or Codex thread), plus a global and repo-scoped Quick Commands library across chat, new-session composer (`/` autocomplete), terminal, Workspace, and Settings
 - **Native ACP compaction, idle controls & explicit CLI commands**: native `/compact` for DeepSeek and Qoder, per-step context usage streaming in ACP sessions, optional Claude idle pre-compaction (54 min) and subprocess release (60 min), explicit `happy claude`, `happy qodercn`, and `happy login` / `happy logout` shortcuts
 
 ## GitHub Integration
@@ -625,6 +625,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.33.0**: introduces two-stage idle session hibernation (60m subprocess stop + 30m idle → 0 MB outer process exit) with transparent in-place wake, seamless in-place session CLI upgrades preserving active Codex/Claude state, in-place revival for disconnected and archived sessions (including automatic Codex unarchive), and lazy-loaded CLI startup slimming
 - **Happy CLI v0.33.1**: serves persisted tool diff details and tool outputs directly over the machine daemon for hibernated, offline, and archived sessions without waking them, hardens hibernation snapshot fidelity and archive/worktree lifecycle handling, and fixes Antigravity `/compact` turn state rendering
 - **Happy CLI v0.34.0**: adds `happy notify` for DND-bypassing inbox notices, `happy session mark-read/stop/archive` and `happy schedule` ops commands, an experimental global CLI auto-update coordinator, an independent 90-minute idle-hibernation toggle, in-place revival for bound scheduled-task sessions, macOS keychain unlock and Spotlight app launch support, and ACP bold-heading message chunk fixes
+- **Happy CLI v0.35.0**: adds archived-message search support for the in-session `Cmd+F` / `Ctrl+F` floating find bar, prevents peer-info hibernation wake storms while arming idle timers on startup and deferring in-place wake backends, keeps self mark-read dismissed through turn end without firing completion alerts, and fixes Windows Node 24 build scripts
 
 ## Server
 
@@ -683,6 +684,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Unified spacing**: top content spacing below headers is unified at 12pt across screens, the session list search field sits 12pt above the bottom edge, and the project sidebar and settings view are polished
 - **Project settings layout**: unified project settings navigation with a cleaner hub/detail layout on mobile and dual-pane desktop, and a unified SVG edit icon
 - **Usage settings**: the live account quotas section is removed from Settings → Usage (quota stays available via `/usage` in chat)
+- **In-session find, batch subsessions & zero-wake routing**: press `Cmd+F` / `Ctrl+F` for a floating in-session find bar across loaded and archived messages with match highlighting; expand long subsession lists in batches of 10 or expand all from the context menu; route git status and lightweight session actions through the daemon without waking hibernated sessions; connected accounts move into Account settings
 
 ## Bug Fixes & Stability
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## Version 56 - 2026-12-28
+
+Happy Next v2.44.0 — In-session Cmd+F search, new-session Quick Commands, and smoother hibernation & desktop polish.
+
+- In-session find bar: press Cmd+F / Ctrl+F to search loaded and archived messages with match highlighting and jump navigation
+- New-session Quick Commands: pick Quick Commands from the new-session composer or `/` autocomplete before starting
+- Batch-expand subsessions: expand subsession lists in groups of 10, or expand all from the context menu
+- Zero-wake daemon routing: git status and lightweight session ops run via the daemon without waking hibernated sessions
+- Desktop & mobile polish: native remote-device fullscreen, connected accounts under Account settings, and iOS keyboard and notification fixes
+- CLI: Happy CLI v0.35.0
+
 ## Version 55 - 2026-12-25
 
 Happy Next v2.43.0 — Cross-device inbox notice sync, mark-unread & delete actions, and cleaner desktop navigation.

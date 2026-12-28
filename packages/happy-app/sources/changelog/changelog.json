@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": 56,
+      "date": "2026-12-28",
+      "summary": "Happy Next v2.44.0 — In-session Cmd+F search, new-session Quick Commands, and smoother hibernation & desktop polish.",
+      "changes": [
+        "In-session find bar: press Cmd+F / Ctrl+F to search loaded and archived messages with match highlighting and jump navigation",
+        "New-session Quick Commands: pick Quick Commands from the new-session composer or `/` autocomplete before starting",
+        "Batch-expand subsessions: expand subsession lists in groups of 10, or expand all from the context menu",
+        "Zero-wake daemon routing: git status and lightweight session ops run via the daemon without waking hibernated sessions",
+        "Desktop & mobile polish: native remote-device fullscreen, connected accounts under Account settings, and iOS keyboard and notification fixes",
+        "CLI: Happy CLI v0.35.0"
+      ],
+      "rawMarkdown": "## Version 56 - 2026-12-28\n\n\nHappy Next v2.44.0 — In-session Cmd+F search, new-session Quick Commands, and smoother hibernation & desktop polish.\n\n- In-session find bar: press Cmd+F / Ctrl+F to search loaded and archived messages with match highlighting and jump navigation\n- New-session Quick Commands: pick Quick Commands from the new-session composer or `/` autocomplete before starting\n- Batch-expand subsessions: expand subsession lists in groups of 10, or expand all from the context menu\n- Zero-wake daemon routing: git status and lightweight session ops run via the daemon without waking hibernated sessions\n- Desktop & mobile polish: native remote-device fullscreen, connected accounts under Account settings, and iOS keyboard and notification fixes\n- CLI: Happy CLI v0.35.0"
+    },
+    {
       "version": 55,
       "date": "2026-12-25",
       "summary": "Happy Next v2.43.0 — Cross-device inbox notice sync, mark-unread & delete actions, and cleaner desktop navigation.",
@@ -877,5 +891,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 55
+  "latestVersion": 56
 }
