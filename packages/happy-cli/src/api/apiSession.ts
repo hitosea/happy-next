@@ -425,6 +425,17 @@ export class ApiSessionClient extends EventEmitter {
     private peerPrivateOverride: boolean | null = null;
     /** In-flight Do Not Disturb toggle override so concurrent push/info calls see the new state immediately. */
     private notificationsMutedOverride: boolean | null = null;
+    /**
+     * One-shot turn-end dismissal state armed when this session marks itself read mid-turn
+     * (`happy session mark-read --self`, explicit self ID, or `--all` including self).
+     * Consumed as the current turn completes so the agent's own wrap-up reply does not
+     * immediately re-light the unread dot or fire completion notifications.
+     */
+    private pendingSelfTurnDismissal: {
+        suppressReadyNotification: boolean;
+        suppressCompletionPush: boolean;
+        dismissTaskCompleted: boolean;
+    } | null = null;
     /** Tracks whether a subsession turn is in progress and has not yet reported its outcome to the parent. */
     private subsessionTurnActive = false;
     private subsessionLastText = '';
@@ -632,6 +643,7 @@ export class ApiSessionClient extends EventEmitter {
                     message.content.text = appendAttachmentsToPrompt(message.content.text, attachments);
                 }
                 // A steer takes the preference into the running turn from here on
+                this.clearPendingSelfTurnDismissal();
                 this.applyThinkingPolicy(message);
                 if (this.scheduledTaskBootstrap && message.meta?.sentFrom !== 'cli') {
                     this.scheduledTaskUserIntervened = true;
@@ -1113,6 +1125,7 @@ export class ApiSessionClient extends EventEmitter {
         // Every message handed to the agent passes through here, so the turn's upload preference
         // follows the message that opened it no matter how long it waited in the queue.
         this.pendingMessageCallback = (message, hooks) => {
+            this.clearPendingSelfTurnDismissal();
             this.notifyScheduledTaskActivity();
             this.applyThinkingPolicy(message);
             if (message.meta && 'contextWindow' in message.meta) {
@@ -2595,17 +2608,21 @@ export class ApiSessionClient extends EventEmitter {
     } | {
         type: 'permission-mode-changed', mode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'
     } | {
-        type: 'ready'
+        type: 'ready', silent?: boolean
     }, id?: string) {
         if (event.type === 'permission-mode-changed' && typeof event.mode === 'string' && event.mode.trim()) {
             this.lastObservedPermissionMode = event.mode.trim();
+        }
+        let outgoingEvent = event;
+        if (event.type === 'ready' && this.consumePendingSelfTurnDismissal('suppressReadyNotification')) {
+            outgoingEvent = { ...event, silent: true };
         }
         let content = {
             role: 'agent',
             content: {
                 id: id ?? randomUUID(),
                 type: 'event',
-                data: event
+                data: outgoingEvent
             }
         };
         const encrypted = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, content));
@@ -2630,6 +2647,7 @@ export class ApiSessionClient extends EventEmitter {
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
         const turnEnded = this.thinking && !thinking;
         if (thinking && !this.thinking) {
+            this.clearPendingSelfTurnDismissal();
             if (this.scheduledTaskCompleted) {
                 this.scheduledTaskUserIntervened = true;
                 setScheduledTaskCompletionPushPolicy(null);
@@ -3008,8 +3026,31 @@ export class ApiSessionClient extends EventEmitter {
     updateAgentState(handler: (metadata: AgentState) => AgentState) {
         logger.debugLargeJson('Updating agent state', this.agentState);
         this.agentStateLock.inLock(async () => {
+            let shouldDismissThisUpdate = false;
             await backoff(async () => {
                 let updated = handler(this.agentState || {});
+                const prevTaskCompleted = this.agentState?.taskCompleted ?? 0;
+                const nextTaskCompleted = typeof updated?.taskCompleted === 'number' ? updated.taskCompleted : 0;
+                if (
+                    !shouldDismissThisUpdate
+                    && nextTaskCompleted > prevTaskCompleted
+                    && this.pendingSelfTurnDismissal?.dismissTaskCompleted
+                ) {
+                    shouldDismissThisUpdate = true;
+                    // `taskCompleted` is the final turn-end signal; clear any remaining
+                    // flags so nothing leaks into a future turn.
+                    this.clearPendingSelfTurnDismissal();
+                }
+                if (shouldDismissThisUpdate && nextTaskCompleted > (this.metadata?.completionDismissedAt ?? 0)) {
+                    try {
+                        await this.updateMetadataAsync((current) => ({
+                            ...current,
+                            completionDismissedAt: Math.max(nextTaskCompleted, current.completionDismissedAt ?? 0),
+                        }));
+                    } catch (error) {
+                        logger.debug('[API] Failed to advance completionDismissedAt for self-dismissed turn:', error);
+                    }
+                }
                 const answer = await this.socket.emitWithAck('update-state', { sid: this.sessionId, expectedVersion: this.agentStateVersion, agentState: updated ? encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated)) : null });
                 if (answer.result === 'success') {
                     this.agentState = answer.agentState ? decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.agentState)) : null;
@@ -3212,11 +3253,49 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
-    async setCompletionDismissed(opts?: { unread?: boolean }): Promise<{
+    private armPendingSelfTurnDismissal(): void {
+        this.pendingSelfTurnDismissal = {
+            suppressReadyNotification: true,
+            suppressCompletionPush: true,
+            dismissTaskCompleted: true,
+        };
+    }
+
+    private clearPendingSelfTurnDismissal(): void {
+        this.pendingSelfTurnDismissal = null;
+    }
+
+    private consumePendingSelfTurnDismissal(
+        field: 'suppressReadyNotification' | 'suppressCompletionPush' | 'dismissTaskCompleted',
+    ): boolean {
+        const pending = this.pendingSelfTurnDismissal;
+        if (!pending || !pending[field]) {
+            return false;
+        }
+        pending[field] = false;
+        if (!pending.suppressReadyNotification && !pending.suppressCompletionPush && !pending.dismissTaskCompleted) {
+            this.pendingSelfTurnDismissal = null;
+        }
+        return true;
+    }
+
+    consumeCompletionPushSuppression(): boolean {
+        return this.consumePendingSelfTurnDismissal('suppressCompletionPush');
+    }
+
+    async setCompletionDismissed(opts?: { unread?: boolean; deferCurrentTurn?: boolean }): Promise<{
         sessionId: string;
         completionDismissedAt: number;
         unread: boolean;
+        deferredUntilTurnEnd?: boolean;
     }> {
+        if (opts?.unread === true) {
+            this.clearPendingSelfTurnDismissal();
+        }
+        const shouldDeferCurrentTurn = opts?.unread !== true && opts?.deferCurrentTurn === true && this.thinking;
+        if (shouldDeferCurrentTurn) {
+            this.armPendingSelfTurnDismissal();
+        }
         const taskCompleted = this.agentState?.taskCompleted ?? 0;
         const existing = this.metadata?.completionDismissedAt ?? 0;
         const nextDismissedAt = opts?.unread === true
@@ -3235,6 +3314,7 @@ export class ApiSessionClient extends EventEmitter {
                 taskCompleted: this.agentState?.taskCompleted,
                 completionDismissedAt: nextDismissedAt,
             }),
+            ...(shouldDeferCurrentTurn ? { deferredUntilTurnEnd: true } : {}),
         };
     }
 
@@ -5771,9 +5851,13 @@ export class ApiSessionClient extends EventEmitter {
         completionDismissedAt: number | null;
         unread: boolean;
         status: string;
+        deferredUntilTurnEnd?: boolean;
     }> {
         if (targetSessionId === this.sessionId) {
-            const res = await this.setCompletionDismissed({ unread: opts?.unread });
+            const res = await this.setCompletionDismissed({
+                unread: opts?.unread,
+                deferCurrentTurn: opts?.unread !== true,
+            });
             return {
                 ...res,
                 status: opts?.unread === true ? 'marked_unread' : 'marked_read',
@@ -5843,25 +5927,41 @@ export class ApiSessionClient extends EventEmitter {
             completionDismissedAt: number | null;
             unread: boolean;
             status: string;
+            deferredUntilTurnEnd?: boolean;
         }>;
+        selfDeferredUntilTurnEnd?: boolean;
         failed?: Array<{ sessionId: string; error: string; code?: string }>;
     }> {
+        const includeSelf = opts?.includeSelf ?? true;
+        const machineFilterMatchesSelf = !opts?.machineId
+            || !this.metadata?.machineId
+            || this.metadata.machineId === opts.machineId;
+        const shouldArmSelfTurnDismissal = includeSelf && this.thinking && machineFilterMatchesSelf;
         const listed = await this.peerListSessions({
             activeOnly: true,
             unreadOnly: true,
             machineId: opts?.machineId,
-            includeSelf: opts?.includeSelf ?? true,
+            includeSelf,
             limit: 200,
         });
         const targets = listed.sessions.map((s) => s.sessionId);
+        if (shouldArmSelfTurnDismissal) {
+            this.armPendingSelfTurnDismissal();
+        }
         if (targets.length === 0) {
-            return { all: true, updatedCount: 0, updated: [] };
+            return {
+                all: true,
+                updatedCount: 0,
+                updated: [],
+                ...(shouldArmSelfTurnDismissal ? { selfDeferredUntilTurnEnd: true } : {}),
+            };
         }
         const updated: Array<{
             sessionId: string;
             completionDismissedAt: number | null;
             unread: boolean;
             status: string;
+            deferredUntilTurnEnd?: boolean;
         }> = [];
         const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
         const concurrency = 6;
@@ -5886,6 +5986,7 @@ export class ApiSessionClient extends EventEmitter {
             all: true,
             updatedCount: updated.length,
             updated,
+            ...(shouldArmSelfTurnDismissal ? { selfDeferredUntilTurnEnd: true } : {}),
             ...(failed.length > 0 ? { failed } : {}),
         };
     }

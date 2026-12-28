@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FeedItem } from '@/sync/feedTypes';
-import type { NormalizedMessage } from '@/sync/typesRaw';
+import { normalizeRawMessage, type NormalizedMessage } from '@/sync/typesRaw';
 import type { Session } from '@/sync/storageTypes';
 import {
     agentMessagePreview,
@@ -9,6 +9,7 @@ import {
     countDesktopAttentionSessions,
     hasPendingDesktopPermissionRequest,
     isReadyEvent,
+    isSilentReadyEvent,
     notificationId,
     otherUserMessagePreview,
     sessionNeedsDesktopAttention,
@@ -62,6 +63,26 @@ describe('DesktopBridge helpers', () => {
             role: 'event',
             content: { type: 'ready' },
         }))).toBe(true);
+        expect(isSilentReadyEvent(message({
+            role: 'event',
+            content: { type: 'ready' },
+        }))).toBe(false);
+        expect(isSilentReadyEvent(message({
+            role: 'event',
+            content: { type: 'ready', silent: true },
+        }))).toBe(true);
+
+        const normalizedSilentReady = normalizeRawMessage('m-silent', null, 100, {
+            role: 'agent',
+            content: {
+                type: 'event',
+                id: 'evt-silent',
+                data: { type: 'ready', silent: true },
+            },
+        });
+        expect(normalizedSilentReady).not.toBeNull();
+        expect(isReadyEvent(normalizedSilentReady!)).toBe(true);
+        expect(isSilentReadyEvent(normalizedSilentReady!)).toBe(true);
     });
 
     it('removes all line breaks from notification bodies', () => {

@@ -54,6 +54,7 @@ const agentEventSchema = z.discriminatedUnion('type', [z.object({
     sourceTitle: z.string().optional(),
 }), z.object({
     type: z.literal('ready'),
+    silent: z.boolean().optional(),
 }), z.object({
     type: z.literal('hidden'),
 })]);

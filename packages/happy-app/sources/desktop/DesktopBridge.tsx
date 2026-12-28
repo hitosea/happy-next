@@ -22,6 +22,7 @@ import {
     countDesktopAttentionNotices,
     countDesktopAttentionSessions,
     isReadyEvent,
+    isSilentReadyEvent,
     notificationId,
     otherUserMessagePreview,
 } from './desktopNotificationUtils';
@@ -431,7 +432,11 @@ export function DesktopBridge() {
                 }
 
                 if (isReadyEvent(message)) {
-                    completionMessageId = message.id;
+                    if (isSilentReadyEvent(message)) {
+                        latestAgentPreviewBySessionRef.current.delete(sessionId);
+                    } else {
+                        completionMessageId = message.id;
+                    }
                 }
             }
 

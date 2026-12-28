@@ -39,6 +39,12 @@ export function isReadyEvent(message: NormalizedMessage): boolean {
     return message.role === 'event' && message.content.type === 'ready';
 }
 
+export function isSilentReadyEvent(message: NormalizedMessage): boolean {
+    return message.role === 'event'
+        && message.content.type === 'ready'
+        && message.content.silent === true;
+}
+
 export function hasPendingDesktopPermissionRequest(session: Session): boolean {
     if (!session.active || isSessionArchived(session)) {
         return false;

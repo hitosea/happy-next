@@ -114,6 +114,7 @@ export class PushNotificationClient {
     private expo: Expo | null = null
     private readonly completionChecks = new Map<string, Promise<void>>()
     private readonly sessionMuteCheckers = new Map<string, () => boolean>()
+    private readonly sessionCompletionPushSuppressors = new Map<string, () => boolean>()
 
     constructor(token: string, baseUrl: string = 'https://api.happy-next.com') {
         this.token = token
@@ -141,6 +142,21 @@ export class PushNotificationClient {
             return false
         }
         return this.sessionMuteCheckers.get(sessionId)?.() ?? false
+    }
+
+    registerSessionCompletionPushSuppressor(sessionId: string, shouldSuppress: () => boolean): void {
+        this.sessionCompletionPushSuppressors.set(sessionId, shouldSuppress)
+    }
+
+    unregisterSessionCompletionPushSuppressor(sessionId: string): void {
+        this.sessionCompletionPushSuppressors.delete(sessionId)
+    }
+
+    private shouldSuppressSessionCompletionPush(sessionId: string | null | undefined): boolean {
+        if (!sessionId) {
+            return false
+        }
+        return this.sessionCompletionPushSuppressors.get(sessionId)?.() ?? false
     }
 
     /**
@@ -566,6 +582,10 @@ export class PushNotificationClient {
         }
         if (shouldSuppressScheduledTaskCompletionPush()) {
             logger.debug('[PUSH] Suppressing scheduled task completion notification per notifyPolicy')
+            return
+        }
+        if (this.shouldSuppressSessionCompletionPush(sessionId)) {
+            logger.debug(`[PUSH] Suppressing completion notification for self-dismissed turn in session ${sessionId}`)
             return
         }
 

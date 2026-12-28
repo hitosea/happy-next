@@ -389,4 +389,62 @@ describe('PushNotificationClient completion notifications', () => {
         expect(mockPost).toHaveBeenCalledTimes(2)
         client.unregisterSessionMuteChecker('muted-session-2')
     })
+
+    it('suppresses only completion push when session completion suppressor triggers, leaving permission pushes intact', async () => {
+        send.mockRestore()
+        let suppressNextCompletion = true
+        client.registerSessionCompletionPushSuppressor('self-dismiss-session', () => {
+            if (!suppressNextCompletion) return false
+            suppressNextCompletion = false
+            return true
+        })
+
+        mockGet.mockResolvedValue({
+            data: {
+                tokens: [
+                    { id: '1', token: 'native-token', provider: 'doopush', createdAt: 1, updatedAt: 1 },
+                ],
+            },
+        })
+        mockPost
+            .mockResolvedValueOnce({ data: { badgeCount: 1 } })
+            .mockResolvedValueOnce({ data: { accepted: true, duplicate: false, deviceCount: 1 } })
+
+        // Permission push during the turn still goes through
+        client.sendToAllDevices('Permission Request', 'Claude wants to Bash', {
+            sessionId: 'self-dismiss-session',
+            requestId: 'req-1',
+            tool: 'Bash',
+            type: 'permission_request',
+        })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockPost).toHaveBeenCalledTimes(2)
+
+        // First completion push is suppressed (one-shot)
+        mockGet.mockClear()
+        mockPost.mockClear()
+        client.sendCompletionToAllDevices('Ready', 'Waiting', { sessionId: 'self-dismiss-session' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockGet).not.toHaveBeenCalled()
+        expect(mockPost).not.toHaveBeenCalled()
+
+        // Subsequent completion push runs normally
+        mockGet.mockResolvedValueOnce({ data: { ok: true, data: { activity: {} } } })
+        mockGet.mockResolvedValueOnce({
+            data: {
+                tokens: [
+                    { id: '1', token: 'native-token', provider: 'doopush', createdAt: 1, updatedAt: 1 },
+                ],
+            },
+        })
+        mockPost
+            .mockResolvedValueOnce({ data: { badgeCount: 1 } })
+            .mockResolvedValueOnce({ data: { accepted: true, duplicate: false, deviceCount: 1 } })
+
+        client.sendCompletionToAllDevices('Ready', 'Waiting', { sessionId: 'self-dismiss-session' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockPost).toHaveBeenCalledTimes(2)
+
+        client.unregisterSessionCompletionPushSuppressor('self-dismiss-session')
+    })
 })

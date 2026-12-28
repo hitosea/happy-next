@@ -570,4 +570,266 @@ describe('automated ops CLI commands (mark-read, session stop/archive, schedule 
         );
         expect(SESSION_PEER_CONTROL_RPC).toBe('session-peer-control');
     });
+
+    it('defers self mark-read dismissal through turn end, silences ready/push, and clears on next turn or interruption', async () => {
+        const accountKey = new Uint8Array(32).fill(9);
+        const encKey = new Uint8Array(32).fill(6);
+        const ackOrder: string[] = [];
+        let latestMetadataEnc = '';
+        let latestAgentStateEnc = '';
+        const emittedEvents: any[] = [];
+        const mockSocket: any = {
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            disconnect: vi.fn(),
+            close: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            emit: vi.fn((event: string, payload: any) => {
+                if (event === 'message' && typeof payload?.message === 'string') {
+                    emittedEvents.push(decrypt(encKey, 'legacy', decodeBase64(payload.message)));
+                }
+            }),
+            timeout: vi.fn(),
+            emitWithAck: vi.fn(async (event: string, payload: any) => {
+                ackOrder.push(event);
+                if (event === 'update-metadata') {
+                    latestMetadataEnc = payload.metadata;
+                    return { result: 'success', version: payload.expectedVersion + 1, metadata: payload.metadata };
+                }
+                if (event === 'update-state') {
+                    latestAgentStateEnc = payload.agentState;
+                    return { result: 'success', version: payload.expectedVersion + 1, agentState: payload.agentState };
+                }
+                return { ok: false };
+            }),
+        };
+        mockSocket.timeout.mockReturnValue(mockSocket);
+        mockIo.mockReturnValue(mockSocket);
+
+        const baseTime = Date.now() - 10_000;
+        const client = new ApiSessionClient('tok', {
+            id: 'sess-self-defer',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'ops-host',
+                machineId: 'm1',
+                homeDir: '/home/ops',
+                happyHomeDir: '/home/ops/.happy-next',
+                happyLibDir: '/home/ops/.happy/lib',
+                happyToolsDir: '/home/ops/.happy/tools',
+            },
+            metadataVersion: 1,
+            agentState: { taskCompleted: baseTime },
+            agentStateVersion: 1,
+            encryptionKey: encKey,
+            encryptionVariant: 'legacy',
+        }, async () => accountKey);
+
+        // Turn 1: AI marks itself read mid-turn
+        client.keepAlive(true, 'remote');
+        const markRes = await client.peerMarkSessionRead('sess-self-defer');
+        expect(markRes.deferredUntilTurnEnd).toBe(true);
+        expect(markRes.unread).toBe(false);
+
+        // Updating unrelated agentState (e.g. a permission request) must NOT consume turn-end dismissal
+        ackOrder.length = 0;
+        client.updateAgentState((s) => ({
+            ...s,
+            requests: {
+                req1: { tool: 'Bash', arguments: {}, createdAt: baseTime + 100 },
+            },
+        }));
+        await vi.waitFor(() => {
+            expect(ackOrder).toEqual(['update-state']);
+        });
+
+        // Turn 1 ends: ready event becomes silent, completion push is suppressed once,
+        // and completionDismissedAt is advanced BEFORE taskCompleted is written.
+        ackOrder.length = 0;
+        emittedEvents.length = 0;
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents).toHaveLength(1);
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready', silent: true });
+
+        expect(client.consumeCompletionPushSuppression()).toBe(true);
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        const turn1CompletedAt = Date.now() + 5_000;
+        client.updateAgentState((s) => ({ ...s, taskCompleted: turn1CompletedAt }));
+        await vi.waitFor(() => {
+            expect(ackOrder).toEqual(['update-metadata', 'update-state']);
+        });
+        const savedMetaTurn1 = decrypt(encKey, 'legacy', decodeBase64(latestMetadataEnc));
+        const savedStateTurn1 = decrypt(encKey, 'legacy', decodeBase64(latestAgentStateEnc));
+        expect(savedStateTurn1.taskCompleted).toBe(turn1CompletedAt);
+        expect(savedMetaTurn1.completionDismissedAt).toBeGreaterThanOrEqual(turn1CompletedAt);
+
+        // Turn 2 (normal turn without mark-read --self): ready/push/red-dot all fire normally
+        ackOrder.length = 0;
+        emittedEvents.length = 0;
+        client.keepAlive(true, 'remote');
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready' });
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+        const turn2CompletedAt = turn1CompletedAt + 5_000;
+        client.updateAgentState((s) => ({ ...s, taskCompleted: turn2CompletedAt }));
+        await vi.waitFor(() => {
+            expect(ackOrder).toEqual(['update-state']);
+        });
+        const savedMetaTurn2 = decrypt(encKey, 'legacy', decodeBase64(latestMetadataEnc));
+        expect(savedMetaTurn2.completionDismissedAt).toBeLessThan(turn2CompletedAt);
+
+        // Same-turn --unread cancels pending deferral
+        emittedEvents.length = 0;
+        client.keepAlive(true, 'remote');
+        await client.peerMarkSessionRead('sess-self-defer');
+        await client.peerMarkSessionRead('sess-self-defer', { unread: true });
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready' });
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        // Aborted turn followed by next turn clears stale deferral
+        emittedEvents.length = 0;
+        client.keepAlive(true, 'remote');
+        await client.peerMarkSessionRead('sess-self-defer');
+        client.keepAlive(false, 'remote');
+        // Next turn starts without previous turn emitting ready/taskCompleted
+        client.keepAlive(true, 'remote');
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready' });
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        // New user message dispatched mid-turn clears pending deferral (e.g. queued follow-up without idle)
+        emittedEvents.length = 0;
+        const onUserMsg = vi.fn();
+        client.onUserMessage(onUserMsg);
+        client.keepAlive(true, 'remote');
+        await client.peerMarkSessionRead('sess-self-defer');
+        (client as any).pendingMessageCallback({ role: 'user', content: { type: 'text', text: 'next prompt' }, meta: {} });
+        expect(onUserMsg).toHaveBeenCalledTimes(1);
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready' });
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        // External peer mark-read mid-turn does NOT defer current turn completion
+        emittedEvents.length = 0;
+        client.keepAlive(true, 'remote');
+        const peerReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: 'sess-other',
+            targetSessionId: 'sess-self-defer',
+            action: 'mark-read',
+            issuedAt: Date.now(),
+        }, accountKey);
+        await (client as any).handleSessionPeerControl(peerReq);
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready' });
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+    });
+
+    it('arms self turn-end dismissal for mark-read --all even when self had no prior unread dot, and respects filters', async () => {
+        const accountKey = new Uint8Array(32).fill(9);
+        const encKey = new Uint8Array(32).fill(7);
+        const emittedEvents: any[] = [];
+        const ackOrder: string[] = [];
+        let latestMetadataEnc = '';
+        const mockSocket: any = {
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            disconnect: vi.fn(),
+            close: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            emit: vi.fn((event: string, payload: any) => {
+                if (event === 'message' && typeof payload?.message === 'string') {
+                    emittedEvents.push(decrypt(encKey, 'legacy', decodeBase64(payload.message)));
+                }
+            }),
+            timeout: vi.fn(),
+            emitWithAck: vi.fn(async (event: string, payload: any) => {
+                ackOrder.push(event);
+                if (event === 'update-metadata') {
+                    latestMetadataEnc = payload.metadata;
+                    return { result: 'success', version: payload.expectedVersion + 1, metadata: payload.metadata };
+                }
+                if (event === 'update-state') {
+                    return { result: 'success', version: payload.expectedVersion + 1, agentState: payload.agentState };
+                }
+                return { ok: false };
+            }),
+        };
+        mockSocket.timeout.mockReturnValue(mockSocket);
+        mockIo.mockReturnValue(mockSocket);
+
+        const client = new ApiSessionClient('tok', {
+            id: 'sess-all-self',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'ops-host',
+                machineId: 'machine-a',
+                homeDir: '/home/ops',
+                happyHomeDir: '/home/ops/.happy-next',
+                happyLibDir: '/home/ops/.happy/lib',
+                happyToolsDir: '/home/ops/.happy/tools',
+            },
+            metadataVersion: 1,
+            agentState: {},
+            agentStateVersion: 1,
+            encryptionKey: encKey,
+            encryptionVariant: 'legacy',
+        }, async () => accountKey);
+
+        vi.spyOn(client, 'peerListSessions').mockResolvedValue({
+            sessions: [],
+            hasMore: false,
+            totalMatched: 0,
+        } as any);
+
+        // --all with mismatched machine filter does NOT arm self turn dismissal
+        client.keepAlive(true, 'remote');
+        const otherMachineRes = await client.peerMarkAllSessionsRead({ machineId: 'machine-b' });
+        expect(otherMachineRes.selfDeferredUntilTurnEnd).toBeUndefined();
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        // --all with includeSelf: false does NOT arm self turn dismissal
+        const excludeSelfRes = await client.peerMarkAllSessionsRead({ includeSelf: false });
+        expect(excludeSelfRes.selfDeferredUntilTurnEnd).toBeUndefined();
+        expect(client.consumeCompletionPushSuppression()).toBe(false);
+
+        // Default --all (includeSelf: true) arms self turn dismissal even when unread list is empty
+        const allRes = await client.peerMarkAllSessionsRead();
+        expect(allRes).toEqual({
+            all: true,
+            updatedCount: 0,
+            updated: [],
+            selfDeferredUntilTurnEnd: true,
+        });
+
+        ackOrder.length = 0;
+        emittedEvents.length = 0;
+        client.keepAlive(false, 'remote');
+        client.sendSessionEvent({ type: 'ready' });
+        expect(emittedEvents[0].content.data).toEqual({ type: 'ready', silent: true });
+        expect(client.consumeCompletionPushSuppression()).toBe(true);
+
+        const completedAt = Date.now() + 2_000;
+        client.updateAgentState((s) => ({ ...s, taskCompleted: completedAt }));
+        await vi.waitFor(() => {
+            expect(ackOrder).toEqual(['update-metadata', 'update-state']);
+        });
+        const savedMeta = decrypt(encKey, 'legacy', decodeBase64(latestMetadataEnc));
+        expect(savedMeta.completionDismissedAt).toBeGreaterThanOrEqual(completedAt);
+    });
 });

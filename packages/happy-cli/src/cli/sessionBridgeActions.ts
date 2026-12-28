@@ -806,6 +806,7 @@ export function registerPlatformSessionBridgeActions(
                 completionDismissedAt: number | null;
                 unread: boolean;
                 status: string;
+                deferredUntilTurnEnd?: boolean;
             }> = [];
             const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
             settled.forEach((entry, idx) => {
@@ -1291,6 +1292,7 @@ export function registerPlatformSessionBridgeActions(
                 completionDismissedAt: number | null;
                 unread: boolean;
                 status: string;
+                deferredUntilTurnEnd?: boolean;
             }> = [];
             const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
             settled.forEach((entry, idx) => {

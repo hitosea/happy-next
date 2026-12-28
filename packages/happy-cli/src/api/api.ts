@@ -329,6 +329,7 @@ export class ApiClient {
   sessionSyncClient(session: Session): ApiSessionClient {
     const client = new ApiSessionClient(this.credential.token, session, () => loadOrchestratorKey(this.credential));
     this.pushClient.registerSessionMuteChecker(session.id, () => client.isNotificationsMuted());
+    this.pushClient.registerSessionCompletionPushSuppressor(session.id, () => client.consumeCompletionPushSuppression());
     const wakingInPlace = isWakeInPlace();
     delete process.env[WAKE_IN_PLACE_ENV];
     delete process.env[WAKE_SESSION_TAG_ENV];

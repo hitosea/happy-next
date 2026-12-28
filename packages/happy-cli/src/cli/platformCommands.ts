@@ -151,10 +151,11 @@ Options:
    or: happy session mark-read (--input '<json>' | --input - | --input-file <path>)
 
 Mark one, several, or all unread sessions as read across devices (updates synced completionDismissedAt).
+When targeting the current session mid-turn (--self, current session ID, or --all including self), also keeps it read and suppresses completion notifications when the current turn finishes.
 Options:
   --session-id <id>            Target session ID (repeatable, or pass positional IDs; alias: --id)
-  --self                       Target the current session
-  --all                        Mark all currently unread active sessions as read
+  --self                       Target the current session (also stays read when this turn ends)
+  --all                        Mark all currently unread active sessions as read (also keeps self read when this turn ends)
   --machine <id>               With --all: filter by machine ID
   --unread                     Re-mark the target session(s) as unread (cannot combine with --all)`,
     stop: `Usage: happy session stop <sessionId...> [--pretty]
