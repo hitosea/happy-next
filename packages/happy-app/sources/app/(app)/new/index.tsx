@@ -1904,6 +1904,7 @@ function NewSessionWizard() {
     ) : null;
 
     const showRepoPicker = sessionType === 'worktree' && !!selectedMachineId;
+    const isWorktreeAutoPath = sessionType === 'worktree' && selectedRepos.length > 0;
     // Stable, so a re-render of this page doesn't re-render the input and its settings overlay.
     const agentInputContextHeader = React.useMemo(() => (
         <SessionTypeSelector
@@ -2084,10 +2085,10 @@ function NewSessionWizard() {
                         machineName={selectedMachine?.metadata?.displayName || selectedMachine?.metadata?.host}
                         onMachineClick={handleMachineClick}
                         // The path belongs to the machine row, so it waits for the machines to load rather than showing alone.
-                        currentPath={!selectedMachine ? undefined : sessionType === 'worktree' && selectedRepos.length > 0 ? t('machine.worktreeAutoPath') : currentProjectName}
-                        onPathClick={sessionType === 'worktree' && selectedRepos.length > 0 ? undefined : handlePathClick}
-                        onProjectSettingsClick={handleProjectSettingsClick}
-                        hasProjectSettings={hasCurrentProjectSettings}
+                        currentPath={!selectedMachine ? undefined : isWorktreeAutoPath ? t('machine.worktreeAutoPath') : currentProjectName}
+                        onPathClick={isWorktreeAutoPath ? undefined : handlePathClick}
+                        onProjectSettingsClick={isWorktreeAutoPath ? undefined : handleProjectSettingsClick}
+                        hasProjectSettings={isWorktreeAutoPath ? false : hasCurrentProjectSettings}
                         images={images}
                         onImagesChange={handleImagesChange}
                         onImageButtonPress={handleImageButtonPress}
