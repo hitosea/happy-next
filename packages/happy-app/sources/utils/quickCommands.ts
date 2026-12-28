@@ -109,6 +109,58 @@ export function resolveTerminalRepoKeys(
 }
 
 /**
+ * Derive normalized repository scope keys for the new-session screen, preferring explicit or
+ * session-inferred `githubRepo` first and falling back to the selected directory/repo paths.
+ */
+export function resolveNewSessionRepoKeys(options: {
+    githubRepo?: string | null;
+    paths?: readonly (string | null | undefined)[];
+    machineId?: string | null;
+    sessions?: readonly {
+        metadata?: Pick<Metadata, 'machineId' | 'githubRepo' | 'worktreeBasePath' | 'path'> | null;
+    }[];
+}): string[] {
+    const normalizedPaths: string[] = [];
+    const pathSet = new Set<string>();
+    for (const rawPath of options.paths ?? []) {
+        const normalized = normalizeRepoKey(rawPath);
+        if (normalized && !pathSet.has(normalized)) {
+            pathSet.add(normalized);
+            normalizedPaths.push(normalized);
+        }
+    }
+
+    const keys: string[] = [];
+    const seen = new Set<string>();
+    const addKey = (raw: string | null | undefined) => {
+        const normalized = normalizeRepoKey(raw);
+        if (normalized && !seen.has(normalized)) {
+            seen.add(normalized);
+            keys.push(normalized);
+        }
+    };
+
+    addKey(options.githubRepo);
+    if (options.machineId && normalizedPaths.length > 0 && options.sessions) {
+        for (const session of options.sessions) {
+            const meta = session.metadata;
+            if (!meta || meta.machineId !== options.machineId || !meta.githubRepo) continue;
+            const sessionBase = normalizeRepoKey(meta.worktreeBasePath);
+            const sessionPath = normalizeRepoKey(meta.path);
+            if ((sessionBase && pathSet.has(sessionBase)) || (sessionPath && pathSet.has(sessionPath))) {
+                addKey(meta.githubRepo);
+            }
+        }
+    }
+
+    for (const path of normalizedPaths) {
+        addKey(path);
+    }
+
+    return keys;
+}
+
+/**
  * Derive a short human-readable label from a repoKey (e.g. `owner/repo` or directory basename).
  */
 export function formatRepoKeyLabel(repoKey: string | null | undefined): string {

@@ -324,9 +324,15 @@ export async function getSuggestions(
 
 /**
  * Suggestions for the new-session screen, where no session exists yet: commands and skills come
- * from capabilities the daemon discovered for the chosen directory and agent.
+ * from capabilities the daemon discovered for the chosen directory and agent, and agent-prompt
+ * Quick Commands come from local settings (so they work even before/without capability discovery).
  */
-export function getNewSessionSuggestions(capabilities: SessionCapabilities, agent: string, query: string): Suggestion[] {
+export function getNewSessionSuggestions(
+    capabilities: SessionCapabilities | null,
+    agent: string,
+    query: string,
+    options?: { repoKeys?: readonly (string | null | undefined)[] },
+): Suggestion[] {
     if (query.startsWith('#')) {
         return getSessionMentionSuggestions(null, query);
     }
@@ -338,11 +344,26 @@ export function getNewSessionSuggestions(capabilities: SessionCapabilities, agen
         if (/\s/.test(query)) {
             return [];
         }
-        return rankSlashSuggestions(getCapabilityCommands(capabilities), capabilities.skills ?? [], agent, searchTerm);
+        const slashSuggestions = capabilities
+            ? rankSlashSuggestions(getCapabilityCommands(capabilities), capabilities.skills ?? [], agent, searchTerm)
+            : [];
+        const allQuickCommands = storage.getState().settings?.quickCommands ?? [];
+        const matchingQuick = allQuickCommands.length > 0
+            ? filterQuickCommands(allQuickCommands, {
+                action: 'agent-prompt',
+                repoKeys: options?.repoKeys,
+                query: searchTerm,
+                matchNameOnly: true,
+            })
+            : [];
+        if (matchingQuick.length === 0) {
+            return slashSuggestions;
+        }
+        return [...slashSuggestions, ...toQuickCommandSuggestions(matchingQuick)];
     }
 
     if (query.startsWith('$')) {
-        return toSkillSuggestions(searchCapabilitySkills(capabilities, agent, searchTerm));
+        return capabilities ? toSkillSuggestions(searchCapabilitySkills(capabilities, agent, searchTerm)) : [];
     }
 
     return [];

@@ -107,6 +107,8 @@ interface AgentInputProps {
     openSettingsRequest?: { tab: 'model' | 'permission'; seq: number } | null;
     /** Quick Commands trigger button in the composer action bar. */
     onQuickCommandsPress?: () => void;
+    /** When true, selecting an auto-submit Quick Command from `/` autocomplete inserts its content instead of clearing and auto-submitting. */
+    disableQuickCommandAutoSubmit?: boolean;
     usageData?: {
         inputTokens: number;
         outputTokens: number;
@@ -1438,7 +1440,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         const suggestion = suggestions[index];
 
         if (suggestion.kind === 'quick-command' && suggestion.quickCommand) {
-            if (suggestion.quickCommand.autoSubmit) {
+            if (suggestion.quickCommand.autoSubmit && !props.disableQuickCommandAutoSubmit) {
                 inputRef.current.setTextAndSelection('', { start: 0, end: 0 });
                 props.onSuggestionSelect?.(suggestion);
                 hapticsLight();
@@ -1481,7 +1483,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
 
         // Small haptic feedback
         hapticsLight();
-    }, [suggestions, inputState, props.autocompletePrefixes, props.onSuggestionSelect]);
+    }, [suggestions, inputState, props.autocompletePrefixes, props.onSuggestionSelect, props.disableQuickCommandAutoSubmit]);
 
     // Settings modal state: 'agent' shows agent picker (new sessions), 'model' shows model picker,
     // 'permission' shows permission picker, false = closed
