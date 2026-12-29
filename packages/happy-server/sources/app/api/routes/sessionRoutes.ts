@@ -1,5 +1,5 @@
 import { SUBSESSION_MAX_DEPTH } from "happy-wire";
-import { isSessionThinking } from "@/app/presence/sessionTurnRuntime";
+import { getThinkingSessionIds, isSessionThinking } from "@/app/presence/sessionTurnRuntime";
 import { eventRouter, buildNewSessionUpdate } from "@/app/events/eventRouter";
 import { type Fastify } from "../types";
 import { db } from "@/storage/db";
@@ -45,6 +45,7 @@ function serializeSessionRow(v: SessionListRow) {
         updatedAt: v.updatedAt.getTime(),
         active: v.active,
         activeAt: v.lastActiveAt.getTime(),
+        thinking: v.active && !v.hibernatedMachineId && isSessionThinking(v.id),
         hibernated: Boolean(v.hibernatedMachineId),
         hibernatedAt: v.hibernatedAt?.getTime() ?? null,
         lastMessageAt: v.lastMessageAt?.getTime() ?? null,
@@ -87,6 +88,23 @@ const sessionListSelect = {
     publicShare: { select: { id: true } },
 } satisfies Prisma.SessionSelect;
 
+async function resolveUserThinkingSessionIds(userId: string): Promise<string[]> {
+    const candidateIds = getThinkingSessionIds();
+    if (candidateIds.length === 0) {
+        return [];
+    }
+    const rows = await db.session.findMany({
+        where: {
+            accountId: userId,
+            id: { in: candidateIds },
+            active: true,
+            hibernatedMachineId: null,
+        },
+        select: { id: true },
+    });
+    return rows.map((row) => row.id);
+}
+
 export function sessionRoutes(app: Fastify) {
 
     // Sessions API
@@ -128,7 +146,7 @@ export function sessionRoutes(app: Fastify) {
         }
 
         const take = incremental ? 500 : (requestedLimit ?? 150);
-        const [sessions, deletedSessions] = await Promise.all([
+        const [sessions, deletedSessions, thinkingSessionIds] = await Promise.all([
             db.session.findMany({
                 where,
                 orderBy: incremental
@@ -152,7 +170,8 @@ export function sessionRoutes(app: Fastify) {
                         deletedAt: true
                     }
                 })
-                : Promise.resolve([])
+                : Promise.resolve([]),
+            paginatingOlder ? Promise.resolve(undefined) : resolveUserThinkingSessionIds(userId)
         ]);
 
         let cursor = since ?? 0;
@@ -172,7 +191,8 @@ export function sessionRoutes(app: Fastify) {
         return reply.send({
             sessions: sessions.map(serializeSessionRow),
             deletedSessionIds: deletedSessions.map((v) => v.sessionId),
-            cursor
+            cursor,
+            ...(thinkingSessionIds !== undefined ? { thinkingSessionIds } : {})
         });
     });
 
@@ -194,7 +214,7 @@ export function sessionRoutes(app: Fastify) {
             return reply.code(413).send({ error: 'Too many known sessions', limit: 2000 });
         }
 
-        const [knownRows, changedRows, deletedRows] = await Promise.all([
+        const [knownRows, changedRows, deletedRows, thinkingSessionIds] = await Promise.all([
             knownIds.length > 0
                 ? db.session.findMany({
                     where: {
@@ -228,7 +248,8 @@ export function sessionRoutes(app: Fastify) {
                         deletedAt: true
                     }
                 })
-                : Promise.resolve([])
+                : Promise.resolve([]),
+            resolveUserThinkingSessionIds(userId)
         ]);
 
         const existingKnownIds = new Set(knownRows.map(row => row.id));
@@ -269,7 +290,8 @@ export function sessionRoutes(app: Fastify) {
         return reply.send({
             sessions: Array.from(sessionRows.values()).map(serializeSessionRow),
             deletedSessionIds: Array.from(deletedSessionIds),
-            cursor
+            cursor,
+            thinkingSessionIds
         });
     });
 
@@ -331,7 +353,7 @@ export function sessionRoutes(app: Fastify) {
                 agentStateVersion: v.agentStateVersion,
                 dataEncryptionKey: v.dataEncryptionKey ? Buffer.from(v.dataEncryptionKey).toString('base64') : null,
                 // The watch reads sessions over HTTP and has no socket to hear the agent's turns
-                thinking: isSessionThinking(v.id),
+                thinking: v.active && !v.hibernatedMachineId && isSessionThinking(v.id),
             }))
         });
     });

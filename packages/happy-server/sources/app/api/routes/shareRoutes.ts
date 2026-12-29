@@ -1,4 +1,5 @@
 import { Fastify } from "../types";
+import { isSessionThinking } from "@/app/presence/sessionTurnRuntime";
 import { db } from "@/storage/db";
 import { z } from "zod";
 import { canManageSharing, areFriends } from "@/app/share/accessControl";
@@ -448,6 +449,7 @@ export function shareRoutes(app: Fastify) {
                 agentStateVersion: share.session.agentStateVersion,
                 active: share.session.active,
                 activeAt: share.session.lastActiveAt.getTime(),
+                thinking: share.session.active && !share.session.hibernatedMachineId && isSessionThinking(share.session.id),
                 hibernated: Boolean(share.session.hibernatedMachineId),
                 hibernatedAt: share.session.hibernatedAt?.getTime() ?? null,
                 lastMessageAt: share.session.lastMessageAt?.getTime() ?? null,
@@ -501,6 +503,7 @@ export function shareRoutes(app: Fastify) {
                 agentStateVersion: share.session.agentStateVersion,
                 active: share.session.active,
                 activeAt: share.session.lastActiveAt.getTime(),
+                thinking: share.session.active && !share.session.hibernatedMachineId && isSessionThinking(share.session.id),
                 hibernated: Boolean(share.session.hibernatedMachineId),
                 hibernatedAt: share.session.hibernatedAt?.getTime() ?? null,
                 lastMessageAt: share.session.lastMessageAt?.getTime() ?? null,

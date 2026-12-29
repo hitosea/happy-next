@@ -24,6 +24,9 @@ export interface SharedSessionFromServer {
     agentStateVersion: number;
     active: boolean;
     activeAt: number;
+    thinking?: boolean;
+    hibernated?: boolean;
+    hibernatedAt?: number | null;
     lastMessageAt?: number | null;
     createdAt: number;
     updatedAt: number;
@@ -63,6 +66,9 @@ export interface SharedByMeSession {
     agentStateVersion: number;
     active: boolean;
     activeAt: number;
+    thinking?: boolean;
+    hibernated?: boolean;
+    hibernatedAt?: number | null;
     lastMessageAt?: number | null;
     createdAt: number;
     updatedAt: number;

@@ -5,6 +5,7 @@ import {
     type ClientConnection,
 } from "@/app/events/eventRouter";
 import { activityCache } from "@/app/presence/sessionCache";
+import { clearSessionTurnState } from "@/app/presence/sessionTurnRuntime";
 import { db } from "@/storage/db";
 import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
@@ -254,6 +255,7 @@ export async function ensureSessionAwake(
                 attachWaiter.cancel();
                 if (ack?.reason === 'snapshot_not_found') {
                     const now = new Date();
+                    clearSessionTurnState(sessionId);
                     await db.session.updateMany({
                         where: {
                             id: sessionId,
@@ -340,6 +342,7 @@ export async function markSessionEndedOnServer(params: {
 }): Promise<void> {
     const endedAtMs = params.endedAtMs ?? Date.now();
     activityCache.markSessionEnded(params.sessionId, endedAtMs);
+    clearSessionTurnState(params.sessionId);
 
     await db.session.update({
         where: { id: params.sessionId },

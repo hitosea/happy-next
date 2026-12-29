@@ -25,7 +25,14 @@ function makeFakeSocket() {
     const emitter = new EventEmitter();
     const fake: any = emitter;
     fake.recovered = false;
-    fake.disconnect = vi.fn();
+    fake.connected = false;
+    fake.connect = vi.fn();
+    fake.disconnect = vi.fn(() => {
+        fake.connected = false;
+    });
+    fake.timeout = vi.fn(() => ({
+        emitWithAck: vi.fn(async () => ({})),
+    }));
     fake.onAny = vi.fn();
     return fake;
 }
@@ -83,5 +90,77 @@ describe('ApiSocket reconnected detection', () => {
         fakeSocket.emit('connect'); // recovered reconnect — silent
 
         expect(onReconnected).not.toHaveBeenCalled();
+    });
+});
+
+describe('ApiSocket foreground connection probe', () => {
+    beforeEach(() => {
+        fakeSocket = makeFakeSocket();
+    });
+
+    it('keeps a healthy socket untouched when ping ack succeeds', async () => {
+        const emitWithAck = vi.fn(async () => ({}));
+        fakeSocket.connected = true;
+        fakeSocket.timeout = vi.fn(() => ({ emitWithAck }));
+
+        const sock = new ApiSocket();
+        sock.initialize({ endpoint: 'https://x', token: 't' }, {} as any);
+
+        const ok = await sock.verifyConnectionOnForeground(1000);
+
+        expect(ok).toBe(true);
+        expect(fakeSocket.timeout).toHaveBeenCalledWith(1000);
+        expect(emitWithAck).toHaveBeenCalledWith('ping');
+        expect(fakeSocket.disconnect).not.toHaveBeenCalled();
+        expect(fakeSocket.connect).not.toHaveBeenCalled();
+    });
+
+    it('forces disconnect and reconnect when ping ack times out on a half-open socket', async () => {
+        const emitWithAck = vi.fn(async () => {
+            throw new Error('operation has timed out');
+        });
+        fakeSocket.connected = true;
+        fakeSocket.timeout = vi.fn(() => ({ emitWithAck }));
+
+        const sock = new ApiSocket();
+        sock.initialize({ endpoint: 'https://x', token: 't' }, {} as any);
+
+        const ok = await sock.verifyConnectionOnForeground(500);
+
+        expect(ok).toBe(false);
+        expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
+        expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('immediately calls connect when socket is already disconnected', async () => {
+        fakeSocket.connected = false;
+
+        const sock = new ApiSocket();
+        sock.initialize({ endpoint: 'https://x', token: 't' }, {} as any);
+
+        const ok = await sock.verifyConnectionOnForeground(500);
+
+        expect(ok).toBe(false);
+        expect(fakeSocket.timeout).not.toHaveBeenCalled();
+        expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('deduplicates concurrent foreground probes', async () => {
+        let resolveAck!: (val: unknown) => void;
+        const emitWithAck = vi.fn(() => new Promise((resolve) => { resolveAck = resolve; }));
+        fakeSocket.connected = true;
+        fakeSocket.timeout = vi.fn(() => ({ emitWithAck }));
+
+        const sock = new ApiSocket();
+        sock.initialize({ endpoint: 'https://x', token: 't' }, {} as any);
+
+        const p1 = sock.verifyConnectionOnForeground(1000);
+        const p2 = sock.verifyConnectionOnForeground(1000);
+        resolveAck({});
+        const [r1, r2] = await Promise.all([p1, p2]);
+
+        expect(r1).toBe(true);
+        expect(r2).toBe(true);
+        expect(emitWithAck).toHaveBeenCalledTimes(1);
     });
 });

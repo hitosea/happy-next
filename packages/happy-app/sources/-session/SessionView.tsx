@@ -81,6 +81,7 @@ import { useSharedValue } from 'react-native-reanimated';
 // scrolls on under it behind the soft bottom scroll edge effect.
 import { useDeviceType, useIsLandscape, useIsTablet } from '@/utils/responsive';
 import { generateCopyTitle, getSessionAvatarId, getSessionName, useSessionStatus, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
+import { resolveSessionRefreshIndicator } from '@/utils/sessionRefreshStatus';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
 import { canEditSession, canForkSession, isSessionArchived } from '@/utils/sessionLifecycle';
@@ -613,6 +614,10 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
     // Opens SILENT_REFRESH_INDICATOR_DELAY_MS after focus/retry. Gates the message-list
     // refreshing indicator so a fast (<3s) reload never flashes "refreshing".
     const [refreshGateOpen, setRefreshGateOpen] = React.useState(false);
+    // Trips after SILENT_REFRESH_FAILED_TIMEOUT_MS if messagesFetching is still stuck true
+    // (including first-load sessions where isLoaded is false and silentRefreshTracking is inactive).
+    const [listRefreshTimedOut, setListRefreshTimedOut] = React.useState(false);
+    const [listRefreshAttemptKey, setListRefreshAttemptKey] = React.useState(0);
     const latestMessageSnapshotRef = React.useRef({ isLoaded, messages, fetchVersion });
     latestMessageSnapshotRef.current = { isLoaded, messages, fetchVersion };
     const silentRefreshBaselineRef = React.useRef<{ isLoaded: boolean; messagesRef: typeof messages; fetchVersion: number } | null>(null);
@@ -673,24 +678,46 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
         };
     }, [isTracking, silentRefreshTrackingKey]);
 
+    React.useEffect(() => {
+        if (sessionStatus.state === 'syncing') {
+            setRefreshGateOpen(true);
+        }
+    }, [sessionStatus.state]);
+
+    React.useEffect(() => {
+        if (!messagesFetching) {
+            setListRefreshTimedOut(false);
+            return;
+        }
+        setListRefreshTimedOut(false);
+        const timeout = setTimeout(() => {
+            setListRefreshTimedOut(true);
+        }, SILENT_REFRESH_FAILED_TIMEOUT_MS);
+        return () => {
+            clearTimeout(timeout);
+        };
+    }, [sessionId, messagesFetching, listRefreshAttemptKey]);
+
     const handleRetryStatusRefresh = React.useCallback(() => {
         startSilentRefreshTracking();
         setSilentRefreshPhase('refreshing');
-        // Explicit retry: surface feedback immediately and force a fresh message bootstrap
-        // (clears the cursor → fetchMessagesV3 bootstrap → sets messagesFetching).
+        // Explicit retry: surface feedback immediately and force a fresh message bootstrap.
         setRefreshGateOpen(true);
+        setListRefreshTimedOut(false);
+        setListRefreshAttemptKey((k) => k + 1);
         sync.onSessionVisible(sessionId, true);
         void sync.refreshSessions().catch(() => {
             // Keep current phase and rely on timeout-based feedback.
         });
     }, [startSilentRefreshTracking, sessionId]);
 
-    const isRefreshingStatus = silentRefreshPhase === 'refreshing' || sessionStatus.state === 'syncing';
-    // Real "message list is reloading" signal, gated behind the 3s delay. When true it takes
-    // priority over both the original clear and the 12s failure: as long as the list is genuinely
-    // still fetching, keep showing "refreshing" (an errored fetch clears messagesFetching, so a
-    // stuck network falls through to "refresh failed" instead of spinning forever).
-    const isListRefreshing = messagesFetching && refreshGateOpen;
+    const refreshIndicator = resolveSessionRefreshIndicator({
+        messagesFetching,
+        refreshGateOpen,
+        listRefreshTimedOut,
+        silentRefreshPhase,
+        isServerMessageSyncing: sessionStatus.state === 'syncing',
+    });
 
     // useSessionStatus builds a new object on every render; keyed on it, the composer's status would
     // be new each time and re-render the composer with every streamed message.
@@ -700,15 +727,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
     // soon as the history shows, without waiting on the CLI's own "done" round trip.
     const historyLoading = session.metadata?.historyBackfill === 'pending' && messages.length === 0;
     const inputConnectionStatus = React.useMemo(() => {
-        if (isListRefreshing) {
-            return {
-                text: t('status.refreshing'),
-                color: theme.colors.status.refreshing,
-                dotColor: theme.colors.status.refreshing,
-                isPulsing: true
-            };
-        }
-        if (silentRefreshPhase === 'failed') {
+        if (refreshIndicator === 'failed') {
             return {
                 text: t('status.refreshFailed'),
                 color: theme.colors.status.error,
@@ -717,7 +736,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
                 onPress: handleRetryStatusRefresh
             };
         }
-        if (isRefreshingStatus) {
+        if (refreshIndicator === 'refreshing') {
             return {
                 text: t('status.refreshing'),
                 color: theme.colors.status.refreshing,
@@ -740,7 +759,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
             isPulsing: statusPulsing,
             ...(statusState === 'permission_required' && { action: 'openPermission' as const }),
         };
-    }, [isListRefreshing, silentRefreshPhase, isRefreshingStatus, historyLoading, statusText, statusColor, statusDotColor, statusPulsing, statusState, theme.colors.status.refreshing, theme.colors.status.error, handleRetryStatusRefresh]);
+    }, [refreshIndicator, historyLoading, statusText, statusColor, statusDotColor, statusPulsing, statusState, theme.colors.status.refreshing, theme.colors.status.error, handleRetryStatusRefresh]);
 
     // Ref for the input component (used for web auto-focus)
     const inputRef = React.useRef<MultiTextInputHandle>(null);
@@ -1608,6 +1627,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
             // Keep the message-list refreshing indicator suppressed for the first 3s, matching
             // the existing silent-refresh behavior, then let it reflect the real fetch state.
             setRefreshGateOpen(false);
+            setListRefreshTimedOut(false);
+            setListRefreshAttemptKey((k) => k + 1);
             const gateTimer = setTimeout(() => setRefreshGateOpen(true), SILENT_REFRESH_INDICATOR_DELAY_MS);
             void sync.refreshSessions().catch(() => {
                 // Silent refresh indicator handles delayed feedback if status stays stale.

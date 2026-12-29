@@ -14,6 +14,8 @@ type SessionRow = {
     dataEncryptionKey: Uint8Array | null;
     active: boolean;
     lastActiveAt: Date;
+    hibernatedMachineId?: string | null;
+    hibernatedAt?: Date | null;
     createdAt: Date;
     updatedAt: Date;
     shareCount: number;
@@ -46,10 +48,19 @@ const { state, dbMock, resetState, seedSession } = vi.hoisted(() => {
         const sinceGt = args?.where?.updatedAt?.gt as Date | undefined;
         const olderOr = args?.where?.OR as any[] | undefined;
         const idIn = args?.where?.id?.in as string[] | undefined;
+        const activeFilter = args?.where?.active as boolean | undefined;
+        const hasHibernatedNullFilter = Object.prototype.hasOwnProperty.call(args?.where ?? {}, 'hibernatedMachineId')
+            && args?.where?.hibernatedMachineId === null;
         let rows = state.sessions.filter((s) => s.accountId === accountId);
         if (idIn) {
             const idSet = new Set(idIn);
             rows = rows.filter((s) => idSet.has(s.id));
+        }
+        if (typeof activeFilter === 'boolean') {
+            rows = rows.filter((s) => s.active === activeFilter);
+        }
+        if (hasHibernatedNullFilter) {
+            rows = rows.filter((s) => !s.hibernatedMachineId);
         }
         if (sinceGt) {
             rows = rows.filter((s) => s.updatedAt.getTime() > sinceGt.getTime());
@@ -86,6 +97,8 @@ const { state, dbMock, resetState, seedSession } = vi.hoisted(() => {
             dataEncryptionKey: s.dataEncryptionKey,
             active: s.active,
             lastActiveAt: s.lastActiveAt,
+            hibernatedMachineId: s.hibernatedMachineId ?? null,
+            hibernatedAt: s.hibernatedAt ?? null,
             _count: { shares: s.shareCount },
             publicShare: s.publicShareId ? { id: s.publicShareId } : null
         }));
@@ -123,12 +136,14 @@ vi.mock("@/app/session/sessionDelete", () => ({ sessionDelete: vi.fn() }));
 vi.mock("@/app/api/socket/rpcRegistry", () => ({ invokeUserRpc: vi.fn() }));
 
 import { sessionRoutes } from "./sessionRoutes";
+import { __resetSessionTurnRuntimeForTests, updateThinkingState } from "@/app/presence/sessionTurnRuntime";
 
 describe("GET /v1/sessions", () => {
     let app: ReturnType<typeof fastify>;
 
     beforeEach(async () => {
         resetState();
+        __resetSessionTurnRuntimeForTests();
         app = fastify();
         app.setValidatorCompiler(validatorCompiler);
         app.setSerializerCompiler(serializerCompiler);
@@ -307,5 +322,59 @@ describe("GET /v1/sessions", () => {
         });
 
         expect(res.statusCode).toBe(413);
+    });
+
+    it("returns authoritative thinking state on rows and thinkingSessionIds even on empty incremental sync", async () => {
+        seedSession(mkSession({ id: "running", active: true, updatedAt: new Date(1000) }));
+        seedSession(mkSession({ id: "idle", active: true, updatedAt: new Date(1000) }));
+        seedSession(mkSession({ id: "hibernated", active: true, hibernatedMachineId: "m-1", updatedAt: new Date(1000) }));
+        seedSession(mkSession({ id: "offline", active: false, updatedAt: new Date(1000) }));
+        seedSession(mkSession({ id: "other-user", accountId: "user-2", active: true, updatedAt: new Date(1000) }));
+
+        updateThinkingState("running", true, 2000);
+        updateThinkingState("hibernated", true, 2000);
+        updateThinkingState("offline", true, 2000);
+        updateThinkingState("other-user", true, 2000);
+
+        const fullRes = await app.inject({ method: "GET", url: "/v1/sessions" });
+        expect(fullRes.statusCode).toBe(200);
+        const fullBody = fullRes.json();
+        const thinkingById = Object.fromEntries(fullBody.sessions.map((s: any) => [s.id, s.thinking]));
+        expect(thinkingById).toEqual({
+            running: true,
+            idle: false,
+            hibernated: false,
+            offline: false,
+        });
+        expect(fullBody.thinkingSessionIds).toEqual(["running"]);
+
+        // Incremental sync with no updatedAt changes still returns authoritative thinkingSessionIds
+        const incRes = await app.inject({ method: "GET", url: "/v1/sessions?since=9000" });
+        expect(incRes.statusCode).toBe(200);
+        const incBody = incRes.json();
+        expect(incBody.sessions).toEqual([]);
+        expect(incBody.thinkingSessionIds).toEqual(["running"]);
+
+        // Once the turn finishes on the server, incremental sync reflects empty thinkingSessionIds
+        updateThinkingState("running", false, 3000);
+        const afterEndRes = await app.inject({ method: "GET", url: "/v1/sessions?since=9000" });
+        expect(afterEndRes.statusCode).toBe(200);
+        expect(afterEndRes.json().thinkingSessionIds).toEqual([]);
+    });
+
+    it("diff returns authoritative thinkingSessionIds", async () => {
+        seedSession(mkSession({ id: "running", active: true, updatedAt: new Date(1000) }));
+        updateThinkingState("running", true, 2000);
+
+        const res = await app.inject({
+            method: "POST",
+            url: "/v1/sessions/diff",
+            payload: { since: 5000, known: { running: 1000 } }
+        });
+
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        expect(body.sessions).toEqual([]);
+        expect(body.thinkingSessionIds).toEqual(["running"]);
     });
 });

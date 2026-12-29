@@ -9,6 +9,10 @@ const STATES_TABLE = 'message_cache_session_state';
 const PENDING_DELIVERY_ISSUES_TABLE = 'message_cache_pending_delivery_issues';
 
 type SQLiteDB = SQLite.SQLiteDatabase;
+type SQLiteExecutor = Pick<SQLiteDB, 'execAsync' | 'runAsync' | 'getFirstAsync' | 'getAllAsync'>;
+
+const SQLITE_BUSY_TIMEOUT_MS = 5_000;
+const SQLITE_WRITE_TIMEOUT_MS = 15_000;
 
 type MessageRow = {
     account_key: string;
@@ -109,9 +113,11 @@ class SQLiteMessageRepository implements MessageRepository {
 
     private async db(): Promise<SQLiteDB> {
         if (!this.dbPromise) {
-            this.dbPromise = SQLite.openDatabaseAsync(DATABASE_NAME).then(async (db) => {
+            let initPromise: Promise<SQLiteDB> | null = null;
+            initPromise = SQLite.openDatabaseAsync(DATABASE_NAME).then(async (db) => {
                 await db.execAsync(`
                     PRAGMA journal_mode = WAL;
+                    PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};
                     CREATE TABLE IF NOT EXISTS ${MESSAGES_TABLE} (
                         account_key TEXT NOT NULL,
                         session_id TEXT NOT NULL,
@@ -162,15 +168,49 @@ class SQLiteMessageRepository implements MessageRepository {
                 await this.ensureStateColumn(db, 'contiguous_max_seq', 'INTEGER');
                 await this.ensureStateColumn(db, 'remote_oldest_seq', 'INTEGER');
                 return db;
+            }).catch((error) => {
+                // Clear failed init so subsequent calls can retry opening the DB instead of
+                // being stuck on a cached rejected promise until app restart.
+                if (this.dbPromise === initPromise) {
+                    this.dbPromise = null;
+                }
+                throw error;
             });
+            this.dbPromise = initPromise;
         }
         return this.dbPromise;
     }
 
     private async enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
-        const run = this.writeQueue.then(fn, fn);
+        const executeWithTimeout = (): Promise<T> => {
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const taskPromise = fn();
+            taskPromise.catch(() => {});
+            const timeoutPromise = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error(`SQLite message cache write timed out after ${SQLITE_WRITE_TIMEOUT_MS}ms`));
+                }, SQLITE_WRITE_TIMEOUT_MS);
+            });
+            return Promise.race([taskPromise, timeoutPromise]).finally(() => {
+                if (timer !== null) {
+                    clearTimeout(timer);
+                }
+            });
+        };
+        const run = this.writeQueue.then(executeWithTimeout, executeWithTimeout);
         this.writeQueue = run.catch(() => undefined);
         return run;
+    }
+
+    /**
+     * Runs a write transaction on a dedicated connection (`withExclusiveTransactionAsync`) so
+     * concurrent reads on the main DB handle cannot interleave with BEGIN/COMMIT on Android.
+     */
+    private async runExclusiveWriteTransaction(db: SQLiteDB, task: (txn: SQLiteExecutor) => Promise<void>): Promise<void> {
+        await db.withExclusiveTransactionAsync(async (txn) => {
+            await txn.execAsync(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+            await task(txn);
+        });
     }
 
     async upsertMessages(accountKey: string, sessionId: string, messages: ApiMessage[]): Promise<void> {
@@ -178,8 +218,8 @@ class SQLiteMessageRepository implements MessageRepository {
         await this.enqueueWrite(async () => {
             const db = await this.db();
             const now = Date.now();
-            await db.withTransactionAsync(async () => {
-                await this.upsertMessagesInTransaction(db, accountKey, sessionId, messages, now);
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                await this.upsertMessagesInTransaction(txn, accountKey, sessionId, messages, now);
             });
         });
     }
@@ -189,16 +229,16 @@ class SQLiteMessageRepository implements MessageRepository {
             const db = await this.db();
             const now = Date.now();
             let next: SessionMessageCacheState | null = null;
-            await db.withTransactionAsync(async () => {
-                await this.upsertMessagesInTransaction(db, accountKey, sessionId, messages, now);
-                const existingRow = await db.getFirstAsync<StateRow>(
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                await this.upsertMessagesInTransaction(txn, accountKey, sessionId, messages, now);
+                const existingRow = await txn.getFirstAsync<StateRow>(
                     `SELECT * FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`,
                     accountKey,
                     sessionId,
                 );
                 const existing = existingRow ? rowToState(existingRow) : null;
                 next = mergeSessionState(existing, patch, now);
-                await this.putSessionState(db, accountKey, sessionId, next);
+                await this.putSessionState(txn, accountKey, sessionId, next);
             });
             return next!;
         });
@@ -312,20 +352,28 @@ class SQLiteMessageRepository implements MessageRepository {
     async updateSessionState(accountKey: string, sessionId: string, patch: SessionMessageCacheStatePatch): Promise<SessionMessageCacheState> {
         return this.enqueueWrite(async () => {
             const db = await this.db();
-            const existing = await this.getSessionState(accountKey, sessionId);
-            const next = mergeSessionState(existing, patch);
-            await this.putSessionState(db, accountKey, sessionId, next);
-            return next;
+            let next: SessionMessageCacheState | null = null;
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                const existingRow = await txn.getFirstAsync<StateRow>(
+                    `SELECT * FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`,
+                    accountKey,
+                    sessionId,
+                );
+                const existing = existingRow ? rowToState(existingRow) : null;
+                next = mergeSessionState(existing, patch);
+                await this.putSessionState(txn, accountKey, sessionId, next);
+            });
+            return next!;
         });
     }
 
     async clearSession(accountKey: string, sessionId: string): Promise<void> {
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            await db.withTransactionAsync(async () => {
-                await db.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
-                await db.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
-                await db.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
             });
         });
     }
@@ -334,11 +382,11 @@ class SQLiteMessageRepository implements MessageRepository {
         if (sessionIds.length === 0) return;
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            await db.withTransactionAsync(async () => {
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
                 for (const sessionId of sessionIds) {
-                    await db.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
-                    await db.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
-                    await db.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                    await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                    await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                    await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                 }
             });
         });
@@ -351,10 +399,10 @@ class SQLiteMessageRepository implements MessageRepository {
             const reason = issue?.reason ?? null;
             const updatedAt = Date.now();
             const identities = deliveryIssueIdentities(identity);
-            await db.withTransactionAsync(async () => {
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
                 let found = false;
                 if (identity.messageId) {
-                    const existing = await db.getFirstAsync<MessageRow>(
+                    const existing = await txn.getFirstAsync<MessageRow>(
                         `SELECT * FROM ${MESSAGES_TABLE}
                          WHERE account_key = ? AND session_id = ? AND id = ?`,
                         accountKey,
@@ -363,7 +411,7 @@ class SQLiteMessageRepository implements MessageRepository {
                     );
                     if (existing) {
                         found = true;
-                        await db.runAsync(
+                        await txn.runAsync(
                             `UPDATE ${MESSAGES_TABLE}
                              SET delivery_status = ?, delivery_reason = ?, updated_at = ?
                              WHERE account_key = ? AND session_id = ? AND id = ?`,
@@ -377,7 +425,7 @@ class SQLiteMessageRepository implements MessageRepository {
                     }
                 }
                 if (identity.localId) {
-                    const matches = await db.getAllAsync<MessageRow>(
+                    const matches = await txn.getAllAsync<MessageRow>(
                         `SELECT * FROM ${MESSAGES_TABLE}
                          WHERE account_key = ? AND session_id = ? AND local_id = ?`,
                         accountKey,
@@ -386,7 +434,7 @@ class SQLiteMessageRepository implements MessageRepository {
                     );
                     if (matches.length > 0) {
                         found = true;
-                        await db.runAsync(
+                        await txn.runAsync(
                             `UPDATE ${MESSAGES_TABLE}
                              SET delivery_status = ?, delivery_reason = ?, updated_at = ?
                              WHERE account_key = ? AND session_id = ? AND local_id = ?`,
@@ -402,13 +450,13 @@ class SQLiteMessageRepository implements MessageRepository {
 
                 if (found || !issue) {
                     for (const item of identities) {
-                        await this.deletePendingDeliveryIssue(db, accountKey, sessionId, item.type, item.value);
+                        await this.deletePendingDeliveryIssue(txn, accountKey, sessionId, item.type, item.value);
                     }
                     return;
                 }
 
                 for (const item of identities) {
-                    await db.runAsync(
+                    await txn.runAsync(
                         `INSERT INTO ${PENDING_DELIVERY_ISSUES_TABLE} (
                             account_key, session_id, identity_type, identity_value,
                             delivery_status, delivery_reason, updated_at
@@ -433,10 +481,10 @@ class SQLiteMessageRepository implements MessageRepository {
     async clearAccount(accountKey: string): Promise<void> {
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            await db.withTransactionAsync(async () => {
-                await db.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ?`, accountKey);
-                await db.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ?`, accountKey);
-                await db.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ?`, accountKey);
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ?`, accountKey);
+                await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ?`, accountKey);
+                await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ?`, accountKey);
             });
         });
     }
@@ -444,10 +492,10 @@ class SQLiteMessageRepository implements MessageRepository {
     async clearAll(): Promise<void> {
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            await db.withTransactionAsync(async () => {
-                await db.runAsync(`DELETE FROM ${MESSAGES_TABLE}`);
-                await db.runAsync(`DELETE FROM ${STATES_TABLE}`);
-                await db.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE}`);
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE}`);
+                await txn.runAsync(`DELETE FROM ${STATES_TABLE}`);
+                await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE}`);
             });
         });
     }
@@ -460,7 +508,7 @@ class SQLiteMessageRepository implements MessageRepository {
         }
     }
 
-    private async putSessionState(db: SQLiteDB, accountKey: string, sessionId: string, state: SessionMessageCacheState): Promise<void> {
+    private async putSessionState(db: SQLiteExecutor, accountKey: string, sessionId: string, state: SessionMessageCacheState): Promise<void> {
         await db.runAsync(
             `INSERT INTO ${STATES_TABLE} (
                 account_key, session_id, forward_max_seq, oldest_loaded_seq,
@@ -489,7 +537,7 @@ class SQLiteMessageRepository implements MessageRepository {
         );
     }
 
-    private async upsertMessagesInTransaction(db: SQLiteDB, accountKey: string, sessionId: string, messages: ApiMessage[], now: number): Promise<void> {
+    private async upsertMessagesInTransaction(db: SQLiteExecutor, accountKey: string, sessionId: string, messages: ApiMessage[], now: number): Promise<void> {
         for (const input of messages) {
             const message = normalizeMessage(input);
             const pendingIssue = await this.takePendingDeliveryIssue(db, accountKey, sessionId, message.id, message.localId ?? null);
@@ -542,7 +590,7 @@ class SQLiteMessageRepository implements MessageRepository {
     }
 
     private async takePendingDeliveryIssue(
-        db: SQLiteDB,
+        db: SQLiteExecutor,
         accountKey: string,
         sessionId: string,
         messageId: string,
@@ -573,7 +621,7 @@ class SQLiteMessageRepository implements MessageRepository {
     }
 
     private async deletePendingDeliveryIssue(
-        db: SQLiteDB,
+        db: SQLiteExecutor,
         accountKey: string,
         sessionId: string,
         identityType: PendingDeliveryIssueIdentityType,

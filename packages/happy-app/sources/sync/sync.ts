@@ -4,6 +4,7 @@ import { AuthCredentials } from '@/auth/tokenStorage';
 import { Encryption } from '@/sync/encryption/encryption';
 import { decodeBase64, encodeBase64 } from '@/encryption/base64';
 import { storage, getSession } from './storage';
+import { resolveSessionRowThinking } from './thinkingStateMerge';
 import { SessionsBootstrapMachine } from './sessionsBootstrapMachine';
 import {
     ApiEphemeralUpdateSchema,
@@ -19,6 +20,7 @@ import type { ApiEphemeralActivityUpdate, ApiUpdateContainer } from './apiTypes'
 import { Session, Machine, PendingMessage, SessionCapabilitiesSchema } from './storageTypes';
 import type { DecryptedMessage } from './storageTypes';
 import { InvalidateSync } from '@/utils/sync';
+import { fetchJsonWithHardTimeout } from '@/utils/fetchWithHardTimeout';
 import { ActivityUpdateAccumulator, isMinorActivityHeartbeat } from './reducer/activityUpdateAccumulator';
 import { randomUUID, getRandomBytes } from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
@@ -317,6 +319,8 @@ class Sync {
     private pendingMessagesSync = new Map<string, InvalidateSync>();
     private sessionReceivedMessages = new Map<string, Set<string>>();
     private messageSyncTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+    /** Monotonic per-session counter guarding message-syncing -> message-synced handoff against overlapping sync waves. */
+    private messageSyncGeneration = new Map<string, number>();
     private sessionMessageUpdateQueues = new Map<string, ApiUpdateContainer[]>();
     private sessionMessageQueueRunning = new Set<string>();
     private sessionMessageDispatchQueues = new Map<string, SessionMessageDispatchTask[]>();
@@ -326,6 +330,8 @@ class Sync {
     private sessionMessageDispatchGeneration = new Map<string, number>();
     /** Idle heartbeats held back until the session's in-flight messages land — see `flushActivityUpdates`. */
     private heldIdleActivity = new Map<string, ApiEphemeralActivityUpdate>();
+    /** Client wall-clock time of the newest live WS thinking/activity signal per session, used to avoid clobbering fresh pushes with an earlier HTTP snapshot. */
+    private lastThinkingSignalAt = new Map<string, number>();
     private sessionDataKeys = new Map<string, Uint8Array>(); // Store session data encryption keys internally
     // Monotonic token guarding persistent message-cache writes. Bumped before any operation that
     // clears/invalidates a session cache so stale fetch/websocket handlers cannot enqueue writes
@@ -507,6 +513,7 @@ class Sync {
         AppState.addEventListener('change', (nextAppState) => {
             if (nextAppState === 'active') {
                 log.log('📱 App became active');
+                void apiSocket.verifyConnectionOnForeground();
                 // Refresh lastViewedAt so blue dot won't flash for the session user is viewing
                 if (this.readingSessionId && userAttention.isPresent()) {
                     markSessionViewed(this.readingSessionId);
@@ -656,6 +663,8 @@ class Sync {
         // Invalidate sync
         log.log('🔄 #init: Invalidating all syncs');
         this.lastSessionsCursorMs = 0;
+        this.lastThinkingSignalAt.clear();
+        this.messageSyncGeneration.clear();
         this.sessionsBootstrapMachine.reset();
         const legacyMessageAccountKey = this.getLegacyMessageAccountKey();
         const messageAccountKey = this.getMessageAccountKey();
@@ -1074,6 +1083,23 @@ class Sync {
 
     private invalidateMessagesSync = (sessionId: string) => {
         this.kickMessagesSync(sessionId);
+    }
+
+    /**
+     * Seamlessly hands off a completed/errored/timed-out `message-syncing` phase into the
+     * subsequent `fetchMessagesV3` reload. When the user is currently viewing the session,
+     * `messagesFetching` is armed BEFORE clearing `messageSyncing` so the UI never drops to
+     * an idle/silent state while the newly-synced messages are still downloading and decrypting.
+     */
+    private finishMessageSync = (sessionId: string, expectedGeneration: number) => {
+        void (this.messageCacheResetPromises.get(sessionId) ?? Promise.resolve()).finally(() => {
+            if ((this.messageSyncGeneration.get(sessionId) ?? 0) !== expectedGeneration) {
+                return;
+            }
+            const shouldSurfaceIndicator = this.viewingSessionId === sessionId;
+            this.kickMessagesSync(sessionId, shouldSurfaceIndicator);
+            storage.getState().setSessionMessageSyncing(sessionId, false);
+        });
     }
 
     private invalidatePendingMessagesSync = (sessionId: string) => {
@@ -2205,6 +2231,7 @@ class Sync {
         // "I am the first full sync" semantics. Retries after a failure
         // re-run from scratch (storage merge is idempotent).
         const url = `${API_ENDPOINT}/v1/sessions`;
+        const requestStartedAt = Date.now();
         const response = await fetch(url, {
             headers: {
                 'Authorization': `Bearer ${this.credentials.token}`,
@@ -2227,6 +2254,9 @@ class Sync {
             dataEncryptionKey: string | null;
             active: boolean;
             activeAt: number;
+            thinking?: boolean;
+            hibernated?: boolean;
+            hibernatedAt?: number | null;
             lastMessageAt?: number | null;
             createdAt: number;
             updatedAt: number;
@@ -2235,6 +2265,7 @@ class Sync {
         }>;
 
         if (sessions.length === 0) {
+            this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
             // Empty account — still keep orchestrator activity fresh.
             this.fetchOrchestratorActivityBatch();
             this.scheduleSessionsCacheSave();
@@ -2242,7 +2273,7 @@ class Sync {
             return;
         }
 
-        const decryptedSessions = await this.decryptSessionRows(sessions);
+        const decryptedSessions = await this.decryptSessionRows(sessions, requestStartedAt);
         let maxUpdatedAt = 0;
         for (const session of decryptedSessions) {
             if (session.updatedAt > maxUpdatedAt) {
@@ -2252,6 +2283,7 @@ class Sync {
 
         this.lastSessionsCursorMs = maxUpdatedAt;
         this.applySessions(decryptedSessions);
+        this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
 
         // /v1/sessions intentionally keeps its first page ordered by createdAt desc
         // to avoid the list jitter introduced by updatedAt resorting (see 3af62d51).
@@ -2281,6 +2313,7 @@ class Sync {
             return;
         }
         const url = `${API_ENDPOINT}/v1/sessions?since=${cursor}`;
+        const requestStartedAt = Date.now();
         const response = await fetch(url, {
             headers: {
                 'Authorization': `Bearer ${this.credentials.token}`,
@@ -2303,6 +2336,9 @@ class Sync {
             dataEncryptionKey: string | null;
             active: boolean;
             activeAt: number;
+            thinking?: boolean;
+            hibernated?: boolean;
+            hibernatedAt?: number | null;
             lastMessageAt?: number | null;
             createdAt: number;
             updatedAt: number;
@@ -2314,12 +2350,13 @@ class Sync {
             : [];
 
         if (sessions.length === 0 && deletedSessionIds.length === 0) {
+            this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
             this.fetchOrchestratorActivityBatch();
             log.log(`📥 fetchSessionsIncremental: no changes since cursor=${cursor}`);
             return;
         }
 
-        const decryptedSessions = await this.decryptSessionRows(sessions);
+        const decryptedSessions = await this.decryptSessionRows(sessions, requestStartedAt);
         let maxUpdatedAt = cursor;
         for (const session of decryptedSessions) {
             if (session.updatedAt > maxUpdatedAt) {
@@ -2339,6 +2376,7 @@ class Sync {
         } else {
             this.scheduleSessionsCacheSave();
         }
+        this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
 
         this.fetchOrchestratorActivityBatch();
         log.log(`📥 fetchSessionsIncremental completed - processed ${decryptedSessions.length} sessions, deleted ${deletedSessionIds.length}, cursor=${maxUpdatedAt}`);
@@ -2367,6 +2405,7 @@ class Sync {
     private fetchSharedSessions = async () => {
         if (!this.credentials || !this.encryption) return;
 
+        const requestStartedAt = Date.now();
         const sharedSessions = await apiFetchSharedSessions(this.credentials);
         log.log(`📥 fetchSharedSessions: received ${sharedSessions.length} shared sessions`);
 
@@ -2407,6 +2446,16 @@ class Sync {
                 ? await sessionEncryption.decryptAgentState(ss.agentStateVersion, ss.agentState)
                 : null;
 
+            const existingShared = storage.getState().sharedSessions[ss.sessionId];
+            const thinkingState = resolveSessionRowThinking({
+                active: ss.active,
+                activeAt: ss.activeAt,
+                hibernated: ss.hibernated,
+                serverThinking: ss.thinking,
+                existing: existingShared,
+                hasNewerLiveSignal: (this.lastThinkingSignalAt.get(ss.sessionId) ?? 0) >= requestStartedAt,
+            });
+
             decryptedSessions.push({
                 id: ss.sessionId,
                 seq: ss.seq,
@@ -2415,12 +2464,14 @@ class Sync {
                 lastMessageAt: ss.lastMessageAt ?? null,
                 active: ss.active,
                 activeAt: ss.activeAt,
+                ...(ss.hibernated !== undefined ? { hibernated: ss.hibernated } : {}),
+                ...(ss.hibernatedAt !== undefined ? { hibernatedAt: ss.hibernatedAt } : {}),
                 metadata,
                 metadataVersion: ss.metadataVersion,
                 agentState,
                 agentStateVersion: ss.agentStateVersion,
-                thinking: false,
-                thinkingAt: 0,
+                thinking: thinkingState.thinking,
+                thinkingAt: thinkingState.thinkingAt,
                 presence: ss.active ? "online" : ss.activeAt,
                 owner: ss.sharedBy.id,
                 ownerProfile: {
@@ -2816,6 +2867,20 @@ class Sync {
         return run;
     }
 
+    private reconcileThinkingStates = (thinkingSessionIds: unknown, requestStartedAt: number) => {
+        if (!Array.isArray(thinkingSessionIds)) return;
+        const thinkingSet = new Set<string>(
+            thinkingSessionIds.filter((id): id is string => typeof id === 'string')
+        );
+        const skipSessionIds = new Set<string>();
+        for (const [sessionId, signalAt] of this.lastThinkingSignalAt.entries()) {
+            if (signalAt >= requestStartedAt) {
+                skipSessionIds.add(sessionId);
+            }
+        }
+        storage.getState().reconcileSessionThinkingStates(thinkingSet, { skipSessionIds });
+    }
+
     private decryptSessionRows = async (sessions: Array<{
         id: string;
         seq: number;
@@ -2826,6 +2891,7 @@ class Sync {
         dataEncryptionKey: string | null;
         active: boolean;
         activeAt: number;
+        thinking?: boolean;
         hibernated?: boolean;
         hibernatedAt?: number | null;
         lastMessageAt?: number | null;
@@ -2837,7 +2903,7 @@ class Sync {
         updatedAt: number;
         lastMessage?: ApiMessage | null;
         isShared?: boolean;
-    }>): Promise<Session[]> => {
+    }>, requestStartedAt?: number): Promise<Session[]> => {
         const sessionKeys = new Map<string, Uint8Array | null>();
         for (const session of sessions) {
             if (session.dataEncryptionKey) {
@@ -2867,11 +2933,21 @@ class Sync {
             const metadata = await sessionEncryption.decryptMetadata(session.metadataVersion, session.metadata);
             const agentState = await sessionEncryption.decryptAgentState(session.agentStateVersion, session.agentState);
             const existingSession = storage.getState().sessions[session.id];
+            const hasNewerLiveSignal = requestStartedAt !== undefined
+                && (this.lastThinkingSignalAt.get(session.id) ?? 0) >= requestStartedAt;
+            const thinkingState = resolveSessionRowThinking({
+                active: session.active,
+                activeAt: session.activeAt,
+                hibernated: session.hibernated,
+                serverThinking: session.thinking,
+                existing: existingSession,
+                hasNewerLiveSignal,
+            });
 
             decryptedSessions.push({
                 ...session,
-                thinking: existingSession?.thinking ?? false,
-                thinkingAt: existingSession?.thinkingAt ?? 0,
+                thinking: thinkingState.thinking,
+                thinkingAt: thinkingState.thinkingAt,
                 metadata,
                 agentState,
                 presence: session.active ? 'online' : session.activeAt,
@@ -2893,6 +2969,7 @@ class Sync {
             query.set('beforeId', params.beforeId);
         }
 
+        const requestStartedAt = Date.now();
         const response = await fetch(`${API_ENDPOINT}/v1/sessions?${query.toString()}`, {
             headers: {
                 'Authorization': `Bearer ${this.credentials.token}`,
@@ -2906,7 +2983,7 @@ class Sync {
 
         const data = await response.json();
         const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-        const decryptedSessions = await this.decryptSessionRows(sessions);
+        const decryptedSessions = await this.decryptSessionRows(sessions, requestStartedAt);
         const persist = params.persistToStore ?? true;
         if (decryptedSessions.length > 0 && persist) {
             this.applySessions(decryptedSessions);
@@ -2964,6 +3041,7 @@ class Sync {
             known[session.id] = session.updatedAt;
         }
 
+        const requestStartedAt = Date.now();
         const response = await fetch(`${getServerUrl()}/v1/sessions/diff`, {
             method: 'POST',
             headers: {
@@ -3020,9 +3098,10 @@ class Sync {
             this.applyDeletedSessions(deletedSessionIds);
         }
         if (sessions.length > 0) {
-            const decryptedSessions = await this.decryptSessionRows(sessions);
+            const decryptedSessions = await this.decryptSessionRows(sessions, requestStartedAt);
             this.applySessions(decryptedSessions);
         }
+        this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
         this.lastSessionsCursorMs = maxCursor;
         this.scheduleSessionsCacheSave();
 
@@ -4646,38 +4725,38 @@ class Sync {
         return lock;
     }
 
-    // Fetch a page of session messages with a hard timeout and an externally-abortable controller.
-    // On timeout (MESSAGE_FETCH_TIMEOUT_MS) or external abort (resetMessagesSync) the request
-    // rejects, which propagates as a normal failure so the InvalidateSync backoff retries instead
-    // of hanging forever. The timer covers response.json() too, since that body read can also stall.
+    // Fetch a page of session messages with a true hard timeout and immediate abort settlement.
+    // Racing against both the timer and controller.signal guarantees that even if React Native
+    // Android fails to interrupt response.json() on AbortController.abort(), the call still
+    // rejects immediately and releases sessionMessageLocks.
     private fetchSessionMessages = async (url: string, controller: AbortController, errorLabel: string): Promise<SessionMessagesResponse> => {
-        const timer = setTimeout(() => controller.abort(), Sync.MESSAGE_FETCH_TIMEOUT_MS);
-        try {
-            const response = await fetch(url, {
-                headers: { 'Authorization': `Bearer ${this.credentials.token}` },
-                signal: controller.signal,
-            });
-            if (!response.ok) {
-                throw new Error(`${errorLabel}: ${response.status}`);
-            }
-            return await response.json();
-        } finally {
-            clearTimeout(timer);
-        }
+        return fetchJsonWithHardTimeout<SessionMessagesResponse>({
+            url,
+            headers: { 'Authorization': `Bearer ${this.credentials.token}` },
+            controller,
+            timeoutMs: Sync.MESSAGE_FETCH_TIMEOUT_MS,
+            errorLabel,
+        });
     }
 
     private fetchMessagesV3 = async (sessionId: string) => {
         if (!this.credentials) return;
 
+        // Capture generation at entry (before any async encryption refresh or lock wait) so a
+        // run superseded by resetMessagesSync at ANY point bails immediately and never clobbers
+        // the active run's AbortController.
+        const generation = this.messagesFetchGeneration.get(sessionId) ?? 0;
+        const isCurrent = () => (this.messagesFetchGeneration.get(sessionId) ?? 0) === generation;
+
         let encryption = this.encryption.getSessionEncryption(sessionId);
         if (!encryption) {
             log.log(`💬 fetchMessagesV3: Session encryption not ready for ${sessionId}, refreshing sessions`);
             await this.sessionsSync.invalidateAndAwait();
-            if (!this.credentials) return;
+            if (!this.credentials || !isCurrent()) return;
             encryption = this.encryption.getSessionEncryption(sessionId);
             if (!encryption) {
                 await this.sharedSessionsSync.invalidateAndAwait();
-                if (!this.credentials) return;
+                if (!this.credentials || !isCurrent()) return;
                 encryption = this.encryption.getSessionEncryption(sessionId);
             }
             if (!encryption) {
@@ -4687,16 +4766,13 @@ class Sync {
             }
         }
 
-        const controller = new AbortController();
-        this.messagesFetchAbort.set(sessionId, controller);
         const lock = this.getSessionMessageLock(sessionId);
+        let controller: AbortController | null = null;
         await lock.inLock(async () => {
-            // Generation is captured after acquiring the lock; resetMessagesSync bumps it. Re-check
-            // via isCurrent() after every awaited boundary and bail before any mutation/apply so a
-            // stale run (reset while we were mid-decrypt/await) can't write over a fresh one.
-            const generation = this.messagesFetchGeneration.get(sessionId) ?? 0;
+            if (!isCurrent()) return;
+            controller = new AbortController();
+            this.messagesFetchAbort.set(sessionId, controller);
             const cacheGeneration = this.getMessageCacheGeneration(sessionId);
-            const isCurrent = () => (this.messagesFetchGeneration.get(sessionId) ?? 0) === generation;
             let currentCursor = this.sessionLastSeq.get(sessionId);
 
             if (currentCursor === undefined) {
@@ -4927,7 +5003,7 @@ class Sync {
         }).finally(() => {
             // Drop the in-flight aborter only if it's still ours (a concurrent reset may have
             // swapped in a new one).
-            if (this.messagesFetchAbort.get(sessionId) === controller) {
+            if (controller && this.messagesFetchAbort.get(sessionId) === controller) {
                 this.messagesFetchAbort.delete(sessionId);
             }
         });
@@ -5241,6 +5317,7 @@ class Sync {
         // Subscribe to connection state changes
         apiSocket.onReconnected(() => {
             log.log('🔌 Socket reconnected');
+            this.activityAccumulator.reset();
             this.sessionsSync.invalidate();
             this.machinesSync.invalidate();
             this.friendsSync.invalidate();
@@ -5995,6 +6072,9 @@ class Sync {
                     }
 
                     // Update session metadata (updatedAt, seq, thinking state)
+                    if (thinkingUpdate !== null) {
+                        this.lastThinkingSignalAt.set(sessionId, Date.now());
+                    }
                     const session = storage.getState().sessions[sessionId];
                     if (session) {
                         this.applySessions([{
@@ -6168,12 +6248,15 @@ class Sync {
 
         // Process activity updates through smart debounce accumulator
         if (updateData.type === 'activity') {
+            this.lastThinkingSignalAt.set(updateData.id, Date.now());
             // console.log('adding activity update ' + updateData.id);
             this.activityAccumulator.addUpdate(updateData);
         }
 
         if (updateData.type === 'message-syncing') {
             const sessionId = updateData.id;
+            const syncGen = (this.messageSyncGeneration.get(sessionId) ?? 0) + 1;
+            this.messageSyncGeneration.set(sessionId, syncGen);
             const existing = this.messageSyncTimeouts.get(sessionId);
             if (existing) {
                 clearTimeout(existing);
@@ -6209,10 +6292,7 @@ class Sync {
 
             const timeout = setTimeout(() => {
                 this.messageSyncTimeouts.delete(sessionId);
-                storage.getState().setSessionMessageSyncing(sessionId, false);
-                void (this.messageCacheResetPromises.get(sessionId) ?? Promise.resolve()).finally(() => {
-                    this.invalidateMessagesSync(sessionId);
-                });
+                this.finishMessageSync(sessionId, syncGen);
             }, 30000);
             this.messageSyncTimeouts.set(sessionId, timeout);
         }
@@ -6224,10 +6304,7 @@ class Sync {
                 clearTimeout(existing);
                 this.messageSyncTimeouts.delete(sessionId);
             }
-            storage.getState().setSessionMessageSyncing(sessionId, false);
-            void (this.messageCacheResetPromises.get(sessionId) ?? Promise.resolve()).finally(() => {
-                this.invalidateMessagesSync(sessionId);
-            });
+            this.finishMessageSync(sessionId, this.messageSyncGeneration.get(sessionId) ?? 0);
         }
 
         if (updateData.type === 'message-errored') {
@@ -6237,10 +6314,7 @@ class Sync {
                 clearTimeout(existing);
                 this.messageSyncTimeouts.delete(sessionId);
             }
-            storage.getState().setSessionMessageSyncing(sessionId, false);
-            void (this.messageCacheResetPromises.get(sessionId) ?? Promise.resolve()).finally(() => {
-                this.invalidateMessagesSync(sessionId);
-            });
+            this.finishMessageSync(sessionId, this.messageSyncGeneration.get(sessionId) ?? 0);
         }
 
         if (updateData.type === 'message-delivery-error') {
@@ -6468,6 +6542,14 @@ class Sync {
             // Bump (don't delete) the generation so any in-flight run for this now-deleted session
             // sees a stale generation and bails instead of resurrecting it.
             this.messagesFetchGeneration.set(sessionId, (this.messagesFetchGeneration.get(sessionId) ?? 0) + 1);
+            this.messageSyncGeneration.set(sessionId, (this.messageSyncGeneration.get(sessionId) ?? 0) + 1);
+            const syncTimeout = this.messageSyncTimeouts.get(sessionId);
+            if (syncTimeout) {
+                clearTimeout(syncTimeout);
+                this.messageSyncTimeouts.delete(sessionId);
+            }
+            this.lastThinkingSignalAt.delete(sessionId);
+            this.heldIdleActivity.delete(sessionId);
             this.messagesFetchAbort.get(sessionId)?.abort();
             this.messagesFetchAbort.delete(sessionId);
             this.messagesFetchingToken.delete(sessionId);

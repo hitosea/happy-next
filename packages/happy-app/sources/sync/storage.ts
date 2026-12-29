@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
 import { areSessionsShallowEqual } from "./sessionShallowEqual";
+import { mergeThinkingState, reconcileThinkingStatesSnapshot } from "./thinkingStateMerge";
 import type {
     DecryptedScheduledTask,
     DecryptedScheduledTaskRun,
@@ -271,6 +272,10 @@ interface StorageState {
     dootaskColumns: Record<number, DooTaskColumn[]>;
     dootaskColumnsFetchedAt: Record<number, number>;
     applySessions: (sessions: (Omit<Session, 'presence'> & { presence?: "online" | number })[]) => void;
+    reconcileSessionThinkingStates: (
+        thinkingSessionIds: ReadonlySet<string>,
+        options?: { skipSessionIds?: ReadonlySet<string> }
+    ) => void;
     applySessionCapabilities: (sessionId: string, capabilities: SessionCapabilities, version: number, updatedAt?: number) => void;
     applyMachines: (machines: Machine[], replace?: boolean) => void;
     applyLoaded: () => void;
@@ -760,9 +765,13 @@ export const storage = create<StorageState>()((set, get) => {
 
                 // Keep the more recent thinking state so stale fetchSessions
                 // data doesn't overwrite a fresh ephemeral activity update.
-                const useExistingThinking = existing != null
-                    && existing.thinkingAt > (session.thinkingAt ?? 0);
-                const mergedThinking = useExistingThinking ? existing.thinking : (session.thinking ?? false);
+                // Offline or hibernated sessions can never remain thinking.
+                const isHibernated = !isArchived && Boolean(session.hibernated);
+                const { thinking: mergedThinking, thinkingAt: mergedThinkingAt } = mergeThinkingState(
+                    existing,
+                    session,
+                    finalActive && !isHibernated,
+                );
                 // Preserve the local optimistic "awaiting response" marker across routine
                 // session refreshes, but drop it once a real signal arrives: the CLI is now
                 // thinking, or the session went offline.
@@ -795,7 +804,7 @@ export const storage = create<StorageState>()((set, get) => {
                     agentState: useExistingAgentState ? existing.agentState : session.agentState,
                     agentStateVersion: useExistingAgentState ? existing.agentStateVersion : session.agentStateVersion,
                     thinking: mergedThinking,
-                    thinkingAt: useExistingThinking ? existing.thinkingAt : (session.thinkingAt ?? 0),
+                    thinkingAt: mergedThinkingAt,
                     awaitingResponseSince: mergedAwaitingResponseSince,
                     presence: resolvedPresence,
                     permissionMode: resolvedModes.permissionMode,
@@ -1002,6 +1011,17 @@ export const storage = create<StorageState>()((set, get) => {
                 sessionsData: hasSessionChanges ? listData : state.sessionsData,  // Legacy - to be removed
                 sessionListViewData: hasSessionChanges ? sessionListViewData : state.sessionListViewData,
                 sessionMessages: hasSessionMessageChanges ? updatedSessionMessages : state.sessionMessages
+            };
+        }),
+        reconcileSessionThinkingStates: (thinkingSessionIds, options) => set((state) => {
+            const reconciled = reconcileThinkingStatesSnapshot(state.sessions, thinkingSessionIds, options);
+            if (!reconciled.changed) {
+                return state;
+            }
+            return {
+                ...state,
+                sessions: reconciled.sessions,
+                sessionListViewData: buildSessionListViewData(reconciled.sessions, state.sharedSessions),
             };
         }),
         applyLoaded: () => set((state) => {

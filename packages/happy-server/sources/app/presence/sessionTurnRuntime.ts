@@ -42,6 +42,16 @@ export function isSessionThinking(sessionId: string): boolean {
     return ensureSessionState(sessionId).thinking;
 }
 
+export function getThinkingSessionIds(): string[] {
+    const ids: string[] = [];
+    for (const [sessionId, state] of runtimeBySession.entries()) {
+        if (state.thinking) {
+            ids.push(sessionId);
+        }
+    }
+    return ids;
+}
+
 export function isSessionBusy(sessionId: string): boolean {
     const state = ensureSessionState(sessionId);
     return state.thinking || state.awaitingTurnStart || state.dispatching;

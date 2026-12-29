@@ -36,6 +36,7 @@ export class ApiSocket {
     private rpcHandlers: Map<string, (params: any) => Promise<any> | any> = new Map();
     private registeredRpcMethods: Set<string> = new Set();
     private hasConnectedBefore = false;
+    private foregroundProbeInFlight: Promise<boolean> | null = null;
 
     //
     // Initialization
@@ -85,11 +86,52 @@ export class ApiSocket {
     }
 
     disconnect() {
+        this.foregroundProbeInFlight = null;
         if (this.socket) {
             this.socket.disconnect();
             this.socket = null;
         }
         this.updateStatus('disconnected');
+    }
+
+    /**
+     * Probe socket liveness when the app returns to the foreground.
+     * - If already disconnected, kick off an immediate reconnect instead of waiting on backoff.
+     * - If still reported connected, send a short-timeout `ping` ack to detect half-open TCP
+     *   sockets left behind by OS background suspension and reconnect immediately rather than
+     *   waiting out pingInterval + pingTimeout (~60s).
+     */
+    verifyConnectionOnForeground(timeoutMs: number = 2500): Promise<boolean> {
+        if (!this.config || !this.socket) {
+            return Promise.resolve(false);
+        }
+        const socket = this.socket;
+        if (!socket.connected) {
+            socket.connect();
+            return Promise.resolve(false);
+        }
+        if (this.foregroundProbeInFlight) {
+            return this.foregroundProbeInFlight;
+        }
+        let probe: Promise<boolean> | null = null;
+        probe = (async () => {
+            try {
+                await socket.timeout(timeoutMs).emitWithAck('ping');
+                return true;
+            } catch {
+                if (this.socket === socket && socket.connected) {
+                    socket.disconnect();
+                    socket.connect();
+                }
+                return false;
+            } finally {
+                if (this.foregroundProbeInFlight === probe) {
+                    this.foregroundProbeInFlight = null;
+                }
+            }
+        })();
+        this.foregroundProbeInFlight = probe;
+        return probe;
     }
 
     //

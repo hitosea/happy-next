@@ -1,6 +1,6 @@
 import { sessionAliveEventsCounter, websocketEventsCounter } from "@/app/monitoring/metrics2";
 import { activityCache } from "@/app/presence/sessionCache";
-import { isSessionThinking, updateThinkingState } from "@/app/presence/sessionTurnRuntime";
+import { clearSessionTurnState, isSessionThinking, updateThinkingState } from "@/app/presence/sessionTurnRuntime";
 import { ensureSessionAwake, markSessionEndedOnServer } from "@/app/session/sessionWakeService";
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
 import { hasDispatchablePendingMessage } from "@/app/session/pendingMessageService";
@@ -736,6 +736,7 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                         hibernatedAt: now,
                     },
                 });
+                clearSessionTurnState(sid);
 
                 const sessionActivity = buildSessionActivityEphemeral(sid, true, nowMs, false, true, nowMs);
                 await eventRouter.emitEphemeralToSessionSubscribers({

@@ -5,6 +5,7 @@ const {
     mockEmitEphemeralToSessionSubscribers,
     mockEmitToSessionSubscribers,
     mockSessionFindFirst,
+    mockSessionUpdate,
     mockSessionUpdateMany,
     mockMessageFindMany,
 } = vi.hoisted(() => ({
@@ -12,6 +13,7 @@ const {
     mockEmitEphemeralToSessionSubscribers: vi.fn(async () => {}),
     mockEmitToSessionSubscribers: vi.fn(async () => ({ ownerDelivery: { sessionScoped: 1 } })),
     mockSessionFindFirst: vi.fn(),
+    mockSessionUpdate: vi.fn(),
     mockSessionUpdateMany: vi.fn(),
     mockMessageFindMany: vi.fn(),
 }));
@@ -38,6 +40,7 @@ vi.mock('@/storage/db', () => ({
     db: {
         session: {
             findFirst: mockSessionFindFirst,
+            update: mockSessionUpdate,
             updateMany: mockSessionUpdateMany,
         },
         sessionMessage: {
@@ -50,11 +53,13 @@ vi.mock('@/utils/log', () => ({ log: vi.fn() }));
 vi.mock('@/utils/randomKeyNaked', () => ({ randomKeyNaked: () => 'rand' }));
 vi.mock('@/app/presence/sessionCache', () => ({ activityCache: { markSessionEnded: vi.fn() } }));
 
-import { ensureSessionAwake, handleSessionCliConnected, waitForCliSocketDisconnect } from './sessionWakeService';
+import { ensureSessionAwake, handleSessionCliConnected, markSessionEndedOnServer, waitForCliSocketDisconnect } from './sessionWakeService';
+import { __resetSessionTurnRuntimeForTests, isSessionThinking, updateThinkingState } from '@/app/presence/sessionTurnRuntime';
 
 describe('sessionWakeService', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        __resetSessionTurnRuntimeForTests();
     });
 
     it('returns alreadyOnline immediately when CLI socket is already connected', async () => {
@@ -162,5 +167,20 @@ describe('sessionWakeService', () => {
         const result = await ensureSessionAwake('u1', 'sess-archived');
         expect(result).toEqual({ ok: false, reason: 'not_hibernated' });
         expect(emitWithAck).not.toHaveBeenCalled();
+    });
+
+    it('clears in-memory thinking runtime state when marking a session ended', async () => {
+        mockSessionUpdate.mockResolvedValue({ id: 'sess-ended' });
+        updateThinkingState('sess-ended', true, Date.now());
+        expect(isSessionThinking('sess-ended')).toBe(true);
+
+        await markSessionEndedOnServer({
+            userId: 'u1',
+            sessionId: 'sess-ended',
+            hibernatedMachineId: null,
+            endedAtMs: 5000,
+        });
+
+        expect(isSessionThinking('sess-ended')).toBe(false);
     });
 });
