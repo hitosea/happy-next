@@ -1,5 +1,15 @@
 # Changelog
 
+## Version 57 - 2026-12-29
+
+Happy Next v2.45.0 — Cleaner inbox notices, dedicated notification history, and reliable subsession model inheritance.
+
+- Focused inbox: hide read notices and show up to 5 unread notices with a header badge
+- Notification history: filter all, unread, or read notices with pagination, mark-all-read, and clear-read actions
+- Cross-device batch sync: mark-all-read and clear-read notice updates sync live across all your devices
+- Model sync & inheritance: sync session model changes reliably, with same-agent subsessions inheriting the parent model
+- CLI: Happy CLI v0.35.1
+
 ## Version 56 - 2026-12-28
 
 Happy Next v2.44.0 — In-session Cmd+F search, new-session Quick Commands, and smoother hibernation & desktop polish.

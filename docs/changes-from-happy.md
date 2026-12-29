@@ -626,6 +626,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.33.1**: serves persisted tool diff details and tool outputs directly over the machine daemon for hibernated, offline, and archived sessions without waking them, hardens hibernation snapshot fidelity and archive/worktree lifecycle handling, and fixes Antigravity `/compact` turn state rendering
 - **Happy CLI v0.34.0**: adds `happy notify` for DND-bypassing inbox notices, `happy session mark-read/stop/archive` and `happy schedule` ops commands, an experimental global CLI auto-update coordinator, an independent 90-minute idle-hibernation toggle, in-place revival for bound scheduled-task sessions, macOS keychain unlock and Spotlight app launch support, and ACP bold-heading message chunk fixes
 - **Happy CLI v0.35.0**: adds archived-message search support for the in-session `Cmd+F` / `Ctrl+F` floating find bar, prevents peer-info hibernation wake storms while arming idle timers on startup and deferring in-place wake backends, keeps self mark-read dismissed through turn end without firing completion alerts, and fixes Windows Node 24 build scripts
+- **Happy CLI v0.35.1**: syncs `modelMode` via session metadata so CLI model changes propagate reliably to the app and cloud config, and inherits the parent session's current model for same-agent subsessions
 
 ## Server
 
@@ -644,6 +645,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Device stream relay**: machine-scoped Socket.IO relay for end-to-end-encrypted emulator/device video frames and input, viewer demand signaling, and WebRTC DataChannel signaling forwarding
 - **Terminal WebRTC signaling**: the terminal stream handler forwards WebRTC signaling so terminals can connect P2P and fall back to the relay
 - **Scheduled task viewed state**: the scheduled task API stores and broadcasts viewed state so the unseen-run indicator stays in sync across devices
+- **Notification history & batch feed actions**: `GET /v1/feed` supports `kind` and `badge` filters, and new `PATCH /v1/feed/read-all` and `DELETE /v1/feed/read` endpoints broadcast batch read/clear updates across devices in real time
 
 ## UI & Polish
 
@@ -685,6 +687,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Project settings layout**: unified project settings navigation with a cleaner hub/detail layout on mobile and dual-pane desktop, and a unified SVG edit icon
 - **Usage settings**: the live account quotas section is removed from Settings → Usage (quota stays available via `/usage` in chat)
 - **In-session find, batch subsessions & zero-wake routing**: press `Cmd+F` / `Ctrl+F` for a floating in-session find bar across loaded and archived messages with match highlighting; expand long subsession lists in batches of 10 or expand all from the context menu; route git status and lightweight session actions through the daemon without waking hibernated sessions; connected accounts move into Account settings
+- **Focused inbox & notification history**: the main inbox hides read notices and caps inline unread notices at 5 with a header bell badge linking to a dedicated Notification History screen with All / Unread / Read filters, load-more pagination, mark all read, and clear read
 
 ## Bug Fixes & Stability
 

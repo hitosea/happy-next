@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": 57,
+      "date": "2026-12-29",
+      "summary": "Happy Next v2.45.0 — Cleaner inbox notices, dedicated notification history, and reliable subsession model inheritance.",
+      "changes": [
+        "Focused inbox: hide read notices and show up to 5 unread notices with a header badge",
+        "Notification history: filter all, unread, or read notices with pagination, mark-all-read, and clear-read actions",
+        "Cross-device batch sync: mark-all-read and clear-read notice updates sync live across all your devices",
+        "Model sync & inheritance: sync session model changes reliably, with same-agent subsessions inheriting the parent model",
+        "CLI: Happy CLI v0.35.1"
+      ],
+      "rawMarkdown": "## Version 57 - 2026-12-29\n\n\nHappy Next v2.45.0 — Cleaner inbox notices, dedicated notification history, and reliable subsession model inheritance.\n\n- Focused inbox: hide read notices and show up to 5 unread notices with a header badge\n- Notification history: filter all, unread, or read notices with pagination, mark-all-read, and clear-read actions\n- Cross-device batch sync: mark-all-read and clear-read notice updates sync live across all your devices\n- Model sync & inheritance: sync session model changes reliably, with same-agent subsessions inheriting the parent model\n- CLI: Happy CLI v0.35.1"
+    },
+    {
       "version": 56,
       "date": "2026-12-28",
       "summary": "Happy Next v2.44.0 — In-session Cmd+F search, new-session Quick Commands, and smoother hibernation & desktop polish.",
@@ -891,5 +904,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 56
+  "latestVersion": 57
 }
