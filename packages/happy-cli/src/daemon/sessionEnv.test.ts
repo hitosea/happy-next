@@ -13,6 +13,7 @@ describe('dropSessionEnv', () => {
       HAPPY_SESSION_BRIDGE_URL: 'http://127.0.0.1:33425',
       HAPPY_SESSION_BRIDGE_TOKEN: 'bridge-token',
       HAPPY_INITIAL_PERMISSION_MODE: 'yolo',
+      HAPPY_INITIAL_MODEL_MODE: 'claude-opus-4-6:high',
       HAPPY_INITIAL_NOTIFICATIONS_MUTED: '1',
       HAPPY_WAKE_IN_PLACE: '1',
       HAPPY_WAKE_SESSION_TAG: 'tag-hibernated-1',

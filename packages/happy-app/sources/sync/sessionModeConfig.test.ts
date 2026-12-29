@@ -7,8 +7,10 @@ import {
     encodeSessionModeConfigValue,
     getLastUsedForAgent,
     getSessionModeForSession,
+    resolveEffectiveSessionModes,
     type SessionModeConfigPatch,
 } from './sessionModeConfig';
+import { MetadataSchema } from './storageTypes';
 
 function patch(overrides: Partial<SessionModeConfigPatch>): SessionModeConfigPatch {
     return {
@@ -202,5 +204,73 @@ describe('sessionModeConfig', () => {
         }));
 
         expect(getSessionModeForSession(doc, 's1')).not.toHaveProperty('lastModelMode');
+    });
+
+    it('adopts CLI metadata.modelMode on new sessions, preserves manual overrides, and syncs CLI model updates', () => {
+        const parsed = MetadataSchema.parse({
+            path: '/repo',
+            host: 'devbox',
+            permissionMode: 'bypassPermissions',
+            modelMode: 'claude-opus-4-6:high',
+        });
+        expect(parsed.modelMode).toBe('claude-opus-4-6:high');
+
+        // 1. Brand-new peer/subsession without a cloudSessionMode entry adopts metadata.modelMode
+        const initial = resolveEffectiveSessionModes({
+            cloudMode: null,
+            mergedMetadata: parsed,
+            hasExistingSession: false,
+        });
+        expect(initial).toEqual({
+            permissionMode: 'bypassPermissions',
+            modelMode: 'claude-opus-4-6:high',
+            cliPermissionModeChanged: false,
+            cliModelModeChanged: false,
+            shouldSyncCliModeToCloud: false,
+        });
+
+        // 2. Manual user override in cloud config (including switching to 'default') wins while metadata.modelMode is unchanged
+        const manualOverride = resolveEffectiveSessionModes({
+            cloudMode: {
+                sessionId: 's1',
+                permissionMode: 'bypassPermissions',
+                modelMode: 'default',
+                updatedAt: 200,
+            },
+            existingPermissionMode: 'bypassPermissions',
+            existingModelMode: 'default',
+            existingMetadata: parsed,
+            mergedMetadata: parsed,
+            hasExistingSession: true,
+        });
+        expect(manualOverride).toEqual({
+            permissionMode: 'bypassPermissions',
+            modelMode: 'default',
+            cliPermissionModeChanged: false,
+            cliModelModeChanged: false,
+            shouldSyncCliModeToCloud: false,
+        });
+
+        // 3. Subsequent peer/parent send with a new modelMode updates the session and flags cloud sync
+        const cliUpdated = resolveEffectiveSessionModes({
+            cloudMode: {
+                sessionId: 's1',
+                permissionMode: 'bypassPermissions',
+                modelMode: 'default',
+                updatedAt: 200,
+            },
+            existingPermissionMode: 'bypassPermissions',
+            existingModelMode: 'default',
+            existingMetadata: parsed,
+            mergedMetadata: { ...parsed, modelMode: 'claude-sonnet-4-6:medium' },
+            hasExistingSession: true,
+        });
+        expect(cliUpdated).toEqual({
+            permissionMode: 'bypassPermissions',
+            modelMode: 'claude-sonnet-4-6:medium',
+            cliPermissionModeChanged: false,
+            cliModelModeChanged: true,
+            shouldSyncCliModeToCloud: true,
+        });
     });
 });

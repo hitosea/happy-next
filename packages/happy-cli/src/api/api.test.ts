@@ -316,6 +316,7 @@ describe('Api server error handling', () => {
         const savedParentId = process.env.HAPPY_SUBSESSION_PARENT_ID;
         const savedDepth = process.env.HAPPY_SUBSESSION_DEPTH;
         const savedPermMode = process.env.HAPPY_INITIAL_PERMISSION_MODE;
+        const savedModelMode = process.env.HAPPY_INITIAL_MODEL_MODE;
 
         afterEach(() => {
             if (savedParentId === undefined) delete process.env.HAPPY_SUBSESSION_PARENT_ID;
@@ -324,12 +325,15 @@ describe('Api server error handling', () => {
             else process.env.HAPPY_SUBSESSION_DEPTH = savedDepth;
             if (savedPermMode === undefined) delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
             else process.env.HAPPY_INITIAL_PERMISSION_MODE = savedPermMode;
+            if (savedModelMode === undefined) delete process.env.HAPPY_INITIAL_MODEL_MODE;
+            else process.env.HAPPY_INITIAL_MODEL_MODE = savedModelMode;
         });
 
-        it('ignores HAPPY_SUBSESSION_* and HAPPY_INITIAL_PERMISSION_MODE for terminal-started sessions', async () => {
+        it('ignores HAPPY_SUBSESSION_*, HAPPY_INITIAL_PERMISSION_MODE, and HAPPY_INITIAL_MODEL_MODE for terminal-started sessions', async () => {
             process.env.HAPPY_SUBSESSION_PARENT_ID = 'parent-lead';
             process.env.HAPPY_SUBSESSION_DEPTH = '1';
             process.env.HAPPY_INITIAL_PERMISSION_MODE = 'yolo';
+            process.env.HAPPY_INITIAL_MODEL_MODE = 'claude-opus-4-6:high';
 
             mockPost.mockResolvedValue({
                 data: {
@@ -355,12 +359,14 @@ describe('Api server error handling', () => {
             expect(body.parentSessionId).toBeUndefined();
             expect(encryptedMetadata.subsession).toBeUndefined();
             expect(encryptedMetadata.permissionMode).toBeUndefined();
+            expect(encryptedMetadata.modelMode).toBeUndefined();
         });
 
-        it('attaches HAPPY_SUBSESSION_* and HAPPY_INITIAL_PERMISSION_MODE for daemon-started sessions', async () => {
+        it('attaches HAPPY_SUBSESSION_*, HAPPY_INITIAL_PERMISSION_MODE, and HAPPY_INITIAL_MODEL_MODE for daemon-started sessions', async () => {
             process.env.HAPPY_SUBSESSION_PARENT_ID = 'parent-lead';
             process.env.HAPPY_SUBSESSION_DEPTH = '1';
             process.env.HAPPY_INITIAL_PERMISSION_MODE = 'yolo';
+            process.env.HAPPY_INITIAL_MODEL_MODE = 'claude-opus-4-6:high';
 
             mockPost.mockResolvedValue({
                 data: {
@@ -391,6 +397,7 @@ describe('Api server error handling', () => {
                 status: 'running',
             });
             expect(encryptedMetadata.permissionMode).toBe('yolo');
+            expect(encryptedMetadata.modelMode).toBe('claude-opus-4-6:high');
         });
     });
 });

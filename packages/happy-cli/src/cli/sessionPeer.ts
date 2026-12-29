@@ -123,6 +123,7 @@ export interface PeerSpawnRequestPayload {
     directory?: string;
     agent?: string;
     qoderBuild?: 'intl' | 'cn';
+    modelMode?: string;
     permissionMode?: string;
     notificationsMuted?: boolean;
     sessionTitle?: string;

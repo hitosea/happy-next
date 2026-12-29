@@ -14,7 +14,7 @@ import {
 } from '@/daemon/hibernatedSessions';
 import { projectPath } from '@/projectPath';
 import packageJson from '../../package.json';
-import { readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
+import { readInitialModelModeEnv, readInitialNotificationsMutedEnv, readInitialPermissionModeEnv, readSubsessionEnv, toInitialSubsessionMetadata } from '@/cli/subsession';
 import { getScheduledTaskInitialMetadata, readScheduledTaskBootstrap } from '@/scheduledTasks/bootstrap';
 import { PushNotificationClient } from './pushNotifications';
 import { configuration } from '@/configuration';
@@ -82,6 +82,7 @@ export class ApiClient {
     const startedFromDaemon = opts.metadata.startedBy === 'daemon' || opts.metadata.startedFromDaemon === true;
     const subsessionEnv = startedFromDaemon ? readSubsessionEnv() : null;
     const initialPermissionMode = startedFromDaemon ? readInitialPermissionModeEnv() : null;
+    const initialModelMode = startedFromDaemon ? readInitialModelModeEnv() : null;
     const initialNotificationsMuted = startedFromDaemon ? readInitialNotificationsMutedEnv() : null;
     const resolvedNotificationsMuted = opts.metadata.notificationsMuted !== undefined
       ? opts.metadata.notificationsMuted
@@ -97,6 +98,9 @@ export class ApiClient {
         : {}),
       ...(initialPermissionMode && !opts.metadata.permissionMode
         ? { permissionMode: initialPermissionMode }
+        : {}),
+      ...(initialModelMode && !opts.metadata.modelMode
+        ? { modelMode: initialModelMode }
         : {}),
       ...(resolvedNotificationsMuted !== undefined
         ? { notificationsMuted: resolvedNotificationsMuted }

@@ -278,3 +278,87 @@ export function getLastUsedForAgent(
     if (!doc) return null;
     return doc.lastUsedByAgent[agentType] ?? null;
 }
+
+export interface SessionModeMetadataSnapshot {
+    permissionMode?: string | null;
+    modelMode?: string | null;
+    scheduledTask?: {
+        permissionMode?: string | null;
+        modelMode?: string | null;
+    } | null;
+}
+
+export function resolveEffectiveSessionModes(input: {
+    cloudMode?: SessionModeEntry | null;
+    existingPermissionMode?: PermissionMode | null;
+    existingModelMode?: string | null;
+    existingMetadata?: SessionModeMetadataSnapshot | null;
+    incomingPermissionMode?: PermissionMode | null;
+    incomingModelMode?: string | null;
+    mergedMetadata?: SessionModeMetadataSnapshot | null;
+    hasExistingSession: boolean;
+}): {
+    permissionMode: PermissionMode;
+    modelMode: string;
+    cliPermissionModeChanged: boolean;
+    cliModelModeChanged: boolean;
+    shouldSyncCliModeToCloud: boolean;
+} {
+    const metadataPermissionMode = (
+        input.mergedMetadata?.permissionMode
+        ?? input.mergedMetadata?.scheduledTask?.permissionMode
+        ?? undefined
+    ) as PermissionMode | undefined;
+    const cliPermissionModeChanged = Boolean(
+        input.hasExistingSession
+        && input.mergedMetadata?.permissionMode
+        && input.mergedMetadata.permissionMode !== input.existingMetadata?.permissionMode
+    );
+    const metadataModelMode = (
+        input.mergedMetadata?.modelMode
+        ?? input.mergedMetadata?.scheduledTask?.modelMode
+        ?? undefined
+    );
+    const cliModelModeChanged = Boolean(
+        input.hasExistingSession
+        && input.mergedMetadata?.modelMode
+        && input.mergedMetadata.modelMode !== input.existingMetadata?.modelMode
+    );
+
+    const permissionMode = (
+        (cliPermissionModeChanged ? input.mergedMetadata!.permissionMode as PermissionMode : undefined)
+        ?? input.cloudMode?.permissionMode
+        ?? input.existingPermissionMode
+        ?? input.incomingPermissionMode
+        ?? metadataPermissionMode
+        ?? 'default'
+    ) as PermissionMode;
+
+    const modelMode = (cliModelModeChanged ? input.mergedMetadata!.modelMode! : undefined)
+        ?? input.cloudMode?.modelMode
+        ?? input.existingModelMode
+        ?? input.incomingModelMode
+        ?? metadataModelMode
+        ?? 'default';
+
+    const shouldSyncCliPermissionMode = Boolean(
+        input.hasExistingSession
+        && cliPermissionModeChanged
+        && input.cloudMode?.permissionMode
+        && input.cloudMode.permissionMode !== input.mergedMetadata!.permissionMode
+    );
+    const shouldSyncCliModelMode = Boolean(
+        input.hasExistingSession
+        && cliModelModeChanged
+        && input.cloudMode?.modelMode
+        && input.cloudMode.modelMode !== input.mergedMetadata!.modelMode
+    );
+
+    return {
+        permissionMode,
+        modelMode,
+        cliPermissionModeChanged,
+        cliModelModeChanged,
+        shouldSyncCliModeToCloud: shouldSyncCliPermissionMode || shouldSyncCliModelMode,
+    };
+}

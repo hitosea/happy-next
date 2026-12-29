@@ -51,6 +51,7 @@ const SAFE_SESSION_ENV_PREFIXES = [
     'HAPPY_APPEND_SYSTEM_PROMPT',
     'HAPPY_EXTRA_MCP_SERVERS',
     'HAPPY_INITIAL_PERMISSION_MODE',
+    'HAPPY_INITIAL_MODEL_MODE',
     'HAPPY_INITIAL_NOTIFICATIONS_MUTED',
     'HAPPY_QODER_BUILD',
     'CODEX_HOME',
@@ -332,7 +333,7 @@ export function recordPersistentResumeSnapshot(opts: {
         const encryptionKeyBase64 = opts.encryptionKeyBase64?.trim() || previous?.encryptionKeyBase64;
         const qoderBuild = opts.metadata.qoderBuild ?? previous?.qoderBuild;
         const permissionMode = opts.permissionMode?.trim() || opts.metadata.permissionMode?.trim() || previous?.permissionMode;
-        const modelMode = opts.modelMode?.trim() || opts.metadata.model?.trim() || previous?.modelMode;
+        const modelMode = opts.modelMode?.trim() || opts.metadata.modelMode?.trim() || opts.metadata.model?.trim() || previous?.modelMode;
         const reasoningEffort = opts.reasoningEffort?.trim() || opts.metadata.reasoningEffort?.trim() || previous?.reasoningEffort;
         const envPrompt = (opts.env ?? process.env).HAPPY_APPEND_SYSTEM_PROMPT?.trim();
         const appendSystemPrompt = opts.appendSystemPrompt?.trim() || envPrompt || previous?.appendSystemPrompt;

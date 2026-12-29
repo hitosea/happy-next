@@ -102,7 +102,7 @@ import { forkCodexSession, forkAndTruncateCodexSession } from '@/codex/utils/cod
 import { executeSessionArchive, restoreCodexSession } from '@/daemon/executeSessionArchive';
 import { pickLatestNativeSessionId, readSessionBinding } from '@/daemon/sessionBinding';
 import { createScheduledWorktree } from '@/daemon/scheduledTaskExecutor';
-import { buildSubsessionEnvVars, INITIAL_NOTIFICATIONS_MUTED_ENV, INITIAL_PERMISSION_MODE_ENV } from '@/cli/subsession';
+import { buildSubsessionEnvVars, INITIAL_MODEL_MODE_ENV, INITIAL_NOTIFICATIONS_MUTED_ENV, INITIAL_PERMISSION_MODE_ENV } from '@/cli/subsession';
 import type { CheckResult, CliUpdatePreflight, UpdateNowResult } from '@/daemon/cliUpdater';
 import type { AgentCliUpdateResult } from '@/daemon/agentCliUpdater';
 import type { AgentCliStatus } from '@/api/types';
@@ -925,6 +925,9 @@ export class ApiMachineClient {
 
                 const envVars: Record<string, string> = {
                     ...(req.subsession ? buildSubsessionEnvVars(req.subsession) : {}),
+                    ...(typeof req.modelMode === 'string' && req.modelMode.trim()
+                        ? { [INITIAL_MODEL_MODE_ENV]: req.modelMode.trim() }
+                        : {}),
                     ...(typeof req.permissionMode === 'string' && req.permissionMode.trim()
                         ? { [INITIAL_PERMISSION_MODE_ENV]: req.permissionMode.trim() }
                         : {}),

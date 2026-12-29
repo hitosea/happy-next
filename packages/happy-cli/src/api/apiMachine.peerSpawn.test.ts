@@ -122,7 +122,7 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
         }));
     });
 
-    it('forwards req.permissionMode into HAPPY_INITIAL_PERMISSION_MODE environment variable on peer spawn', async () => {
+    it('forwards req.permissionMode and req.modelMode into HAPPY_INITIAL_* environment variables on peer spawn', async () => {
         const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'sess-peer-perm' }));
         const { invokeSpawn } = setupMachine(spawnSession);
 
@@ -130,6 +130,7 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
             agent: 'codex',
             directory: tempCodexHome,
             permissionMode: 'full-auto',
+            modelMode: 'gpt-5.4:high',
         });
         const res = openPeerPayload<any>(sealedRes, accountKey, { purpose: 'session-peer-response' });
 
@@ -138,6 +139,7 @@ describe('ApiMachineClient SESSION_PEER_SPAWN_RPC', () => {
             agent: 'codex',
             environmentVariables: expect.objectContaining({
                 HAPPY_INITIAL_PERMISSION_MODE: 'full-auto',
+                HAPPY_INITIAL_MODEL_MODE: 'gpt-5.4:high',
             }),
         }));
     });

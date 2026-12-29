@@ -3,10 +3,12 @@ import { getRandomBytes } from '@/api/encryption';
 import {
     buildSubsessionEnvVars,
     formatSubsessionCallbackPrompt,
+    INITIAL_MODEL_MODE_ENV,
     INITIAL_NOTIFICATIONS_MUTED_ENV,
     INITIAL_PERMISSION_MODE_ENV,
     openSubsessionSummary,
     parseSubsessionPermissionModeOption,
+    readInitialModelModeEnv,
     readInitialNotificationsMutedEnv,
     readInitialPermissionModeEnv,
     readSubsessionEnv,
@@ -51,6 +53,11 @@ describe('subsession helpers', () => {
         expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'full-auto' })).toBe('full-auto');
         expect(readInitialPermissionModeEnv({ [INITIAL_PERMISSION_MODE_ENV]: 'not-a-real-mode' })).toBeNull();
         expect(readInitialPermissionModeEnv({})).toBeNull();
+
+        expect(readInitialModelModeEnv({ [INITIAL_MODEL_MODE_ENV]: '  claude-opus-4-6:high  ' })).toBe('claude-opus-4-6:high');
+        expect(readInitialModelModeEnv({ [INITIAL_MODEL_MODE_ENV]: '   ' })).toBeNull();
+        expect(readInitialModelModeEnv({ [INITIAL_MODEL_MODE_ENV]: 'x'.repeat(129) })).toBeNull();
+        expect(readInitialModelModeEnv({})).toBeNull();
 
         expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: '1' })).toBe(true);
         expect(readInitialNotificationsMutedEnv({ [INITIAL_NOTIFICATIONS_MUTED_ENV]: 'true' })).toBe(true);

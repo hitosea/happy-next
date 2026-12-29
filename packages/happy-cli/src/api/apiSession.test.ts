@@ -1325,10 +1325,13 @@ describe('ApiSessionClient subsessionControl', () => {
 
     let emitWithAck: ReturnType<typeof vi.fn>;
     let savedInitialPermissionMode: string | undefined;
+    let savedInitialModelMode: string | undefined;
 
     beforeEach(() => {
         savedInitialPermissionMode = process.env.HAPPY_INITIAL_PERMISSION_MODE;
+        savedInitialModelMode = process.env.HAPPY_INITIAL_MODEL_MODE;
         delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
+        delete process.env.HAPPY_INITIAL_MODEL_MODE;
         emitWithAck = vi.fn();
         mockIo.mockReturnValue({
             connect: vi.fn(),
@@ -1348,6 +1351,11 @@ describe('ApiSessionClient subsessionControl', () => {
             delete process.env.HAPPY_INITIAL_PERMISSION_MODE;
         } else {
             process.env.HAPPY_INITIAL_PERMISSION_MODE = savedInitialPermissionMode;
+        }
+        if (savedInitialModelMode === undefined) {
+            delete process.env.HAPPY_INITIAL_MODEL_MODE;
+        } else {
+            process.env.HAPPY_INITIAL_MODEL_MODE = savedInitialModelMode;
         }
         vi.restoreAllMocks();
     });
@@ -2807,5 +2815,231 @@ describe('ApiSessionClient subsessionControl', () => {
         expect(rpcMethods).toEqual([]);
         expect(subs.subsessions).toHaveLength(1);
         expect(subs.subsessions[0].sessionId).toBe('sub-hibernated');
+    });
+
+    it('forwards modelMode in SESSION_PEER_SPAWN_RPC and persists metadata.modelMode on handleSessionPeerSend', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const capturedSpawnReqs: any[] = [];
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'rpc-call' && payload.method === 'm-1:session-peer-spawn') {
+                capturedSpawnReqs.push(openPeerPayload(payload.params, key, {
+                    purpose: 'session-peer-spawn',
+                    targetMachineId: 'm-1',
+                }));
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: 'peer-with-model',
+                        machineId: 'm-1',
+                        directory: '/repo',
+                    }, key),
+                };
+            }
+            if (event === 'update-metadata') {
+                return { result: 'success', version: payload.expectedVersion + 1, metadata: payload.metadata };
+            }
+            return { ok: true };
+        });
+
+        const client = createClient('dataKey');
+        await client.peerCreateSession({
+            machineId: 'm-1',
+            directory: '/repo',
+            agent: 'claude',
+            modelMode: '  claude-opus-4-6:high  ',
+        });
+        expect(capturedSpawnReqs).toHaveLength(1);
+        expect(capturedSpawnReqs[0].modelMode).toBe('claude-opus-4-6:high');
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            emitWithAck,
+            connected: true,
+            volatile: { emit: vi.fn() },
+            timeout: vi.fn(() => ({ emitWithAck })),
+        });
+
+        const targetClient = new ApiSessionClient('fake-token', {
+            id: 'peer-with-model',
+            seq: 0,
+            metadata: { path: '/repo', host: 'apang', machineId: 'm-1', flavor: 'claude' },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'dataKey',
+        } as any, async () => key);
+
+        const receivedMessages: any[] = [];
+        targetClient.onUserMessage((msg) => {
+            receivedMessages.push(msg);
+        });
+
+        const sealedSend = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-send',
+            targetSessionId: 'peer-with-model',
+            fromSessionId: 'parent-1',
+            message: 'Analyze this module',
+            modelMode: 'claude-sonnet-4-6:medium',
+            permissionMode: 'acceptEdits',
+            chainId: 'chain-1',
+            depth: 1,
+            visited: ['parent-1', 'peer-with-model'],
+            issuedAt: Date.now(),
+        }, key);
+
+        const sealedRes = await (targetClient as any).handleSessionPeerSend(sealedSend);
+        await (targetClient as any).metadataLock.inLock(async () => {});
+        const res = openPeerPayload<any>(sealedRes, key, { purpose: 'session-peer-response' });
+        expect(res).toMatchObject({ ok: true, accepted: true });
+        expect(targetClient.getMetadataSnapshot()?.modelMode).toBe('claude-sonnet-4-6:medium');
+        expect(targetClient.getMetadataSnapshot()?.permissionMode).toBe('acceptEdits');
+        expect(receivedMessages).toHaveLength(1);
+        expect(receivedMessages[0].meta).toMatchObject({
+            model: 'claude-sonnet-4-6',
+            reasoningEffort: 'medium',
+            permissionMode: 'acceptEdits',
+        });
+    });
+
+    it('inherits parent modelMode in subsessionCreate when modelMode is omitted for the same agent only', async () => {
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const capturedSpawnReqs: any[] = [];
+        const capturedSendReqs: any[] = [];
+        let spawnSeq = 0;
+
+        emitWithAck.mockImplementation(async (event: string, payload: any) => {
+            if (event === 'rpc-call' && payload.method === 'm-1:session-peer-spawn') {
+                spawnSeq += 1;
+                capturedSpawnReqs.push(openPeerPayload(payload.params, key, {
+                    purpose: 'session-peer-spawn',
+                    targetMachineId: 'm-1',
+                }));
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        sessionId: `sub-inherit-${spawnSeq}`,
+                        machineId: 'm-1',
+                        directory: '/repo',
+                    }, key),
+                };
+            }
+            if (event === 'rpc-call' && payload.method.endsWith(':session-peer-send')) {
+                const targetSessionId = payload.method.split(':')[0];
+                capturedSendReqs.push(openPeerPayload(payload.params, key, {
+                    purpose: 'session-peer-send',
+                    targetSessionId,
+                }));
+                return {
+                    ok: true,
+                    result: sealPeerPayload({
+                        v: 1,
+                        purpose: 'session-peer-response',
+                        ok: true,
+                        accepted: true,
+                        sessionId: targetSessionId,
+                        chainId: 'chain-1',
+                        depth: 1,
+                        maxDepth: 6,
+                    }, key),
+                };
+            }
+            return { ok: true };
+        });
+
+        // 1. Antigravity parent with explicit metadata.modelMode
+        const agyParent = new ApiSessionClient('fake-token', {
+            id: 'parent-agy',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'apang',
+                machineId: 'm-1',
+                flavor: 'antigravity',
+                modelMode: 'gemini-4-neon:high',
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'dataKey',
+        } as any, async () => key);
+
+        const batch = await agyParent.subsessionCreate([
+            // Omitted agent + omitted model -> inherits gemini-4-neon:high
+            { title: 'same-omitted', prompt: 'Audit A' },
+            // Explicit same agent + omitted model -> inherits gemini-4-neon:high
+            { title: 'same-explicit', agent: 'antigravity', prompt: 'Audit B' },
+            // Different agent + omitted model -> does NOT inherit
+            { title: 'diff-agent', agent: 'codex', prompt: 'Audit C' },
+            // Same agent + explicit 'default' -> respects 'default'
+            { title: 'explicit-default', modelMode: 'default', prompt: 'Audit D' },
+            // Same agent + explicit model -> respects explicit model
+            { title: 'explicit-model', modelMode: 'gemini-4-carbon:medium', prompt: 'Audit E' },
+        ]);
+
+        const byTitle = new Map(batch.subsessions.map((s) => [s.title, s]));
+        expect(byTitle.get('same-omitted')?.modelMode).toBe('gemini-4-neon:high');
+        expect(byTitle.get('same-explicit')?.modelMode).toBe('gemini-4-neon:high');
+        expect(byTitle.get('diff-agent')?.modelMode).toBeUndefined();
+        expect(byTitle.get('explicit-default')?.modelMode).toBe('default');
+        expect(byTitle.get('explicit-model')?.modelMode).toBe('gemini-4-carbon:medium');
+
+        const spawnByTitle = new Map(capturedSpawnReqs.map((r) => [r.sessionTitle, r]));
+        expect(spawnByTitle.get('same-omitted')?.modelMode).toBe('gemini-4-neon:high');
+        expect(spawnByTitle.get('same-explicit')?.modelMode).toBe('gemini-4-neon:high');
+        expect(spawnByTitle.get('diff-agent')?.modelMode).toBeUndefined();
+        expect(spawnByTitle.get('explicit-default')?.modelMode).toBe('default');
+        expect(spawnByTitle.get('explicit-model')?.modelMode).toBe('gemini-4-carbon:medium');
+
+        expect(capturedSendReqs.map((r) => r.modelMode).sort()).toEqual([
+            undefined,
+            'default',
+            'gemini-4-carbon:medium',
+            'gemini-4-neon:high',
+            'gemini-4-neon:high',
+        ].sort());
+
+        // 2. Qoder CN parent inherits for qodercn / qoder(cn) but NOT for qoder(intl)
+        const qcnParent = new ApiSessionClient('fake-token', {
+            id: 'parent-qcn',
+            seq: 0,
+            metadata: {
+                path: '/repo',
+                host: 'apang',
+                machineId: 'm-1',
+                flavor: 'qoder',
+                qoderBuild: 'cn',
+                currentModelCode: 'qmodel_latest',
+                currentThoughtLevelCode: 'high',
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: key,
+            encryptionVariant: 'dataKey',
+        } as any, async () => key);
+
+        const qcnBatch = await qcnParent.subsessionCreate([
+            { title: 'qcn-omitted', prompt: 'Check 1' },
+            { title: 'qcn-explicit', agent: 'qodercn', prompt: 'Check 2' },
+            { title: 'qoder-intl', agent: 'qoder', prompt: 'Check 3' },
+        ]);
+        const qcnByTitle = new Map(qcnBatch.subsessions.map((s) => [s.title, s]));
+        expect(qcnByTitle.get('qcn-omitted')?.modelMode).toBe('qmodel_latest:high');
+        expect(qcnByTitle.get('qcn-explicit')?.modelMode).toBe('qmodel_latest:high');
+        expect(qcnByTitle.get('qoder-intl')?.modelMode).toBeUndefined();
     });
 });

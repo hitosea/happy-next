@@ -26,6 +26,7 @@ export const SUBSESSION_ENV_KEYS = {
 } as const;
 
 export const INITIAL_PERMISSION_MODE_ENV = 'HAPPY_INITIAL_PERMISSION_MODE';
+export const INITIAL_MODEL_MODE_ENV = 'HAPPY_INITIAL_MODEL_MODE';
 export const INITIAL_NOTIFICATIONS_MUTED_ENV = 'HAPPY_NOTIFICATIONS_MUTED';
 
 export const SESSION_PEER_CONTROL_RPC = 'session-peer-control';
@@ -35,6 +36,12 @@ export function readInitialPermissionModeEnv(env: NodeJS.ProcessEnv = process.en
     if (!raw) return null;
     const parsed = PermissionModeSchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
+}
+
+export function readInitialModelModeEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+    const raw = env[INITIAL_MODEL_MODE_ENV]?.trim();
+    if (!raw || raw.length > 128) return null;
+    return raw;
 }
 
 export function readInitialNotificationsMutedEnv(env: NodeJS.ProcessEnv = process.env): boolean | null {

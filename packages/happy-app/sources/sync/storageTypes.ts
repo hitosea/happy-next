@@ -148,6 +148,8 @@ export const MetadataSchema = z.object({
     subsession: SessionSubsessionMetadataSchema.optional().catch(undefined),
     /** Initial or CLI-applied permission mode for spawned/peer/subsession sessions. */
     permissionMode: PermissionModeSchema.optional().catch(undefined),
+    /** Initial or CLI-applied model mode for spawned/peer/subsession sessions. */
+    modelMode: z.string().min(1).optional().catch(undefined),
     /** Do Not Disturb flag: when true, suppresses push and desktop notifications for this session. */
     notificationsMuted: z.boolean().optional(),
 });

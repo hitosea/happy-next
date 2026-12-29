@@ -203,7 +203,7 @@ Single-subsession options:
   --prompt <text>              Required initial task prompt (alias: --message)
   --agent <provider>           Optional: claude | codex | antigravity | deepseek | qoder | qodercn | gemini (omit when the user did not specify an agent to inherit the parent session's agent)
   --qoder-build <intl|cn>      For qoder agent: intl or cn (or pass --agent qodercn; inherited from parent when --agent is omitted)
-  --model <mode>               Optional model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode; omit unless specified)
+  --model <mode>               Optional model/effort mode (e.g. "claude-sonnet-5-5:high"; alias: --model-mode; omit to inherit parent's current model when using the same agent, or pass "default" for CLI default)
   --permission-mode <mode>     Optional: default | yolo (or omit to inherit binary tier from parent: default/plan/read-only -> default, others -> yolo). "yolo" auto-maps to the target agent's highest mode (claude: bypassPermissions, codex: full-auto, others: yolo); other values are rejected.
   --machine <id>               ${MACHINE_ID_DEFAULT_CURRENT_HELP}
   --directory <dir>            Working directory (defaults to current directory on same machine, or remote $HOME on other machines; alias: --cwd)

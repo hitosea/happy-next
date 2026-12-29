@@ -493,6 +493,8 @@ export type Metadata = {
   subsession?: SessionSubsessionMetadata,
   /** Initial or CLI-applied permission mode so App input controls stay in sync with spawned/peer sessions. */
   permissionMode?: WirePermissionMode,
+  /** Initial or CLI-applied model mode so App input controls stay in sync with spawned/peer sessions. */
+  modelMode?: string,
 };
 
 export type AgentState = {

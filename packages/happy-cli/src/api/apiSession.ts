@@ -78,6 +78,7 @@ import {
     ScheduledTaskEnvelopeSchema,
     SUBSESSION_MAX_DEPTH,
     resolveModelSelectionForFlavor,
+    splitFastModeSuffix,
     type MessageKind,
     type CrossMachineAuthRequestPayload,
     type CrossMachinePolicy,
@@ -100,6 +101,7 @@ import {
     formatSubsessionCallbackPrompt,
     openSubsessionSummary,
     parseSubsessionPermissionModeOption,
+    readInitialModelModeEnv,
     readInitialPermissionModeEnv,
     readSubsessionEnv,
     resolveDefaultSubsessionPermissionMode,
@@ -443,6 +445,7 @@ export class ApiSessionClient extends EventEmitter {
     private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
     private lastObservedPermissionMode: string | null = null;
+    private lastObservedModelMode: string | null = null;
     private readonly sessionTag: string | undefined;
     private lastObservedNativeSessionId: string | undefined;
     private pendingCrossMachineApprovals = new Map<string, {
@@ -469,6 +472,7 @@ export class ApiSessionClient extends EventEmitter {
         this.agentStateVersion = session.agentStateVersion;
         this.syncedModel = session.metadata?.model?.trim() || null;
         this.lastObservedPermissionMode = session.metadata?.permissionMode ?? readInitialPermissionModeEnv() ?? null;
+        this.lastObservedModelMode = session.metadata?.modelMode?.trim() || readInitialModelModeEnv() || null;
         this.encryptionKey = session.encryptionKey;
         this.encryptionVariant = session.encryptionVariant;
         recordSessionBinding(session.id, session.metadata);
@@ -708,6 +712,23 @@ export class ApiSessionClient extends EventEmitter {
                         const incomingPermissionMode = userResult.data.meta?.permissionMode;
                         if (typeof incomingPermissionMode === 'string' && incomingPermissionMode.trim()) {
                             this.lastObservedPermissionMode = incomingPermissionMode.trim();
+                        }
+                        if (userResult.data.meta && 'model' in userResult.data.meta) {
+                            const rawModel = typeof userResult.data.meta.model === 'string'
+                                ? userResult.data.meta.model.trim()
+                                : '';
+                            if (!rawModel || rawModel === MODEL_MODE_DEFAULT) {
+                                this.lastObservedModelMode = MODEL_MODE_DEFAULT;
+                            } else {
+                                const baseModel = splitFastModeSuffix(rawModel).mode;
+                                const effort = typeof userResult.data.meta.reasoningEffort === 'string'
+                                    ? userResult.data.meta.reasoningEffort.trim() || null
+                                    : null;
+                                const ctxWindow = typeof userResult.data.meta.contextWindow === 'number' && userResult.data.meta.contextWindow > 0
+                                    ? userResult.data.meta.contextWindow
+                                    : null;
+                                this.lastObservedModelMode = buildModelMode(baseModel, effort, ctxWindow);
+                            }
                         }
                         // Sent from the app, so it never passed through the outbox — archive it here
                         const searchable = extractSearchableMessage(body);
@@ -1157,6 +1178,9 @@ export class ApiSessionClient extends EventEmitter {
         this.scheduledTaskPromptDispatched = true;
         if (bootstrap.permissionMode?.trim()) {
             this.lastObservedPermissionMode = bootstrap.permissionMode.trim();
+        }
+        if (bootstrap.modelMode?.trim()) {
+            this.lastObservedModelMode = bootstrap.modelMode.trim();
         }
         if (bootstrap.contextResetNotice?.trim()) {
             this.sendSessionEvent({
@@ -3448,7 +3472,8 @@ export class ApiSessionClient extends EventEmitter {
         if (!meta) return null;
         const model = meta.currentModelCode?.trim() || meta.model?.trim();
         if (!model || model === MODEL_MODE_DEFAULT) {
-            return null;
+            const explicit = meta.modelMode?.trim();
+            return explicit && explicit !== MODEL_MODE_DEFAULT ? explicit : null;
         }
         const effort = meta.currentThoughtLevelCode?.trim()
             || meta.reasoningEffort?.trim()
@@ -4252,8 +4277,11 @@ export class ApiSessionClient extends EventEmitter {
                 maxDepth,
             });
 
-        const modelOverride = typeof req.modelMode === 'string' && req.modelMode.trim()
-            ? resolveModelSelectionForFlavor(this.metadata?.flavor, req.modelMode.trim())
+        const requestedModelMode = typeof req.modelMode === 'string' && req.modelMode.trim()
+            ? req.modelMode.trim()
+            : undefined;
+        const modelOverride = requestedModelMode
+            ? resolveModelSelectionForFlavor(this.metadata?.flavor, requestedModelMode)
             : null;
         let permissionMode: PermissionMode | undefined;
         if (req.permissionMode !== undefined) {
@@ -4275,9 +4303,25 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (permissionMode) {
             this.lastObservedPermissionMode = permissionMode;
-            if (this.metadata?.permissionMode !== permissionMode) {
-                this.updateMetadata((meta) => (meta.permissionMode === permissionMode ? meta : { ...meta, permissionMode }));
-            }
+        }
+        if (requestedModelMode) {
+            this.lastObservedModelMode = requestedModelMode;
+        }
+        const needPermissionMeta = Boolean(permissionMode && this.metadata?.permissionMode !== permissionMode);
+        const needModelMeta = Boolean(requestedModelMode && this.metadata?.modelMode !== requestedModelMode);
+        if (needPermissionMeta || needModelMeta) {
+            this.updateMetadata((meta) => {
+                const nextPermission = needPermissionMeta ? permissionMode : meta.permissionMode;
+                const nextModelMode = needModelMeta ? requestedModelMode : meta.modelMode;
+                if (meta.permissionMode === nextPermission && meta.modelMode === nextModelMode) {
+                    return meta;
+                }
+                return {
+                    ...meta,
+                    ...(nextPermission !== undefined ? { permissionMode: nextPermission } : {}),
+                    ...(nextModelMode !== undefined ? { modelMode: nextModelMode } : {}),
+                };
+            });
         }
 
         const userMessage: UserMessage = {
@@ -4794,6 +4838,36 @@ export class ApiSessionClient extends EventEmitter {
         return { effectiveAgent, displayAgent, spawnAgent, qoderBuild };
     }
 
+    private resolveCurrentSessionModelMode(): string | undefined {
+        const observed = this.lastObservedModelMode?.trim();
+        if (observed && observed !== MODEL_MODE_DEFAULT) {
+            return observed;
+        }
+        return this.extractCurrentModelMode(this.metadata) ?? undefined;
+    }
+
+    private resolveInheritedSubsessionModelMode(resolvedAgent: {
+        effectiveAgent: string;
+        spawnAgent: string | undefined;
+        qoderBuild: 'intl' | 'cn' | undefined;
+    }): string | undefined {
+        const parentFlavor = this.metadata?.flavor ?? 'claude';
+        const parentAgent = parentFlavor === 'qodercn' ? 'qoder' : parentFlavor;
+        const rawTargetAgent = resolvedAgent.spawnAgent ?? resolvedAgent.effectiveAgent;
+        const targetAgent = rawTargetAgent === 'qodercn' ? 'qoder' : rawTargetAgent;
+        if (targetAgent !== parentAgent) {
+            return undefined;
+        }
+        if (targetAgent === 'qoder') {
+            const parentQoderBuild = parentFlavor === 'qodercn' ? 'cn' : (this.metadata?.qoderBuild ?? 'intl');
+            const targetQoderBuild = rawTargetAgent === 'qodercn' ? 'cn' : (resolvedAgent.qoderBuild ?? 'intl');
+            if (targetQoderBuild !== parentQoderBuild) {
+                return undefined;
+            }
+        }
+        return this.resolveCurrentSessionModelMode();
+    }
+
     async peerCreateSession(opts: {
         machineId?: string;
         directory?: string;
@@ -4847,6 +4921,7 @@ export class ApiSessionClient extends EventEmitter {
             throw new Error('Pass --directory <path> for the new session.');
         }
 
+        const requestedModelMode = opts.modelMode?.trim() || undefined;
         const accountKey = await this.loadOrchestratorKey();
         const sealedReq = sealPeerPayload({
             v: 1,
@@ -4856,6 +4931,7 @@ export class ApiSessionClient extends EventEmitter {
             ...(directory ? { directory } : {}),
             ...(resolvedAgent.spawnAgent ? { agent: resolvedAgent.spawnAgent } : {}),
             ...(resolvedAgent.qoderBuild ? { qoderBuild: resolvedAgent.qoderBuild } : {}),
+            ...(requestedModelMode ? { modelMode: requestedModelMode } : {}),
             permissionMode: effectivePermissionMode,
             ...(opts.notificationsMuted !== undefined || opts.subsession
                 ? { notificationsMuted: effectiveNotificationsMuted }
@@ -4910,7 +4986,7 @@ export class ApiSessionClient extends EventEmitter {
                     const initialMessage = await this.peerSendToSession({
                         sessionId: opened.sessionId,
                         message: initialPrompt,
-                        modelMode: opts.modelMode,
+                        modelMode: requestedModelMode,
                         permissionMode: effectivePermissionMode,
                         asParent: Boolean(opts.subsession),
                     });
@@ -5008,6 +5084,8 @@ export class ApiSessionClient extends EventEmitter {
                 resolvedAgent.effectiveAgent,
                 this.lastObservedPermissionMode,
             );
+            const explicitModelMode = task.modelMode?.trim() || undefined;
+            const effectiveModelMode = explicitModelMode ?? this.resolveInheritedSubsessionModelMode(resolvedAgent);
             const created = await this.peerCreateSession({
                 machineId: task.machineId,
                 directory: task.directory,
@@ -5017,7 +5095,7 @@ export class ApiSessionClient extends EventEmitter {
                 createDirectory: task.createDirectory,
                 useWorktree: task.useWorktree,
                 prompt: task.prompt,
-                modelMode: task.modelMode,
+                modelMode: effectiveModelMode,
                 permissionMode,
                 notificationsMuted: task.notificationsMuted ?? true,
                 subsession: {
@@ -5033,7 +5111,7 @@ export class ApiSessionClient extends EventEmitter {
                 directory: created.directory,
                 ...(task.title ? { title: task.title } : {}),
                 agent: resolvedAgent.displayAgent,
-                ...(task.modelMode ? { modelMode: task.modelMode } : {}),
+                ...(effectiveModelMode ? { modelMode: effectiveModelMode } : {}),
                 permissionMode,
                 notificationsMuted: created.notificationsMuted,
                 ...(created.worktreeBasePath ? { worktreeBasePath: created.worktreeBasePath } : {}),
