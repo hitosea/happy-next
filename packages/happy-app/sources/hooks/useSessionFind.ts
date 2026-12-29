@@ -70,6 +70,7 @@ export function useSessionFind(params: {
         return {
             hasMore: s?.hasMore ?? false,
             oldestSeq: s?.oldestSeq ?? null,
+            windowGeneration: s?.windowGeneration ?? 0,
         };
     }));
 
@@ -184,6 +185,10 @@ export function useSessionFind(params: {
         });
     }, [visible, query, messages, showThinkingMessages, caseSensitive, headlineOf]);
 
+    React.useEffect(() => {
+        setUnreachableExternalIds(new Set());
+    }, [pagination.windowGeneration]);
+
     // Source B (local encrypted cache) + Source C (single owning machine's `.jsonl` archive)
     // Only needed while `pagination.hasMore` is true; when the full session is already in memory,
     // `loadedHits` is 100% authoritative and external sources would only risk phantom hidden hits.
@@ -229,7 +234,7 @@ export function useSessionFind(params: {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [visible, query, caseSensitive, sessionId, machineId, pagination.hasMore]);
+    }, [visible, query, caseSensitive, sessionId, machineId, pagination.hasMore, pagination.windowGeneration]);
 
     const merged = React.useMemo(
         () => mergeSessionFindHits({

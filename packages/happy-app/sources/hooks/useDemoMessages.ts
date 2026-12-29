@@ -29,6 +29,7 @@ export function useDemoMessages(messages: Message[]) {
                     oldestSeq: null,
                     hasMore: false,
                     fetchVersion: 0,
+                    windowGeneration: 0,
                 }
             }
         }));

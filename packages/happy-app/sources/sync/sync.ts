@@ -164,6 +164,12 @@ import {
     mergeOldestLoadedSeq,
     resolveNewerCoveragePatch,
 } from './messagesStore/common';
+import {
+    fetchIncrementalMessagesBounded,
+    INCREMENTAL_CATCH_UP_PAGE_LIMIT,
+    MAX_INCREMENTAL_CATCH_UP_PAGES,
+    resolveTailJumpCursor,
+} from './messageSyncCatchUp';
 import type { MessageIndexPage, MessagePage, SessionMessageCacheState, SessionMessageCacheStatePatch } from './messagesStore/types';
 import {
     cachedMessageMatchesQuery,
@@ -4672,18 +4678,31 @@ class Sync {
         sessionId: string,
         apiMessages: ApiMessage[],
         encryption: { decryptMessages: (messages: ApiMessage[]) => Promise<any[]> },
+        options?: {
+            skipDedupe?: boolean;
+            collectedDecryptedIds?: Set<string>;
+        },
     ): Promise<NormalizedMessage[]> => {
-        // Collect existing messages for dedup
-        let existingMessages = this.sessionReceivedMessages.get(sessionId);
-        if (!existingMessages) {
-            existingMessages = new Set<string>();
-            this.sessionReceivedMessages.set(sessionId, existingMessages);
+        const skipDedupe = options?.skipDedupe === true;
+        // Collect existing messages for dedup unless caller is building a fresh replacement window
+        let existingMessages: Set<string> | null = null;
+        if (!skipDedupe) {
+            existingMessages = this.sessionReceivedMessages.get(sessionId) ?? null;
+            if (!existingMessages) {
+                existingMessages = new Set<string>();
+                this.sessionReceivedMessages.set(sessionId, existingMessages);
+            }
         }
 
         // Filter out existing messages and prepare for batch decryption
         const messagesToDecrypt: ApiMessage[] = [];
+        const seenInBatch = skipDedupe ? new Set<string>() : null;
         for (const msg of [...apiMessages].reverse()) {
-            if (!existingMessages.has(msg.id)) {
+            if (seenInBatch) {
+                if (seenInBatch.has(msg.id)) continue;
+                seenInBatch.add(msg.id);
+                messagesToDecrypt.push(msg);
+            } else if (!existingMessages!.has(msg.id)) {
                 messagesToDecrypt.push(msg);
             }
         }
@@ -4697,7 +4716,10 @@ class Sync {
         for (let i = 0; i < decryptedMessages.length; i++) {
             const decrypted = decryptedMessages[i];
             if (decrypted) {
-                existingMessages.add(decrypted.id);
+                if (existingMessages) {
+                    existingMessages.add(decrypted.id);
+                }
+                options?.collectedDecryptedIds?.add(decrypted.id);
                 const normalized = normalizeRawMessage(decrypted.id, decrypted.localId, decrypted.createdAt, decrypted.content);
                 if (normalized) {
                     normalized.seq = decrypted.seq;
@@ -4902,34 +4924,30 @@ class Sync {
                 return;
             }
 
-            let afterSeq = currentCursor;
-            let hasMore = true;
-            // Highest seq fetched this run. Committed to sessionLastSeq only inside the guarded
-            // dispatch (atomically with applyMessages); afterSeq stays local for loop pagination so
-            // the persistent cursor never advances past messages that a reset prevented us applying.
-            let nextLastSeq = currentCursor;
-            const pendingApiMessages: ApiMessage[] = [];
+            const catchUp = await fetchIncrementalMessagesBounded<ApiMessage>({
+                afterSeq: currentCursor,
+                maxPages: MAX_INCREMENTAL_CATCH_UP_PAGES,
+                pageLimit: INCREMENTAL_CATCH_UP_PAGE_LIMIT,
+                isCurrent,
+                fetchPage: (cursor, limit) => {
+                    const API_ENDPOINT = getServerUrl();
+                    return this.fetchSessionMessages(
+                        `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?after_seq=${cursor}&limit=${limit}`,
+                        controller!,
+                        'Failed to fetch v3 messages',
+                    );
+                },
+            });
+            if (catchUp.kind === 'aborted' || !isCurrent()) return;
 
-            while (hasMore) {
-                const API_ENDPOINT = getServerUrl();
-                const data = await this.fetchSessionMessages(
-                    `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?after_seq=${afterSeq}&limit=100`,
-                    controller,
-                    'Failed to fetch v3 messages',
-                );
-                if (!isCurrent()) return;
-                const messages = (data.messages ?? []) as ApiMessage[];
-                hasMore = data.hasMore ?? false;
-
-                if (messages.length > 0) {
-                    pendingApiMessages.push(...messages);
-                    const maxSeq = Math.max(...messages.map((m: any) => m.seq));
-                    nextLastSeq = Math.max(nextLastSeq, maxSeq);
-                    afterSeq = maxSeq;
-                } else {
-                    hasMore = false;
-                }
+            if (catchUp.kind === 'tail-jump') {
+                log.log(`💬 fetchMessagesV3 exceeded ${catchUp.pagesFetched} incremental pages from seq=${currentCursor} for ${sessionId}; jumping to latest page`);
+                await this.fetchAndApplyTailJumpMessages(sessionId, encryption, controller, isCurrent);
+                return;
             }
+
+            const pendingApiMessages = catchUp.messages;
+            const nextLastSeq = catchUp.nextLastSeq;
 
             if (!isCurrent()) return;
             const existingCacheState = await this.getCachedMessageState(sessionId);
@@ -5007,6 +5025,111 @@ class Sync {
                 this.messagesFetchAbort.delete(sessionId);
             }
         });
+    }
+
+    /**
+     * Replaces a stale message window (both SQLite cache and in-memory store) with the server's
+     * latest page when incremental catch-up exceeds `MAX_INCREMENTAL_CATCH_UP_PAGES`.
+     *
+     * Network fetch runs BEFORE touching existing local cache or memory so failed/offline
+     * attempts keep showing the previously cached messages instead of clearing to a blank screen.
+     */
+    private fetchAndApplyTailJumpMessages = async (
+        sessionId: string,
+        encryption: { decryptMessages: (messages: ApiMessage[]) => Promise<any[]> },
+        controller: AbortController,
+        isCurrent: () => boolean,
+    ): Promise<void> => {
+        const API_ENDPOINT = getServerUrl();
+        const data = await this.fetchSessionMessages(
+            `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?limit=${Sync.INITIAL_MESSAGES_LIMIT}`,
+            controller,
+            'Failed to fetch latest messages for tail-jump',
+        );
+        if (!isCurrent()) return;
+        const apiMessages = (data.messages ?? []) as ApiMessage[];
+        const hasMoreOlder: boolean = data.hasMore ?? false;
+
+        const bootstrapMaxSeq = apiMessages.length > 0
+            ? Math.max(...apiMessages.map((m) => m.seq))
+            : null;
+        const minSeq = apiMessages.length > 0
+            ? Math.min(...apiMessages.map((m) => m.seq))
+            : null;
+        const remoteOldestSeq = typeof data.oldestSeq === 'number'
+            ? data.oldestSeq
+            : (!hasMoreOlder ? minSeq : null);
+
+        const coveragePatch = buildCoverageStatePatch(null, {
+            direction: 'latest',
+            messages: apiMessages,
+            hasMoreOlder,
+            remoteOldestSeq,
+        });
+
+        await this.clearSessionMessageCache(sessionId);
+        if (!isCurrent()) return;
+        const cacheGeneration = this.getMessageCacheGeneration(sessionId);
+
+        const cacheWriteOk = coveragePatch
+            ? await this.upsertMessagesInLocalCache(sessionId, apiMessages, {
+                cacheGeneration,
+                isCurrent,
+                statePatch: coveragePatch,
+            })
+            : apiMessages.length === 0;
+        if (!isCurrent()) return;
+
+        const cachedPage = cacheWriteOk
+            ? await this.readCachedLatestMessages(sessionId, Sync.INITIAL_MESSAGES_LIMIT)
+            : null;
+        if (!isCurrent()) return;
+        const sourceMessages = cachedPage && cachedPage.messages.length > 0
+            ? cachedPage.messages
+            : apiMessages;
+        const collectedDecryptedIds = new Set<string>();
+        const normalizedMessages = sourceMessages.length > 0
+            ? await this.decryptAndNormalizeMessages(sessionId, sourceMessages, encryption, {
+                skipDedupe: true,
+                collectedDecryptedIds,
+            })
+            : [];
+        if (!isCurrent()) return;
+
+        const finalMinSeq = cachedPage?.minSeq ?? minSeq;
+        const finalMaxSeq = cachedPage?.maxSeq ?? bootstrapMaxSeq;
+        const finalHasMoreOlder = (cachedPage?.hasMoreLocal ?? false) || hasMoreOlder;
+
+        await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:tail-jump', async () => {
+            if (!isCurrent()) return;
+            for (const msg of normalizedMessages) {
+                if (msg.localId) {
+                    const pending = this.pendingSendCallbacks.get(msg.localId);
+                    if (pending) {
+                        this.pendingSendCallbacks.delete(msg.localId);
+                        pending();
+                    }
+                }
+            }
+
+            this.sessionReceivedMessages.set(sessionId, collectedDecryptedIds);
+            storage.getState().replaceSessionMessages(sessionId, normalizedMessages, {
+                oldestSeq: finalMinSeq,
+                hasMore: finalHasMoreOlder,
+            });
+            voiceHooks.onHistoryLoaded(sessionId);
+
+            const { nextCursor, needsFollowUpSync } = resolveTailJumpCursor(
+                this.sessionLastSeq.get(sessionId),
+                finalMaxSeq,
+            );
+            this.sessionLastSeq.set(sessionId, nextCursor);
+            if (needsFollowUpSync) {
+                this.invalidateMessagesSync(sessionId);
+            }
+        });
+
+        log.log(`💬 fetchMessagesV3 tail-jump completed for session ${sessionId}, lastSeq=${this.sessionLastSeq.get(sessionId) ?? 0}, oldestSeq=${finalMinSeq}, hasMore=${finalHasMoreOlder}`);
     }
 
 

@@ -570,7 +570,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
     messageRef.current = message;
     const { inputHistory, rememberSentInput } = useInputHistory();
     const realtimeStatus = useRealtimeStatus();
-    const { messages, isLoaded, fetchVersion } = useSessionMessages(sessionId);
+    const { messages, isLoaded, fetchVersion, windowGeneration } = useSessionMessages(sessionId);
     const messagesFetching = useSessionMessagesFetching(sessionId);
     const pendingMessages = useSessionPendingMessages(sessionId);
     const canSteer = useSessionCanSteer(sessionId);
@@ -1553,14 +1553,20 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
     // real session switch (not on every refocus of the same session, which would flicker the rail).
     const cachedMinimapSessionRef = React.useRef<string | null>(null);
     const minimapLoadMoreTokenRef = React.useRef(0);
+    const cachedMinimapWindowGenRef = React.useRef(windowGeneration);
     // Load all minimap landmarks from the persistent offline cache first, so the rail has the
     // prompts and questions this device already has; then let the server fill in the ones older
-    // than the cache in the background. Refreshed on focus / session change.
+    // than the cache in the background. Refreshed on focus, session change, or window replacement
+    // (tail-jump) so stale pre-jump landmarks are replaced and remote walking starts from the new floor.
     useFocusEffect(
         React.useCallback(() => {
             let cancelled = false;
-            if (cachedMinimapSessionRef.current !== sessionId) {
+            if (
+                cachedMinimapSessionRef.current !== sessionId
+                || cachedMinimapWindowGenRef.current !== windowGeneration
+            ) {
                 cachedMinimapSessionRef.current = sessionId;
+                cachedMinimapWindowGenRef.current = windowGeneration;
                 minimapLoadMoreTokenRef.current += 1;
                 minimapLoadingMoreRef.current = false;
                 setMinimapCachedMessages([]);
@@ -1588,7 +1594,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
                 setMinimapLoadingMore(false);
                 sync.cancelRemoteMinimap(sessionId);
             };
-        }, [sessionId])
+        }, [sessionId, windowGeneration])
     );
 
     const handleMinimapLoadMore = React.useCallback(() => {

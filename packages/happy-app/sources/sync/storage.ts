@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Session, Metadata, SessionDraft, AskUserQuestionDraft, Machine, GitStatus, PendingMessage, SessionCapabilities } from "./storageTypes";
 import { areSessionsShallowEqual } from "./sessionShallowEqual";
 import { mergeThinkingState, reconcileThinkingStatesSnapshot } from "./thinkingStateMerge";
+import { buildReplacedSessionMessagesState } from "./messageSyncCatchUp";
 import type {
     DecryptedScheduledTask,
     DecryptedScheduledTaskRun,
@@ -169,6 +170,9 @@ interface SessionMessages {
     // first fetch, and a load-older spinner shown meanwhile would vanish under it a moment later.
     hasMore: boolean;
     fetchVersion: number; // Monotonically increasing counter bumped on every fetch completion
+    // Monotonically bumped ONLY when the message window is replaced (e.g. tail-jump) so
+    // minimap landmarks and cached search refresh without thrashing on incremental updates.
+    windowGeneration: number;
 }
 
 // Machine type is now imported from storageTypes - represents persisted machine data
@@ -281,6 +285,7 @@ interface StorageState {
     applyLoaded: () => void;
     applyReady: () => void;
     applyMessages: (sessionId: string, messages: NormalizedMessage[]) => { changed: string[], hasReadyEvent: boolean };
+    replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => void;
     applyMessagesLoaded: (sessionId: string) => void;
     setSessionPagination: (sessionId: string, oldestSeq: number | null, hasMore: boolean) => void;
     clearSessionMessages: (sessionId: string) => void;
@@ -928,6 +933,7 @@ export const storage = create<StorageState>()((set, get) => {
                         oldestSeq: existingSessionMessages.oldestSeq,
                         hasMore: existingSessionMessages.hasMore,
                         fetchVersion: existingSessionMessages.fetchVersion,
+                        windowGeneration: existingSessionMessages.windowGeneration,
                     };
 
                     // IMPORTANT: Copy latestUsage from reducerState to Session for immediate availability
@@ -1049,6 +1055,7 @@ export const storage = create<StorageState>()((set, get) => {
                     oldestSeq: null,
                     hasMore: false,
                     fetchVersion: 0,
+                    windowGeneration: 0,
                 };
 
                 // Get the session's agentState if available (also check shared sessions)
@@ -1185,6 +1192,7 @@ export const storage = create<StorageState>()((set, get) => {
                             oldestSeq: null,
                             hasMore: false,
                             fetchVersion: 1,
+                            windowGeneration: 0,
                         } satisfies SessionMessages
                     }
                 };
@@ -1231,6 +1239,49 @@ export const storage = create<StorageState>()((set, get) => {
             return {
                 ...state,
                 sessionMessages: remainingSessionMessages
+            };
+        }),
+        replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => set((state) => {
+            const existingSession = state.sessionMessages[sessionId];
+            const session = state.sessions[sessionId];
+            const agentState = session?.agentState ?? state.sharedSessions[sessionId]?.agentState;
+
+            const replaced = buildReplacedSessionMessagesState({
+                normalizedMessages: messages,
+                agentState,
+                oldestSeq: pagination.oldestSeq,
+                hasMore: pagination.hasMore,
+                previousFetchVersion: existingSession?.fetchVersion ?? 0,
+                previousWindowGeneration: existingSession?.windowGeneration ?? 0,
+            });
+
+            let updatedSessions = state.sessions;
+            if (replaced.latestUsage && session) {
+                updatedSessions = {
+                    ...state.sessions,
+                    [sessionId]: {
+                        ...session,
+                        latestUsage: replaced.latestUsage,
+                    },
+                };
+            }
+
+            return {
+                ...state,
+                sessions: updatedSessions,
+                sessionMessages: {
+                    ...state.sessionMessages,
+                    [sessionId]: {
+                        reducerState: replaced.reducerState,
+                        messages: replaced.messages,
+                        messagesMap: replaced.messagesMap,
+                        isLoaded: replaced.isLoaded,
+                        oldestSeq: replaced.oldestSeq,
+                        hasMore: replaced.hasMore,
+                        fetchVersion: replaced.fetchVersion,
+                        windowGeneration: replaced.windowGeneration,
+                    } satisfies SessionMessages,
+                },
             };
         }),
         setSessionMessageSyncing: (sessionId: string, syncing: boolean) => set((state) => {
@@ -2971,7 +3022,7 @@ export function getSession(id: string): Session | undefined {
 const emptyArray: unknown[] = [];
 const emptyPendingQueue: PendingMessage[] = [];
 
-export function useSessionMessages(sessionId: string): { messages: Message[], isLoaded: boolean, hasMore: boolean, fetchVersion: number } {
+export function useSessionMessages(sessionId: string): { messages: Message[], isLoaded: boolean, hasMore: boolean, fetchVersion: number, windowGeneration: number } {
     return storage(useShallow((state) => {
         const session = state.sessionMessages[sessionId];
         return {
@@ -2979,6 +3030,7 @@ export function useSessionMessages(sessionId: string): { messages: Message[], is
             isLoaded: session?.isLoaded ?? false,
             hasMore: session?.hasMore ?? false,
             fetchVersion: session?.fetchVersion ?? 0,
+            windowGeneration: session?.windowGeneration ?? 0,
         };
     }));
 }
