@@ -1,7 +1,9 @@
 import * as React from 'react';
-import { View, Text, ScrollView, RefreshControl, Platform } from 'react-native';
+import { View, Text, ScrollView, RefreshControl, Platform, Pressable } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useAcceptedFriends, useFriendRequests, useRequestedFriends, useFeedItems, useFeedLoaded, useFriendsLoaded, useDootaskProfile } from '@/sync/storage';
+import { INBOX_MAX_UNREAD_NOTICES, partitionInboxFeedItems } from '@/utils/inboxFeed';
+import { Ionicons } from '@expo/vector-icons';
 import { UserCard } from '@/components/UserCard';
 import type { UserProfile } from '@/sync/friendTypes';
 import { useFriendActions } from '@/hooks/useFriendActions';
@@ -54,7 +56,9 @@ const styles = StyleSheet.create((theme) => ({
     },
     sectionHeader: {
         height: 32,
-        justifyContent: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
         paddingHorizontal: 16,
     },
     sectionHeaderText: {
@@ -64,6 +68,17 @@ const styles = StyleSheet.create((theme) => ({
         color: theme.colors.textSecondary,
         textTransform: 'uppercase',
     },
+    sectionActionButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+    },
+    sectionActionText: {
+        fontSize: 13,
+        lineHeight: Platform.select({ ios: 18, default: 20 }),
+        ...Typography.default('medium'),
+        color: theme.colors.textLink,
+    },
     row: {
         marginHorizontal: 8,
         marginBottom: 4,
@@ -72,11 +87,12 @@ const styles = StyleSheet.create((theme) => ({
     },
 }));
 
-function InboxSection({ title, children }: { title: string; children: React.ReactNode }) {
+function InboxSection({ title, rightAction, children }: { title: string; rightAction?: React.ReactNode; children: React.ReactNode }) {
     return (
         <View style={styles.section}>
             <View style={styles.sectionHeader}>
                 <Text style={styles.sectionHeaderText}>{title}</Text>
+                {rightAction}
             </View>
             {React.Children.map(children, (child) => (
                 <View style={styles.row}>
@@ -183,6 +199,15 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
     const { theme } = useUnistyles();
     const dootaskProfile = useDootaskProfile();
     const tabBottomPadding = useMainTabBottomPadding();
+
+    const {
+        visibleItems: visibleFeedItems,
+        hiddenUnreadNoticeCount,
+        totalUnreadNoticeCount,
+    } = React.useMemo(
+        () => partitionInboxFeedItems(feedItems, INBOX_MAX_UNREAD_NOTICES),
+        [feedItems],
+    );
 
     const [refreshing, setRefreshing] = React.useState(false);
     const [dootaskUsers, setDootaskUsers] = React.useState<DootaskMergedUser[]>([]);
@@ -311,7 +336,7 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
     }, [dootaskProfile, openingDootaskUserId, router]);
 
     const dootaskInitialLoadPending = !!dootaskProfile && dootaskUsersLoading && dootaskUsers.length === 0;
-    const isEmpty = feedLoaded && friendsLoaded && !dootaskInitialLoadPending && friendRequests.length === 0 && requestedFriends.length === 0 && friends.length === 0 && feedItems.length === 0 && dootaskUsers.length === 0;
+    const isEmpty = feedLoaded && friendsLoaded && !dootaskInitialLoadPending && friendRequests.length === 0 && requestedFriends.length === 0 && friends.length === 0 && visibleFeedItems.length === 0 && dootaskUsers.length === 0;
 
     const refreshControl = (
         <RefreshControl
@@ -361,9 +386,25 @@ export const InboxView = React.memo(({}: InboxViewProps) => {
             >
                 <UpdateBanner />
 
-                {feedItems.length > 0 && (
-                    <InboxSection title={t('inbox.notifications')}>
-                        {feedItems.map((item) => (
+                {visibleFeedItems.length > 0 && (
+                    <InboxSection
+                        title={t('inbox.notifications')}
+                        rightAction={hiddenUnreadNoticeCount > 0 ? (
+                            <Pressable
+                                onPress={() => router.push({ pathname: '/inbox/notifications', params: { filter: 'unread' } })}
+                                hitSlop={8}
+                                style={styles.sectionActionButton}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('inbox.viewAllCount', { count: totalUnreadNoticeCount })}
+                            >
+                                <Text style={styles.sectionActionText}>
+                                    {t('inbox.viewAllCount', { count: totalUnreadNoticeCount })}
+                                </Text>
+                                <Ionicons name="chevron-forward" size={14} color={theme.colors.textLink} />
+                            </Pressable>
+                        ) : undefined}
+                    >
+                        {visibleFeedItems.map((item) => (
                             <FeedItemCard
                                 key={item.id}
                                 item={item}

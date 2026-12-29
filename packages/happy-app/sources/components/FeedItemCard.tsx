@@ -169,17 +169,29 @@ export const FeedItemCard = React.memo(({ item, showDivider, flat }: FeedItemCar
 
             case 'notice': {
                 const isUrgent = item.meta?.urgency === 'urgent';
+                const isRead = !item.badge;
                 return (
                     <Item
                         title={item.body.title}
                         subtitle={getTimeAgo(item.createdAt)}
                         leftElement={
                             <View style={styles.iconCircleWrapper}>
-                                <View style={[styles.iconCircle, isUrgent ? styles.iconCircleUrgent : styles.iconCircleInfo]}>
+                                <View style={[
+                                    styles.iconCircle,
+                                    isRead
+                                        ? styles.iconCircleNeutral
+                                        : isUrgent
+                                            ? styles.iconCircleUrgent
+                                            : styles.iconCircleInfo,
+                                ]}>
                                     <Ionicons
-                                        name="notifications"
+                                        name={isRead ? 'notifications-outline' : 'notifications'}
                                         size={20}
-                                        color={isUrgent ? theme.colors.status.error : theme.colors.textLink}
+                                        color={isRead
+                                            ? theme.colors.textSecondary
+                                            : isUrgent
+                                                ? theme.colors.status.error
+                                                : theme.colors.textLink}
                                     />
                                 </View>
                                 {item.badge && <View style={styles.badgeDot} />}

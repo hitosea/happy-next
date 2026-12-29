@@ -1,6 +1,6 @@
 import { AuthCredentials } from '@/auth/tokenStorage';
 import { getServerUrl } from './serverConfig';
-import { FeedResponseSchema, FeedItem } from './feedTypes';
+import { FeedResponseSchema, FeedItem, FeedOptions } from './feedTypes';
 import { log } from '@/log';
 import { backoff } from '@/utils/time';
 
@@ -9,11 +9,7 @@ import { backoff } from '@/utils/time';
  */
 export async function fetchFeed(
     credentials: AuthCredentials,
-    options?: {
-        limit?: number;
-        before?: string;
-        after?: string;
-    }
+    options?: FeedOptions
 ): Promise<{ items: FeedItem[]; hasMore: boolean }> {
     const API_ENDPOINT = getServerUrl();
     
@@ -22,6 +18,8 @@ export async function fetchFeed(
         if (options?.limit) params.set('limit', options.limit.toString());
         if (options?.before) params.set('before', options.before);
         if (options?.after) params.set('after', options.after);
+        if (options?.kind) params.set('kind', options.kind);
+        if (options?.badge !== undefined) params.set('badge', String(options.badge));
         
         const url = `${API_ENDPOINT}/v1/feed${params.toString() ? `?${params}` : ''}`;
         log.log(`📰 Fetching feed: ${url}`);
@@ -102,5 +100,45 @@ export async function deleteFeedItem(
     });
     if (!response.ok) {
         throw new Error(`Failed to delete feed item: ${response.status}`);
+    }
+}
+
+export async function markAllNoticesRead(
+    credentials: AuthCredentials,
+    fallbackIds?: string[],
+): Promise<void> {
+    const API_ENDPOINT = getServerUrl();
+    const response = await fetch(`${API_ENDPOINT}/v1/feed/read-all`, {
+        method: 'PATCH',
+        headers: {
+            'Authorization': `Bearer ${credentials.token}`
+        }
+    });
+    if (response.status === 404 && fallbackIds && fallbackIds.length > 0) {
+        await Promise.all(fallbackIds.map((id) => markFeedItemRead(credentials, id)));
+        return;
+    }
+    if (!response.ok) {
+        throw new Error(`Failed to mark all notices as read: ${response.status}`);
+    }
+}
+
+export async function deleteReadNotices(
+    credentials: AuthCredentials,
+    fallbackIds?: string[],
+): Promise<void> {
+    const API_ENDPOINT = getServerUrl();
+    const response = await fetch(`${API_ENDPOINT}/v1/feed/read`, {
+        method: 'DELETE',
+        headers: {
+            'Authorization': `Bearer ${credentials.token}`
+        }
+    });
+    if (response.status === 404 && fallbackIds && fallbackIds.length > 0) {
+        await Promise.all(fallbackIds.map((id) => deleteFeedItem(credentials, id)));
+        return;
+    }
+    if (!response.ok) {
+        throw new Error(`Failed to delete read notices: ${response.status}`);
     }
 }

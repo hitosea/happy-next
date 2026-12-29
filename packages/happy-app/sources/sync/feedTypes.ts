@@ -45,4 +45,6 @@ export interface FeedOptions {
     limit?: number;
     before?: string;
     after?: string;
+    kind?: FeedBody['kind'];
+    badge?: boolean;
 }

@@ -2938,6 +2938,19 @@ class Sync {
         ]);
     }
 
+    public loadMoreNotices = async (): Promise<boolean> => {
+        if (!this.credentials) return false;
+        const tail = storage.getState().feedTail;
+        if (!tail) return false;
+        const response = await fetchFeed(this.credentials, {
+            limit: 50,
+            before: tail,
+            kind: 'notice',
+        });
+        storage.getState().applyFeedItems(response.items, response.hasMore);
+        return response.hasMore;
+    }
+
     public getCredentials() {
         return this.credentials;
     }
@@ -3268,10 +3281,11 @@ class Sync {
             });
             
             // Full refresh replaces all items; incremental merges new ones
+            const isFullOrInitialLoad = isFullRefresh || !head;
             if (isFullRefresh) {
-                storage.getState().replaceFeedItems(compatibleItems);
+                storage.getState().replaceFeedItems(compatibleItems, hasMore);
             } else {
-                storage.getState().applyFeedItems(compatibleItems);
+                storage.getState().applyFeedItems(compatibleItems, isFullOrInitialLoad ? hasMore : undefined);
             }
             log.log(`📰 fetchFeed completed - loaded ${compatibleItems.length} compatible items (${allItems.length - compatibleItems.length} filtered)${isFullRefresh ? ' (replaced)' : ''}`);
         } catch (error) {
@@ -5714,6 +5728,12 @@ class Sync {
         } else if (updateData.body.t === 'delete-feed-post') {
             log.log(`📰 Received delete-feed-post update: ${updateData.body.id}`);
             storage.getState().removeFeedItem(updateData.body.id);
+        } else if (updateData.body.t === 'mark-all-feed-read') {
+            log.log('📰 Received mark-all-feed-read update');
+            storage.getState().markAllNoticesRead();
+        } else if (updateData.body.t === 'delete-read-feed') {
+            log.log('📰 Received delete-read-feed update');
+            storage.getState().removeReadNotices();
         }
     }
 

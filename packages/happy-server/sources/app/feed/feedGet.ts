@@ -16,8 +16,15 @@ export async function feedGet(
     const limit = options?.limit ?? 100;
     const cursor = options?.cursor;
 
-    // Build where clause for cursor pagination
+    // Build where clause for cursor pagination and optional filters
     const where: Prisma.UserFeedItemWhereInput = { userId: ctx.uid };
+
+    if (options?.kind !== undefined) {
+        where.body = { path: ['kind'], equals: options.kind };
+    }
+    if (options?.badge !== undefined) {
+        where.badge = options.badge;
+    }
 
     if (cursor?.before !== undefined) {
         if (cursor.before.startsWith('0-')) {

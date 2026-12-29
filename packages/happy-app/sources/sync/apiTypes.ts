@@ -190,6 +190,14 @@ export const ApiDeleteFeedPostSchema = z.object({
     id: z.string(),
 });
 
+export const ApiMarkAllFeedReadSchema = z.object({
+    t: z.literal('mark-all-feed-read'),
+});
+
+export const ApiDeleteReadFeedSchema = z.object({
+    t: z.literal('delete-read-feed'),
+});
+
 // KV batch update schema - kept for protocol compatibility (server may still emit these)
 export const ApiKvBatchUpdateSchema = z.object({
     t: z.literal('kv-batch-update'),
@@ -270,6 +278,8 @@ export const ApiUpdateSchema = z.discriminatedUnion('t', [
     ApiNewFeedPostSchema,
     ApiUpdateFeedPostSchema,
     ApiDeleteFeedPostSchema,
+    ApiMarkAllFeedReadSchema,
+    ApiDeleteReadFeedSchema,
     ApiKvBatchUpdateSchema,
     ApiSessionSharedSchema,
     ApiSessionShareUpdatedSchema,

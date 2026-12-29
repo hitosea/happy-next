@@ -137,6 +137,14 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="inbox/notifications"
+                options={{
+                    ...softHeaderOptions,
+                    headerShown: true,
+                    headerTitle: t('inbox.notificationHistory'),
+                }}
+            />
+            <Stack.Screen
                 name="inbox/notice/[id]"
                 options={{
                     ...softHeaderOptions,

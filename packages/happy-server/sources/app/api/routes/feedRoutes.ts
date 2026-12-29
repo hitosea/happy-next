@@ -3,7 +3,13 @@ import { Fastify } from "../types";
 import { FeedBodySchema } from "@/app/feed/types";
 import { feedGet } from "@/app/feed/feedGet";
 import { feedPost } from "@/app/feed/feedPost";
-import { buildDeleteFeedPostUpdate, buildUpdateFeedPostUpdate, eventRouter } from "@/app/events/eventRouter";
+import {
+    buildDeleteFeedPostUpdate,
+    buildDeleteReadFeedUpdate,
+    buildMarkAllFeedReadUpdate,
+    buildUpdateFeedPostUpdate,
+    eventRouter,
+} from "@/app/events/eventRouter";
 import { Context } from "@/context";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
@@ -37,6 +43,9 @@ const feedNoticeMetaSchema = z.object({
     links: z.array(feedNoticeLinkSchema).max(5).optional(),
 });
 
+const feedKindQuerySchema = z.enum(['friend_request', 'friend_accepted', 'text', 'notice']);
+const feedBadgeQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
+
 export function feedRoutes(app: Fastify) {
     app.get('/v1/feed', {
         preHandler: app.authenticate,
@@ -44,7 +53,9 @@ export function feedRoutes(app: Fastify) {
             querystring: z.object({
                 before: z.string().optional(),
                 after: z.string().optional(),
-                limit: z.coerce.number().int().min(1).max(200).default(50)
+                limit: z.coerce.number().int().min(1).max(200).default(50),
+                kind: feedKindQuerySchema.optional(),
+                badge: feedBadgeQuerySchema.optional(),
             }).optional(),
             response: {
                 200: z.object({
@@ -59,7 +70,9 @@ export function feedRoutes(app: Fastify) {
                 before: request.query?.before,
                 after: request.query?.after
             },
-            limit: request.query?.limit
+            limit: request.query?.limit,
+            kind: request.query?.kind,
+            badge: request.query?.badge,
         });
         return reply.send({ items: items.items, hasMore: items.hasMore });
     });
@@ -124,6 +137,65 @@ export function feedRoutes(app: Fastify) {
             return reply.send({ ok: true });
         });
     };
+
+    app.patch('/v1/feed/read-all', {
+        preHandler: app.authenticate,
+        schema: {
+            response: {
+                200: z.object({
+                    ok: z.boolean(),
+                    count: z.number().int().nonnegative(),
+                })
+            }
+        }
+    }, async (request, reply) => {
+        const updated = await db.userFeedItem.updateMany({
+            where: {
+                userId: request.userId,
+                badge: true,
+                body: { path: ['kind'], equals: 'notice' },
+            },
+            data: { badge: false }
+        });
+        if (updated.count > 0) {
+            const updateSeq = await allocateUserSeq(request.userId);
+            eventRouter.emitUpdate({
+                userId: request.userId,
+                payload: buildMarkAllFeedReadUpdate(updateSeq, randomKeyNaked(12)),
+                recipientFilter: { type: 'user-scoped-only' }
+            });
+        }
+        return reply.send({ ok: true, count: updated.count });
+    });
+
+    app.delete('/v1/feed/read', {
+        preHandler: app.authenticate,
+        schema: {
+            response: {
+                200: z.object({
+                    ok: z.boolean(),
+                    count: z.number().int().nonnegative(),
+                })
+            }
+        }
+    }, async (request, reply) => {
+        const deleted = await db.userFeedItem.deleteMany({
+            where: {
+                userId: request.userId,
+                badge: false,
+                body: { path: ['kind'], equals: 'notice' },
+            }
+        });
+        if (deleted.count > 0) {
+            const updateSeq = await allocateUserSeq(request.userId);
+            eventRouter.emitUpdate({
+                userId: request.userId,
+                payload: buildDeleteReadFeedUpdate(updateSeq, randomKeyNaked(12)),
+                recipientFilter: { type: 'user-scoped-only' }
+            });
+        }
+        return reply.send({ ok: true, count: deleted.count });
+    });
 
     registerFeedBadgeRoute('/v1/feed/:id/read', false);
     registerFeedBadgeRoute('/v1/feed/:id/unread', true);

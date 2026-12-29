@@ -357,11 +357,13 @@ interface StorageState {
     getUser: (userId: string) => UserProfile | null | undefined;
     assumeUsers: (userIds: string[]) => Promise<void>;
     // Feed methods
-    applyFeedItems: (items: FeedItem[]) => void;
-    replaceFeedItems: (items: FeedItem[]) => void;
+    applyFeedItems: (items: FeedItem[], hasMore?: boolean) => void;
+    replaceFeedItems: (items: FeedItem[], hasMore?: boolean) => void;
     removeFeedItem: (itemId: string) => void;
     markFeedItemRead: (itemId: string) => void;
     markFeedItemUnread: (itemId: string) => void;
+    markAllNoticesRead: () => void;
+    removeReadNotices: () => void;
     clearFeed: () => void;
     // DooTask methods
     setDootaskProfile: (profile: DooTaskProfile | null) => void;
@@ -2404,11 +2406,12 @@ export const storage = create<StorageState>()((set, get) => {
             return sync.assumeUsers(userIds);
         },
         // Feed methods
-        applyFeedItems: (items: FeedItem[]) => set((state) => {
+        applyFeedItems: (items: FeedItem[], hasMore?: boolean) => set((state) => {
             // Always mark feed as loaded even if empty
             if (items.length === 0) {
                 return {
                     ...state,
+                    ...(hasMore !== undefined ? { feedHasMore: hasMore } : {}),
                     feedLoaded: true  // Mark as loaded even when empty
                 };
             }
@@ -2460,10 +2463,11 @@ export const storage = create<StorageState>()((set, get) => {
                 feedItems: updatedItems,
                 feedHead: head,
                 feedTail: tail,
+                ...(hasMore !== undefined ? { feedHasMore: hasMore } : {}),
                 feedLoaded: true  // Mark as loaded after first fetch
             };
         }),
-        replaceFeedItems: (items: FeedItem[]) => set((state) => {
+        replaceFeedItems: (items: FeedItem[], hasMore?: boolean) => set((state) => {
             let head: string | null = null;
             let tail: string | null = null;
             items.forEach(item => {
@@ -2480,6 +2484,7 @@ export const storage = create<StorageState>()((set, get) => {
                 feedItems: sorted,
                 feedHead: head,
                 feedTail: tail,
+                ...(hasMore !== undefined ? { feedHasMore: hasMore } : {}),
                 feedLoaded: true
             };
         }),
@@ -2497,6 +2502,18 @@ export const storage = create<StorageState>()((set, get) => {
             ...state,
             feedItems: state.feedItems.map(item =>
                 item.id === itemId ? { ...item, badge: true } : item
+            )
+        })),
+        markAllNoticesRead: () => set((state) => ({
+            ...state,
+            feedItems: state.feedItems.map(item =>
+                item.body.kind === 'notice' && item.badge ? { ...item, badge: false } : item
+            )
+        })),
+        removeReadNotices: () => set((state) => ({
+            ...state,
+            feedItems: state.feedItems.filter(item =>
+                !(item.body.kind === 'notice' && !item.badge)
             )
         })),
         clearFeed: () => set((state) => ({
@@ -3340,8 +3357,22 @@ export function useFeedItems() {
 export function useFeedLoaded() {
     return storage((state) => state.feedLoaded);
 }
+export function useFeedHasMore() {
+    return storage((state) => state.feedHasMore);
+}
 export function useFeedHasBadge() {
     return storage((state) => state.feedItems.some(item => item.badge));
+}
+export function useUnreadNoticeCount() {
+    return storage((state) => {
+        let count = 0;
+        for (const item of state.feedItems) {
+            if (item.body.kind === 'notice' && item.badge) {
+                count += 1;
+            }
+        }
+        return count;
+    });
 }
 export function useFriendsLoaded() {
     return storage((state) => state.friendsLoaded);

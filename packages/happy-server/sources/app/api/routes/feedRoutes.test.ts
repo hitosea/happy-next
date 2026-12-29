@@ -288,4 +288,94 @@ describe('POST /v1/feed/notice', () => {
         expect(delRes.statusCode).toBe(200);
         expect(emitUpdateMock).not.toHaveBeenCalled();
     });
+
+    it('passes optional kind and badge filters through GET /v1/feed', async () => {
+        feedGetMock.mockResolvedValue({ items: [], hasMore: false });
+
+        const response = await app.inject({
+            method: 'GET',
+            url: '/v1/feed?limit=25&kind=notice&badge=false&before=0-10',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(feedGetMock).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ uid: 'account-1' }),
+            {
+                cursor: { before: '0-10', after: undefined },
+                limit: 25,
+                kind: 'notice',
+                badge: false,
+            },
+        );
+    });
+
+    it('marks all unread notices as read via PATCH /v1/feed/read-all and broadcasts mark-all-feed-read', async () => {
+        updateManyMock.mockResolvedValue({ count: 3 });
+
+        const response = await app.inject({
+            method: 'PATCH',
+            url: '/v1/feed/read-all',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ ok: true, count: 3 });
+        expect(updateManyMock).toHaveBeenCalledWith({
+            where: {
+                userId: 'account-1',
+                badge: true,
+                body: { path: ['kind'], equals: 'notice' },
+            },
+            data: { badge: false },
+        });
+        expect(emitUpdateMock).toHaveBeenCalledWith({
+            userId: 'account-1',
+            payload: expect.objectContaining({
+                seq: 42,
+                body: { t: 'mark-all-feed-read' },
+            }),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+    });
+
+    it('deletes all read notices via DELETE /v1/feed/read and broadcasts delete-read-feed', async () => {
+        deleteManyMock.mockResolvedValue({ count: 5 });
+
+        const response = await app.inject({
+            method: 'DELETE',
+            url: '/v1/feed/read',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ ok: true, count: 5 });
+        expect(deleteManyMock).toHaveBeenCalledWith({
+            where: {
+                userId: 'account-1',
+                badge: false,
+                body: { path: ['kind'], equals: 'notice' },
+            },
+        });
+        expect(emitUpdateMock).toHaveBeenCalledWith({
+            userId: 'account-1',
+            payload: expect.objectContaining({
+                seq: 42,
+                body: { t: 'delete-read-feed' },
+            }),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+    });
+
+    it('does not broadcast when bulk read-all or delete-read affects zero items', async () => {
+        updateManyMock.mockResolvedValue({ count: 0 });
+        deleteManyMock.mockResolvedValue({ count: 0 });
+
+        const readAllRes = await app.inject({ method: 'PATCH', url: '/v1/feed/read-all' });
+        const delReadRes = await app.inject({ method: 'DELETE', url: '/v1/feed/read' });
+
+        expect(readAllRes.statusCode).toBe(200);
+        expect(readAllRes.json()).toEqual({ ok: true, count: 0 });
+        expect(delReadRes.statusCode).toBe(200);
+        expect(delReadRes.json()).toEqual({ ok: true, count: 0 });
+        expect(emitUpdateMock).not.toHaveBeenCalled();
+    });
 });

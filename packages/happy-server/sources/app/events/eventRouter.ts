@@ -142,6 +142,10 @@ export type UpdateEvent = {
     type: 'delete-feed-post';
     id: string;
 } | {
+    type: 'mark-all-feed-read';
+} | {
+    type: 'delete-read-feed';
+} | {
     type: 'kv-batch-update';
     changes: Array<{
         key: string;
@@ -969,6 +973,34 @@ export function buildDeleteFeedPostUpdate(
         body: {
             t: 'delete-feed-post',
             id: feedItemId,
+        },
+        createdAt: Date.now()
+    };
+}
+
+export function buildMarkAllFeedReadUpdate(
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'mark-all-feed-read',
+        },
+        createdAt: Date.now()
+    };
+}
+
+export function buildDeleteReadFeedUpdate(
+    updateSeq: number,
+    updateId: string
+): UpdatePayload {
+    return {
+        id: updateId,
+        seq: updateSeq,
+        body: {
+            t: 'delete-read-feed',
         },
         createdAt: Date.now()
     };

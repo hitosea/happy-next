@@ -22,8 +22,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import { SettingsHeaderRight } from './SettingsHeaderRight';
+import { InboxHeaderRight } from './InboxHeaderRight';
 import { useUnifiedScanner } from '@/hooks/useUnifiedScanner';
-import { trackFriendsSearch } from '@/track';
 import { DooTaskCreateSheet, useDooTaskCreateItems } from './dootask/DooTaskCreateSheet';
 import { useAuth } from '@/auth/AuthContext';
 import { prefetchGithubData } from '@/hooks/useGithubData';
@@ -404,18 +404,7 @@ const HeaderRight = React.memo(({ activeTab, onDootaskCreate, onSessionsNewSessi
     }
 
     if (activeTab === 'inbox') {
-        return (
-            <Pressable
-                onPress={() => {
-                    trackFriendsSearch();
-                    router.push('/friends/search');
-                }}
-                hitSlop={15}
-                style={styles.headerButton}
-            >
-                <Ionicons name="person-add-outline" size={24} color={theme.colors.header.tint} />
-            </Pressable>
-        );
+        return <InboxHeaderRight />;
     }
 
     if (activeTab === 'workspace') {

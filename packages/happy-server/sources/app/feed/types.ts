@@ -28,6 +28,8 @@ export interface FeedCursor {
 export interface FeedOptions {
     limit?: number;
     cursor?: FeedCursor;
+    kind?: FeedBody['kind'];
+    badge?: boolean;
 }
 
 export interface FeedResult {
