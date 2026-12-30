@@ -1156,12 +1156,12 @@ function SessionInfoContent({
                         {!archived && !session.hibernated && (hibernatingSession || canHibernateSession(session, sessionStatus.isConnected)) && (
                             <Item
                                 title={t('sessionInfo.hibernateSession')}
-                                subtitle={isSessionBusyForHibernate ? t('sessionInfo.hibernateSessionBusy') : t('sessionInfo.hibernateSessionSubtitle')}
-                                icon={<Ionicons name="moon-outline" size={27} color={isSessionBusyForHibernate ? theme.colors.textSecondary : '#5856D6'} />}
+                                subtitle={t('sessionInfo.hibernateSessionSubtitle')}
+                                icon={<Ionicons name="moon-outline" size={27} color="#5856D6" />}
                                 onPress={handleHibernateSession}
-                                disabled={hibernatingSession || isSessionBusyForHibernate || isUpgrading || archivingSession}
+                                disabled={hibernatingSession || isUpgrading || archivingSession}
                                 loading={hibernatingSession}
-                                showChevron={!hibernatingSession && !isSessionBusyForHibernate && !isUpgrading && !archivingSession}
+                                showChevron={!hibernatingSession && !isUpgrading && !archivingSession}
                             />
                         )}
                         {/* The optimistic stop hides archive mid-flight for most sessions, so keep it while it runs. */}
