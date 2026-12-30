@@ -240,8 +240,8 @@ function SessionInfoContent({
     }, [localModelDisplay.model, localModelDisplay.reasoningEffort, session.metadata?.model, session.metadata?.reasoningEffort, session.metadata?.models, session.fastMode]);
     const geminiSessionId = session.metadata?.flavor === 'gemini' ? session.id : undefined;
     
-    // The machine's daemon runs a newer CLI than this session: the session can restart on it
-    const isUpgradeAvailable = !!getSessionCliUpgrade(session.metadata?.version, machine);
+    // The machine's daemon runs a newer CLI than this live session: the session can restart on it
+    const isUpgradeAvailable = !!getSessionCliUpgrade(session, machine);
     const scheduledTaskMeta = session.metadata?.scheduledTask;
     const allScheduledTasks = useScheduledTasks();
     const [sessionScheduledTasksLoaded, setSessionScheduledTasksLoaded] = React.useState(false);
@@ -984,8 +984,8 @@ function SessionInfoContent({
                     </View>
                 </View>
 
-                {/* CLI Upgrade Available - shown when machine has newer CLI than session */}
-                {isUpgradeAvailable && (session.active || isUpgrading) && (
+                {/* CLI Upgrade Available - shown when machine has newer CLI than live session (or while an upgrade is in flight) */}
+                {(isUpgradeAvailable || isUpgrading) && (
                     <View onLayout={(event) => registerSectionY('cliUpgrade', event.nativeEvent.layout.y)}>
                         <ItemGroup>
                             <Item

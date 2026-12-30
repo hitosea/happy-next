@@ -35,7 +35,7 @@ export function useSessionUpgrade(session: Session | null | undefined) {
     const router = useRouter();
     const sessionRef = React.useRef(session);
     sessionRef.current = session;
-    const [upgrading, setUpgrading] = React.useState(false);
+    const [upgradingSessionId, setUpgradingSessionId] = React.useState<string | null>(null);
     const upgradingRef = React.useRef(false);
 
     const upgrade = React.useCallback(async () => {
@@ -72,7 +72,7 @@ export function useSessionUpgrade(session: Session | null | undefined) {
 
         // Set upgrading flag only after confirmation
         upgradingRef.current = true;
-        setUpgrading(true);
+        setUpgradingSessionId(latestSession.id);
         storage.getState().setSessionUpgrading(latestSession.id, true);
 
         try {
@@ -202,10 +202,10 @@ export function useSessionUpgrade(session: Session | null | undefined) {
             Modal.alert(t('common.error'), e instanceof Error ? e.message : 'Unknown error');
         } finally {
             upgradingRef.current = false;
-            setUpgrading(false);
+            setUpgradingSessionId(null);
             storage.getState().setSessionUpgrading(session.id, false);
         }
     }, [router]);
 
-    return { upgrading, upgrade };
+    return { upgrading: upgradingSessionId !== null && upgradingSessionId === session?.id, upgrade };
 }

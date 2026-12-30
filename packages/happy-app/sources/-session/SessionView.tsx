@@ -122,7 +122,7 @@ export const SessionView = React.memo((props: { id: string }) => {
     // The machine's daemon runs a newer CLI than this session: the header's right button becomes an
     // upgrade icon that opens the session info page, where the session can restart on it
     const machine = useMachine(session?.metadata?.machineId ?? '');
-    const headerCliUpgrade = session?.presence === 'online' ? getSessionCliUpgrade(session.metadata?.version, machine) : null;
+    const headerCliUpgrade = getSessionCliUpgrade(session, machine);
     const isDataReady = useIsDataReady();
     const { theme } = useUnistyles();
     const safeArea = useSafeAreaInsets();

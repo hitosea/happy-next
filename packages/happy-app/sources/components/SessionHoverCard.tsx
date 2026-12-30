@@ -735,7 +735,7 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const permissionRequestSummary = getHoverCardPermissionRequestSummary(session);
     const sharingBadge = getHoverCardSharingBadge(session);
     const externalLinkBadge = getHoverCardExternalLinkBadge(session);
-    const cliUpgradeVersion = session.active ? getSessionCliUpgrade(metadata?.version, machine) : null;
+    const cliUpgradeVersion = getSessionCliUpgrade(session, machine);
     const provider = resolveProviderIcon(metadata?.flavor);
 
     // Position via GPU `translate3d`, skipping DOM measurements whenever the card is guaranteed

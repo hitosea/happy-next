@@ -9,7 +9,7 @@
  * (happy-cli/src/daemon/agentCliUpdater.ts). The indicators beside the session list's "+", in the
  * machine switcher and in settings show both at once (`getMachineUpdates`).
  */
-import type { AgentCliStatus, Machine } from '@/sync/storageTypes';
+import type { AgentCliStatus, Machine, Session } from '@/sync/storageTypes';
 import { isAgentChoice, type AgentChoice } from '@/utils/agentChoice';
 import { storage } from '@/sync/storage';
 import { machineCheckCliUpdate, machineUpdateCli } from '@/sync/ops';
@@ -141,10 +141,17 @@ export function getMachineUpdates(machine: Machine | null | undefined): MachineU
 }
 
 /**
- * The CLI version a session can be restarted on: the one its machine's daemon now runs, when that
- * is newer than the version the session was started with. Null otherwise.
+ * The CLI version a live session can be restarted on: the one its machine's daemon now runs, when
+ * that is newer than the version the session was started with. Null when the session is inactive
+ * or already hibernated (a hibernated session has no running CLI process and will launch on the
+ * machine's current CLI when woken).
  */
-export function getSessionCliUpgrade(sessionVersion: string | undefined, machine: Machine | null | undefined): string | null {
+export function getSessionCliUpgrade(
+    session: Pick<Session, 'active' | 'hibernated' | 'metadata'> | null | undefined,
+    machine: Machine | null | undefined,
+): string | null {
+    if (!session?.active || session.hibernated) return null;
+    const sessionVersion = session.metadata?.version;
     const daemonVersion = machine?.metadata?.happyCliVersion;
     if (!sessionVersion || !daemonVersion) return null;
     return compareVersions(daemonVersion, sessionVersion) > 0 ? daemonVersion : null;

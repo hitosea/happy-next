@@ -83,10 +83,22 @@ describe('getMachineCliUpdate', () => {
 });
 
 describe('getSessionCliUpgrade', () => {
-    it('is the daemon version when it is newer than the session', () => {
-        expect(getSessionCliUpgrade('0.12.0', machine('0.13.0', undefined))).toBe('0.13.0');
-        expect(getSessionCliUpgrade('0.13.0', machine('0.13.0', undefined))).toBeNull();
-        expect(getSessionCliUpgrade(undefined, machine('0.13.0', undefined))).toBeNull();
+    const liveSession = (version: string | undefined, overrides?: { active?: boolean; hibernated?: boolean }) => ({
+        active: overrides?.active ?? true,
+        hibernated: overrides?.hibernated ?? false,
+        metadata: version !== undefined ? { version } : null,
+    }) as Parameters<typeof getSessionCliUpgrade>[0];
+
+    it('is the daemon version when it is newer than a live session', () => {
+        expect(getSessionCliUpgrade(liveSession('0.12.0'), machine('0.13.0', undefined))).toBe('0.13.0');
+        expect(getSessionCliUpgrade(liveSession('0.13.0'), machine('0.13.0', undefined))).toBeNull();
+        expect(getSessionCliUpgrade(liveSession(undefined), machine('0.13.0', undefined))).toBeNull();
+    });
+
+    it('returns null for hibernated, inactive, or missing sessions', () => {
+        expect(getSessionCliUpgrade(liveSession('0.12.0', { hibernated: true }), machine('0.13.0', undefined))).toBeNull();
+        expect(getSessionCliUpgrade(liveSession('0.12.0', { active: false }), machine('0.13.0', undefined))).toBeNull();
+        expect(getSessionCliUpgrade(null, machine('0.13.0', undefined))).toBeNull();
     });
 });
 
