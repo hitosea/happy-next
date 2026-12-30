@@ -817,6 +817,31 @@ describe('ApiSessionClient keepAlive', () => {
         expect(pushOutbox).toHaveBeenCalledTimes(2);
     });
 
+    it('updates model metadata from main-thread Claude assistant messages even when usage is omitted', () => {
+        const updateMetadata = vi.spyOn(client, 'updateMetadata').mockImplementation(() => {});
+        const sendUsageReport = vi.spyOn(client, 'sendUsageReport').mockImplementation(() => {});
+
+        // Sidechain message without usage must not change the main session model
+        client.sendClaudeSessionMessage({
+            type: 'assistant',
+            uuid: 'u-sub',
+            isSidechain: true,
+            message: { role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'sub' }] },
+        } as any);
+        expect(updateMetadata).not.toHaveBeenCalled();
+        expect(sendUsageReport).not.toHaveBeenCalled();
+
+        // Main-thread message without usage still syncs model metadata without sending a zero usage report
+        client.sendClaudeSessionMessage({
+            type: 'assistant',
+            uuid: 'u-main',
+            isSidechain: false,
+            message: { role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'hello' }] },
+        } as any);
+        expect(updateMetadata).toHaveBeenCalledTimes(1);
+        expect(sendUsageReport).not.toHaveBeenCalled();
+    });
+
     it('stamps Claude messages with their turn, and draws a new one after the turn ends', () => {
         const claude = (content: any[]) => client.sendClaudeSessionMessage({ type: 'assistant', uuid: 'u', message: { role: 'assistant', content } } as any);
         const turns = () => pushOutbox.mock.calls.map(([content]: any[]) => content.meta?.turn);

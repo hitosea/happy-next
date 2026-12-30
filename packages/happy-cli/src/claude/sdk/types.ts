@@ -33,11 +33,21 @@ export interface SDKUserMessage extends SDKMessage {
     }
 }
 
+export interface SDKTokenUsage {
+    input_tokens: number
+    output_tokens: number
+    cache_creation_input_tokens?: number
+    cache_read_input_tokens?: number
+    [key: string]: unknown
+}
+
 export interface SDKAssistantMessage extends SDKMessage {
     type: 'assistant'
     parent_tool_use_id?: string
     message: {
         role: 'assistant'
+        model?: string
+        usage?: SDKTokenUsage
         content: Array<{
             type: string
             text?: string
@@ -77,12 +87,7 @@ export interface SDKResultMessage extends SDKMessage {
     subtype: 'success' | 'error_max_turns' | 'error_during_execution'
     result?: string
     num_turns: number
-    usage?: {
-        input_tokens: number
-        output_tokens: number
-        cache_read_input_tokens?: number
-        cache_creation_input_tokens?: number
-    }
+    usage?: SDKTokenUsage
     total_cost_usd: number
     duration_ms: number
     duration_api_ms: number
@@ -268,6 +273,8 @@ export interface SDKContextUsage {
     autoCompactThreshold?: number
     isAutoCompactEnabled?: boolean
     model?: string
+    /** Finalized token usage of the most recent API call (populated even when streaming message_start had all zeros). */
+    apiUsage?: SDKTokenUsage | null
 }
 
 export interface SetModelRequest extends ControlRequest {

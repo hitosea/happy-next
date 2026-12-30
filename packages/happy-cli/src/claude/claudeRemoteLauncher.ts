@@ -24,6 +24,7 @@ import { enhancedModeRestartHash, withRunningContextWindow } from "./utils/enhan
 import { isClaudeMode, toRunnableClaudeMode } from "./utils/permissionMode";
 import { inlinePreviewHtmlFileArgs, previewHtmlFilePath } from "@/utils/previewHtmlFile";
 import { ClaudeIdleCompactionController, ClaudePromptCacheClock } from "./utils/claudeIdleCompaction";
+import { ClaudeTurnContextUsageTracker, resolveFallbackContextUsage } from "./utils/claudeContextUsage";
 import { IdleSubprocessController } from "@/utils/idleSubprocessStop";
 import { IdleSessionHibernateController, registerInPlaceRestartRpc } from "@/utils/idleSessionHibernate";
 import { captureHibernationExtraEnv } from "@/daemon/hibernatedSessions";
@@ -281,18 +282,41 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     // predates the field can't drop it by rewriting.
     let currentSyncedContextWindowSize: number | undefined;
     let autoCompactEnabled = true;
-    function syncContextWindowSize(query: Query) {
+    const contextUsageTracker = new ClaudeTurnContextUsageTracker();
+    function syncContextUsage(query: Query, fallbackGeneration: number | null = null) {
         query.getContextUsage()
             .then((usage) => {
                 if (typeof (usage as { isAutoCompactEnabled?: boolean } | null)?.isAutoCompactEnabled === 'boolean') {
                     autoCompactEnabled = Boolean((usage as { isAutoCompactEnabled?: boolean }).isAutoCompactEnabled);
                 }
                 const size = usage?.maxTokens;
-                if (!size || size <= 0 || size === currentSyncedContextWindowSize) return;
-                currentSyncedContextWindowSize = size;
-                session.client.updateAgentState((state) => ({ ...state, contextWindowSize: size }));
+                if (size && size > 0 && size !== currentSyncedContextWindowSize) {
+                    currentSyncedContextWindowSize = size;
+                    session.client.updateAgentState((state) => ({ ...state, contextWindowSize: size }));
+                }
+                if (fallbackGeneration !== null && contextUsageTracker.isGenerationCurrent(fallbackGeneration)) {
+                    const resolved = resolveFallbackContextUsage(usage);
+                    if (resolved) {
+                        if (resolved.apiUsage) {
+                            session.client.sendUsageData(resolved.apiUsage, resolved.model);
+                        }
+                        session.client.sendAgentMessage('claude', {
+                            type: 'token_count',
+                            id: randomUUID(),
+                            context_used_tokens: resolved.contextUsedTokens,
+                            ...(resolved.contextWindowSize ? { context_window_size: resolved.contextWindowSize } : {}),
+                            ...(resolved.outputTokens !== undefined ? { last_token_usage: { output_tokens: resolved.outputTokens } } : {}),
+                            ...(resolved.model ? { model: resolved.model } : {}),
+                        });
+                        logger.debug('[remote]: synced fallback context usage after result', {
+                            contextUsedTokens: resolved.contextUsedTokens,
+                            contextWindowSize: resolved.contextWindowSize,
+                            source: resolved.apiUsage ? 'apiUsage' : 'totalTokens',
+                        });
+                    }
+                }
             })
-            .catch((error) => logger.debug('[remote]: failed to sync context window size', error));
+            .catch((error) => logger.debug('[remote]: failed to sync context usage', error));
     }
 
     function syncInitCapabilities(init: SDKSystemMessage, initResult: SDKInitializeResult | null) {
@@ -374,9 +398,17 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 .catch((error) => logger.debug('[remote]: failed to sync init capabilities', error));
         }
 
-        // Re-read after every turn: /autocompact or a model switch may have changed the window.
+        if (message.type === 'system' && (message as SDKSystemMessage).subtype === 'compact_boundary') {
+            contextUsageTracker.reset();
+        }
+
+        // Re-read after every turn: /autocompact or a model switch may have changed the window,
+        // and gateways that omit streaming usage until message_delta need a post-turn fallback.
         if (currentQuery && (message.type === 'result' || (message.type === 'system' && (message as SDKSystemMessage).subtype === 'init'))) {
-            syncContextWindowSize(currentQuery);
+            const fallbackGeneration = message.type === 'result'
+                ? contextUsageTracker.takeResultFallbackToken()
+                : null;
+            syncContextUsage(currentQuery, fallbackGeneration);
         }
 
         // Claude changes the conversation's name as the work moves on. Keep the app's copy in step,
@@ -442,6 +474,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
         if (message.type === 'assistant') {
             hadAssistantMessage = true;
+            contextUsageTracker.observeAssistantMessage(message as SDKAssistantMessage);
         }
 
         // Detect plan mode tool call
@@ -810,6 +843,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             lastActiveMode = p.mode;
                             permissionHandler.handleModeChange(p.mode.permissionMode);
                             syncModelMetadata(p.mode);
+                            contextUsageTracker.reset();
                             return p;
                         }
 
@@ -842,6 +876,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             lastActiveMode = incomingMode;
                             permissionHandler.handleModeChange(mode.permissionMode);
                             syncModelMetadata(mode);
+                            contextUsageTracker.reset();
                             return {
                                 message: msg.message,
                                 mode: msg.mode
@@ -872,6 +907,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     onSessionReset: () => {
                         logger.debug('[remote]: Session reset');
                         promptCacheClock.reset();
+                        contextUsageTracker.reset();
                         idleCompaction.cancel();
                         session.clearSessionId();
                     },

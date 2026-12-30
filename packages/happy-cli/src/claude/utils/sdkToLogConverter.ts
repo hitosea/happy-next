@@ -13,6 +13,7 @@ import type {
     SDKResultMessage
 } from '@/claude/sdk'
 import type { RawJSONLines } from '@/claude/types'
+import { stripEmptyContextUsage } from './claudeContextUsage'
 
 /**
  * Context for converting SDK messages to log format
@@ -156,7 +157,7 @@ export class SDKToLogConverter {
                 logMessage = {
                     ...baseFields,
                     type: 'assistant',
-                    message: assistantMsg.message,
+                    message: stripEmptyContextUsage(assistantMsg.message),
                     // Assistant messages often have additional fields
                     requestId: (assistantMsg as any).requestId
                 }

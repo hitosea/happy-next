@@ -144,6 +144,62 @@ describe('SDKToLogConverter', () => {
 
             expect((logMessage as any).requestId).toBe('req_123')
         })
+
+        it('should omit placeholder all-zero usage on streaming assistant messages', () => {
+            const sdkMessage: SDKAssistantMessage = {
+                type: 'assistant',
+                message: {
+                    role: 'assistant',
+                    model: 'claude-opus-5-6',
+                    content: [{ type: 'text', text: '你好' }],
+                    usage: {
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        cache_creation_input_tokens: 0,
+                        cache_read_input_tokens: 0,
+                    },
+                },
+            }
+
+            const logMessage = converter.convert(sdkMessage) as any
+
+            expect(logMessage?.type).toBe('assistant')
+            expect(logMessage?.message?.model).toBe('claude-opus-5-6')
+            expect(logMessage?.message?.usage).toBeUndefined()
+            // Does not mutate caller's SDK message
+            expect(sdkMessage.message.usage).toEqual({
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            })
+        })
+
+        it('should preserve non-zero usage on streaming assistant messages', () => {
+            const sdkMessage: SDKAssistantMessage = {
+                type: 'assistant',
+                message: {
+                    role: 'assistant',
+                    model: 'claude-opus-5-6',
+                    content: [{ type: 'text', text: '你好' }],
+                    usage: {
+                        input_tokens: 4,
+                        output_tokens: 12,
+                        cache_creation_input_tokens: 0,
+                        cache_read_input_tokens: 16384,
+                    },
+                },
+            }
+
+            const logMessage = converter.convert(sdkMessage) as any
+
+            expect(logMessage?.message?.usage).toEqual({
+                input_tokens: 4,
+                output_tokens: 12,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 16384,
+            })
+        })
     })
 
     describe('System messages', () => {
