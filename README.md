@@ -108,7 +108,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Tray residency, close-to-tray behavior, single-instance activation, clean plain-text native notifications with consistent app icons that reliably restore the app and open the corresponding session, and unified Dock/taskbar unread indicators
 - Native application menus, search and navigation shortcuts, optional launch at sign-in, and a global show/hide shortcut
 - Signed automatic updates are checked periodically and when the app regains focus, download quietly in the background, and wait for the user to install and restart
-- Desktop diagnostics, rotating local logs, WebKit storage maintenance, upload retry recovery, microphone/camera support, native context menus, reliable theme-isolated HTML preview windows, CSP-compatible code editing, system-browser external links, and restricted native capabilities
+- Desktop diagnostics, rotating local logs, WebKit storage maintenance, automatic macOS WKWebView recovery when WebContent terminates under memory pressure, upload retry recovery, microphone/camera support, native context menus, reliable theme-isolated HTML preview windows, CSP-compatible code editing, system-browser external links, and restricted native capabilities
 
 - Terminals open in a dedicated desktop window with a tab bar of their own, titled by the directory the shell is in
 - Terminals on this computer are reached directly through the local daemon rather than the server, so typing is immediate and an open terminal keeps working while the server is down, falling back to the server when the daemon can't be reached; a tab's tooltip adds "(direct)" when connected directly
@@ -292,7 +292,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Fixes for cursor skip, outbox race, message duplication/loss
 - Chat reducer no longer synthesizes out-of-order completed-permission messages
 - Message send hardened for flaky networks; draft restore is suppressed while a send is in flight
-- Session loading reliability: 60s message-fetch timeout, recovery from permanent load failure, refresh indicator across the entire retry loop, and chunked base64 encoding to avoid stack overflow on very large payloads
+- Session loading reliability: 60s message-fetch timeout, bounded incremental catch-up with tail-jump on large gaps, thinking-state reconciliation on resume, recovery from permanent load failure, refresh indicator across the entire retry loop, and chunked base64 encoding to avoid stack overflow on very large payloads
 - Persistent local message cache shows existing conversation history faster when reopening sessions
 - Session draft rewritten as a single source of truth — fewer cases of drafts vanishing or reappearing
 - The app picks up updates between store releases from Happy's server, checking at launch and each time it returns to the foreground; once one is downloaded, the inbox offers to restart into it from any screen
@@ -347,7 +347,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Compact list view is stored per platform, so the denser desktop list and the mobile list keep their own setting
 - A new session is no longer offered from a session shared with you
 - Assistant turns carry a timer above the reply — counting up while the turn runs and reading as a duration once it settles (hover on web, tap on native)
-- The conversation minimap marks AskUserQuestion calls and HTML previews, and keeps compaction summaries off the rail
+- The conversation minimap marks AskUserQuestion calls, HTML previews, and `send_file` deliverables with leading tool/attachment icons, keeps compaction summaries off the rail, smooths Safari scrolling via fixed-height virtualization, and auto-restores row hover and preview cards once scrolling settles
 - In-progress AskUserQuestion answers survive scrolling away, new messages, and reloads as drafts
 - Images opened by file-reading tools render as previews, and `preview_html` can read a document from a file path
 - Thinking and image placeholder rows are hidden, and "show thinking messages" now defaults to off for new users
@@ -427,7 +427,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Agents can show images and send files in the chat — an image opens full screen from its thumbnail, the viewer pages through pictures still loading, and a file arrives as a row you can open or download, kept for offline use
 - A pending AskUserQuestion opens in a panel docked over the composer, collapsible to a pill above it, with keyboard answering on web (digits pick options, arrows move and page, Enter advances or submits); answers from agents using Happy's MCP tool show up correctly, and `send_file` rows stay out of folded tool runs
 - The phone's bottom tabs gather Tools, Records & Stats and Integrations into one Workspace tab
-- Usage statistics are rebuilt from each agent's local logs on the machine in hourly buckets, so totals stay correct after reconnects and re-syncs; the agent filter scrolls horizontally
+- Usage statistics are rebuilt from each agent's local logs on the machine in hourly buckets, so totals stay correct after reconnects and re-syncs; the agent filter scrolls horizontally, and the usage view supports historical daily navigation, chart drill-down, viewport-fit 30-day charts, and silent cached refresh
 - Mermaid diagrams render offline, open full screen with zoom, and keep their size when you scroll back
 - Up to 20 images can be staged per message, and the iOS picker exports large selections without stalling
 - `file://` links and line-range anchors open the file at those lines, and links whose text contains brackets render correctly
@@ -448,7 +448,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Project settings: a per-project hub (from the session list, session info, new session screen or Settings) edits agent-native host files — Claude project memory, instruction and rule files, directory trust, local permissions, repo MCP and skills — and E2E-encrypted session defaults (default agent, MCP overrides, env vars) applied automatically to new sessions
 - Custom project display names synced across devices, with unified project naming everywhere
 - Idle session hibernation, seamless in-place CLI upgrades & in-place session revival: daemon-managed remote sessions hibernate after extended inactivity (controlled by a separate 90-minute idle hibernation toggle) to free memory down to 0 MB, stay listed with a green online dot (labeled "Online · Hibernated" in session info and hover cards) while waking transparently in place on new messages, scheduled runs, callbacks, or cross-session reads; hibernated, offline, and archived sessions can inspect git status, files, tool diffs, and tool outputs directly via the machine daemon without waking; upgrading a session's Happy CLI or resuming a disconnected/archived session restores it in place under the original session ID (including automatic Codex unarchive) while Duplicate continues to fork
-- `#` session mention autocomplete in chat, in-session `Cmd+F` / `Ctrl+F` floating find bar (searching loaded and archived messages with match highlighting and jump navigation), DND-bypassing inbox notices from agents (`happy notify`) with focused inbox display (hiding read notices and showing up to 5 unread inline plus a header bell badge), a dedicated Notification History screen (All / Unread / Read filters, pagination, mark all read, clear read, mark unread, confirmed delete, and live cross-device sync), plus one-click mark-all-read for unread sessions and scheduled tasks
+- `#` session mention autocomplete in chat, in-session `Cmd+F` / `Ctrl+F` floating find bar (searching loaded and archived messages with match highlighting and jump navigation), DND-bypassing inbox notices from agents (`happy notify`) anchored to session messages so opening a notice jumps straight to the linked message (with focus/reshow jump guards), focused inbox display (hiding read notices and showing up to 5 unread inline plus a header bell badge), a dedicated Notification History screen (All / Unread / Read filters, pagination, mark all read, clear read, mark unread, confirmed delete, and live cross-device sync), plus one-click mark-all-read context menus for unread sessions, inbox, and scheduled tasks
 - Enriched session hover cards with inline two-step archive confirmation and GPU-accelerated hover motion, status dots on collapsed project and machine group headers, experimental global daemon CLI auto-update toggle, and Chinese in-app changelog support
 
 ### CLI
@@ -510,6 +510,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Happy CLI v0.33.1 serves persisted tool diff details and tool outputs directly over the machine daemon for hibernated, offline, and archived sessions without waking them, hardens hibernation snapshot fidelity and archive/worktree lifecycle handling, and fixes Antigravity `/compact` turn state rendering
 - Happy CLI v0.34.0 adds `happy notify` for DND-bypassing inbox notices, `happy session mark-read/stop/archive` and `happy schedule` ops commands, an experimental global CLI auto-update coordinator, an independent idle-hibernation toggle, in-place revival for bound scheduled-task sessions, macOS keychain unlock and Spotlight app launching, and ACP bold-heading message chunk fixes
 - Happy CLI v0.35.1 syncs `modelMode` via session metadata and inherits the parent session's current model when spawning same-agent subsessions
+- Happy CLI v0.36.0 anchors `happy notify` inbox notices to session messages automatically (with optional `--message-id`, `--message-seq`, and `--message-local-id` flags) so opening a notice jumps straight to the linked message
 
 ### Bug Fixes & Stability
 - 255+ bug fixes: message sending reliability, session lifecycle, Markdown rendering, navigation, voice, DooTask, sharing
@@ -525,6 +526,7 @@ Happy Next is a major evolution of the original Happy. Here are the highlights:
 - Desktop software updater reads the current version from diagnostics
 - Mobile "all machines" project sorting matches the desktop machine order
 - Fixed iOS and Android push notification navigation (APNs `trigger.payload` extraction and Android OEM notification taps) so tapping a session or notice notification opens the target directly
+- Broad Web/Safari and Android performance optimizations (patching `react-native-unistyles` web DOM/Fiber retention, smoother session list and native tab rendering, and eliminating Android push retry storms), plus hiding CLI upgrade prompts on hibernated sessions
 
 ### UI & Polish
 - Native platform-feel mobile UX: iOS / Android use the platform-native bottom tab bar and native header on home, chat, and inbox screens

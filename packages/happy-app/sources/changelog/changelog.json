@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": 58,
+      "date": "2026-12-30",
+      "summary": "Happy Next v2.46.0 — Notice-to-message jumps, historical daily usage, and major cross-platform performance gains.",
+      "changes": [
+        "Notice message anchoring: opening an inbox notice jumps straight to the linked message inside its session",
+        "Historical daily usage: browse past days in Usage with viewport-fit 30-day charts and silent cached refresh",
+        "Conversation minimap polish: smoother Safari scrolling with icons for files, previews, and questions plus auto-restored hover",
+        "Quick mark-all-read: right-click inbox and scheduled task entries to mark unread items read at once",
+        "Cross-platform speed & reliability: smoother Web/Safari and Android scrolling, macOS WebView recovery, and resilient message sync",
+        "CLI: Happy CLI v0.36.0"
+      ],
+      "rawMarkdown": "## Version 58 - 2026-12-30\n\n\nHappy Next v2.46.0 — Notice-to-message jumps, historical daily usage, and major cross-platform performance gains.\n\n- Notice message anchoring: opening an inbox notice jumps straight to the linked message inside its session\n- Historical daily usage: browse past days in Usage with viewport-fit 30-day charts and silent cached refresh\n- Conversation minimap polish: smoother Safari scrolling with icons for files, previews, and questions plus auto-restored hover\n- Quick mark-all-read: right-click inbox and scheduled task entries to mark unread items read at once\n- Cross-platform speed & reliability: smoother Web/Safari and Android scrolling, macOS WebView recovery, and resilient message sync\n- CLI: Happy CLI v0.36.0"
+    },
+    {
       "version": 57,
       "date": "2026-12-29",
       "summary": "Happy Next v2.45.0 — Cleaner inbox notices, dedicated notification history, and reliable subsession model inheritance.",
@@ -904,5 +918,5 @@
       "rawMarkdown": "## Version 1 - 2025-05-12\n\n\nWelcome to Happy - your secure, encrypted mobile companion for Claude Code. This inaugural release establishes the foundation for private, powerful AI interactions on the go.\n\n- Implemented end-to-end encrypted session management ensuring complete privacy\n- Integrated intelligent voice assistant with natural conversation capabilities\n- Added experimental file manager with syntax highlighting and tree navigation\n- Built seamless real-time synchronization across all your devices\n- Established native support for iOS, Android, and responsive web interfaces"
     }
   ],
-  "latestVersion": 57
+  "latestVersion": 58
 }

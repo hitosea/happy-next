@@ -1,5 +1,16 @@
 # Changelog
 
+## Version 58 - 2026-12-30
+
+Happy Next v2.46.0 — Notice-to-message jumps, historical daily usage, and major cross-platform performance gains.
+
+- Notice message anchoring: opening an inbox notice jumps straight to the linked message inside its session
+- Historical daily usage: browse past days in Usage with viewport-fit 30-day charts and silent cached refresh
+- Conversation minimap polish: smoother Safari scrolling with icons for files, previews, and questions plus auto-restored hover
+- Quick mark-all-read: right-click inbox and scheduled task entries to mark unread items read at once
+- Cross-platform speed & reliability: smoother Web/Safari and Android scrolling, macOS WebView recovery, and resilient message sync
+- CLI: Happy CLI v0.36.0
+
 ## Version 57 - 2026-12-29
 
 Happy Next v2.45.0 — Cleaner inbox notices, dedicated notification history, and reliable subsession model inheritance.
