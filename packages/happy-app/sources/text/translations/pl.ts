@@ -179,6 +179,8 @@ export const pl: TranslationStructure = {
         notifications: 'Powiadomienia',
         notificationHistory: 'Historia powiadomień',
         markAllRead: 'Oznacz wszystkie jako przeczytane',
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Oznaczono 1 powiadomienie jako przeczytane' : `Oznaczono ${count} powiadomień jako przeczytane`,
         clearReadNotifications: 'Wyczyść przeczytane',
         clearReadNotificationsConfirm: 'Czy na pewno chcesz usunąć wszystkie przeczytane powiadomienia?',
         filterAll: 'Wszystkie',

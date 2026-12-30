@@ -168,6 +168,8 @@ export const it: TranslationStructure = {
         notifications: 'Notifiche',
         notificationHistory: 'Cronologia notifiche',
         markAllRead: 'Segna tutte come lette',
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 notifica segnata come letta' : `${count} notifiche segnate come lette`,
         clearReadNotifications: 'Cancella lette',
         clearReadNotificationsConfirm: 'Sei sicuro di voler eliminare tutte le notifiche lette?',
         filterAll: 'Tutte',

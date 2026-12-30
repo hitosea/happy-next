@@ -177,6 +177,7 @@ export const ru: TranslationStructure = {
         notifications: 'Уведомления',
         notificationHistory: 'История уведомлений',
         markAllRead: 'Прочитать все',
+        markedAllRead: ({ count }: { count: number }) => `Уведомлений отмечено как прочитанные: ${count}`,
         clearReadNotifications: 'Очистить прочитанные',
         clearReadNotificationsConfirm: 'Вы уверены, что хотите удалить все прочитанные уведомления?',
         filterAll: 'Все',

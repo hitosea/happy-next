@@ -125,7 +125,8 @@ import { buildAppendSystemPrompt } from './prompt/systemPrompt';
 import { getDootaskFromServer } from './dootask/api';
 import type { SessionEncryption } from './encryption/sessionEncryption';
 import { getFriendsList, getUserProfile } from './apiFriends';
-import { fetchFeed } from './apiFeed';
+import { fetchFeed, markAllNoticesRead as apiMarkAllNoticesRead } from './apiFeed';
+import { isUnreadNotice } from '@/utils/inboxFeed';
 import { FeedItem } from './feedTypes';
 import { UserProfile } from './friendTypes';
 import { getClaudeContextWindowOptions, resolveModelSelectionForFlavor, type MessageAttachment } from 'happy-wire';
@@ -3165,6 +3166,21 @@ class Sync {
         });
         storage.getState().applyFeedItems(response.items, response.hasMore);
         return response.hasMore;
+    }
+
+    public markAllNoticesRead = (): number => {
+        const unreadNoticeIds = storage.getState().feedItems
+            .filter(isUnreadNotice)
+            .map((item) => item.id);
+        if (unreadNoticeIds.length === 0) return 0;
+
+        storage.getState().markAllNoticesRead();
+        if (this.credentials) {
+            void apiMarkAllNoticesRead(this.credentials, unreadNoticeIds).catch((error) => {
+                console.error('Failed to mark all notices as read:', error);
+            });
+        }
+        return unreadNoticeIds.length;
     }
 
     public getCredentials() {

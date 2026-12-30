@@ -20,7 +20,14 @@ import { useDootaskProfile, useProfile } from '@/sync/storage';
 import { getDesktopPlatform } from '@/desktop/desktopWindowUtils';
 import { useSessionListScope } from '@/hooks/useSessionListScope';
 import type { SessionListSelection, SessionMachineGroup } from './sessionListScope';
-import { getUnreadSessionIdsForSelection, markScopeReadWithFeedback } from '@/hooks/useMarkAllRead';
+import {
+    getUnreadSessionIdsForSelection,
+    hasUnreadInboxItems,
+    hasUnreadScheduledTasks,
+    markAllInboxReadWithFeedback,
+    markAllScheduledTasksReadWithFeedback,
+    markScopeReadWithFeedback,
+} from '@/hooks/useMarkAllRead';
 import { useOpenTerminal } from '@/hooks/useOpenTerminal';
 import { WorkbenchPanelButtons } from './WorkbenchPanelButtons';
 import { mergeMachineOrder } from '@/utils/machineOrder';
@@ -194,6 +201,10 @@ const SidebarMachineRail = React.memo(({
             onOpenTerminal={handleOpenTerminal}
             hasUnreadInSelection={hasUnreadInSelection}
             onMarkScopeRead={handleMarkScopeRead}
+            hasUnreadInbox={hasUnreadInboxItems}
+            onMarkInboxRead={markAllInboxReadWithFeedback}
+            hasUnreadScheduledTasks={hasUnreadScheduledTasks}
+            onMarkScheduledTasksRead={markAllScheduledTasksReadWithFeedback}
             hideIdleMachines={hideIdleMachines}
             onHideIdleMachinesChange={setHideIdleMachines}
             onReorderMachines={handleReorderMachines}

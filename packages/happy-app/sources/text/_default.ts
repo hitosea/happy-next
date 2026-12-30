@@ -168,6 +168,8 @@ export const en = {
         notifications: 'Notifications',
         notificationHistory: 'Notification History',
         markAllRead: 'Mark All Read',
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? 'Marked 1 notification as read' : `Marked ${count} notifications as read`,
         clearReadNotifications: 'Clear Read',
         clearReadNotificationsConfirm: 'Are you sure you want to delete all read notifications?',
         filterAll: 'All',

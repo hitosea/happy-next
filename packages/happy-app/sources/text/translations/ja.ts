@@ -169,6 +169,7 @@ export const ja: TranslationStructure = {
         notifications: '通知',
         notificationHistory: '通知履歴',
         markAllRead: 'すべて既読',
+        markedAllRead: ({ count }: { count: number }) => `${count}件の通知を既読にしました`,
         clearReadNotifications: '既読をクリア',
         clearReadNotificationsConfirm: '既読の通知をすべて削除してもよろしいですか？',
         filterAll: 'すべて',

@@ -168,6 +168,7 @@ export const zhHans: TranslationStructure = {
         notifications: '通知',
         notificationHistory: '历史通知',
         markAllRead: '全部已读',
+        markedAllRead: ({ count }: { count: number }) => `已将 ${count} 条通知标为已读`,
         clearReadNotifications: '清空已读',
         clearReadNotificationsConfirm: '确定要删除所有已读通知吗？',
         filterAll: '全部',

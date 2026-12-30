@@ -4,9 +4,46 @@ import { sessionLastViewedAt, sync } from '@/sync/sync';
 import { t } from '@/text';
 import { hapticsLight } from '@/components/haptics';
 import { showToast } from '@/components/Toast';
+import { hasUnreadChangelogSnapshot, markChangelogAsRead } from '@/hooks/useChangelog';
 import type { SessionListScope } from '@/hooks/useSessionListScope';
 import type { SessionListSelection } from '@/components/sessionListScope';
+import { isUnreadNotice } from '@/utils/inboxFeed';
 import { collectUnreadSessionIds, getSessionsForSelection } from '@/utils/markAllRead';
+import { getUnreadScheduledTasks } from '@/utils/scheduledTaskDot';
+
+/**
+ * Whether any inbox notification (unread notice or unread changelog entry) can be marked as read.
+ */
+export function hasUnreadInboxItems(): boolean {
+    if (hasUnreadChangelogSnapshot()) return true;
+    return storage.getState().feedItems.some(isUnreadNotice);
+}
+
+/**
+ * Marks all unread inbox notices (local immediate + server batch sync) and any unread changelog
+ * entry as read, displaying toast feedback when at least one item was dismissed.
+ */
+export function markAllInboxReadWithFeedback(): number {
+    const noticeCount = sync.markAllNoticesRead();
+    const changelogMarked = markChangelogAsRead();
+    const count = noticeCount + (changelogMarked ? 1 : 0);
+    if (count > 0) {
+        hapticsLight();
+        showToast(t('inbox.markedAllRead', { count }));
+    }
+    return count;
+}
+
+/**
+ * Whether any scheduled task currently has a dismissible unread indicator.
+ */
+export function hasUnreadScheduledTasks(): boolean {
+    const state = storage.getState();
+    if ((state.scheduledTasksSummary?.unreadCount ?? 0) > 0) {
+        return true;
+    }
+    return getUnreadScheduledTasks(state.scheduledTasks, state.scheduledTaskLastViewedAt).length > 0;
+}
 
 /**
  * Marks all unread scheduled tasks as viewed (local immediate + server batch sync)

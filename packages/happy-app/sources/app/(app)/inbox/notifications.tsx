@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFeedHasMore, useFeedItems, useFeedLoaded, storage } from '@/sync/storage';
 import { useAuth } from '@/auth/AuthContext';
-import { deleteReadNotices, markAllNoticesRead } from '@/sync/apiFeed';
+import { deleteReadNotices } from '@/sync/apiFeed';
 import { sync } from '@/sync/sync';
 import { FeedItemCard } from '@/components/FeedItemCard';
 import { Text } from '@/components/StyledText';
@@ -84,12 +84,8 @@ export default React.memo(function NotificationHistoryPage() {
     }, [loadingMore, feedHasMore]);
 
     const handleMarkAllRead = React.useCallback(() => {
-        if (unreadNoticeIds.length === 0) return;
-        storage.getState().markAllNoticesRead();
-        if (credentials) {
-            markAllNoticesRead(credentials, unreadNoticeIds).catch(console.error);
-        }
-    }, [unreadNoticeIds, credentials]);
+        sync.markAllNoticesRead();
+    }, []);
 
     const handleClearRead = React.useCallback(async () => {
         if (readNoticeIds.length === 0) return;

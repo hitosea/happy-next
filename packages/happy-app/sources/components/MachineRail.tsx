@@ -175,6 +175,10 @@ export const MachineRail = React.memo(({
     onOpenTerminal,
     hasUnreadInSelection,
     onMarkScopeRead,
+    hasUnreadInbox,
+    onMarkInboxRead,
+    hasUnreadScheduledTasks,
+    onMarkScheduledTasksRead,
     hideIdleMachines,
     onHideIdleMachinesChange,
     onReorderMachines,
@@ -210,6 +214,10 @@ export const MachineRail = React.memo(({
     onOpenTerminal: (machineId: string) => void;
     hasUnreadInSelection: (selection: SessionListSelection) => boolean;
     onMarkScopeRead: (selection: SessionListSelection) => void;
+    hasUnreadInbox?: () => boolean;
+    onMarkInboxRead?: () => void;
+    hasUnreadScheduledTasks?: () => boolean;
+    onMarkScheduledTasksRead?: () => void;
     hideIdleMachines: boolean;
     onHideIdleMachinesChange: (hide: boolean) => void;
     // The machines on the rail in the order they were dragged into.
@@ -292,9 +300,14 @@ export const MachineRail = React.memo(({
         { label: t('sessionScope.machineDetails'), icon: 'information-circle-outline', startsSection: true, onPress: () => onMachineDetails(group.id) },
         ...reorderItem,
     ]));
-    const openScopeMenu = (target: SessionListSelection) => (event: ContextMenuEvent) => setMenu(menuAt(event, [
-        { label: t('sessionScope.markAllRead'), icon: 'checkmark-done-outline', disabled: !hasUnreadInSelection(target), onPress: () => onMarkScopeRead(target) },
+    const openMarkAllReadMenu = (label: string, hasUnread: () => boolean, onMarkRead: () => void) => (event: ContextMenuEvent) => setMenu(menuAt(event, [
+        { label, icon: 'checkmark-done-outline', disabled: !hasUnread(), onPress: onMarkRead },
     ]));
+    const openScopeMenu = (target: SessionListSelection) => openMarkAllReadMenu(
+        t('sessionScope.markAllRead'),
+        () => hasUnreadInSelection(target),
+        () => onMarkScopeRead(target),
+    );
     // Anywhere in the machine list outside a machine button: the items name what they will do next.
     const openRailMenu = (event: ContextMenuEvent) => setMenu(menuAt(event, [
         hideIdleMachines
@@ -404,6 +417,9 @@ export const MachineRail = React.memo(({
                             : undefined}
                         plain
                         onPress={onInbox}
+                        onContextMenu={Platform.OS === 'web' && onMarkInboxRead
+                            ? openMarkAllReadMenu(t('sessionScope.markAllRead'), () => !!hasUnreadInbox?.(), onMarkInboxRead)
+                            : undefined}
                     >
                         <InboxIcon size={20} color={toolIconColor(!!inboxActive)} />
                     </RailButton>
@@ -417,6 +433,9 @@ export const MachineRail = React.memo(({
                             : undefined}
                         plain
                         onPress={onScheduledTasks}
+                        onContextMenu={Platform.OS === 'web' && onMarkScheduledTasksRead
+                            ? openMarkAllReadMenu(t('scheduledTasks.markAllRead'), () => !!hasUnreadScheduledTasks?.(), onMarkScheduledTasksRead)
+                            : undefined}
                     >
                         <AlarmIcon size={20} color={toolIconColor(!!scheduledTasksActive)} />
                     </RailButton>

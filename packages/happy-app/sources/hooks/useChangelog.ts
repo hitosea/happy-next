@@ -36,17 +36,26 @@ function getSnapshot() {
     return snapshot;
 }
 
+export function hasUnreadChangelogSnapshot(): boolean {
+    return snapshot;
+}
+
+export function markChangelogAsRead(): boolean {
+    const latestVersion = getLatestVersion();
+    if (!snapshot || latestVersion <= 0) return false;
+    setLastViewedVersion(latestVersion);
+    snapshot = false;
+    listeners.forEach(l => l());
+    return true;
+}
+
 export function useChangelog() {
     const latestVersion = getLatestVersion();
     const hasUnread = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
     const markAsRead = useCallback(() => {
-        if (latestVersion > 0) {
-            setLastViewedVersion(latestVersion);
-            snapshot = false;
-            listeners.forEach(l => l());
-        }
-    }, [latestVersion]);
+        markChangelogAsRead();
+    }, []);
 
     return {
         hasUnread,

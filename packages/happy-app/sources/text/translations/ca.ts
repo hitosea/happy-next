@@ -168,6 +168,8 @@ export const ca: TranslationStructure = {
         notifications: 'Notificacions',
         notificationHistory: 'Historial de notificacions',
         markAllRead: 'Marca-ho tot com a llegit',
+        markedAllRead: ({ count }: { count: number }) =>
+            count === 1 ? '1 notificació marcada com a llegida' : `${count} notificacions marcades com a llegides`,
         clearReadNotifications: 'Esborra les llegides',
         clearReadNotificationsConfirm: 'Segur que vols eliminar totes les notificacions llegides?',
         filterAll: 'Totes',
