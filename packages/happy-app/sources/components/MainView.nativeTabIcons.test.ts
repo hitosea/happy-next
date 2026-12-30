@@ -14,7 +14,8 @@ describe('MainView native tab icons', () => {
         const source = readFileSync(join(__dirname, 'MainView.tsx'), 'utf8');
         expect(source).toContain("key={nativeTabRoutes.map((route) => route.key).join(':')}");
         expect(source).toContain('nativeTabRoutes.findIndex(r => r.key === activeTab)');
-        expect(source).toContain('navigationState={{ index: nativeActiveIndex, routes: nativeTabRoutes }}');
+        expect(source).toContain('({ index: nativeActiveIndex, routes: nativeTabRoutes })');
+        expect(source).toContain('navigationState={nativeNavigationState}');
         expect(source).not.toContain('<TabView key={activeTab}');
     });
 });

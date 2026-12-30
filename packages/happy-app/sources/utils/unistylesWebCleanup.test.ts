@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -28,8 +28,10 @@ describe('react-native-unistyles web DOM cleanup patch', () => {
     const originalHTMLElement = globalThis.HTMLElement;
 
     let domMatches = false;
+    let servicesMod: any;
+    let createUnistylesRef: any;
 
-    beforeEach(() => {
+    const installFakeDom = () => {
         domMatches = false;
         (globalThis as any).window = {
             matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
@@ -47,19 +49,29 @@ describe('react-native-unistyles web DOM cleanup patch', () => {
             head: { appendChild: vi.fn() },
             documentElement: { style: {} },
         };
+    };
+
+    beforeAll(async () => {
+        installFakeDom();
+        servicesMod = await import(path.join(unistylesRoot, 'lib/module/web/services.js'));
+        ({ createUnistylesRef } = await import(path.join(unistylesRoot, 'lib/module/web/utils/createUnistylesRef.js')));
+    }, 60_000);
+
+    beforeEach(() => {
+        installFakeDom();
     });
 
     afterEach(() => {
-        (globalThis as any).window = originalWindow;
-        (globalThis as any).document = originalDocument;
-        (globalThis as any).HTMLElement = originalHTMLElement;
         vi.restoreAllMocks();
     });
 
-    it('removes detached HTMLElements and empty hash entries on unmount and node swap via createUnistylesRef', async () => {
-        const servicesMod = await import(path.join(unistylesRoot, 'lib/module/web/services.js'));
-        const { createUnistylesRef } = await import(path.join(unistylesRoot, 'lib/module/web/utils/createUnistylesRef.js'));
+    afterAll(() => {
+        (globalThis as any).window = originalWindow;
+        (globalThis as any).document = originalDocument;
+        (globalThis as any).HTMLElement = originalHTMLElement;
+    });
 
+    it('removes detached HTMLElements and empty hash entries on unmount and node swap via createUnistylesRef', async () => {
         const { registry, shadowRegistry } = servicesMod.services;
         registry.stylesCounter.clear();
         registry.stylesCache.clear();
@@ -100,9 +112,6 @@ describe('react-native-unistyles web DOM cleanup patch', () => {
     });
 
     it('keeps active CSS when another element re-registers the same hash before microtask flush', async () => {
-        const servicesMod = await import(path.join(unistylesRoot, 'lib/module/web/services.js'));
-        const { createUnistylesRef } = await import(path.join(unistylesRoot, 'lib/module/web/utils/createUnistylesRef.js'));
-
         const { registry, shadowRegistry } = servicesMod.services;
         registry.stylesCounter.clear();
         registry.stylesCache.clear();
