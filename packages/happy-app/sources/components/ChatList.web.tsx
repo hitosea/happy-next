@@ -12,7 +12,7 @@ import { MessageView } from './MessageView';
 import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
-import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
+import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, SentFilesMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, toSentFilesMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
 import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessageInChatList, shouldHideMessageInMinimap, type LandmarkRow } from './chatListVisibility';
 import { foldedLineKeepsRow, type TurnFoldControl } from './turnFold';
@@ -789,10 +789,19 @@ const ChatListInternal = React.memo((props: {
             .reverse();
     }, [listedMessages]);
 
+    // `send_file` calls that delivered files/images to the user, in the same ascending order.
+    const loadedSentFilesMessages = React.useMemo<MinimapMessage[]>(() => {
+        return listedMessages
+            .filter(isSentFilesToolCall)
+            .map(toSentFilesMessage)
+            .filter((message): message is SentFilesMessage => message !== null)
+            .reverse();
+    }, [listedMessages]);
+
     // Merge offline-cached landmarks with the loaded ones so the minimap can show prompts,
-    // questions and previews that live in the persistent cache but haven't been paged into the list
-    // yet. Loaded messages win on id (they carry an accurate scroll position); rows the rail leaves
-    // out (see shouldHideMessageInMinimap) are dropped from both sources.
+    // questions, previews and sent files that live in the persistent cache but haven't been paged
+    // into the list yet. Loaded messages win on id (they carry an accurate scroll position); rows
+    // the rail leaves out (see shouldHideMessageInMinimap) are dropped from both sources.
     const minimapItems = React.useMemo<ConversationMinimapItem[]>(() => {
         // Loaded messages always win (they carry the store's id → accurate scroll position + active
         // highlight). A cached entry is dropped if a loaded message matches it by EITHER seq OR
@@ -806,6 +815,7 @@ const ChatListInternal = React.memo((props: {
             ...loadedUserMessages.map((item) => item.message),
             ...loadedQuestionMessages,
             ...loadedPreviewMessages,
+            ...loadedSentFilesMessages,
         ]) {
             if (shouldHideMessageInMinimap(loaded)) continue;
             merged.push(loaded);
@@ -824,7 +834,7 @@ const ChatListInternal = React.memo((props: {
         return merged
             .sort((a, b) => a.createdAt - b.createdAt || (a.seq ?? 0) - (b.seq ?? 0))
             .map((message) => ({ message }));
-    }, [props.minimapCachedUserMessages, loadedUserMessages, loadedQuestionMessages, loadedPreviewMessages]);
+    }, [props.minimapCachedUserMessages, loadedUserMessages, loadedQuestionMessages, loadedPreviewMessages, loadedSentFilesMessages]);
     // Landmark rows in the list's own order — newest first — carrying the index each has there. Only a
     // row the rail draws a mark for counts, so the landmark the rail is told to light is always one it
     // has; the rail's current landmark is read off these and the rows on screen, see `currentLandmark`.

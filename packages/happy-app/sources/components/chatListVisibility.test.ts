@@ -290,14 +290,15 @@ describe('foldMustKeepMessage', () => {
         expect(foldMustKeepMessage(toolCall('mcp__happy__preview_html'))).toBe(true);
     });
 
-    it('keeps a send_file call that handed files over, which reads as part of the reply', () => {
+    it('keeps a send_file call that handed files over and marks it as a minimap landmark', () => {
         const file = { path: '/tmp/report.pdf', name: 'report.pdf', size: 10, mimeType: 'application/pdf', version: 'v1' };
         const sent = { ...toolCall('mcp__happy__send_file'), tool: { ...toolCall('mcp__happy__send_file').tool, input: { files: [{ path: file.path }], _files: [file] } } };
         expect(isSentFilesRow(sent)).toBe(true);
         expect(foldMustKeepMessage(sent)).toBe(true);
-        expect(isMinimapLandmarkRow(sent)).toBe(false);
+        expect(isMinimapLandmarkRow(sent)).toBe(true);
         // Nothing granted: the call shows as an ordinary tool row and folds with the rest
         expect(foldMustKeepMessage(toolCall('mcp__happy__send_file'))).toBe(false);
+        expect(isMinimapLandmarkRow(toolCall('mcp__happy__send_file'))).toBe(false);
     });
 
     it('keeps a call still waiting on a permission, which is not a landmark', () => {

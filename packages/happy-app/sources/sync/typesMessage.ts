@@ -1,3 +1,4 @@
+import { getSendFileSharedFiles, isSendFileToolName, showsAsImage } from 'happy-wire';
 import { AgentEvent, ImageContent } from "./typesRaw";
 import { MessageMeta } from "./typesMessageMeta";
 
@@ -123,6 +124,19 @@ export type PreviewHtmlMessage = {
 };
 
 /**
+ * A conversation-minimap view of a `send_file` call that delivered files/images to the user.
+ * Keeps only lightweight file names and image flags for list rows and hover previews.
+ */
+export type SentFilesMessage = {
+    kind: 'sent-files';
+    id: string;
+    localId: string | null;
+    createdAt: number;
+    seq?: number | null;
+    files: Array<{ name: string; mimeType?: string; isImage: boolean }>;
+};
+
+/**
  * Everything the conversation minimap can place a marker for.
  *
  * A plan proposal is deliberately not one of them. The card is a request like any other — the reader
@@ -130,7 +144,7 @@ export type PreviewHtmlMessage = {
  * the row is a step like any other, which the fold takes with the rest of the process. A mark for it
  * would outlive the card it points at. The plan itself goes on living in the tool call, in the list.
  */
-export type MinimapMessage = UserTextMessage | AskUserQuestionMessage | PreviewHtmlMessage;
+export type MinimapMessage = UserTextMessage | AskUserQuestionMessage | PreviewHtmlMessage | SentFilesMessage;
 
 /** What a jump in the message list needs to find its row: a minimap marker, or a search hit. */
 export type MessageJumpTarget = { id: string; seq?: number | null; localId?: string | null };
@@ -149,9 +163,16 @@ export function normalizePreviewHtmlToolName(name: string): string {
     return name.replace(/__/g, ':').replace(/^mcp:/, '').replace(/^happy:/, '');
 }
 
-/** True for the `preview_html` call itself — the other tool call the minimap marks. */
+/** True for the `preview_html` call itself — a tool call the minimap marks. */
 export function isPreviewHtmlToolCall(message: Message): message is ToolCallMessage {
     return message.kind === 'tool-call' && normalizePreviewHtmlToolName(message.tool.name) === PREVIEW_HTML_TOOL;
+}
+
+/** True for a `send_file` call that actually shared files with the user. */
+export function isSentFilesToolCall(message: Message): message is ToolCallMessage {
+    return message.kind === 'tool-call'
+        && isSendFileToolName(message.tool.name)
+        && getSendFileSharedFiles(message.tool.input).length > 0;
 }
 
 /** The inline card a `preview_html` call renders: the document, plus the title shown above it. */
@@ -284,6 +305,41 @@ export function toPreviewHtmlMessage(message: ToolCallMessage): PreviewHtmlMessa
         seq: message.seq,
         input: message.tool.input,
         completed: message.tool.state === 'completed',
+    });
+}
+
+/** Build the minimap view of a `send_file` call from its parts (shared by loaded list and offline cache). */
+export function buildSentFilesMessage(fields: {
+    id: string;
+    localId: string | null;
+    createdAt: number;
+    seq?: number | null;
+    input: unknown;
+}): SentFilesMessage | null {
+    const shared = getSendFileSharedFiles(fields.input);
+    if (shared.length === 0) return null;
+    return {
+        kind: 'sent-files',
+        id: fields.id,
+        localId: fields.localId,
+        createdAt: fields.createdAt,
+        seq: fields.seq,
+        files: shared.map((file) => ({
+            name: file.name,
+            ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+            isImage: showsAsImage(file) || Boolean(file.mimeType?.startsWith('image/')),
+        })),
+    };
+}
+
+/** Minimap view of a loaded `send_file` tool-call message. */
+export function toSentFilesMessage(message: ToolCallMessage): SentFilesMessage | null {
+    return buildSentFilesMessage({
+        id: message.id,
+        localId: message.localId,
+        createdAt: message.createdAt,
+        seq: message.seq,
+        input: message.tool.input,
     });
 }
 

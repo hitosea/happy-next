@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
     AgentTextMessage,
     buildPreviewHtmlMessage,
+    buildSentFilesMessage,
     isPreviewHtmlToolCall,
+    isSentFilesToolCall,
     normalizePreviewHtmlToolName,
     readPreviewHtmlCard,
     toPreviewHtmlMessage,
+    toSentFilesMessage,
     ToolCallMessage,
 } from './typesMessage';
 
@@ -122,5 +125,53 @@ describe('toPreviewHtmlMessage', () => {
     it('returns null while the call runs or has failed', () => {
         expect(toPreviewHtmlMessage(toolCallMessage({ state: 'running' }))).toBeNull();
         expect(toPreviewHtmlMessage(toolCallMessage({ state: 'error' }))).toBeNull();
+    });
+});
+
+describe('send_file minimap landmarks', () => {
+    const pdfFile = { path: '/tmp/report.pdf', name: 'report.pdf', size: 1024, mimeType: 'application/pdf', version: 'v1' };
+    const pngFile = { path: '/tmp/shot.png', name: 'shot.png', size: 2048, mimeType: 'image/png', version: 'v1' };
+
+    it('matches send_file tool calls only when shared files are present', () => {
+        const withFiles = toolCallMessage({
+            name: 'mcp__happy__send_file',
+            input: { files: [{ path: pdfFile.path }], _files: [pdfFile, pngFile] },
+        });
+        const empty = toolCallMessage({
+            name: 'mcp__happy__send_file',
+            input: { files: [] },
+        });
+        expect(isSentFilesToolCall(withFiles)).toBe(true);
+        expect(isSentFilesToolCall(empty)).toBe(false);
+        expect(isSentFilesToolCall(toolCallMessage())).toBe(false);
+    });
+
+    it('builds lightweight SentFilesMessage with image flags', () => {
+        const built = buildSentFilesMessage({
+            id: 'm2',
+            localId: 'l2',
+            createdAt: 1700000001000,
+            seq: 15,
+            input: { files: [{ path: pdfFile.path }, { path: pngFile.path }], _files: [pdfFile, pngFile] },
+        });
+        expect(built).toEqual({
+            kind: 'sent-files',
+            id: 'm2',
+            localId: 'l2',
+            createdAt: 1700000001000,
+            seq: 15,
+            files: [
+                { name: 'report.pdf', mimeType: 'application/pdf', isImage: false },
+                { name: 'shot.png', mimeType: 'image/png', isImage: true },
+            ],
+        });
+
+        const msg = toolCallMessage({
+            name: 'mcp__happy__send_file',
+            input: { files: [{ path: pngFile.path }], _files: [pngFile] },
+        });
+        expect(toSentFilesMessage(msg)?.files).toEqual([
+            { name: 'shot.png', mimeType: 'image/png', isImage: true },
+        ]);
     });
 });

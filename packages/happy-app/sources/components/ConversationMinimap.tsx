@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Animated, Easing, Platform, Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { MinimapMessage } from '@/sync/typesMessage';
 import {
@@ -90,67 +90,71 @@ function ensureMinimapHiddenCardStyle() {
     if (minimapHiddenCardStyleInjected || typeof document === 'undefined') return;
     minimapHiddenCardStyleInjected = true;
     const style = document.createElement('style');
-    style.textContent = '[data-minimap-card-hidden="true"], [data-minimap-card-hidden="true"] * { pointer-events: none !important; }';
+    style.textContent = [
+        '[data-minimap-card-hidden="true"], [data-minimap-card-hidden="true"] * { pointer-events: none !important; }',
+        '[data-minimap-card-layer="true"] { will-change: opacity, transform; transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }',
+    ].join('\n');
     document.head.appendChild(style);
 }
 
 /**
- * The hover card's entrance and exit: a fade rather than a pop. The layer mounts on first show and
- * then stays, so coming back only reverses the fade instead of rebuilding the card.
+ * The hover card's entrance and exit: a pure GPU-composited CSS fade/slide rather than JS
+ * `Animated.timing(..., { useNativeDriver: false })`. The layer mounts on first show and then
+ * stays, so coming back only reverses the CSS transition instead of rebuilding the card.
  */
-function HoverCardLayer({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+const HoverCardLayer = React.memo(function HoverCardLayer({ visible, children }: { visible: boolean; children: React.ReactNode }) {
     ensureMinimapHiddenCardStyle();
-    const progress = React.useRef(new Animated.Value(0)).current;
     // Once shown, the card stays mounted and only fades: building every row again on each hover is
     // what made the card stutter in, and a hidden card costs nothing while nothing about it changes.
     const [mounted, setMounted] = React.useState(visible);
     // Once the fade-out finishes, `visibility: hidden` takes the whole subtree out of painting and
     // hit-testing while preserving its layout and scroll measurements for the next hover.
     const [renderedVisible, setRenderedVisible] = React.useState(visible);
+    // Start faded out on first mount so the initial entrance smoothly transitions in.
+    const [shown, setShown] = React.useState(false);
 
     React.useEffect(() => {
         if (visible) {
             setMounted(true);
             setRenderedVisible(true);
-            Animated.timing(progress, {
-                toValue: 1,
-                duration: 150,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: false,
-            }).start();
-            return;
+            const raf = typeof requestAnimationFrame === 'function'
+                ? requestAnimationFrame(() => setShown(true))
+                : null;
+            if (raf === null) setShown(true);
+            return () => {
+                if (raf !== null) cancelAnimationFrame(raf);
+            };
         }
-        Animated.timing(progress, {
-            toValue: 0,
-            duration: 120,
-            easing: Easing.in(Easing.cubic),
-            useNativeDriver: false,
-        }).start(({ finished }) => {
-            if (finished) {
-                setRenderedVisible(false);
-            }
-        });
-    }, [visible, progress]);
+        setShown(false);
+        const timer = setTimeout(() => {
+            setRenderedVisible(false);
+        }, 150);
+        return () => clearTimeout(timer);
+    }, [visible]);
 
     if (!mounted) {
         return null;
     }
 
     return (
-        <Animated.View
+        <View
             pointerEvents={visible ? 'auto' : 'none'}
             aria-hidden={!visible}
-            {...({ dataSet: visible ? undefined : { minimapCardHidden: 'true' } } as any)}
+            {...({
+                dataSet: visible
+                    ? { minimapCardLayer: 'true' }
+                    : { minimapCardLayer: 'true', minimapCardHidden: 'true' },
+            } as any)}
             style={{
-                opacity: progress,
+                opacity: shown ? 1 : 0,
                 visibility: renderedVisible ? 'visible' : 'hidden',
-                transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
+                transform: shown ? 'translate3d(0px, 0px, 0px)' : 'translate3d(12px, 0px, 0px)',
             } as any}
         >
             {children}
-        </Animated.View>
+        </View>
     );
-}
+});
 
 // Memoized: the session view around it re-renders on every keystroke in the composer.
 export const ConversationMinimap = React.memo(function ConversationMinimap(props: ConversationMinimapProps) {
@@ -280,6 +284,10 @@ function WebMinimap(props: ConversationMinimapProps) {
     frozenAnchorIdRef.current = props.userMessages[visibleWindow.start]?.message.id ?? null;
 
     const railHitWidth = cardVisible ? HIT_WIDTH_BESIDE_CARD : HIT_WIDTH_AT_REST;
+    const cardHoverHandlers = React.useMemo(
+        () => ({ onMouseEnter: cancelHide, onMouseLeave: scheduleHide }),
+        [cancelHide, scheduleHide],
+    );
     const webHoverHandlers = {
         onMouseMove: (event: any) => {
             const rect = event.currentTarget?.getBoundingClientRect?.();
@@ -315,7 +323,8 @@ function WebMinimap(props: ConversationMinimapProps) {
                 marginTop: -56, // offset for the top bar
                 justifyContent: 'center',
                 zIndex: 1001,
-            }}
+                isolation: 'isolate',
+            } as any}
         >
             <View
                 {...webHoverHandlers}
@@ -354,10 +363,15 @@ function WebMinimap(props: ConversationMinimapProps) {
                         ? 'Jump to question'
                         : item.message.kind === 'preview-html'
                             ? 'Jump to preview'
-                            : 'Jump to user message';
+                            : item.message.kind === 'sent-files'
+                                ? 'Jump to sent files'
+                                : 'Jump to user message';
+                    // Key by slot index (not message.id) so sliding the rail window reuses the
+                    // same fixed DOM nodes instead of mounting/unmounting nodes on every 36px of
+                    // scroll (which triggers full-page WebKit RenderLayerCompositor overlap passes).
                     return (
                         <Pressable
-                            key={item.message.id}
+                            key={itemIndex}
                             onPress={() => props.onJumpToMessage(item.message)}
                             onHoverIn={() => setHoveredIndex(index)}
                             accessibilityRole="button"
@@ -401,7 +415,7 @@ function WebMinimap(props: ConversationMinimapProps) {
                 }}
             >
                 <HoverCardLayer visible={cardVisible}>
-                    <View {...{ onMouseEnter: cancelHide, onMouseLeave: scheduleHide }}>
+                    <View {...cardHoverHandlers}>
                         <MinimapListCard
                             messages={listMessages}
                             activeMessageId={props.activeMessageId}

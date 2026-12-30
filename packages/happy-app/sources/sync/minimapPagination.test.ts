@@ -486,5 +486,59 @@ describe('minimapPagination', () => {
             expect(state.remoteNextBeforeSeq).toBe(200);
             expect(state.localNextBeforeSeq).toBe(200);
         });
+
+        it('collects send_file tool calls with shared files into minimap seed and append results', () => {
+            const collector = createMinimapCollector();
+            const sharedFile = { path: '/tmp/summary.pdf', name: 'summary.pdf', size: 128, mimeType: 'application/pdf', version: 'v1' };
+            collectMinimapMessage(collector, {
+                id: 'sf-1',
+                localId: null,
+                createdAt: 10_000,
+                role: 'agent',
+                isSidechain: false,
+                content: [
+                    {
+                        type: 'tool-call',
+                        id: 'tu-sf-1',
+                        name: 'mcp__happy__send_file',
+                        input: { files: [{ path: sharedFile.path }], _files: [sharedFile] },
+                        description: null,
+                        uuid: 'u-sf-1',
+                        parentUUID: null,
+                    },
+                ],
+            }, 10, null, null);
+            // send_file without granted _files should be skipped
+            collectMinimapMessage(collector, {
+                id: 'sf-empty',
+                localId: null,
+                createdAt: 11_000,
+                role: 'agent',
+                isSidechain: false,
+                content: [
+                    {
+                        type: 'tool-call',
+                        id: 'tu-sf-empty',
+                        name: 'mcp__happy__send_file',
+                        input: { files: [] },
+                        description: null,
+                        uuid: 'u-sf-empty',
+                        parentUUID: null,
+                    },
+                ],
+            }, 11, null, null);
+
+            const { seed } = buildMinimapSeedAndOverflow(collector);
+            expect(seed).toEqual([
+                {
+                    kind: 'sent-files',
+                    id: 'sf-1',
+                    localId: null,
+                    createdAt: 10_000,
+                    seq: 10,
+                    files: [{ name: 'summary.pdf', mimeType: 'application/pdf', isImage: false }],
+                },
+            ]);
+        });
     });
 });

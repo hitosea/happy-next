@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ActivityIndicator, Animated, LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, LayoutChangeEvent, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useUnistyles } from 'react-native-unistyles';
-import { AskUserQuestionMessage, MinimapMessage, readAskUserQuestionAnswer, UserTextMessage } from '@/sync/typesMessage';
+import { AskUserQuestionMessage, MinimapMessage, readAskUserQuestionAnswer, SentFilesMessage, UserTextMessage } from '@/sync/typesMessage';
 import { formatMessageTime } from '@/utils/messageTime';
 import { t } from '@/text';
 import { computePrependScrollOffset, remapIndexById } from './minimapPrepend';
@@ -18,6 +19,34 @@ const AUTO_LOAD_TOP_THRESHOLD = 4;
 const MAX_PREVIEW_CHARS = 180;
 /** How fast the list glides after the rail: about 95% of the way in three of these. */
 const GLIDE_TIME_CONSTANT_MS = 45;
+/**
+ * Ignore synthetic row `onHoverIn` events while actively scrolling the card: Safari fires
+ * `mouseenter` on every row passing under a stationary pointer during momentum scroll, which
+ * previously remounted/re-shaped the multi-line `MinimapPreviewCard` tooltip via CoreText on
+ * every 36px of scroll (~100% CPU jank).
+ */
+const SCROLL_HOVER_SUPPRESS_MS = 110;
+/** Throttle syncing the side rail while fast-scrolling the card so WebKit doesn't recompute
+ *  full-page compositing overlap bounds 60 times/sec just to shift identical rail ticks. */
+const RAIL_SYNC_THROTTLE_MS = 100;
+/** Windowed virtualization parameters for long landmark lists (fixed 36px row height). */
+const VIRTUALIZE_THRESHOLD_ROWS = 60;
+const VIRTUAL_OVERSCAN_ROWS = 20;
+const VIRTUAL_CHUNK_ROWS = 16;
+
+let minimapScrollerStyleInjected = false;
+function ensureMinimapScrollerStyle() {
+    if (minimapScrollerStyleInjected || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    minimapScrollerStyleInjected = true;
+    const style = document.createElement('style');
+    style.id = 'happy-minimap-scroller-style';
+    style.textContent = [
+        '[data-minimap-scroller="true"] { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; will-change: scroll-position; transform: translate3d(0, 0, 0); contain: layout style paint; scrollbar-width: none; -ms-overflow-style: none; }',
+        '[data-minimap-scroller="true"]::-webkit-scrollbar { display: none; }',
+        '[data-minimap-row="true"] { contain: layout style; }',
+    ].join('\n');
+    document.head.appendChild(style);
+}
 
 /**
  * The minimap's cards in each scheme: a dark glass card on a dark screen, a light one on a light
@@ -58,9 +87,68 @@ function truncatePreview(raw: string) {
     return raw.length > MAX_PREVIEW_CHARS ? `${raw.slice(0, MAX_PREVIEW_CHARS - 1)}…` : raw;
 }
 
+type MinimapRowIconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/**
+ * Leading tool/artifact icon shown in front of special minimap rows so HTML previews, AI
+ * questions, `send_file` deliverables, and user messages with image/file attachments stand out
+ * cleanly from plain text prompts while matching the app's canonical tool icons.
+ */
+export function getMinimapRowIcon(message: MinimapMessage): MinimapRowIconName | null {
+    if (message.kind === 'preview-html') {
+        return 'earth-outline';
+    }
+    if (message.kind === 'ask-user-question') {
+        return 'help-circle-outline';
+    }
+    if (message.kind === 'sent-files') {
+        return message.files.length > 0 && message.files.every((file) => file.isImage)
+            ? 'image-outline'
+            : 'document-outline';
+    }
+    if ((message.images?.length ?? 0) > 0) {
+        return 'image-outline';
+    }
+    if ((message.meta?.attachments?.length ?? 0) > 0) {
+        return 'attach-outline';
+    }
+    return null;
+}
+
+function getSentFilesLabel(message: SentFilesMessage, expand = false) {
+    const names = message.files.map((file) => file.name.trim()).filter(Boolean);
+    if (names.length === 0) {
+        return message.files.every((file) => file.isImage)
+            ? t('sessionResources.images')
+            : t('sessionResources.files');
+    }
+    if (expand) {
+        return names.join('\n');
+    }
+    if (names.length === 1) {
+        return truncatePreview(names[0]);
+    }
+    return truncatePreview(`${names[0]} (+${names.length - 1})`);
+}
+
 function getPromptPreviewText(message: UserTextMessage, expand = false) {
     const raw = (message.displayText || message.text || '').replace(/\s+/g, ' ').trim();
-    if (!raw) return '(empty message)';
+    if (!raw) {
+        const attachments = message.meta?.attachments ?? [];
+        if (attachments.length > 0) {
+            const names = attachments.map((a) => a.name).filter(Boolean);
+            if (names.length > 0) {
+                return expand
+                    ? names.join('\n')
+                    : truncatePreview(names.length === 1 ? names[0] : `${names[0]} (+${names.length - 1})`);
+            }
+        }
+        const imageCount = message.images?.length ?? 0;
+        if (imageCount > 0) {
+            return imageCount === 1 ? t('sessionResources.images') : `${t('sessionResources.images')} (${imageCount})`;
+        }
+        return '(empty message)';
+    }
     return expand ? raw : truncatePreview(raw);
 }
 
@@ -77,6 +165,9 @@ function getPreviewText(message: MinimapMessage, expand = false) {
         const title = message.title?.trim() || t('tools.names.previewHtml');
         return expand ? title : truncatePreview(title);
     }
+    if (message.kind === 'sent-files') {
+        return getSentFilesLabel(message, expand);
+    }
     return getPromptPreviewText(message, expand);
 }
 
@@ -89,17 +180,25 @@ function getRowLabel(message: MinimapMessage) {
     if (message.kind === 'preview-html') {
         return message.title?.trim() || t('tools.names.previewHtml');
     }
+    if (message.kind === 'sent-files') {
+        return getSentFilesLabel(message, false);
+    }
     return getPromptPreviewText(message);
 }
 
 /**
  * Small heading above the preview body: the first question's header for a single question, the
- * question count otherwise; a preview's name when its title is about to follow. Prompts have no
- * heading.
+ * question count otherwise; a preview's or sent-files' category name when its title/filenames follow.
+ * Plain prompts have no heading.
  */
 function getPreviewLabel(message: MinimapMessage) {
     if (message.kind === 'preview-html') {
         return message.title?.trim() ? t('tools.names.previewHtml') : null;
+    }
+    if (message.kind === 'sent-files') {
+        return message.files.length > 0 && message.files.every((file) => file.isImage)
+            ? t('sessionResources.images')
+            : t('sessionResources.files');
     }
     if (message.kind !== 'ask-user-question') return null;
     if (message.questions.length > 1) {
@@ -108,8 +207,8 @@ function getPreviewLabel(message: MinimapMessage) {
     return message.questions[0]?.header?.trim() || t('tools.names.question');
 }
 
-/** Secondary preview line: attachments for a prompt, the chosen answers for a question, nothing for the
- * one card the agent made. */
+/** Secondary preview line: attachments for a prompt, the chosen answers for a question, file count
+ * for sent files, nothing for an HTML preview card. */
 function getPreviewDetail(message: MinimapMessage) {
     if (message.kind === 'ask-user-question') {
         const chosen = message.answers;
@@ -119,13 +218,21 @@ function getPreviewDetail(message: MinimapMessage) {
             .filter((answer): answer is string => !!answer);
         return answers.length > 0 ? t('tools.askUserQuestion.answered', { answer: answers.join(' · ') }) : null;
     }
-    // Only prompts carry attachments; questions reported theirs above, previews have none.
+    if (message.kind === 'sent-files') {
+        if (message.files.length <= 1) return null;
+        return `${message.files.length} files`;
+    }
     if (message.kind !== 'user-text') return null;
     const images = message.images ?? [];
-    if (images.length === 0) return null;
-    const kinds = Array.from(new Set(images.map((image) => image.mimeType || 'image')));
+    const attachments = message.meta?.attachments ?? [];
+    const total = images.length + attachments.length;
+    if (total === 0) return null;
+    const kinds = Array.from(new Set([
+        ...images.map((image) => image.mimeType || 'image'),
+        ...attachments.map((attachment) => attachment.mimeType || 'file'),
+    ]));
     const kindText = kinds.length === 1 ? kinds[0] : kinds.join(', ');
-    return `${images.length} attachment${images.length === 1 ? '' : 's'} · ${kindText}`;
+    return `${total} attachment${total === 1 ? '' : 's'} · ${kindText}`;
 }
 
 const PREVIEW_BODY_LINE_HEIGHT = 18;
@@ -147,6 +254,7 @@ export function MinimapPreviewCard({ message, style, expand = false, maxHeight, 
     const palette = useMinimapPalette();
     const previewLabel = getPreviewLabel(message);
     const previewDetail = getPreviewDetail(message);
+    const iconName = getMinimapRowIcon(message);
     // Cut by whole lines, so a long body ends on an ellipsis rather than half a line at the edge.
     const bodyLines = !expand
         ? 5
@@ -178,9 +286,14 @@ export function MinimapPreviewCard({ message, style, expand = false, maxHeight, 
                 {formatMessageTime(message.createdAt)}
             </Text>
             {previewLabel ? (
-                <Text numberOfLines={expand ? undefined : 1} style={{ color: palette.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 4 }}>
-                    {previewLabel}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                    {iconName ? (
+                        <Ionicons name={iconName} size={12} color={palette.textMuted} style={{ marginRight: 5, flexShrink: 0 }} />
+                    ) : null}
+                    <Text numberOfLines={expand ? undefined : 1} style={{ color: palette.textMuted, fontSize: 11, fontWeight: '600', flex: 1, minWidth: 0 }}>
+                        {previewLabel}
+                    </Text>
+                </View>
             ) : null}
             <Text numberOfLines={bodyLines} style={{ color: palette.text, fontSize: 13, lineHeight: PREVIEW_BODY_LINE_HEIGHT }}>
                 {getPreviewText(message, expand)}
@@ -236,7 +349,7 @@ const THUMB_HIT_WIDTH = 12;
 const THUMB_MIN_HEIGHT = 24;
 
 type ScrollThumbProps = {
-    scrollY: Animated.Value;
+    thumbNodeRef: React.MutableRefObject<HTMLElement | null>;
     viewportHeight: number;
     contentHeight: number;
     onDragScroll: (y: number) => void;
@@ -248,11 +361,11 @@ type ScrollThumbProps = {
 /**
  * The list's own scroll thumb, drawn the same in every browser and always shown while the list
  * overflows, instead of a system bar that differs per platform and fades away. It sits along the
- * card's right edge, outside the rail's marks, and is moved by the list's scroll through an animated
- * value, so scrolling does not re-render anything. Dragging it scrolls the list. Web only, like the
- * card itself.
+ * card's right edge, outside the rail's marks, and is moved directly via GPU `translate3d` on its
+ * DOM node (no `Animated.Value` / RNW style compiler overhead per scroll event). Dragging it
+ * scrolls the list. Web only, like the card itself.
  */
-function ScrollThumb({ scrollY, viewportHeight, contentHeight, onDragScroll, getScrollY, onDrag, containerRef }: ScrollThumbProps) {
+const ScrollThumb = React.memo(function ScrollThumb({ thumbNodeRef, viewportHeight, contentHeight, onDragScroll, getScrollY, onDrag, containerRef }: ScrollThumbProps) {
     const palette = useMinimapPalette();
     const [hovered, setHovered] = React.useState(false);
     const [dragging, setDragging] = React.useState(false);
@@ -261,16 +374,33 @@ function ScrollThumb({ scrollY, viewportHeight, contentHeight, onDragScroll, get
 
     const maxScroll = contentHeight - viewportHeight;
     const trackHeight = viewportHeight - THUMB_INSET * 2;
-    if (maxScroll <= 1 || trackHeight <= THUMB_MIN_HEIGHT) {
+    const hasOverflow = maxScroll > 1 && trackHeight > THUMB_MIN_HEIGHT;
+    const thumbHeight = hasOverflow
+        ? Math.max(THUMB_MIN_HEIGHT, trackHeight * (viewportHeight / contentHeight))
+        : 0;
+    const travel = hasOverflow ? trackHeight - thumbHeight : 0;
+
+    const setThumbRef = React.useCallback((node: unknown) => {
+        const el = (node as HTMLElement | null) ?? null;
+        thumbNodeRef.current = el;
+        if (el && hasOverflow) {
+            const clamped = Math.max(0, Math.min(maxScroll, getScrollY()));
+            const y = maxScroll > 0 ? (clamped / maxScroll) * travel : 0;
+            el.style.transform = `translate3d(0px, ${y}px, 0px)`;
+        }
+    }, [getScrollY, hasOverflow, maxScroll, thumbNodeRef, travel]);
+
+    React.useEffect(() => {
+        const el = thumbNodeRef.current;
+        if (!el || !hasOverflow) return;
+        const clamped = Math.max(0, Math.min(maxScroll, getScrollY()));
+        const y = maxScroll > 0 ? (clamped / maxScroll) * travel : 0;
+        el.style.transform = `translate3d(0px, ${y}px, 0px)`;
+    }, [getScrollY, hasOverflow, maxScroll, thumbNodeRef, travel]);
+
+    if (!hasOverflow) {
         return null;
     }
-    const thumbHeight = Math.max(THUMB_MIN_HEIGHT, trackHeight * (viewportHeight / contentHeight));
-    const travel = trackHeight - thumbHeight;
-    const translateY = scrollY.interpolate({
-        inputRange: [0, maxScroll],
-        outputRange: [0, travel],
-        extrapolate: 'clamp',
-    });
 
     const onMouseDown = (event: any) => {
         if (typeof window === 'undefined' || event.button !== 0) return;
@@ -307,7 +437,8 @@ function ScrollThumb({ scrollY, viewportHeight, contentHeight, onDragScroll, get
             pointerEvents="box-none"
             style={{ position: 'absolute', top: THUMB_INSET, bottom: THUMB_INSET, right: THUMB_RIGHT, width: THUMB_HIT_WIDTH }}
         >
-            <Animated.View
+            <View
+                ref={setThumbRef}
                 {...{
                     onMouseDown,
                     onMouseEnter: () => setHovered(true),
@@ -318,8 +449,8 @@ function ScrollThumb({ scrollY, viewportHeight, contentHeight, onDragScroll, get
                     height: thumbHeight,
                     alignItems: 'flex-end',
                     cursor: 'default' as any,
-                    transform: [{ translateY }],
-                }}
+                    willChange: 'transform',
+                } as any}
             >
                 <View
                     style={{
@@ -332,10 +463,10 @@ function ScrollThumb({ scrollY, viewportHeight, contentHeight, onDragScroll, get
                         transitionDuration: '120ms',
                     } as any}
                 />
-            </Animated.View>
+            </View>
         </View>
     );
-}
+});
 
 type ListRowProps = {
     message: MinimapMessage;
@@ -351,12 +482,15 @@ type ListRowProps = {
 // Memoized: a hover moves only two rows' state, and a card can list hundreds of landmarks.
 const ListRow = React.memo(function ListRow({ message, index, isActive, isHovered, linkColor, palette, onHover, onJump }: ListRowProps) {
     const label = React.useMemo(() => getRowLabel(message), [message]);
+    const iconName = React.useMemo(() => getMinimapRowIcon(message), [message]);
+    const rowColor = isActive ? linkColor : isHovered ? palette.text : palette.textMuted;
     return (
         <Pressable
             onPress={() => onJump(message)}
             onHoverIn={() => onHover(index)}
             accessibilityRole="button"
             accessibilityLabel={label}
+            {...({ dataSet: { minimapRow: 'true' } } as any)}
             style={{
                 height: LIST_ROW_HEIGHT,
                 marginHorizontal: 4,
@@ -364,15 +498,26 @@ const ListRow = React.memo(function ListRow({ message, index, isActive, isHovere
                 // The rail draws over the card's right edge, so the rows stop
                 // short of it and stay clear of the marks.
                 paddingRight: 26,
-                justifyContent: 'center',
+                flexDirection: 'row',
+                alignItems: 'center',
                 cursor: 'pointer' as any,
             }}
         >
+            {iconName ? (
+                <Ionicons
+                    name={iconName}
+                    size={14}
+                    color={rowColor}
+                    style={{ marginRight: 6, flexShrink: 0 }}
+                />
+            ) : null}
             <Text
                 numberOfLines={1}
                 style={{
+                    flex: 1,
+                    minWidth: 0,
                     fontSize: 13,
-                    color: isActive ? linkColor : isHovered ? palette.text : palette.textMuted,
+                    color: rowColor,
                     transitionProperty: 'color',
                     transitionDuration: '140ms',
                 } as any}
@@ -390,6 +535,7 @@ const ListRow = React.memo(function ListRow({ message, index, isActive, isHovere
  */
 // Memoized: the rail re-renders as the list scrolls, and this list can hold hundreds of rows.
 export const MinimapListCard = React.memo(function MinimapListCard({ messages, activeMessageId, hoveredIndex, onHoverIndex, onJump, maxHeight, visible, followHovered, onVisibleRange, onThumbDrag, hasMore, loadingMore, onLoadMore }: MinimapListCardProps) {
+    ensureMinimapScrollerStyle();
     const { theme } = useUnistyles();
     const linkColor = theme.colors.textLink;
     const palette = useMinimapPalette();
@@ -405,11 +551,13 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     // rail: the tooltip names a row only once the pointer is actually over it. Its top is fixed when
     // the row is entered, so scrolling does not re-render the list on every frame.
     const [tooltip, setTooltip] = React.useState<{ index: number; top: number } | null>(null);
+    const tooltipOpenRef = React.useRef(false);
+    tooltipOpenRef.current = tooltip !== null;
     const scrollYRef = React.useRef(0);
     const prevScrollYRef = React.useRef(0);
     const viewportRef = React.useRef(maxHeight);
-    // The scroll position again, for the thumb: set on every scroll without a render.
-    const scrollAnim = React.useRef(new Animated.Value(0)).current;
+    // Direct DOM node for the custom scroll thumb: updated imperatively via `translate3d` on scroll.
+    const thumbNodeRef = React.useRef<HTMLElement | null>(null);
     // What sizes the thumb; changes only when the card or its rows do.
     const [scrollMetrics, setScrollMetrics] = React.useState({ viewport: 0, content: 0 });
     const cardRef = React.useRef<View>(null);
@@ -417,6 +565,13 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     const [tooltipHeight, setTooltipHeight] = React.useState(0);
     // The list card's drawn height: a few landmarks make a card shorter than `maxHeight`.
     const [cardHeight, setCardHeight] = React.useState(maxHeight);
+    // Windowed virtual slice start index (chunk-aligned to multiples of VIRTUAL_CHUNK_ROWS).
+    const [virtualStart, setVirtualStart] = React.useState(0);
+    const scrollingRef = React.useRef(false);
+    const scrollIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastPointerRef = React.useRef<{ x: number; y: number } | null>(null);
+    const rangeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastRangeReportAtRef = React.useRef(0);
     const onHoverIndexRef = React.useRef(onHoverIndex);
     onHoverIndexRef.current = onHoverIndex;
     const onLoadMoreRef = React.useRef(onLoadMore);
@@ -435,6 +590,17 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         }
     }, [loadingMore, messages.length]);
 
+    React.useEffect(() => () => {
+        if (scrollIdleTimerRef.current !== null) {
+            clearTimeout(scrollIdleTimerRef.current);
+            scrollIdleTimerRef.current = null;
+        }
+        if (rangeTimerRef.current !== null) {
+            clearTimeout(rangeTimerRef.current);
+            rangeTimerRef.current = null;
+        }
+    }, []);
+
     const triggerLoadMore = React.useCallback(() => {
         if (!visibleRef.current || !showLoadMoreRef.current || loadingMoreRef.current || loadMoreLockRef.current) {
             return;
@@ -449,6 +615,79 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     }, [hoveredIndex]);
 
     const contentHeightRef = React.useRef(0);
+    const updateThumbTransform = React.useCallback((y: number) => {
+        const el = thumbNodeRef.current;
+        if (!el) return;
+        const viewport = viewportRef.current;
+        const content = contentHeightRef.current;
+        const maxScroll = content - viewport;
+        const trackHeight = viewport - THUMB_INSET * 2;
+        if (maxScroll <= 1 || trackHeight <= THUMB_MIN_HEIGHT) return;
+        const thumbHeight = Math.max(THUMB_MIN_HEIGHT, trackHeight * (viewport / content));
+        const travel = trackHeight - thumbHeight;
+        const clamped = Math.max(0, Math.min(maxScroll, y));
+        const translateY = (clamped / maxScroll) * travel;
+        el.style.transform = `translate3d(0px, ${translateY}px, 0px)`;
+    }, []);
+
+    const syncVirtualWindow = React.useCallback((scrollY: number) => {
+        const total = messagesLengthRef.current;
+        if (total <= VIRTUALIZE_THRESHOLD_ROWS) {
+            setVirtualStart((prev) => (prev === 0 ? prev : 0));
+            return;
+        }
+        const firstVisible = Math.max(0, Math.floor((scrollY - headerOffsetRef.current) / LIST_ROW_HEIGHT));
+        const desiredStart = Math.max(
+            0,
+            Math.floor((firstVisible - VIRTUAL_OVERSCAN_ROWS) / VIRTUAL_CHUNK_ROWS) * VIRTUAL_CHUNK_ROWS,
+        );
+        setVirtualStart((prev) => (prev === desiredStart ? prev : desiredStart));
+    }, []);
+
+    const syncHoverUnderPointer = React.useCallback(() => {
+        if (!visibleRef.current || scrollingRef.current) return;
+        const pointer = lastPointerRef.current;
+        if (!pointer) return;
+        const node = cardRef.current as unknown as { getBoundingClientRect?: () => DOMRect } | null;
+        const rect = node?.getBoundingClientRect?.();
+        if (!rect) return;
+        const rowRightBound = rect.right - (THUMB_RIGHT + THUMB_HIT_WIDTH + 2);
+        if (pointer.x < rect.left || pointer.x > rowRightBound || pointer.y < rect.top || pointer.y > rect.bottom) {
+            return;
+        }
+        const yInContent = (pointer.y - rect.top) + scrollYRef.current;
+        const yFromRows = yInContent - headerOffsetRef.current;
+        if (yFromRows < 0) {
+            if (showLoadMoreRef.current && yInContent >= LIST_CARD_VERTICAL_PADDING) {
+                setLoadMoreHovered(true);
+                setTooltip(null);
+                onHoverIndexRef.current(null);
+            }
+            return;
+        }
+        const index = Math.floor(yFromRows / LIST_ROW_HEIGHT);
+        if (index < 0 || index >= messagesLengthRef.current) return;
+        setLoadMoreHovered(false);
+        const top = headerOffsetRef.current + index * LIST_ROW_HEIGHT - scrollYRef.current;
+        setTooltip((prev) => (prev && prev.index === index && prev.top === top ? prev : { index, top }));
+        onHoverIndexRef.current(index);
+    }, []);
+
+    const markUserScrolling = React.useCallback(() => {
+        scrollingRef.current = true;
+        if (tooltipOpenRef.current) {
+            setTooltip(null);
+        }
+        if (scrollIdleTimerRef.current !== null) {
+            clearTimeout(scrollIdleTimerRef.current);
+        }
+        scrollIdleTimerRef.current = setTimeout(() => {
+            scrollIdleTimerRef.current = null;
+            scrollingRef.current = false;
+            syncHoverUnderPointer();
+        }, SCROLL_HOVER_SUPPRESS_MS);
+    }, [syncHoverUnderPointer]);
+
     // The hover the previous render saw: null means the card was hidden, so the highlight arrives
     // with the card instead of sliding over from where it last was.
     const prevHoveredRef = React.useRef<number | null>(null);
@@ -459,15 +698,32 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
 
     const onVisibleRangeRef = React.useRef(onVisibleRange);
     onVisibleRangeRef.current = onVisibleRange;
-    const reportRange = React.useCallback(() => {
+    const reportRangeNow = React.useCallback(() => {
         const count = messagesLengthRef.current;
         if (count === 0) return;
+        lastRangeReportAtRef.current = performance.now();
         const y = scrollYRef.current - headerOffsetRef.current;
         const last = count - 1;
         const first = Math.max(0, Math.min(last, Math.floor(y / LIST_ROW_HEIGHT)));
         const lastShown = Math.max(first, Math.min(last, Math.floor((y + viewportRef.current - 1) / LIST_ROW_HEIGHT)));
         onVisibleRangeRef.current(first, lastShown);
     }, []);
+    const reportRange = React.useCallback(() => {
+        const elapsed = performance.now() - lastRangeReportAtRef.current;
+        if (elapsed >= RAIL_SYNC_THROTTLE_MS) {
+            if (rangeTimerRef.current !== null) {
+                clearTimeout(rangeTimerRef.current);
+                rangeTimerRef.current = null;
+            }
+            reportRangeNow();
+            return;
+        }
+        if (rangeTimerRef.current !== null) return;
+        rangeTimerRef.current = setTimeout(() => {
+            rangeTimerRef.current = null;
+            reportRangeNow();
+        }, Math.max(16, RAIL_SYNC_THROTTLE_MS - elapsed));
+    }, [reportRangeNow]);
 
     // Each time the card comes up it opens on the reader's own row, in the middle of the list —
     // the list is then browsed by scrolling, which the rail follows.
@@ -484,10 +740,11 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         const target = Math.max(0, Math.min(maxScroll, rowCentre - viewport / 2));
         scrollYRef.current = target;
         prevScrollYRef.current = target;
-        scrollAnim.setValue(target);
+        updateThumbTransform(target);
+        syncVirtualWindow(target);
         scrollRef.current?.scrollTo({ y: target, animated: false });
-        reportRange();
-    }, [reportRange, scrollAnim]);
+        reportRangeNow();
+    }, [reportRangeNow, syncVirtualWindow, updateThumbTransform]);
 
     // The list glides after the rail instead of jumping: each frame closes a share of the gap to the
     // target, so a pointer that changes its mind mid-way just moves the target and the motion bends
@@ -520,7 +777,8 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             const next = Math.abs(gap) < 0.5 ? goal : current + gap * (1 - Math.exp(-dt / GLIDE_TIME_CONSTANT_MS));
             scrollYRef.current = next;
             prevScrollYRef.current = next;
-            scrollAnim.setValue(next);
+            updateThumbTransform(next);
+            syncVirtualWindow(next);
             scrollRef.current?.scrollTo({ y: next, animated: false });
             reportRange();
             if (next === goal) {
@@ -531,7 +789,7 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             glideFrameRef.current = requestAnimationFrame(step);
         };
         glideFrameRef.current = requestAnimationFrame(step);
-    }, [reportRange, scrollAnim]);
+    }, [reportRange, syncVirtualWindow, updateThumbTransform]);
 
     // A mark hovered on the rail brings its row to the middle of the list, so the list streams past
     // as the pointer runs down the rail; the first and last rows settle against the ends.
@@ -545,8 +803,14 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
 
     const scrollFromThumb = React.useCallback((y: number) => {
         stopGlide();
+        markUserScrolling();
+        scrollYRef.current = y;
+        prevScrollYRef.current = y;
+        updateThumbTransform(y);
+        syncVirtualWindow(y);
         scrollRef.current?.scrollTo({ y, animated: false });
-    }, [stopGlide]);
+        reportRange();
+    }, [markUserScrolling, reportRange, stopGlide, syncVirtualWindow, updateThumbTransform]);
     const getScrollY = React.useCallback(() => scrollYRef.current, []);
     const wasVisibleRef = React.useRef(false);
     React.useEffect(() => {
@@ -590,17 +854,21 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         }
         scrollYRef.current = comp.nextScrollY;
         prevScrollYRef.current = comp.nextScrollY;
-        scrollAnim.setValue(comp.nextScrollY);
+        updateThumbTransform(comp.nextScrollY);
+        syncVirtualWindow(comp.nextScrollY);
         scrollRef.current?.scrollTo({ y: comp.nextScrollY, animated: false });
         setTooltip((prev) => {
             if (!prev) return null;
             const remapped = remapIndexById(prevIds, nextIds, prev.index);
             return remapped === null ? null : { index: remapped, top: prev.top };
         });
-        reportRange();
-    }, [messages, headerOffset, showLoadMore, reportRange, scrollAnim]);
+        reportRangeNow();
+    }, [messages, headerOffset, showLoadMore, reportRangeNow, syncVirtualWindow, updateThumbTransform]);
 
     const handleRowHover = React.useCallback((index: number) => {
+        // Ignore synthetic hover events fired by Safari as rows stream past a stationary cursor
+        // during wheel/trackpad scrolling.
+        if (scrollingRef.current) return;
         // The pointer is in the list now; a glide still running would pull the rows from under it.
         stopGlide();
         const top = headerOffsetRef.current + index * LIST_ROW_HEIGHT - scrollYRef.current;
@@ -620,16 +888,43 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         : Math.max(0, Math.min(tooltip.top, Math.min(cardHeight, maxHeight) - tooltipHeight));
 
     const handleCardWheel = React.useCallback((event: any) => {
+        if (typeof event?.clientX === 'number' && typeof event?.clientY === 'number') {
+            lastPointerRef.current = { x: event.clientX, y: event.clientY };
+        }
+        stopGlide();
+        markUserScrolling();
         if (event?.deltaY < 0 && scrollYRef.current <= AUTO_LOAD_TOP_THRESHOLD) {
             triggerLoadMore();
         }
-    }, [triggerLoadMore]);
+    }, [markUserScrolling, stopGlide, triggerLoadMore]);
+
+    const handleCardMouseMove = React.useCallback((event: any) => {
+        if (typeof event?.clientX === 'number' && typeof event?.clientY === 'number') {
+            lastPointerRef.current = { x: event.clientX, y: event.clientY };
+        }
+    }, []);
+
+    const handleCardMouseLeave = React.useCallback(() => {
+        lastPointerRef.current = null;
+    }, []);
+
+    // Compute visible window slice for fixed-height row virtualization.
+    const isVirtualized = messages.length > VIRTUALIZE_THRESHOLD_ROWS;
+    const visibleRowCount = Math.ceil(Math.max(180, maxHeight) / LIST_ROW_HEIGHT) + VIRTUAL_OVERSCAN_ROWS * 2 + VIRTUAL_CHUNK_ROWS;
+    const sliceStart = isVirtualized ? Math.min(virtualStart, Math.max(0, messages.length - 1)) : 0;
+    const sliceEnd = isVirtualized ? Math.min(messages.length, sliceStart + visibleRowCount) : messages.length;
+    const topSpacerHeight = sliceStart * LIST_ROW_HEIGHT;
+    const bottomSpacerHeight = Math.max(0, (messages.length - sliceEnd) * LIST_ROW_HEIGHT);
 
     return (
         <View style={{ width: LIST_CARD_WIDTH }}>
             <View
                 ref={cardRef}
-                {...({ onWheel: handleCardWheel } as any)}
+                {...({
+                    onWheel: handleCardWheel,
+                    onMouseMove: handleCardMouseMove,
+                    onMouseLeave: handleCardMouseLeave,
+                } as any)}
                 onLayout={(event) => setCardHeight(event.nativeEvent.layout.height)}
                 style={{
                     width: LIST_CARD_WIDTH,
@@ -642,11 +937,15 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                     shadowOpacity: palette.shadowOpacity,
                     shadowRadius: 14,
                     shadowOffset: { width: 0, height: 8 },
-                    overflow: 'hidden',
+                    // `overflow: clip` on Web avoids turning the shadowed outer card into a
+                    // scroll container, allowing Safari's compositor to scroll the inner list
+                    // asynchronously without re-clipping & repainting the shadow every frame.
+                    overflow: Platform.OS === 'web' ? ('clip' as any) : 'hidden',
                 }}
             >
                 <ScrollView
                     ref={scrollRef}
+                    {...({ dataSet: { minimapScroller: 'true' } } as any)}
                     style={{ maxHeight }}
                     contentContainerStyle={{ paddingVertical: LIST_CARD_VERTICAL_PADDING }}
                     // The system bar differs per browser and fades out; the card draws its own thumb.
@@ -658,9 +957,14 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                         if (glideFrameRef.current !== null) return;
                         const prevY = prevScrollYRef.current;
                         const y = event.nativeEvent.contentOffset.y;
+                        const userScrolled = Math.abs(y - prevY) >= 1;
                         scrollYRef.current = y;
                         prevScrollYRef.current = y;
-                        scrollAnim.setValue(y);
+                        if (userScrolled) {
+                            markUserScrolling();
+                        }
+                        updateThumbTransform(y);
+                        syncVirtualWindow(y);
                         reportRange();
                         if (prevY > AUTO_LOAD_TOP_THRESHOLD && y <= AUTO_LOAD_TOP_THRESHOLD) {
                             triggerLoadMore();
@@ -740,22 +1044,27 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                             </Text>
                         </Pressable>
                     ) : null}
-                    {messages.map((message, index) => (
-                        <ListRow
-                            key={message.id}
-                            message={message}
-                            index={index}
-                            isActive={message.id === activeMessageId}
-                            isHovered={hoveredIndex === index}
-                            linkColor={linkColor}
-                            palette={palette}
-                            onHover={handleRowHover}
-                            onJump={onJump}
-                        />
-                    ))}
+                    {topSpacerHeight > 0 ? <View style={{ height: topSpacerHeight }} /> : null}
+                    {messages.slice(sliceStart, sliceEnd).map((message, offset) => {
+                        const index = sliceStart + offset;
+                        return (
+                            <ListRow
+                                key={message.id}
+                                message={message}
+                                index={index}
+                                isActive={message.id === activeMessageId}
+                                isHovered={hoveredIndex === index}
+                                linkColor={linkColor}
+                                palette={palette}
+                                onHover={handleRowHover}
+                                onJump={onJump}
+                            />
+                        );
+                    })}
+                    {bottomSpacerHeight > 0 ? <View style={{ height: bottomSpacerHeight }} /> : null}
                 </ScrollView>
                 <ScrollThumb
-                    scrollY={scrollAnim}
+                    thumbNodeRef={thumbNodeRef}
                     viewportHeight={scrollMetrics.viewport}
                     contentHeight={scrollMetrics.content}
                     onDragScroll={scrollFromThumb}

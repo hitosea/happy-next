@@ -1,4 +1,4 @@
-import { isAskUserQuestionToolCall, isPreviewHtmlToolCall, type Message } from '@/sync/typesMessage';
+import { isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, type Message } from '@/sync/typesMessage';
 import type { LandmarkRow } from './chatListVisibility';
 
 /** Only the top-level messages the minimap can use; preserve identity during ordinary reply updates. */
@@ -6,7 +6,7 @@ export function selectChatLandmarkMessages(messages: readonly Message[], previou
     let selected: Message[] | undefined;
     let count = 0;
     for (const message of messages) {
-        if (message.kind !== 'user-text' && !isAskUserQuestionToolCall(message) && !isPreviewHtmlToolCall(message)) continue;
+        if (message.kind !== 'user-text' && !isAskUserQuestionToolCall(message) && !isPreviewHtmlToolCall(message) && !isSentFilesToolCall(message)) continue;
         if (!selected && previous[count] !== message) selected = previous.slice(0, count);
         if (selected) selected.push(message);
         count++;

@@ -1,14 +1,16 @@
-import { userPromptText } from 'happy-wire';
+import { getSendFileSharedFiles, isSendFileToolName, userPromptText } from 'happy-wire';
 import {
     ASK_USER_QUESTION_TOOL,
     AskUserQuestionMessage,
     buildAskUserQuestionMessage,
     buildPreviewHtmlMessage,
+    buildSentFilesMessage,
     MinimapMessage,
     normalizeAskUserQuestionAnswers,
     normalizePreviewHtmlToolName,
     PREVIEW_HTML_TOOL,
     PreviewHtmlMessage,
+    SentFilesMessage,
     UserTextMessage,
 } from './typesMessage';
 import type { NormalizedMessage } from './typesRaw';
@@ -17,6 +19,7 @@ import type { NormalizedMessage } from './typesRaw';
 export const MINIMAP_MAX_PROMPTS = 50;
 export const MINIMAP_MAX_QUESTIONS = 50;
 export const MINIMAP_MAX_PREVIEWS = 50;
+export const MINIMAP_MAX_SENT_FILES = 50;
 
 /** Scan budgets for initial seed (local offline cache and remote server). */
 export const MINIMAP_MAX_LOCAL_SCAN = 5000;
@@ -69,6 +72,7 @@ export type MinimapCollector = {
     prompts: UserTextMessage[];
     questions: MinimapPendingLandmark[];
     previews: MinimapPendingLandmark[];
+    sentFiles: SentFilesMessage[];
     /** Newly discovered pruned tool results from this pass (delta only). */
     resultsByToolUseId: Map<string, MinimapToolResult>;
     /** Read-only fallback map of tool results carried over from earlier newer pages. */
@@ -81,6 +85,7 @@ export type MinimapKindCounts = {
     prompts: number;
     questions: number;
     previews: number;
+    sentFiles: number;
 };
 
 /** Persistent per-session traversal state for the minimap (seed + incremental older pagination). */
@@ -111,6 +116,7 @@ export function createMinimapCollector(
         prompts: [],
         questions: [],
         previews: [],
+        sentFiles: [],
         resultsByToolUseId: new Map(),
         existingResults,
         seen: new Set(),
@@ -142,18 +148,21 @@ export function createMinimapSessionState(headSignature: string): MinimapSession
 export function minimapKindsFilled(collector: MinimapCollector): boolean {
     return collector.prompts.length >= MINIMAP_MAX_PROMPTS
         && collector.questions.length >= MINIMAP_MAX_QUESTIONS
-        && collector.previews.length >= MINIMAP_MAX_PREVIEWS;
+        && collector.previews.length >= MINIMAP_MAX_PREVIEWS
+        && collector.sentFiles.length >= MINIMAP_MAX_SENT_FILES;
 }
 
 export function minimapCounts(messages: readonly MinimapMessage[]): MinimapKindCounts {
-    const counts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0 };
+    const counts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0, sentFiles: 0 };
     for (const message of messages) {
         if (message.kind === 'user-text') {
             counts.prompts += 1;
         } else if (message.kind === 'ask-user-question') {
             counts.questions += 1;
-        } else {
+        } else if (message.kind === 'preview-html') {
             counts.previews += 1;
+        } else {
+            counts.sentFiles += 1;
         }
     }
     return counts;
@@ -163,15 +172,18 @@ export function minimapFilled(...groups: readonly (readonly MinimapMessage[])[])
     let prompts = 0;
     let questions = 0;
     let previews = 0;
+    let sentFiles = 0;
     for (const messages of groups) {
         const counts = minimapCounts(messages);
         prompts += counts.prompts;
         questions += counts.questions;
         previews += counts.previews;
+        sentFiles += counts.sentFiles;
     }
     return prompts >= MINIMAP_MAX_PROMPTS
         && questions >= MINIMAP_MAX_QUESTIONS
-        && previews >= MINIMAP_MAX_PREVIEWS;
+        && previews >= MINIMAP_MAX_PREVIEWS
+        && sentFiles >= MINIMAP_MAX_SENT_FILES;
 }
 
 export function collectMinimapMessage(
@@ -232,6 +244,17 @@ export function collectMinimapMessage(
                 input: content.input,
                 toolUseId: content.id ?? null,
             });
+        } else if (content.type === 'tool-call' && isSendFileToolName(content.name) && getSendFileSharedFiles(content.input).length > 0) {
+            const built = buildSentFilesMessage({
+                id: normalized.id,
+                localId: normalized.localId,
+                createdAt: normalized.createdAt,
+                seq,
+                input: content.input,
+            });
+            if (built) {
+                collector.sentFiles.push(built);
+            }
         } else if (content.type === 'tool-result' && content.tool_use_id) {
             collector.resultsByToolUseId.set(content.tool_use_id, pruneMinimapToolResult(content.content));
         }
@@ -261,6 +284,7 @@ function materializeCollectorKinds(collector: MinimapCollector): {
     prompts: UserTextMessage[];
     questions: AskUserQuestionMessage[];
     previews: PreviewHtmlMessage[];
+    sentFiles: SentFilesMessage[];
 } {
     const questions = collector.questions
         .map((pending) => buildAskUserQuestionMessage({
@@ -288,6 +312,7 @@ function materializeCollectorKinds(collector: MinimapCollector): {
         prompts: [...collector.prompts],
         questions,
         previews,
+        sentFiles: [...collector.sentFiles],
     };
 }
 
@@ -298,9 +323,9 @@ function materializeCollectorKinds(collector: MinimapCollector): {
  */
 export function buildMinimapSeedAndOverflow(
     collector: MinimapCollector,
-    existingCounts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0 },
+    existingCounts: MinimapKindCounts = { prompts: 0, questions: 0, previews: 0, sentFiles: 0 },
 ): { seed: MinimapMessage[]; overflow: MinimapMessage[] } {
-    const { prompts, questions, previews } = materializeCollectorKinds(collector);
+    const { prompts, questions, previews, sentFiles } = materializeCollectorKinds(collector);
 
     const splitNewest = (items: MinimapMessage[], cap: number) => {
         const sorted = items.sort(bySeqThenCreatedAt);
@@ -321,16 +346,17 @@ export function buildMinimapSeedAndOverflow(
     const p = splitNewest(prompts, MINIMAP_MAX_PROMPTS - existingCounts.prompts);
     const q = splitNewest(questions, MINIMAP_MAX_QUESTIONS - existingCounts.questions);
     const v = splitNewest(previews, MINIMAP_MAX_PREVIEWS - existingCounts.previews);
+    const f = splitNewest(sentFiles, MINIMAP_MAX_SENT_FILES - existingCounts.sentFiles);
 
-    const seed = [...p.kept, ...q.kept, ...v.kept].sort(bySeqThenCreatedAt);
-    const overflow = [...p.dropped, ...q.dropped, ...v.dropped].sort(bySeqThenCreatedAt);
+    const seed = [...p.kept, ...q.kept, ...v.kept, ...f.kept].sort(bySeqThenCreatedAt);
+    const overflow = [...p.dropped, ...q.dropped, ...v.dropped, ...f.dropped].sort(bySeqThenCreatedAt);
     return { seed, overflow };
 }
 
 /** Append-stage builder: keeps all landmarks without per-kind trimming so no category develops gaps. */
 export function buildMinimapAppendMessages(collector: MinimapCollector): MinimapMessage[] {
-    const { prompts, questions, previews } = materializeCollectorKinds(collector);
-    return [...prompts, ...questions, ...previews].sort(bySeqThenCreatedAt);
+    const { prompts, questions, previews, sentFiles } = materializeCollectorKinds(collector);
+    return [...prompts, ...questions, ...previews, ...sentFiles].sort(bySeqThenCreatedAt);
 }
 
 /** Merge two landmark lists (first copy of each id wins), ordered oldest->newest. */

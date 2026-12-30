@@ -58,7 +58,7 @@ export function shouldHideMessageInChatList(message: Message, showThinkingMessag
  * answer the reader gives it.
  */
 export function isMinimapLandmarkRow(message: Message): boolean {
-    return isAskUserQuestionToolCall(message) || isPreviewHtmlToolCall(message);
+    return isAskUserQuestionToolCall(message) || isPreviewHtmlToolCall(message) || isSentFilesRow(message);
 }
 
 /**
@@ -133,7 +133,7 @@ export function foldMustKeepMessage(message: Message): boolean {
 export function shouldHideMessageInMinimap(message: MinimapMessage): boolean {
     // Tool-call landmarks are never dropped by the list filter below (it only looks at user rows),
     // so they are kept unconditionally.
-    if (message.kind === 'ask-user-question' || message.kind === 'preview-html') {
+    if (message.kind === 'ask-user-question' || message.kind === 'preview-html' || message.kind === 'sent-files') {
         return false;
     }
     if (message.meta?.isCompactSummary === true || message.meta?.subsessionCallback) {
