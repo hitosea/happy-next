@@ -8,53 +8,73 @@ const PULSE_HALF_MS = 1000;
 /** How long a dot takes to settle back to full when the pulse stops. */
 const SETTLE_MS = 200;
 
-const PULSE_KEYFRAMES: Keyframe[] = [
-    { opacity: 1 },
-    { opacity: PULSE_MIN_OPACITY },
-    { opacity: 1 },
-];
+const STYLE_ID = 'happy-status-dot-style';
+const STATUS_DOT_CSS = `
+@keyframes happy-status-dot-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: ${PULSE_MIN_OPACITY}; }
+}
+[data-status-dot="true"] {
+    transition: opacity ${SETTLE_MS}ms ease-out;
+}
+[data-status-dot-pulse="true"] {
+    animation: happy-status-dot-pulse ${PULSE_HALF_MS * 2}ms ease-in-out infinite;
+    will-change: opacity;
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-status-dot-pulse="true"] {
+        animation: none;
+        will-change: auto;
+    }
+}
+`;
+
+let styleInjected = false;
+function ensureStatusDotStyles() {
+    if (styleInjected || typeof document === 'undefined') return;
+    styleInjected = true;
+    const existing = document.getElementById(STYLE_ID);
+    if (existing) {
+        existing.textContent = STATUS_DOT_CSS;
+        return;
+    }
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = STATUS_DOT_CSS;
+    document.head.appendChild(style);
+}
 
 /**
- * The web dot pulses with `element.animate` rather than `Animated`. react-native-web has no native
- * driver, so `Animated` falls back to the JavaScript one, which re-renders the dot on every frame —
- * and each new opacity becomes a new Unistyles class written into the page's stylesheet. With a
- * dot pulsing for every busy session in the sidebar, that kept the main thread rendering for as
- * long as any turn ran. The compositor does the pulse here; nothing renders.
+ * The web dot pulses with a shared CSS `@keyframes` animation on a persistent GPU layer
+ * (`translateZ(0)` + `will-change: opacity`).
+ *
+ * Why CSS `@keyframes` instead of `Animated` or WAAPI `element.animate(..., { iterations: Infinity })`:
+ * - react-native-web's `Animated` has no native driver and runs a JS frame loop per dot.
+ * - In Safari/WebKit, long-running infinite WAAPI (`element.animate`) opacity loops without an
+ *   explicit GPU layer hit WebKit's CoreAnimation layer pruning / timeline desync bug, causing
+ *   the dot to lose smooth interpolation and snap directly between endpoints after a while, and
+ *   stopping the animation previously called `getComputedStyle(node).opacity` (forced style recalc).
+ * - Pure CSS `@keyframes` keeps every dot smoothly interpolated on CoreAnimation with zero JS
+ *   timers, zero forced style reads, and automatic `prefers-reduced-motion` support.
  */
 export const StatusDot = React.memo(({ color, isPulsing, size = 6, style }: StatusDotProps) => {
-    const ref = React.useRef<View>(null);
+    ensureStatusDotStyles();
 
-    React.useEffect(() => {
-        const node = ref.current as unknown as HTMLElement | null;
-        if (!node || typeof node.animate !== 'function') return;
-
-        if (!isPulsing) {
-            return;
-        }
-        if (typeof window.matchMedia === 'function'
-            && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-        const pulse = node.animate(PULSE_KEYFRAMES, {
-            duration: PULSE_HALF_MS * 2,
-            iterations: Infinity,
-            easing: 'ease-in-out',
-        });
-        return () => {
-            // Settle from wherever the pulse was rather than snapping back to full.
-            const from = Number(getComputedStyle(node).opacity);
-            pulse.cancel();
-            if (from < 1) {
-                node.animate([{ opacity: from }, { opacity: 1 }], { duration: SETTLE_MS, easing: 'ease-out' });
-            }
-        };
-    }, [isPulsing]);
-
-    const baseStyle: ViewStyle = {
+    const baseStyle = React.useMemo<ViewStyle>(() => ({
         width: size,
         height: size,
         borderRadius: size / 2,
         backgroundColor: color,
-    };
+    }), [size, color]);
 
-    return <View ref={ref} style={[baseStyle, style]} />;
+    return (
+        <View
+            style={[baseStyle, style]}
+            {...({ dataSet: isPulsing ? { statusDot: 'true', statusDotPulse: 'true' } : { statusDot: 'true' } } as any)}
+        />
+    );
 });

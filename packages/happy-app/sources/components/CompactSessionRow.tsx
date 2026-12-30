@@ -26,6 +26,7 @@ import {
     SESSION_SELECTION_BAR_GRAY,
     sessionMarkerTint,
 } from './SessionColorMarker';
+import { ensureSessionListWebStyles, makeWebRowActivationProps, useWebTitleRef } from './sessionRowWebStyles';
 
 export const COMPACT_ROW_INSET = 8;
 export const COMPACT_ROW_RADIUS = 6;
@@ -92,7 +93,9 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         borderRadius: COMPACT_ROW_RADIUS,
-        overflow: 'hidden',
+        // On web, omit `overflow: hidden` so WebKit does not allocate a clipping RenderLayer
+        // per compact/subsession row across hundreds of sidebar rows.
+        overflow: Platform.OS === 'web' ? undefined : 'hidden',
         paddingRight: COMPACT_LIST_INSET - COMPACT_ROW_INSET,
         paddingLeft: COMPACT_LIST_INSET - COMPACT_ROW_INSET,
     },
@@ -237,6 +240,13 @@ export const CompactSessionRow = React.memo(({
     const rowShape = styles.rowShape;
     const sessionStatus = useSessionStatus(session);
     const { theme } = useUnistyles();
+    if (Platform.OS === 'web') {
+        ensureSessionListWebStyles({
+            dark: theme.dark,
+            rowHover: theme.colors.sessionList.rowHover,
+            surfaceSelected: theme.colors.surfaceSelected,
+        });
+    }
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
     const hasPendingScheduledTask = useSessionHasPendingScheduledTask(session.id);
@@ -245,7 +255,16 @@ export const CompactSessionRow = React.memo(({
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
+    const titleRef = useWebTitleRef(sessionName);
     const navigateToSession = useNavigateToSession();
+    const handlePress = React.useCallback(() => {
+        onBeforeNavigate?.();
+        navigateToSession(session.id);
+    }, [navigateToSession, onBeforeNavigate, session.id]);
+    const webRowActivation = React.useMemo(
+        () => Platform.OS === 'web' ? makeWebRowActivationProps(handlePress) : null,
+        [handlePress],
+    );
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
@@ -262,171 +281,207 @@ export const CompactSessionRow = React.memo(({
     const markerHeight = hasCustomRowHeight ? Math.round(rowHeight * 0.5) : MARKER_HEIGHT;
     const markerInset = (rowHeight - markerHeight) / 2;
 
-    const itemContent = (
-        <View style={[styles.sessionRowFrame, hasCustomRowGap ? { marginBottom: rowGap } : null]}>
-            <SessionContextMenu session={session} highlightShape={rowShape}>
-                <Pressable
-                    style={({ hovered, pressed }: any) => [
-                        styles.sessionRow,
-                        hasCustomRowHeight ? { height: rowHeight } : null,
-                        unindented
-                            ? styles.sessionRowUnindented
-                            : { paddingLeft: rowPaddingLeft },
-                        markerColor
-                            ? {
-                                backgroundColor: sessionMarkerTint(
-                                    markerColor,
-                                    selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest',
-                                    theme.dark,
-                                ),
-                            }
-                            : [
-                                Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
-                                selected && styles.sessionRowSelected,
-                            ],
+    const rowInnerContent = (
+        <>
+            <SessionRowFlash sessionId={session.id} style={rowShape} />
+            {!unindented && (
+                <View
+                    {...(Platform.OS === 'web' ? ({ dataSet: { srContent: 'true' } } as any) : null)}
+                    style={[
+                        styles.compactDotSlot,
+                        treeSlotWidth !== COMPACT_DOT_SLOT_SIZE ? { width: treeSlotWidth } : null,
+                        treeSlotGap !== COMPACT_DOT_SLOT_GAP ? { marginRight: treeSlotGap } : null,
                     ]}
-                    android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
-                    onPress={() => {
-                        onBeforeNavigate?.();
-                        navigateToSession(session.id);
-                    }}
                 >
-                    {({ pressed }) => (
-                        <>
-                            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
-                            <SessionRowFlash sessionId={session.id} style={rowShape} />
-                            {!unindented && (
-                                <View
-                                    style={[
-                                        styles.compactDotSlot,
-                                        treeSlotWidth !== COMPACT_DOT_SLOT_SIZE ? { width: treeSlotWidth } : null,
-                                        treeSlotGap !== COMPACT_DOT_SLOT_GAP ? { marginRight: treeSlotGap } : null,
-                                    ]}
-                                >
-                                    {sessionStatus.hasUnreadCompletion ? (
-                                        <View style={styles.unreadDot} />
-                                    ) : sessionStatus.state === 'permission_required'
-                                        || sessionStatus.state === 'thinking'
-                                        || sessionStatus.state === 'syncing'
-                                        || sessionStatus.state === 'awaiting' ? (
-                                        <StatusDot
-                                            color={sessionStatus.statusDotColor}
-                                            isPulsing={sessionStatus.isPulsing}
-                                        />
-                                    ) : (
-                                        <View
-                                            style={[
-                                                styles.compactIdleDot,
-                                                {
-                                                    backgroundColor: sessionStatus.isConnected
-                                                        ? theme.colors.status.connected
-                                                        : theme.colors.textSecondary,
-                                                    opacity: sessionStatus.isConnected ? 0.85 : 0.35,
-                                                },
-                                            ]}
-                                        />
-                                    )}
-                                </View>
-                            )}
-                            <View style={styles.sessionContent}>
-                                <View style={styles.sessionTitleRow}>
-                                    <Text
-                                        style={[
-                                            styles.sessionTitle,
-                                            titleFontSize !== COMPACT_TITLE_FONT_SIZE ? { fontSize: titleFontSize } : null,
-                                            sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected,
-                                        ]}
-                                        numberOfLines={1}
-                                        ref={(el: any) => {
-                                            if (Platform.OS === 'web' && el) {
-                                                el.title = sessionName;
-                                            }
-                                        }}
-                                    >
-                                        {sessionName}
-                                    </Text>
-                                    {rightTag ? (() => {
-                                        const tagLabel = typeof rightTag === 'string' ? rightTag : rightTag.label;
-                                        const tagIcon = typeof rightTag === 'string' ? undefined : rightTag.icon;
-                                        return (
-                                            <View style={styles.rightTagContainer}>
-                                                {tagIcon ? (
-                                                    <Ionicons
-                                                        name={tagIcon}
-                                                        size={11}
-                                                        color={theme.colors.textSecondary}
-                                                        style={styles.rightTagIcon}
-                                                    />
-                                                ) : null}
-                                                <Text
-                                                    style={styles.rightTagText}
-                                                    numberOfLines={1}
-                                                    ellipsizeMode="tail"
-                                                >
-                                                    {tagLabel}
-                                                </Text>
-                                            </View>
-                                        );
-                                    })() : null}
-                                    {(() => {
-                                        if (unindented) {
-                                            if (sessionStatus.hasUnreadCompletion) {
-                                                return <View style={[styles.unreadDot, styles.statusMark]} />;
-                                            }
-                                            if (sessionStatus.state === 'permission_required'
-                                                || sessionStatus.state === 'thinking'
-                                                || sessionStatus.state === 'syncing'
-                                                || sessionStatus.state === 'awaiting') {
-                                                return (
-                                                    <StatusDot
-                                                        color={sessionStatus.statusDotColor}
-                                                        isPulsing={sessionStatus.isPulsing}
-                                                        style={styles.statusMark}
-                                                    />
-                                                );
-                                            }
-                                        }
-                                        if (hasDraft) {
-                                            return (
-                                                <EditSquareIcon
-                                                    size={14}
-                                                    color={theme.colors.textSecondary}
-                                                    style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                                                />
-                                            );
-                                        }
-                                        return null;
-                                    })()}
-                                    {showMutedIndicator && (
-                                        <Ionicons
-                                            name="notifications-off-outline"
-                                            size={13}
-                                            color={theme.colors.textSecondary}
-                                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                                        />
-                                    )}
-                                    {hasPendingScheduledTask && (
-                                        <Ionicons
-                                            name="alarm-outline"
-                                            size={14}
-                                            color={theme.colors.textSecondary}
-                                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                                        />
-                                    )}
-                                    {hasScheduled && (
-                                        <Ionicons
-                                            name="time-outline"
-                                            size={14}
-                                            color={theme.colors.textSecondary}
-                                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
-                                        />
-                                    )}
-                                    {forking && <SessionForkSpinner size={12} style={styles.statusMark} />}
-                                </View>
-                            </View>
-                        </>
+                    {sessionStatus.hasUnreadCompletion ? (
+                        <View style={styles.unreadDot} />
+                    ) : sessionStatus.state === 'permission_required'
+                        || sessionStatus.state === 'thinking'
+                        || sessionStatus.state === 'syncing'
+                        || sessionStatus.state === 'awaiting' ? (
+                        <StatusDot
+                            color={sessionStatus.statusDotColor}
+                            isPulsing={sessionStatus.isPulsing}
+                        />
+                    ) : (
+                        <View
+                            style={[
+                                styles.compactIdleDot,
+                                {
+                                    backgroundColor: sessionStatus.isConnected
+                                        ? theme.colors.status.connected
+                                        : theme.colors.textSecondary,
+                                    opacity: sessionStatus.isConnected ? 0.85 : 0.35,
+                                },
+                            ]}
+                        />
                     )}
-                </Pressable>
+                </View>
+            )}
+            <View
+                style={styles.sessionContent}
+                {...(Platform.OS === 'web' ? ({ dataSet: { srContent: 'true' } } as any) : null)}
+            >
+                <View style={styles.sessionTitleRow}>
+                    <Text
+                        style={[
+                            styles.sessionTitle,
+                            titleFontSize !== COMPACT_TITLE_FONT_SIZE ? { fontSize: titleFontSize } : null,
+                            sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected,
+                        ]}
+                        numberOfLines={1}
+                        ref={Platform.OS === 'web' ? titleRef : undefined}
+                    >
+                        {sessionName}
+                    </Text>
+                    {rightTag ? (() => {
+                        const tagLabel = typeof rightTag === 'string' ? rightTag : rightTag.label;
+                        const tagIcon = typeof rightTag === 'string' ? undefined : rightTag.icon;
+                        return (
+                            <View style={styles.rightTagContainer}>
+                                {tagIcon ? (
+                                    <Ionicons
+                                        name={tagIcon}
+                                        size={11}
+                                        color={theme.colors.textSecondary}
+                                        style={styles.rightTagIcon}
+                                    />
+                                ) : null}
+                                <Text
+                                    style={styles.rightTagText}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                >
+                                    {tagLabel}
+                                </Text>
+                            </View>
+                        );
+                    })() : null}
+                    {(() => {
+                        if (unindented) {
+                            if (sessionStatus.hasUnreadCompletion) {
+                                return <View style={[styles.unreadDot, styles.statusMark]} />;
+                            }
+                            if (sessionStatus.state === 'permission_required'
+                                || sessionStatus.state === 'thinking'
+                                || sessionStatus.state === 'syncing'
+                                || sessionStatus.state === 'awaiting') {
+                                return (
+                                    <StatusDot
+                                        color={sessionStatus.statusDotColor}
+                                        isPulsing={sessionStatus.isPulsing}
+                                        style={styles.statusMark}
+                                    />
+                                );
+                            }
+                        }
+                        if (hasDraft) {
+                            return (
+                                <EditSquareIcon
+                                    size={14}
+                                    color={theme.colors.textSecondary}
+                                    style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
+                                />
+                            );
+                        }
+                        return null;
+                    })()}
+                    {showMutedIndicator && (
+                        <Ionicons
+                            name="notifications-off-outline"
+                            size={13}
+                            color={theme.colors.textSecondary}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
+                        />
+                    )}
+                    {hasPendingScheduledTask && (
+                        <Ionicons
+                            name="alarm-outline"
+                            size={14}
+                            color={theme.colors.textSecondary}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
+                        />
+                    )}
+                    {hasScheduled && (
+                        <Ionicons
+                            name="time-outline"
+                            size={14}
+                            color={theme.colors.textSecondary}
+                            style={[styles.statusMark, { marginLeft: 8, marginRight: -3 }]}
+                        />
+                    )}
+                    {forking && <SessionForkSpinner size={12} style={styles.statusMark} />}
+                </View>
+            </View>
+        </>
+    );
+
+    const itemContent = (
+        <View
+            style={[styles.sessionRowFrame, hasCustomRowGap ? { marginBottom: rowGap } : null]}
+            {...(Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+        >
+            <SessionContextMenu session={session} highlightShape={rowShape}>
+                {Platform.OS === 'web' ? (
+                    <View
+                        {...(webRowActivation as any)}
+                        {...({
+                            dataSet: {
+                                sr: 'row',
+                                ...(selected ? { srSelected: 'true' } : null),
+                                ...(markerColor ? { srMarker: markerColor } : null),
+                            },
+                        } as any)}
+                        style={[
+                            styles.sessionRow,
+                            hasCustomRowHeight ? { height: rowHeight } : null,
+                            unindented
+                                ? styles.sessionRowUnindented
+                                : { paddingLeft: rowPaddingLeft },
+                            markerColor
+                                ? {
+                                    backgroundColor: sessionMarkerTint(
+                                        markerColor,
+                                        selected ? 'selected' : 'rest',
+                                        theme.dark,
+                                    ),
+                                }
+                                : selected
+                                    ? styles.sessionRowSelected
+                                    : null,
+                        ]}
+                    >
+                        {rowInnerContent}
+                    </View>
+                ) : (
+                    <Pressable
+                        style={({ pressed }: any) => [
+                            styles.sessionRow,
+                            hasCustomRowHeight ? { height: rowHeight } : null,
+                            unindented
+                                ? styles.sessionRowUnindented
+                                : { paddingLeft: rowPaddingLeft },
+                            markerColor
+                                ? {
+                                    backgroundColor: sessionMarkerTint(
+                                        markerColor,
+                                        selected ? 'selected' : 'rest',
+                                        theme.dark,
+                                    ),
+                                }
+                                : selected && styles.sessionRowSelected,
+                        ]}
+                        android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
+                        onPress={handlePress}
+                    >
+                        {({ pressed }) => (
+                            <>
+                                {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
+                                {rowInnerContent}
+                            </>
+                        )}
+                    </Pressable>
+                )}
             </SessionContextMenu>
         </View>
     );
@@ -444,8 +499,16 @@ export const CompactSessionRow = React.memo(({
         />
     ) : null;
 
+    const needsPositionedOuter = Boolean(selected || (ancestorRails && ancestorRails.length > 0) || (!unindented && !hideOwnTreeRail));
+    const srCv = hasCustomRowHeight ? 'sub' : 'compact';
     return (
-        <View ref={setRowRef} style={styles.sessionRowOuter}>
+        <View
+            ref={setRowRef}
+            style={styles.sessionRowOuter}
+            {...(Platform.OS === 'web'
+                ? ({ dataSet: needsPositionedOuter ? { srOuter: 'true', srCv } : { srStatic: 'true', srCv } } as any)
+                : null)}
+        >
             {itemContent}
             {ancestorRails?.map((rail, index) => (
                 <View

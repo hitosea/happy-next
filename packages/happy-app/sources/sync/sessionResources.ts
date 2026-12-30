@@ -135,11 +135,27 @@ type Entry = {
     listeners: Set<(state: SessionResourcesState) => void>;
 };
 
+const MAX_CACHED_RESOURCE_SESSIONS = 15;
 const entries = new Map<string, Entry>();
+
+function evictIdleEntries(keepSessionId: string) {
+    if (entries.size <= MAX_CACHED_RESOURCE_SESSIONS) return;
+    for (const [id, entry] of entries) {
+        if (entries.size <= MAX_CACHED_RESOURCE_SESSIONS) break;
+        if (id === keepSessionId) continue;
+        if (entry.listeners.size === 0 && entry.running === null) {
+            entries.delete(id);
+        }
+    }
+}
 
 function entryFor(sessionId: string): Entry {
     let entry = entries.get(sessionId);
-    if (!entry) {
+    if (entry) {
+        // Refresh LRU recency
+        entries.delete(sessionId);
+        entries.set(sessionId, entry);
+    } else {
         entry = {
             found: new Map(),
             failed: new Set(),
@@ -151,6 +167,7 @@ function entryFor(sessionId: string): Entry {
             listeners: new Set(),
         };
         entries.set(sessionId, entry);
+        evictIdleEntries(sessionId);
     }
     return entry;
 }

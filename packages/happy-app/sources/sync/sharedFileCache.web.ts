@@ -5,12 +5,34 @@
  */
 
 const MAX_CACHE_BYTES = 300 * 1024 * 1024;
+const MAX_LIVE_OBJECT_URLS = 150;
 const STORE = 'files';
 
 type Entry = { key: string; blob: Blob; size: number; usedAt: number };
 
 const urls = new Map<string, string>();
 let database: Promise<IDBDatabase> | null = null;
+
+function revokeUrl(key: string) {
+    const existing = urls.get(key);
+    if (!existing) return;
+    urls.delete(key);
+    try {
+        URL.revokeObjectURL(existing);
+    } catch {
+        // Ignore invalid/already-revoked object URLs.
+    }
+}
+
+function touchUrl(key: string, url: string) {
+    urls.delete(key);
+    urls.set(key, url);
+    while (urls.size > MAX_LIVE_OBJECT_URLS) {
+        const oldestKey = urls.keys().next().value;
+        if (oldestKey === undefined) break;
+        revokeUrl(oldestKey);
+    }
+}
 
 function open(): Promise<IDBDatabase> {
     database ??= new Promise((resolve, reject) => {
@@ -34,18 +56,24 @@ function urlFor(key: string, blob: Blob) {
     let url = urls.get(key);
     if (!url) {
         url = URL.createObjectURL(blob);
-        urls.set(key, url);
     }
+    touchUrl(key, url);
     return url;
 }
 
 export function peekCachedSharedFile(key: string): string | null {
-    return urls.get(key) ?? null;
+    const known = urls.get(key);
+    if (!known) return null;
+    touchUrl(key, known);
+    return known;
 }
 
 export async function readCachedSharedFile(key: string): Promise<string | null> {
     const known = urls.get(key);
-    if (known) return known;
+    if (known) {
+        touchUrl(key, known);
+        return known;
+    }
     const entry = await run<Entry | undefined>('readonly', (store) => store.get(key)).catch(() => undefined);
     if (!entry) return null;
     void run('readwrite', (store) => store.put({ ...entry, usedAt: Date.now() })).catch(() => {});
@@ -59,6 +87,7 @@ async function evict() {
     for (const entry of entries) {
         if (total <= MAX_CACHE_BYTES) break;
         await run('readwrite', (store) => store.delete(entry.key));
+        revokeUrl(entry.key);
         total -= entry.size;
     }
 }

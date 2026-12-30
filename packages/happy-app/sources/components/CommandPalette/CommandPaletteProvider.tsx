@@ -17,6 +17,35 @@ export function useOpenCommandPalette() {
     return useContext(CommandPaletteContext);
 }
 
+const CommandPaletteOverlay = React.memo(function CommandPaletteOverlay({
+    paletteKey,
+    visible,
+    escapeEnabled,
+    onHide,
+    onDismiss,
+}: {
+    paletteKey: number;
+    visible: boolean;
+    escapeEnabled: boolean;
+    onHide: () => void;
+    onDismiss: () => void;
+}) {
+    const { commands, searchMessages } = useCommandPaletteData(visible);
+    return (
+        <CommandPaletteModal visible={visible} onHide={onHide}>
+            <CommandPalette
+                key={paletteKey}
+                visible={visible}
+                escapeEnabled={escapeEnabled}
+                commands={commands}
+                searchMessages={searchMessages}
+                onClose={onHide}
+                onDismiss={onDismiss}
+            />
+        </CommandPaletteModal>
+    );
+});
+
 export function CommandPaletteProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const { isAuthenticated } = useAuth();
@@ -25,10 +54,6 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
     // Mounted on first open and then only hidden, so reopening shows the palette as it was left.
     // Esc on an empty query remounts it (new key) so the next open starts fresh
     const [palette, setPalette] = useState<{ visible: boolean; key: number } | null>(null);
-
-    const isPaletteVisible = !!palette?.visible;
-
-    const { commands, searchMessages } = useCommandPaletteData(isPaletteVisible);
 
     const openCommandPalette = useCallback(() => {
         setPalette((current) => ({ visible: !current?.visible, key: current?.key ?? 0 }));
@@ -91,17 +116,13 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         <CommandPaletteContext.Provider value={openCommandPalette}>
             {children}
             {palette && isAuthenticated && (
-                <CommandPaletteModal visible={palette.visible} onHide={hidePalette}>
-                    <CommandPalette
-                        key={palette.key}
-                        visible={palette.visible}
-                        escapeEnabled={!currentModal}
-                        commands={commands}
-                        searchMessages={searchMessages}
-                        onClose={hidePalette}
-                        onDismiss={dismissPalette}
-                    />
-                </CommandPaletteModal>
+                <CommandPaletteOverlay
+                    paletteKey={palette.key}
+                    visible={palette.visible}
+                    escapeEnabled={!currentModal}
+                    onHide={hidePalette}
+                    onDismiss={dismissPalette}
+                />
             )}
         </CommandPaletteContext.Provider>
     );

@@ -26,16 +26,38 @@ export class EncryptionCache {
     private readonly maxDaemonStates = 500;
 
     /**
+     * Touch entry in Map insertion order for O(1) LRU lookup.
+     */
+    private getLru<T>(cache: Map<string, CacheEntry<T>>, key: string): CacheEntry<T> | undefined {
+        const entry = cache.get(key);
+        if (!entry) return undefined;
+        entry.accessTime = Date.now();
+        cache.delete(key);
+        cache.set(key, entry);
+        return entry;
+    }
+
+    /**
+     * Insert/update entry in Map insertion order and evict oldest in O(1).
+     */
+    private setLru<T>(cache: Map<string, CacheEntry<T>>, key: string, data: T, maxSize: number): void {
+        if (cache.has(key)) {
+            cache.delete(key);
+        }
+        cache.set(key, {
+            data,
+            accessTime: Date.now()
+        });
+        this.evictOldest(cache, maxSize);
+    }
+
+    /**
      * Get cached agent state for a session
      */
     getCachedAgentState(sessionId: string, version: number): AgentState | null {
         const key = `${sessionId}:${version}`;
-        const entry = this.agentStateCache.get(key);
-        if (entry) {
-            entry.accessTime = Date.now();
-            return entry.data;
-        }
-        return null;
+        const entry = this.getLru(this.agentStateCache, key);
+        return entry ? entry.data : null;
     }
 
     /**
@@ -43,13 +65,7 @@ export class EncryptionCache {
      */
     setCachedAgentState(sessionId: string, version: number, data: AgentState): void {
         const key = `${sessionId}:${version}`;
-        this.agentStateCache.set(key, {
-            data,
-            accessTime: Date.now()
-        });
-        
-        // Evict if over limit
-        this.evictOldest(this.agentStateCache, this.maxAgentStates);
+        this.setLru(this.agentStateCache, key, data, this.maxAgentStates);
     }
 
     /**
@@ -57,12 +73,8 @@ export class EncryptionCache {
      */
     getCachedMetadata(sessionId: string, version: number): Metadata | null {
         const key = `${sessionId}:${version}`;
-        const entry = this.metadataCache.get(key);
-        if (entry) {
-            entry.accessTime = Date.now();
-            return entry.data;
-        }
-        return null;
+        const entry = this.getLru(this.metadataCache, key);
+        return entry ? entry.data : null;
     }
 
     /**
@@ -70,38 +82,22 @@ export class EncryptionCache {
      */
     setCachedMetadata(sessionId: string, version: number, data: Metadata): void {
         const key = `${sessionId}:${version}`;
-        this.metadataCache.set(key, {
-            data,
-            accessTime: Date.now()
-        });
-        
-        // Evict if over limit
-        this.evictOldest(this.metadataCache, this.maxMetadata);
+        this.setLru(this.metadataCache, key, data, this.maxMetadata);
     }
 
     /**
      * Get cached decrypted message
      */
     getCachedMessage(messageId: string): DecryptedMessage | null {
-        const entry = this.messageCache.get(messageId);
-        if (entry) {
-            entry.accessTime = Date.now();
-            return entry.data;
-        }
-        return null;
+        const entry = this.getLru(this.messageCache, messageId);
+        return entry ? entry.data : null;
     }
 
     /**
      * Cache decrypted message
      */
     setCachedMessage(messageId: string, data: DecryptedMessage): void {
-        this.messageCache.set(messageId, {
-            data,
-            accessTime: Date.now()
-        });
-        
-        // Evict if over limit
-        this.evictOldest(this.messageCache, this.maxMessages);
+        this.setLru(this.messageCache, messageId, data, this.maxMessages);
     }
 
     /**
@@ -109,12 +105,8 @@ export class EncryptionCache {
      */
     getCachedMachineMetadata(machineId: string, version: number): MachineMetadata | null {
         const key = `${machineId}:${version}`;
-        const entry = this.machineMetadataCache.get(key);
-        if (entry) {
-            entry.accessTime = Date.now();
-            return entry.data;
-        }
-        return null;
+        const entry = this.getLru(this.machineMetadataCache, key);
+        return entry ? entry.data : null;
     }
 
     /**
@@ -122,13 +114,7 @@ export class EncryptionCache {
      */
     setCachedMachineMetadata(machineId: string, version: number, data: MachineMetadata): void {
         const key = `${machineId}:${version}`;
-        this.machineMetadataCache.set(key, {
-            data,
-            accessTime: Date.now()
-        });
-        
-        // Evict if over limit
-        this.evictOldest(this.machineMetadataCache, this.maxMachineMetadata);
+        this.setLru(this.machineMetadataCache, key, data, this.maxMachineMetadata);
     }
 
     /**
@@ -136,12 +122,8 @@ export class EncryptionCache {
      */
     getCachedDaemonState(machineId: string, version: number): any | undefined {
         const key = `${machineId}:${version}`;
-        const entry = this.daemonStateCache.get(key);
-        if (entry) {
-            entry.accessTime = Date.now();
-            return entry.data;
-        }
-        return undefined;
+        const entry = this.getLru(this.daemonStateCache, key);
+        return entry ? entry.data : undefined;
     }
 
     /**
@@ -149,13 +131,7 @@ export class EncryptionCache {
      */
     setCachedDaemonState(machineId: string, version: number, data: any): void {
         const key = `${machineId}:${version}`;
-        this.daemonStateCache.set(key, {
-            data,
-            accessTime: Date.now()
-        });
-        
-        // Evict if over limit
-        this.evictOldest(this.daemonStateCache, this.maxDaemonStates);
+        this.setLru(this.daemonStateCache, key, data, this.maxDaemonStates);
     }
 
     /**
@@ -223,25 +199,12 @@ export class EncryptionCache {
     }
 
     /**
-     * Evict oldest entries when cache exceeds limit (LRU eviction)
+     * Evict oldest entries when cache exceeds limit (O(1) LRU via Map insertion order)
      */
     private evictOldest<T>(cache: Map<string, CacheEntry<T>>, maxSize: number): void {
-        if (cache.size <= maxSize) {
-            return;
-        }
-
-        // Find oldest entry by access time
-        let oldestKey: string | null = null;
-        let oldestTime = Infinity;
-        
-        for (const [key, entry] of cache.entries()) {
-            if (entry.accessTime < oldestTime) {
-                oldestTime = entry.accessTime;
-                oldestKey = key;
-            }
-        }
-        
-        if (oldestKey) {
+        while (cache.size > maxSize) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey === undefined) break;
             cache.delete(oldestKey);
         }
     }

@@ -857,7 +857,13 @@ function SessionContextMenuFull({ session, children, highlightShape }: {
 
     return (
         <>
-            <View {...webContextMenuProps} {...(hoverCard.rowProps as any)} ref={setAnchorRef} style={styles.highlightHost}>
+            <View
+                {...webContextMenuProps}
+                {...(hoverCard.rowProps as any)}
+                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+                ref={setAnchorRef}
+                style={styles.highlightHost}
+            >
                 {children}
                 {highlight}
             </View>
@@ -909,6 +915,229 @@ function SessionContextMenuFull({ session, children, highlightShape }: {
     );
 }
 
+/**
+ * Web lazy controller: mounts `useSessionQuickActions` (with its `state.sessions` selectors,
+ * archive modals, window dimensions, and action handlers) ONLY after the user actually
+ * right-clicks a row or clicks archive in the hover card.
+ */
+const WebSessionContextMenuController = React.memo(({
+    session,
+    position,
+    anchorRef,
+    archiveRequestToken,
+    onClose,
+}: {
+    session: Session;
+    position: MenuPosition | null;
+    anchorRef: React.RefObject<ScrollTarget>;
+    archiveRequestToken: number;
+    onClose: () => void;
+}) => {
+    const { theme } = useUnistyles();
+    const { width, height } = useWindowDimensions();
+    const [hoveredAction, setHoveredAction] = React.useState<SessionQuickActionKind | null>(null);
+    const menuRef = React.useRef<HTMLElement | null>(null);
+    const { actions, archiveMenu, archiveConfirmed } = useSessionQuickActions(session);
+    const markerColor = useSessionMarkerColor(session.id);
+
+    const lastHandledArchiveTokenRef = React.useRef(0);
+    const archiveConfirmedRef = React.useRef(archiveConfirmed);
+    archiveConfirmedRef.current = archiveConfirmed;
+    React.useEffect(() => {
+        if (archiveRequestToken > lastHandledArchiveTokenRef.current) {
+            lastHandledArchiveTokenRef.current = archiveRequestToken;
+            archiveConfirmedRef.current();
+        }
+    }, [archiveRequestToken]);
+
+    const closeMenu = React.useCallback(() => {
+        setHoveredAction(null);
+        onClose();
+    }, [onClose]);
+
+    React.useEffect(() => {
+        if (position === null) return;
+        sessionHoverCard.setBlocked(true);
+        return () => sessionHoverCard.setBlocked(false);
+    }, [position]);
+
+    const selectMarkerColor = React.useCallback((color: SessionMarkerColor | null) => {
+        closeMenu();
+        sync.queueSessionMarkerColorUpdate(session.id, color);
+    }, [closeMenu, session.id]);
+
+    React.useEffect(() => {
+        if (position === null || typeof document === 'undefined') return;
+
+        const isInsideMenu = (target: EventTarget | null) => (
+            target instanceof Node && menuRef.current?.contains(target)
+        );
+        const handlePointerDown = (event: PointerEvent) => {
+            if (!isInsideMenu(event.target)) closeMenu();
+        };
+        const handleContextMenuOutside = (event: MouseEvent) => {
+            if (isInsideMenu(event.target)) {
+                event.preventDefault();
+                return;
+            }
+            closeMenu();
+        };
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') closeMenu();
+        };
+        const handleScroll = (event: Event) => {
+            if (shouldDismissSessionMenuOnScroll(event.target as ScrollTarget, anchorRef.current)) {
+                closeMenu();
+            }
+        };
+
+        document.addEventListener('pointerdown', handlePointerDown, true);
+        document.addEventListener('contextmenu', handleContextMenuOutside, true);
+        document.addEventListener('keydown', handleKeyDown, true);
+        window.addEventListener('scroll', handleScroll, true);
+        return () => {
+            document.removeEventListener('pointerdown', handlePointerDown, true);
+            document.removeEventListener('contextmenu', handleContextMenuOutside, true);
+            document.removeEventListener('keydown', handleKeyDown, true);
+            window.removeEventListener('scroll', handleScroll, true);
+        };
+    }, [anchorRef, closeMenu, position]);
+
+    const dividerCount = actions.filter(action => action.startsSection).length;
+    const menuHeight = actions.length * ITEM_HEIGHT + dividerCount * SECTION_DIVIDER_HEIGHT + MENU_PADDING + PALETTE_HEIGHT;
+    const left = position ? Math.max(8, Math.min(position.x, width - MENU_WIDTH - 8)) : 0;
+    const top = position ? Math.max(8, Math.min(position.y, height - menuHeight - 8)) : 0;
+
+    return (
+        <>
+            {position !== null && (
+                <SessionContextMenuPortal>
+                    <View
+                        ref={(node) => { menuRef.current = node as unknown as HTMLElement | null; }}
+                        pointerEvents="auto"
+                        style={[styles.menu, { left, top }]}
+                    >
+                        {actions.map(action => (
+                            <React.Fragment key={action.kind}>
+                                {action.startsSection && <View style={styles.sectionDivider} />}
+                                <Pressable
+                                    disabled={action.disabled}
+                                    onHoverIn={() => setHoveredAction(action.kind)}
+                                    onHoverOut={() => setHoveredAction(current => current === action.kind ? null : current)}
+                                    onPress={(event) => {
+                                        event.stopPropagation?.();
+                                        closeMenu();
+                                        action.onPress();
+                                    }}
+                                    style={({ pressed }) => [
+                                        styles.item,
+                                        (pressed || hoveredAction === action.kind) && { backgroundColor: theme.colors.surfacePressed },
+                                        action.disabled && styles.disabled,
+                                    ]}
+                                >
+                                    <ActionIcon
+                                        icon={action.icon}
+                                        color={action.destructive ? theme.colors.textDestructive : theme.colors.textSecondary}
+                                    />
+                                    <Text style={[styles.itemText, action.destructive && styles.destructiveText]} numberOfLines={1}>
+                                        {action.label}
+                                    </Text>
+                                </Pressable>
+                            </React.Fragment>
+                        ))}
+                        <SessionColorPalette
+                            selectedColor={markerColor}
+                            onSelect={selectMarkerColor}
+                            compact
+                        />
+                    </View>
+                </SessionContextMenuPortal>
+            )}
+            {archiveMenu}
+        </>
+    );
+});
+
+/**
+ * Web fast path: on desktop browsers the sidebar keeps dozens of session rows mounted alongside
+ * the chat pane. Avoid subscribing every idle row to `state.sessions` scans, window dimensions,
+ * safe area insets, and archive confirmation modals until the user actually right-clicks or
+ * triggers archive from the hover card.
+ */
+const WebSessionContextMenuLazy = React.memo(({ session, children, highlightShape }: {
+    session: Session;
+    children: React.ReactNode;
+    highlightShape?: StyleProp<ViewStyle>;
+}) => {
+    const [menuActivated, setMenuActivated] = React.useState(false);
+    const [position, setPosition] = React.useState<MenuPosition | null>(null);
+    const [archiveRequestToken, setArchiveRequestToken] = React.useState(0);
+    const anchorRef = React.useRef<ScrollTarget>(null);
+    const forking = useSessionForking(session.id);
+
+    const requestArchiveFromHoverCard = React.useCallback(() => {
+        setMenuActivated(true);
+        setArchiveRequestToken((token) => token + 1);
+    }, []);
+    const hoverCard = useSessionHoverCard(session.id, anchorRef, requestArchiveFromHoverCard);
+    const setAnchorRef = React.useCallback((node: unknown) => {
+        const el = (node as ScrollTarget) ?? null;
+        anchorRef.current = el;
+        hoverCard.setElement(el);
+    }, [hoverCard.setElement]);
+
+    const handleClose = React.useCallback(() => {
+        setPosition(null);
+    }, []);
+
+    const handleContextMenu = React.useCallback((event: {
+        preventDefault: () => void;
+        stopPropagation: () => void;
+        nativeEvent: { pageX: number; pageY: number; clientX?: number; clientY?: number };
+    }) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (forking) return;
+        hoverCard.dismiss();
+        setMenuActivated(true);
+        setPosition({
+            x: event.nativeEvent.clientX ?? event.nativeEvent.pageX,
+            y: event.nativeEvent.clientY ?? event.nativeEvent.pageY,
+        });
+    }, [forking, hoverCard]);
+
+    const webContextMenuProps = React.useMemo(
+        () => ({ onContextMenu: handleContextMenu }),
+        [handleContextMenu],
+    );
+
+    return (
+        <>
+            <View
+                {...webContextMenuProps}
+                {...(hoverCard.rowProps as any)}
+                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+                ref={setAnchorRef}
+                style={styles.highlightHost}
+            >
+                {children}
+                {position !== null ? (
+                    <View pointerEvents="none" style={[styles.highlightOverlay, highlightShape]} />
+                ) : null}
+            </View>
+            {menuActivated ? (
+                <WebSessionContextMenuController
+                    session={session}
+                    position={position}
+                    anchorRef={anchorRef}
+                    archiveRequestToken={archiveRequestToken}
+                    onClose={handleClose}
+                />
+            ) : null}
+        </>
+    );
+});
+
 export const SessionContextMenu = React.memo(function SessionContextMenu(props: {
     session: Session;
     children: React.ReactNode;
@@ -916,7 +1145,10 @@ export const SessionContextMenu = React.memo(function SessionContextMenu(props: 
     // the ring's corners are square and the clip shaves them off.
     highlightShape?: StyleProp<ViewStyle>;
 }) {
-    if (Platform.OS !== 'web' && !nativeContextMenuAvailable) {
+    if (Platform.OS === 'web') {
+        return <WebSessionContextMenuLazy {...props} />;
+    }
+    if (!nativeContextMenuAvailable) {
         return <AndroidSessionContextMenuLazy {...props} />;
     }
     return <SessionContextMenuFull {...props} />;

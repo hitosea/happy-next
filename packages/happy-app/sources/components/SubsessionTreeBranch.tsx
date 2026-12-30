@@ -44,6 +44,7 @@ import {
     type CollapsedSubsessionIndicator,
 } from './subsessionTree';
 import { t } from '@/text';
+import { makeWebRowActivationProps } from './sessionRowWebStyles';
 
 const NORMAL_AVATAR_SIZE = Platform.OS === 'web' ? 34 : 40;
 const NORMAL_AVATAR_GAP = 12;
@@ -616,28 +617,9 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
         : (depth === 1 ? styles.containerNormalRoot : undefined);
     const hasContinuingProjectRail = Boolean(compact && depth === 1 && ancestorRails && ancestorRails.length > 0);
 
-    const morePill = hiddenCount > 0 ? (
-        <Pressable
-            onPress={handleMorePress}
-            onLongPress={handleMoreLongPress}
-            delayLongPress={nativeContextMenuAvailable ? 350 : 450}
-            hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
-            // Spread rather than written inline: `onContextMenu` is a DOM prop the React Native types do not carry.
-            {...(Platform.OS === 'web' ? { onContextMenu: handleMoreContextMenu } : {})}
-            style={({ hovered, pressed }: any) => [
-                styles.foldPill,
-                isBluePill && styles.foldPillBlue,
-                isAmberPill && styles.foldPillAmber,
-                Platform.OS === 'web' && hovered && (
-                    isAmberPill
-                        ? styles.foldPillAmberHovered
-                        : isBluePill
-                            ? styles.foldPillBlueHovered
-                            : styles.foldPillHovered
-                ),
-                pressed && styles.foldPillPressed,
-            ]}
-        >
+    const morePillTone = isAmberPill ? 'amber' : isBluePill ? 'blue' : 'default';
+    const morePillContent = (
+        <>
             {activeIndicator === 'permission_required' ? (
                 <StatusDot color="#FF9500" isPulsing size={6} />
             ) : activeIndicator === 'working' ? (
@@ -660,11 +642,46 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                 size={11}
                 color={pillIconColor}
             />
-        </Pressable>
+        </>
+    );
+
+    const morePill = hiddenCount > 0 ? (
+        Platform.OS === 'web' ? (
+            <View
+                {...(makeWebRowActivationProps(handleMorePress) as any)}
+                {...({
+                    onContextMenu: handleMoreContextMenu,
+                    dataSet: { sfp: morePillTone },
+                } as any)}
+                style={[
+                    styles.foldPill,
+                    isBluePill && styles.foldPillBlue,
+                    isAmberPill && styles.foldPillAmber,
+                ]}
+            >
+                {morePillContent}
+            </View>
+        ) : (
+            <Pressable
+                onPress={handleMorePress}
+                onLongPress={handleMoreLongPress}
+                delayLongPress={nativeContextMenuAvailable ? 350 : 450}
+                hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
+                style={({ pressed }: any) => [
+                    styles.foldPill,
+                    isBluePill && styles.foldPillBlue,
+                    isAmberPill && styles.foldPillAmber,
+                    pressed && styles.foldPillPressed,
+                ]}
+            >
+                {morePillContent}
+            </Pressable>
+        )
     ) : null;
 
+    const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
     return (
-        <View style={containerStyle}>
+        <View style={containerStyle} {...(!compact ? webStaticProps : null)}>
             {visible.map((child, index) => {
                 const isLastSibling = !hasOverflow && index === visible.length - 1;
                 const childSessions = childrenByParentId?.get(child.id);
@@ -676,7 +693,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                         : [...(ancestorRails ?? []), { left: treeLeft, width: treeSlotWidth }];
 
                 return (
-                    <View key={child.id}>
+                    <View key={child.id} {...webStaticProps}>
                         <CompactSessionRow
                             session={child}
                             selected={selectedSessionId === child.id}
@@ -750,24 +767,40 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                                 ) : morePill
                             ) : null}
                             {isExpanded ? (
-                                <Pressable
-                                    onPress={handleCollapse}
-                                    hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
-                                    style={({ hovered, pressed }: any) => [
-                                        styles.foldPill,
-                                        Platform.OS === 'web' && hovered && styles.foldPillHovered,
-                                        pressed && styles.foldPillPressed,
-                                    ]}
-                                >
-                                    <Text numberOfLines={1} style={styles.foldPillText}>
-                                        {t('subsession.collapse')}
-                                    </Text>
-                                    <Ionicons
-                                        name="chevron-up"
-                                        size={11}
-                                        color={theme.colors.textSecondary}
-                                    />
-                                </Pressable>
+                                Platform.OS === 'web' ? (
+                                    <View
+                                        {...(makeWebRowActivationProps(handleCollapse) as any)}
+                                        {...({ dataSet: { sfp: 'default' } } as any)}
+                                        style={styles.foldPill}
+                                    >
+                                        <Text numberOfLines={1} style={styles.foldPillText}>
+                                            {t('subsession.collapse')}
+                                        </Text>
+                                        <Ionicons
+                                            name="chevron-up"
+                                            size={11}
+                                            color={theme.colors.textSecondary}
+                                        />
+                                    </View>
+                                ) : (
+                                    <Pressable
+                                        onPress={handleCollapse}
+                                        hitSlop={{ top: 4, bottom: 4, left: 3, right: 3 }}
+                                        style={({ pressed }: any) => [
+                                            styles.foldPill,
+                                            pressed && styles.foldPillPressed,
+                                        ]}
+                                    >
+                                        <Text numberOfLines={1} style={styles.foldPillText}>
+                                            {t('subsession.collapse')}
+                                        </Text>
+                                        <Ionicons
+                                            name="chevron-up"
+                                            size={11}
+                                            color={theme.colors.textSecondary}
+                                        />
+                                    </Pressable>
+                                )
                             ) : null}
                         </View>
                     </View>

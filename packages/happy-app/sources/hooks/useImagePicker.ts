@@ -172,11 +172,49 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
     const compressionQueueRef = React.useRef<Array<() => Promise<void>>>([]);
     const activeCompressionsRef = React.useRef(0);
 
+    const ownedBlobUrlsRef = React.useRef<Set<string>>(new Set());
+    const inFlightBlobUrlsRef = React.useRef<Set<string>>(new Set());
+
+    const revokeBlobUrlIfUnused = React.useCallback((uri: string) => {
+        if (Platform.OS !== 'web') return;
+        if (!ownedBlobUrlsRef.current.has(uri)) return;
+        if (inFlightBlobUrlsRef.current.has(uri)) return;
+        if (imagesRef.current.some((item) => item.uri === uri)) return;
+        ownedBlobUrlsRef.current.delete(uri);
+        try {
+            URL.revokeObjectURL(uri);
+        } catch {
+            // Ignore already-revoked object URLs.
+        }
+    }, []);
+
+    React.useEffect(() => () => {
+        if (Platform.OS !== 'web') return;
+        for (const uri of ownedBlobUrlsRef.current) {
+            if (!inFlightBlobUrlsRef.current.has(uri)) {
+                try {
+                    URL.revokeObjectURL(uri);
+                } catch {
+                    // Ignore already-revoked object URLs.
+                }
+            }
+        }
+        ownedBlobUrlsRef.current.clear();
+    }, []);
+
     const updateImages = React.useCallback((updater: (previous: LocalImage[]) => LocalImage[]) => {
-        const next = updater(imagesRef.current);
+        const previous = imagesRef.current;
+        const next = updater(previous);
         imagesRef.current = next;
         setImages(next);
-    }, []);
+        if (Platform.OS === 'web' && ownedBlobUrlsRef.current.size > 0) {
+            for (const item of previous) {
+                if (item.uri && ownedBlobUrlsRef.current.has(item.uri)) {
+                    revokeBlobUrlIfUnused(item.uri);
+                }
+            }
+        }
+    }, [revokeBlobUrlIfUnused]);
 
     const pumpCompressionQueue = React.useCallback(() => {
         while (activeCompressionsRef.current < COMPRESS_CONCURRENCY && compressionQueueRef.current.length > 0) {
@@ -540,6 +578,8 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
         for (const file of selectedFiles) {
             const id = createLocalImageId();
             const uri = URL.createObjectURL(file);
+            ownedBlobUrlsRef.current.add(uri);
+            inFlightBlobUrlsRef.current.add(uri);
             staged.push({
                 id,
                 uri,
@@ -581,6 +621,8 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
                         updateImages((previous) => previous.filter((item) => item.id !== id));
                     }
                 } finally {
+                    inFlightBlobUrlsRef.current.delete(uri);
+                    revokeBlobUrlIfUnused(uri);
                     pendingJobsRef.current.delete(id);
                     resolve();
                 }
@@ -590,7 +632,7 @@ export function useImagePicker(options: UseImagePickerOptions = {}): UseImagePic
         for (let i = 0; i < workerCount; i++) {
             void runWorker();
         }
-    }, [allowedTypes, maxImages, updateImages]);
+    }, [allowedTypes, maxImages, revokeBlobUrlIfUnused, updateImages]);
 
     const addSharedImages = React.useCallback(async (files: SharedFile[]) => {
         const room = Math.max(0, maxImages - imagesRef.current.length);

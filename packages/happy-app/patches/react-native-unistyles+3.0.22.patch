@@ -1,0 +1,136 @@
+diff --git a/node_modules/react-native-unistyles/lib/commonjs/components/native/Pressable.js b/node_modules/react-native-unistyles/lib/commonjs/components/native/Pressable.js
+index 6edb373..477eca2 100644
+--- a/node_modules/react-native-unistyles/lib/commonjs/components/native/Pressable.js
++++ b/node_modules/react-native-unistyles/lib/commonjs/components/native/Pressable.js
+@@ -21,9 +21,15 @@ const Pressable = exports.Pressable = /*#__PURE__*/(0, _react.forwardRef)(({
+   return /*#__PURE__*/(0, _jsxRuntime.jsx)(_reactNative.Pressable, {
+     ...props,
+     ref: (0, _utils.isServer)() ? undefined : ref => {
++      if (storedRef && storedRef !== ref) {
++        // @ts-expect-error hidden from TS
++        _specs.UnistylesShadowRegistry.remove(storedRef, classNames?.hash);
++      }
+       storedRef = ref;
+-      // @ts-expect-error hidden from TS
+-      _specs.UnistylesShadowRegistry.add(storedRef, classNames?.hash);
++      if (ref) {
++        // @ts-expect-error hidden from TS
++        _specs.UnistylesShadowRegistry.add(storedRef, classNames?.hash);
++      }
+       if (typeof forwardedRef === 'function') {
+         return forwardedRef(ref);
+       }
+diff --git a/node_modules/react-native-unistyles/lib/commonjs/web/registry.js b/node_modules/react-native-unistyles/lib/commonjs/web/registry.js
+index 120ff60..28fb40a 100644
+--- a/node_modules/react-native-unistyles/lib/commonjs/web/registry.js
++++ b/node_modules/react-native-unistyles/lib/commonjs/web/registry.js
+@@ -55,13 +55,17 @@ class UnistylesRegistry {
+     this.stylesCounter.set(hash, stylesCounter);
+   };
+   remove = (ref, hash) => {
+-    const stylesCounter = this.stylesCounter.get(hash) ?? new Set();
++    const stylesCounter = this.stylesCounter.get(hash);
++    if (!stylesCounter) {
++      return Promise.resolve(false);
++    }
+     stylesCounter.delete(ref);
+     if (stylesCounter.size === 0) {
++      this.stylesCounter.delete(hash);
+       // Move this to the end of the event loop so the element is removed from the DOM
+       return Promise.resolve().then(() => {
+-        // Check if element is still in the DOM
+-        if (document.querySelector(`.${hash}`)) {
++        // Check if another element re-registered this hash or is still in the DOM
++        if (this.stylesCounter.has(hash) || document.querySelector(`.${hash}`)) {
+           return false;
+         }
+         this.css.remove(hash);
+diff --git a/node_modules/react-native-unistyles/lib/commonjs/web/utils/createUnistylesRef.js b/node_modules/react-native-unistyles/lib/commonjs/web/utils/createUnistylesRef.js
+index f31c6e3..c8dbfac 100644
+--- a/node_modules/react-native-unistyles/lib/commonjs/web/utils/createUnistylesRef.js
++++ b/node_modules/react-native-unistyles/lib/commonjs/web/utils/createUnistylesRef.js
+@@ -13,11 +13,13 @@ const createUnistylesRef = (styles, forwardedRef) => {
+   };
+   const [classNames] = styles ?? [];
+   return (0, _common.isServer)() ? undefined : ref => {
+-    if (!ref) {
+-      unistyles.services.shadowRegistry.remove(storedRef, classNames?.hash);
++    if (storedRef.current && storedRef.current !== ref) {
++      unistyles.services.shadowRegistry.remove(storedRef.current, classNames?.hash);
+     }
+     storedRef.current = ref;
+-    unistyles.services.shadowRegistry.add(ref, classNames?.hash);
++    if (ref) {
++      unistyles.services.shadowRegistry.add(ref, classNames?.hash);
++    }
+     if (typeof forwardedRef === 'function') {
+       return forwardedRef(ref);
+     }
+diff --git a/node_modules/react-native-unistyles/lib/module/components/native/Pressable.js b/node_modules/react-native-unistyles/lib/module/components/native/Pressable.js
+index 2df3099..9981c8f 100644
+--- a/node_modules/react-native-unistyles/lib/module/components/native/Pressable.js
++++ b/node_modules/react-native-unistyles/lib/module/components/native/Pressable.js
+@@ -16,9 +16,15 @@ export const Pressable = /*#__PURE__*/forwardRef(({
+   return /*#__PURE__*/_jsx(NativePressableReactNative, {
+     ...props,
+     ref: isServer() ? undefined : ref => {
++      if (storedRef && storedRef !== ref) {
++        // @ts-expect-error hidden from TS
++        UnistylesShadowRegistry.remove(storedRef, classNames?.hash);
++      }
+       storedRef = ref;
+-      // @ts-expect-error hidden from TS
+-      UnistylesShadowRegistry.add(storedRef, classNames?.hash);
++      if (ref) {
++        // @ts-expect-error hidden from TS
++        UnistylesShadowRegistry.add(storedRef, classNames?.hash);
++      }
+       if (typeof forwardedRef === 'function') {
+         return forwardedRef(ref);
+       }
+diff --git a/node_modules/react-native-unistyles/lib/module/web/registry.js b/node_modules/react-native-unistyles/lib/module/web/registry.js
+index 6362f43..eb19e2c 100644
+--- a/node_modules/react-native-unistyles/lib/module/web/registry.js
++++ b/node_modules/react-native-unistyles/lib/module/web/registry.js
+@@ -51,13 +51,17 @@ export class UnistylesRegistry {
+     this.stylesCounter.set(hash, stylesCounter);
+   };
+   remove = (ref, hash) => {
+-    const stylesCounter = this.stylesCounter.get(hash) ?? new Set();
++    const stylesCounter = this.stylesCounter.get(hash);
++    if (!stylesCounter) {
++      return Promise.resolve(false);
++    }
+     stylesCounter.delete(ref);
+     if (stylesCounter.size === 0) {
++      this.stylesCounter.delete(hash);
+       // Move this to the end of the event loop so the element is removed from the DOM
+       return Promise.resolve().then(() => {
+-        // Check if element is still in the DOM
+-        if (document.querySelector(`.${hash}`)) {
++        // Check if another element re-registered this hash or is still in the DOM
++        if (this.stylesCounter.has(hash) || document.querySelector(`.${hash}`)) {
+           return false;
+         }
+         this.css.remove(hash);
+diff --git a/node_modules/react-native-unistyles/lib/module/web/utils/createUnistylesRef.js b/node_modules/react-native-unistyles/lib/module/web/utils/createUnistylesRef.js
+index cd615b3..cb1baaa 100644
+--- a/node_modules/react-native-unistyles/lib/module/web/utils/createUnistylesRef.js
++++ b/node_modules/react-native-unistyles/lib/module/web/utils/createUnistylesRef.js
+@@ -8,11 +8,13 @@ export const createUnistylesRef = (styles, forwardedRef) => {
+   };
+   const [classNames] = styles ?? [];
+   return isServer() ? undefined : ref => {
+-    if (!ref) {
+-      unistyles.services.shadowRegistry.remove(storedRef, classNames?.hash);
++    if (storedRef.current && storedRef.current !== ref) {
++      unistyles.services.shadowRegistry.remove(storedRef.current, classNames?.hash);
+     }
+     storedRef.current = ref;
+-    unistyles.services.shadowRegistry.add(ref, classNames?.hash);
++    if (ref) {
++      unistyles.services.shadowRegistry.add(ref, classNames?.hash);
++    }
+     if (typeof forwardedRef === 'function') {
+       return forwardedRef(ref);
+     }

@@ -289,6 +289,7 @@ interface StorageState {
     applyMessagesLoaded: (sessionId: string) => void;
     setSessionPagination: (sessionId: string, oldestSeq: number | null, hasMore: boolean) => void;
     clearSessionMessages: (sessionId: string) => void;
+    evictInactiveSessionMessages: (keepSessionIds: ReadonlyArray<string>, maxEntries?: number) => string[];
     setSessionMessageSyncing: (sessionId: string, syncing: boolean) => void;
     setMessageDeliveryError: (sessionId: string, messageId: string, localId: string | null, error: string | null) => void;
     applyPendingMessages: (sessionId: string, messages: PendingMessage[]) => void;
@@ -563,6 +564,17 @@ function sameDootaskFilters(a: DooTaskFilters, b: DooTaskFilters): boolean {
         && (a.search?.trim() || undefined) === (b.search?.trim() || undefined)
         && a.time === b.time
         && a.role === b.role;
+}
+
+// Insertion-ordered LRU tracker for in-memory `sessionMessages` so switching across dozens
+// of sessions over hours in Web/Safari (or mobile) never causes unbounded memory or reducer churn.
+const sessionMessagesAccessOrder = new Set<string>();
+function touchSessionMessagesAccess(sessionId: string) {
+    sessionMessagesAccessOrder.delete(sessionId);
+    sessionMessagesAccessOrder.add(sessionId);
+}
+function deleteSessionMessagesAccess(sessionId: string) {
+    sessionMessagesAccessOrder.delete(sessionId);
 }
 
 export const storage = create<StorageState>()((set, get) => {
@@ -922,31 +934,34 @@ export const storage = create<StorageState>()((set, get) => {
                     const reducerResult = reducer(existingSessionMessages.reducerState, [], newSession.agentState);
                     const processedMessages = reducerResult.messages;
 
-                    // Always update the session messages, even if no new messages were created
-                    // This ensures the reducer state is updated with the new AgentState
-                    const mergedMessagesMap: Record<string, Message> = {};
-                    processedMessages.forEach(message => {
-                        mergedMessagesMap[message.id] = message;
-                    });
-                    for (const id in existingSessionMessages.messagesMap) {
-                        if (!(id in mergedMessagesMap)) {
-                            mergedMessagesMap[id] = existingSessionMessages.messagesMap[id];
+                    // Only rebuild messagesMap/messagesArray when the reducer actually produced
+                    // or updated messages; otherwise reducerState was already updated in-place
+                    // and avoiding a full O(M log M) clone+sort prevents background churn.
+                    if (processedMessages.length > 0) {
+                        const mergedMessagesMap: Record<string, Message> = {};
+                        processedMessages.forEach(message => {
+                            mergedMessagesMap[message.id] = message;
+                        });
+                        for (const id in existingSessionMessages.messagesMap) {
+                            if (!(id in mergedMessagesMap)) {
+                                mergedMessagesMap[id] = existingSessionMessages.messagesMap[id];
+                            }
                         }
+
+                        const messagesArray = Object.values(mergedMessagesMap)
+                            .sort((a, b) => b.createdAt - a.createdAt || (b.seq ?? 0) - (a.seq ?? 0));
+
+                        updatedSessionMessages[session.id] = {
+                            messages: messagesArray,
+                            messagesMap: mergedMessagesMap,
+                            reducerState: existingSessionMessages.reducerState, // The reducer modifies state in-place, so this has the updates
+                            isLoaded: existingSessionMessages.isLoaded,
+                            oldestSeq: existingSessionMessages.oldestSeq,
+                            hasMore: existingSessionMessages.hasMore,
+                            fetchVersion: existingSessionMessages.fetchVersion,
+                            windowGeneration: existingSessionMessages.windowGeneration,
+                        };
                     }
-
-                    const messagesArray = Object.values(mergedMessagesMap)
-                        .sort((a, b) => b.createdAt - a.createdAt || (b.seq ?? 0) - (a.seq ?? 0));
-
-                    updatedSessionMessages[session.id] = {
-                        messages: messagesArray,
-                        messagesMap: mergedMessagesMap,
-                        reducerState: existingSessionMessages.reducerState, // The reducer modifies state in-place, so this has the updates
-                        isLoaded: existingSessionMessages.isLoaded,
-                        oldestSeq: existingSessionMessages.oldestSeq,
-                        hasMore: existingSessionMessages.hasMore,
-                        fetchVersion: existingSessionMessages.fetchVersion,
-                        windowGeneration: existingSessionMessages.windowGeneration,
-                    };
 
                     // IMPORTANT: Copy latestUsage from reducerState to Session for immediate availability
                     if (existingSessionMessages.reducerState.latestUsage) {
@@ -1140,6 +1155,8 @@ export const storage = create<StorageState>()((set, get) => {
                     };
                 }
 
+                touchSessionMessagesAccess(sessionId);
+
                 return {
                     ...state,
                     sessions: updatedSessions,
@@ -1159,6 +1176,7 @@ export const storage = create<StorageState>()((set, get) => {
             return { changed: Array.from(changed), hasReadyEvent };
         },
         applyMessagesLoaded: (sessionId: string) => set((state) => {
+            touchSessionMessagesAccess(sessionId);
             const existingSession = state.sessionMessages[sessionId];
             let result: StorageState;
 
@@ -1255,13 +1273,59 @@ export const storage = create<StorageState>()((set, get) => {
             };
         }),
         clearSessionMessages: (sessionId: string) => set((state) => {
+            deleteSessionMessagesAccess(sessionId);
             const { [sessionId]: _, ...remainingSessionMessages } = state.sessionMessages;
             return {
                 ...state,
                 sessionMessages: remainingSessionMessages
             };
         }),
+        evictInactiveSessionMessages: (keepSessionIds: ReadonlyArray<string>, maxEntries = 10) => {
+            const evictedIds: string[] = [];
+            const keepSet = new Set(keepSessionIds);
+            for (const id of keepSet) {
+                touchSessionMessagesAccess(id);
+            }
+            set((state) => {
+                const loadedIds = Object.keys(state.sessionMessages);
+                if (loadedIds.length <= maxEntries) {
+                    return state;
+                }
+                // Ensure any pre-existing loaded sessions not yet in the LRU set are ordered oldest-first.
+                const candidates: string[] = [];
+                for (const id of loadedIds) {
+                    if (!sessionMessagesAccessOrder.has(id) && !keepSet.has(id)) {
+                        candidates.push(id);
+                    }
+                }
+                for (const id of sessionMessagesAccessOrder) {
+                    if (id in state.sessionMessages && !keepSet.has(id)) {
+                        candidates.push(id);
+                    }
+                }
+                const targetEvictCount = loadedIds.length - maxEntries;
+                if (targetEvictCount <= 0 || candidates.length === 0) {
+                    return state;
+                }
+                const toEvict = candidates.slice(0, targetEvictCount);
+                if (toEvict.length === 0) {
+                    return state;
+                }
+                const nextSessionMessages = { ...state.sessionMessages };
+                for (const id of toEvict) {
+                    delete nextSessionMessages[id];
+                    deleteSessionMessagesAccess(id);
+                    evictedIds.push(id);
+                }
+                return {
+                    ...state,
+                    sessionMessages: nextSessionMessages,
+                };
+            });
+            return evictedIds;
+        },
         replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => set((state) => {
+            touchSessionMessagesAccess(sessionId);
             const existingSession = state.sessionMessages[sessionId];
             const session = state.sessions[sessionId];
             const agentState = session?.agentState ?? state.sharedSessions[sessionId]?.agentState;
@@ -2366,6 +2430,7 @@ export const storage = create<StorageState>()((set, get) => {
             saveAskUserQuestionDrafts(remainingQuestionDrafts);
 
             for (const sessionId of deleteSet) {
+                deleteSessionMessagesAccess(sessionId);
                 projectManager.removeSession(sessionId);
             }
 

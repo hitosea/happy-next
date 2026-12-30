@@ -73,7 +73,7 @@ function ensureHoverCardStyles() {
     const style = document.createElement('style');
     style.textContent = [
         '@keyframes happy-hc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }',
-        '[data-hc-pulse="true"] { animation: happy-hc-pulse 2s ease-in-out infinite; }',
+        '[data-hc-pulse="true"] { animation: happy-hc-pulse 2s ease-in-out infinite; will-change: opacity; transform: translateZ(0); -webkit-transform: translateZ(0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }',
         '[data-hc-row="true"] { cursor: pointer; }',
         '[data-hc-row="true"]:hover { background-color: var(--hc-hover-bg) !important; }',
         '[data-hc-row="true"]:hover [data-hc-row-text="true"], [data-hc-row="true"]:hover [data-hc-row-icon="true"] * { color: var(--hc-hover-text) !important; }',
@@ -100,8 +100,31 @@ export function useSessionHoverCard(sessionId: string, anchorRef: React.RefObjec
     sessionIdRef.current = sessionId;
     const onArchiveRef = React.useRef(onArchive);
     onArchiveRef.current = onArchive;
+    const registeredElRef = React.useRef<ScrollTarget>(null);
+
+    const buildHoveredRow = React.useCallback(() => ({
+        owner,
+        sessionId: sessionIdRef.current,
+        getElement: () => anchorRef.current,
+        archive: () => onArchiveRef.current(),
+    }), [owner, anchorRef]);
+
+    const setElement = React.useCallback((element: ScrollTarget) => {
+        if (Platform.OS !== 'web') return;
+        if (registeredElRef.current && registeredElRef.current !== element) {
+            sessionHoverCard.registerRowElement(registeredElRef.current, null);
+        }
+        registeredElRef.current = element;
+        if (element) {
+            sessionHoverCard.registerRowElement(element, buildHoveredRow);
+        }
+    }, [buildHoveredRow]);
 
     React.useEffect(() => () => {
+        if (registeredElRef.current) {
+            sessionHoverCard.registerRowElement(registeredElRef.current, null);
+            registeredElRef.current = null;
+        }
         sessionHoverCard.rowLeave(owner);
         sessionHoverCard.dismiss(owner);
     }, [owner]);
@@ -109,22 +132,17 @@ export function useSessionHoverCard(sessionId: string, anchorRef: React.RefObjec
     const rowProps = React.useMemo(() => Platform.OS === 'web' ? {
         onPointerEnter: (event: PointerLike) => {
             if (!isMouse(event)) return;
-            sessionHoverCard.rowEnter({
-                owner,
-                sessionId: sessionIdRef.current,
-                getElement: () => anchorRef.current,
-                archive: () => onArchiveRef.current(),
-            });
+            sessionHoverCard.rowEnter(buildHoveredRow());
         },
         onPointerMove: (event: PointerLike) => {
             if (isMouse(event)) sessionHoverCard.rowMove(owner);
         },
         onPointerLeave: () => sessionHoverCard.rowLeave(owner),
-    } : {}, [owner, anchorRef]);
+    } : {}, [owner, buildHoveredRow]);
 
     const dismiss = React.useCallback(() => sessionHoverCard.dismiss(owner), [owner]);
 
-    return { rowProps, dismiss };
+    return { rowProps, dismiss, setElement };
 }
 
 /**

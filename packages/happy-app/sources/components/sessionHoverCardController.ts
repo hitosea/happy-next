@@ -7,6 +7,11 @@ const REOPEN_DELAY = 500;
 // gap between rows at normal pointer speed so the card stays mounted and slides smoothly instead
 // of unmounting and snapping back in.
 const HIDE_DELAY = 60;
+// Suppress hover-card reveals while scrolling the session list: Safari dispatches synthetic
+// `pointerenter` on every row passing under a stationary cursor during wheel/trackpad scroll,
+// which previously forced synchronous `getBoundingClientRect()` + full hover card mounts/unmounts
+// on every scroll frame. Once scrolling settles, reveal the card for the row under the pointer.
+const SCROLL_SETTLE_MS = 140;
 
 export type HoverAnchorRect = { top: number; bottom: number; left: number; right: number };
 
@@ -33,10 +38,14 @@ let blocked = false;
 let enabled = false;
 let waitForMove = false;
 let lastPointerDownAt = 0;
+let scrolling = false;
+let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPointer: { x: number; y: number } | null = null;
 let showTimer: ReturnType<typeof setTimeout> | null = null;
 let showFrame: number | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
 let cardElement: HTMLElement | null = null;
+const rowRegistry = typeof WeakMap !== 'undefined' ? new WeakMap<Element, () => HoveredRow>() : null;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -68,11 +77,48 @@ function close() {
     emit();
 }
 
+function findRowUnderPointer(): HoveredRow | null {
+    if (!lastPointer || !rowRegistry || typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') {
+        return null;
+    }
+    let current = document.elementFromPoint(lastPointer.x, lastPointer.y);
+    for (let depth = 0; current && depth < 12; depth++) {
+        const resolver = rowRegistry.get(current);
+        if (resolver) {
+            return resolver();
+        }
+        current = current.parentElement;
+    }
+    return null;
+}
+
+function isTargetInsideCard(target: EventTarget | null): boolean {
+    return typeof Node !== 'undefined' && target instanceof Node && !!cardElement?.contains(target);
+}
+
+function markScrolling() {
+    scrolling = true;
+    clearShowTimer();
+    if (scrollSettleTimer !== null) {
+        clearTimeout(scrollSettleTimer);
+    }
+    scrollSettleTimer = setTimeout(() => {
+        scrollSettleTimer = null;
+        scrolling = false;
+        if (blocked || !enabled || overCard || editing || waitForMove) return;
+        const row = findRowUnderPointer();
+        if (row) {
+            hoveredRow = row;
+            requestShow();
+        }
+    }, SCROLL_SETTLE_MS);
+}
+
 // Moves the one card to the hovered row — a new position and session, never a second card.
 function reveal() {
     showTimer = null;
     showFrame = null;
-    if (hoveredRow === null || blocked || !enabled) return;
+    if (scrolling || hoveredRow === null || blocked || !enabled) return;
     const element = hoveredRow.getElement() as unknown as Element | null;
     if (!element?.getBoundingClientRect) return;
     const rect = element.getBoundingClientRect();
@@ -88,6 +134,7 @@ function reveal() {
 }
 
 function requestShow() {
+    if (scrolling) return;
     // Mid-edit, the card stays with the session being renamed.
     if (editing && shown !== null && shown.owner !== hoveredRow?.owner) return;
     const wait = lastPointerDownAt + REOPEN_DELAY - Date.now();
@@ -120,15 +167,38 @@ function scheduleHide() {
 }
 
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.addEventListener('pointermove', (event) => {
+        if (!event.pointerType || event.pointerType === 'mouse') {
+            lastPointer = { x: event.clientX, y: event.clientY };
+        }
+    }, true);
     window.addEventListener('pointerdown', (event) => {
         lastPointerDownAt = Date.now();
-        if (event.target instanceof Node && cardElement?.contains(event.target)) return;
+        if (isTargetInsideCard(event.target)) return;
         close();
         waitForMove = hoveredRow !== null;
     }, true);
+    window.addEventListener('wheel', (event) => {
+        if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+            lastPointer = { x: event.clientX, y: event.clientY };
+        }
+        if (isTargetInsideCard(event.target)) return;
+        if (shown !== null) close();
+        markScrolling();
+    }, { capture: true, passive: true });
     window.addEventListener('scroll', (event) => {
-        if (shown !== null && shouldDismissSessionMenuOnScroll(event.target as ScrollTarget, shown.getElement())) close();
-    }, true);
+        if (isTargetInsideCard(event.target)) return;
+        const target = event.target as ScrollTarget;
+        const scrolledSessions = typeof Element !== 'undefined'
+            && event.target instanceof Element
+            && event.target.getAttribute('data-sessions-scroller') === 'true';
+        if (shown !== null && shouldDismissSessionMenuOnScroll(target, shown.getElement())) {
+            close();
+        }
+        if (scrolledSessions || (hoveredRow !== null && shouldDismissSessionMenuOnScroll(target, hoveredRow.getElement()))) {
+            markScrolling();
+        }
+    }, { capture: true, passive: true });
 }
 
 /**
@@ -144,14 +214,24 @@ export const sessionHoverCard = {
     },
     getSnapshot: () => snapshot,
 
+    registerRowElement(element: ScrollTarget | null, getRow: (() => HoveredRow) | null) {
+        if (!rowRegistry || !element || !(element instanceof Element)) return;
+        if (getRow) {
+            rowRegistry.set(element, getRow);
+        } else {
+            rowRegistry.delete(element);
+        }
+    },
+
     rowEnter(row: HoveredRow) {
         hoveredRow = row;
         waitForMove = false;
+        if (scrolling) return;
         clearHideTimer();
         requestShow();
     },
     rowMove(owner: object) {
-        if (!waitForMove || hoveredRow?.owner !== owner) return;
+        if (scrolling || !waitForMove || hoveredRow?.owner !== owner) return;
         waitForMove = false;
         requestShow();
     },

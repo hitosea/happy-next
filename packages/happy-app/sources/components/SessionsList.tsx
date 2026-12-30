@@ -51,6 +51,7 @@ import { PressHighlight } from './PressHighlight';
 import { getProjectHeader, getProjectHeaderFlashId, setSessionProjectLocator } from './sessionProjectLocate';
 import { SessionMarkerBar } from './SessionColorMarker';
 import { SessionsSearchField } from './SessionsSearchField';
+import { ensureSessionListWebStyles, makeWebRowActivationProps, useWebTitleRef } from './sessionRowWebStyles';
 
 const stylesheet = StyleSheet.create((theme) => ({
     container: {
@@ -501,7 +502,7 @@ function ensureSectionHeaderStyles() {
     sectionHeaderStylesInjected = true;
     const style = document.createElement('style');
     style.textContent = [
-        '[data-sh="true"] { contain: layout style; cursor: pointer; user-select: none; -webkit-user-select: none; }',
+        '[data-sh="true"] { cursor: pointer; user-select: none; -webkit-user-select: none; }',
         '[data-sh-chevron="true"] { opacity: 0; transform: rotate(90deg); transition: opacity 150ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1); }',
         '[data-sh="true"]:hover [data-sh-chevron="true"] { opacity: 1; }',
         '[data-sh="true"][data-sh-collapsed="true"] [data-sh-chevron="true"] { opacity: 1; transform: rotate(0deg); }',
@@ -1244,7 +1245,10 @@ export function SessionsList() {
             case 'machine-sessions':
                 if (collapsedMachineSections[item.section.id]) return <View style={styles.machineSessionsCollapsed} />;
                 return (
-                    <View style={styles.machineSessions}>
+                    <View
+                        style={styles.machineSessions}
+                        {...(Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+                    >
                         {item.live.length > 0 && (
                             <ActiveComponent
                                 sessions={item.live}
@@ -1330,6 +1334,49 @@ export function SessionsList() {
         ? { height: viewportInsets.height - viewportInsets.top - viewportInsets.bottom, paddingBottom: 0 }
         : { flexGrow: 1, paddingBottom: safeArea.bottom };
 
+    // On web, isolate the FlatList scroller into its own GPU compositing & containment root and
+    // toggle `data-sessions-scrolling="true"` imperatively during active scroll so Safari does
+    // not repaint row hovers or promote/demote header transition layers mid-scroll.
+    React.useEffect(() => {
+        if (Platform.OS !== 'web') return;
+        ensureSessionListWebStyles({
+            dark: theme.dark,
+            rowHover: theme.colors.sessionList.rowHover,
+            surfaceSelected: theme.colors.surfaceSelected,
+        });
+    }, [theme.dark, theme.colors.sessionList.rowHover, theme.colors.surfaceSelected]);
+
+    const hasData = !!data;
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !hasData) return;
+        const scroller = (listRef.current as any)?.getScrollableNode?.() as HTMLElement | null | undefined;
+        if (!scroller || typeof scroller.setAttribute !== 'function') return;
+        scroller.setAttribute('data-sessions-scroller', 'true');
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
+        let isScrolling = false;
+        const markScrolling = () => {
+            if (!isScrolling) {
+                isScrolling = true;
+                scroller.setAttribute('data-sessions-scrolling', 'true');
+            }
+            if (idleTimer !== null) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                idleTimer = null;
+                isScrolling = false;
+                scroller.removeAttribute('data-sessions-scrolling');
+            }, 140);
+        };
+        scroller.addEventListener('wheel', markScrolling, { passive: true });
+        scroller.addEventListener('scroll', markScrolling, { passive: true });
+        return () => {
+            scroller.removeEventListener('wheel', markScrolling);
+            scroller.removeEventListener('scroll', markScrolling);
+            if (idleTimer !== null) clearTimeout(idleTimer);
+            scroller.removeAttribute('data-sessions-scrolling');
+            scroller.removeAttribute('data-sessions-scroller');
+        };
+    }, [activeTab, hasData]);
+
     // Early return if no data yet
     if (!data) {
         return (
@@ -1380,7 +1427,7 @@ export function SessionsList() {
                         onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
                             scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
                         }}
-                        scrollEventThrottle={Platform.OS === 'android' ? 64 : 16}
+                        scrollEventThrottle={Platform.OS === 'ios' ? 16 : 64}
                         onScrollToIndexFailed={({ index, averageItemLength }) => {
                             listRef.current?.scrollToOffset({
                                 offset: Math.max(0, index * averageItemLength),
@@ -1420,9 +1467,17 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
     const showMutedIndicator = !isSubsession && isSessionNotificationsMuted(session);
     const forking = useSessionForking(session.id);
     const sessionName = getSessionName(session);
+    const titleRef = useWebTitleRef(sessionName);
     const sessionSubtitle = useSessionProjectLabel(session);
     const compactSessionView = useCompactSessionView();
     const navigateToSession = useNavigateToSession();
+    const handlePress = React.useCallback(() => {
+        navigateToSession(session.id);
+    }, [navigateToSession, session.id]);
+    const webRowActivation = React.useMemo(
+        () => Platform.OS === 'web' ? makeWebRowActivationProps(handlePress) : null,
+        [handlePress],
+    );
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
@@ -1437,23 +1492,8 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
         isFirst ? styles.sessionItemFirst :
             isLast ? styles.sessionItemLast : {};
 
-    const itemContent = (
-        <SessionContextMenu session={session} highlightShape={rowShape}>
-            <Pressable
-                // On web, selected, hovered and pressed rows share one background. In the app a press
-                // tints the row like an Item (inbox, settings) does: an overlay on iOS, a ripple on Android.
-                style={({ hovered, pressed }: any) => [
-                compactSessionView ? styles.sessionItemCompact : styles.sessionItem,
-                (selected || (Platform.OS === 'web' && (hovered || pressed))) && styles.sessionItemSelected,
-                rowShape
-            ]}
-            android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
-            onPress={() => {
-                navigateToSession(session.id);
-            }}
-        >
-            {({ pressed }) => (<>
-            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
+    const itemInnerContent = (
+        <>
             <SessionRowFlash sessionId={session.id} style={rowShape} />
             {/* The session's colour marker, down the leading edge — out of flow, so an
                 unmarked row costs nothing and nothing shifts. See SessionMarkerBar. */}
@@ -1512,11 +1552,7 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                     <Text style={[
                         compactSessionView ? styles.sessionTitleCompact : styles.sessionTitle,
                         sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected
-                    ]} numberOfLines={1} ref={(el: any) => {
-                        if (Platform.OS === 'web' && el) {
-                            el.title = sessionName;
-                        }
-                    }}>
+                    ]} numberOfLines={1} ref={Platform.OS === 'web' ? titleRef : undefined}>
                         {sessionName}
                     </Text>
                     {compactSessionView && showMutedIndicator && (
@@ -1579,8 +1615,46 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                     </>
                 )}
             </View>
-            </>)}
-            </Pressable>
+        </>
+    );
+
+    const itemContent = (
+        <SessionContextMenu session={session} highlightShape={rowShape}>
+            {Platform.OS === 'web' ? (
+                <View
+                    {...(webRowActivation as any)}
+                    {...({
+                        dataSet: {
+                            sr: 'item',
+                            ...(selected ? { srSelected: 'true' } : null),
+                        },
+                    } as any)}
+                    style={[
+                        compactSessionView ? styles.sessionItemCompact : styles.sessionItem,
+                        selected && styles.sessionItemSelected,
+                        rowShape,
+                    ]}
+                >
+                    {itemInnerContent}
+                </View>
+            ) : (
+                <Pressable
+                    style={({ pressed }: any) => [
+                        compactSessionView ? styles.sessionItemCompact : styles.sessionItem,
+                        selected && styles.sessionItemSelected,
+                        rowShape,
+                    ]}
+                    android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
+                    onPress={handlePress}
+                >
+                    {({ pressed }) => (
+                        <>
+                            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
+                            {itemInnerContent}
+                        </>
+                    )}
+                </Pressable>
+            )}
         </SessionContextMenu>
     );
 

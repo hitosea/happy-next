@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useSession, useSessionMessages, useProfile, useSetting, storage, useOrchestratorActiveRunIds } from "@/sync/storage";
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useCallback, useRef, useState } from 'react';
@@ -688,15 +689,22 @@ const ChatListInternal = React.memo((props: {
     });
     // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
-    const allSessionsMap = storage((state) => state.sessions);
+    // Subscribe only to busy child subsession IDs of THIS session (not the entire sessions map)
+    // so unrelated background sessions updating every 1–2s do not re-render this 3000-line list.
+    const busySubsessionIds = storage(useShallow((state) => {
+        const ids: string[] = [];
+        for (const s of Object.values(state.sessions)) {
+            if (getSessionParentId(s) === props.sessionId && isSubsessionBusy(s)) {
+                ids.push(s.id);
+            }
+        }
+        return ids;
+    }));
     const activeDelegatedIds = React.useMemo(() => {
-        const busySubIds = Object.values(allSessionsMap)
-            .filter((s) => getSessionParentId(s) === props.sessionId && isSubsessionBusy(s))
-            .map((s) => s.id);
-        return busySubIds.length > 0
-            ? [...activeOrchestratorRunIds, ...busySubIds]
+        return busySubsessionIds.length > 0
+            ? [...activeOrchestratorRunIds, ...busySubsessionIds]
             : activeOrchestratorRunIds;
-    }, [allSessionsMap, props.sessionId, activeOrchestratorRunIds]);
+    }, [busySubsessionIds, activeOrchestratorRunIds]);
     const delegatedMore = (title: string, count: number) => t('message.delegatedMore', { title, count });
     // The height animation a fold plays, and the rows it is playing on. Owns no layout of its own:
     // it writes heights onto the elements it is given and reads them back, nothing else. Its frames

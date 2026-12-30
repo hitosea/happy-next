@@ -32,6 +32,7 @@ import { SessionAgentCircleIcon } from './SessionAvatar';
 import { buildProjectSettingsHref } from '@/utils/projectSettings';
 import { sessionLastViewedAt } from '@/sync/sync';
 import { getCollapsedSessionsScopeDot } from './sessionListScope';
+import { ensureSessionListWebStyles, makeWebRowActivationProps, useWebTitleRef } from './sessionRowWebStyles';
 
 // The list sits flat on the background: no cards, just headers and rows. A row is inset from the
 // list's edges and rounded, so its hover and selection read as a pill.
@@ -111,7 +112,9 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         borderRadius: ROW_RADIUS,
-        overflow: 'hidden',
+        // On web, omit `overflow: hidden` so WebKit does not allocate a clipping RenderLayer
+        // per row across hundreds of sidebar rows (parentClipRects / calculateClipRects).
+        overflow: Platform.OS === 'web' ? undefined : 'hidden',
         paddingHorizontal: LIST_INSET - ROW_INSET,
     },
     sessionRowHovered: {
@@ -277,8 +280,9 @@ export const ActiveSessionsGroup = React.memo(function ActiveSessionsGroup({ ses
         );
     }
 
+    const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
     return (
-        <View>
+        <View {...webStaticProps}>
             {projectGroups.map((projectGroup) => (
                 <ProjectSection
                     key={projectGroup.collapseKey}
@@ -395,8 +399,9 @@ const ProjectSection = React.memo(function ProjectSection({
         )
         : 'none';
 
+    const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
     return (
-        <View style={styles.projectSection}>
+        <View style={styles.projectSection} {...webStaticProps}>
             <ProjectSectionHeader
                 projectGroup={projectGroup}
                 collapsed={collapsed}
@@ -425,9 +430,9 @@ const ProjectSection = React.memo(function ProjectSection({
             />
 
             {/* Sessions grouped by machine under the header */}
-            {!collapsed && <View>
+            {!collapsed && <View {...webStaticProps}>
                 {cardMachines.map(([machineId, machineGroup]) => (
-                    <View key={`${projectPath}-${machineId}`}>
+                    <View key={`${projectPath}-${machineId}`} {...webStaticProps}>
                         {machineGroup.sessions.map((session) => (
                             <React.Fragment key={session.id}>
                                 <CompactSessionRow
@@ -471,6 +476,13 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const styles = stylesheet;
     const rowShape = styles.rowShape;
     const { theme } = useUnistyles();
+    if (Platform.OS === 'web') {
+        ensureSessionListWebStyles({
+            dark: theme.dark,
+            rowHover: theme.colors.sessionList.rowHover,
+            surfaceSelected: theme.colors.surfaceSelected,
+        });
+    }
     const sessionStatus = useSessionStatus(session);
     const hasDraft = useSessionHasDraft(session.id);
     const hasScheduled = useSessionHasScheduled(session.id);
@@ -480,39 +492,28 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const forking = useSessionForking(session.id);
     const markerColor = useSessionMarkerColor(session.id);
     const sessionName = getSessionName(session);
+    const titleRef = useWebTitleRef(sessionName);
     const navigateToSession = useNavigateToSession();
+    const handlePress = React.useCallback(() => {
+        navigateToSession(session.id);
+    }, [navigateToSession, session.id]);
+    const webRowActivation = React.useMemo(
+        () => Platform.OS === 'web' ? makeWebRowActivationProps(handlePress) : null,
+        [handlePress],
+    );
     const setRowRef = React.useCallback((ref: View | null) => {
         registerSessionRowRef?.(session.id, ref);
     }, [registerSessionRowRef, session.id]);
 
     const plainOnline = sessionStatus.state === 'waiting';
 
-    const itemContent = (
-        <View style={styles.sessionRowFrame}>
-        <SessionContextMenu session={session} highlightShape={rowShape}>
-            <Pressable
-                // On web a row lights under the pointer, and the selected one stays lit. In the app a
-                // press tints the row like an Item (inbox, settings) does: an overlay on iOS, a ripple
-                // on Android.
-                style={({ hovered, pressed }: any) => [
-                styles.sessionRow,
-                // A marked row is tinted with its colour, deeper under the pointer and while selected.
-                markerColor
-                    ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : Platform.OS === 'web' && (hovered || pressed) ? 'hover' : 'rest', theme.dark) }
-                    : [
-                        Platform.OS === 'web' && (hovered || pressed) && styles.sessionRowHovered,
-                        selected && styles.sessionRowSelected,
-                    ],
-            ]}
-            android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
-            onPress={() => {
-                navigateToSession(session.id);
-            }}
-        >
-            {({ pressed }) => (<>
-            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
+    const rowInnerContent = (
+        <>
             <SessionRowFlash sessionId={session.id} style={rowShape} />
-            <View style={styles.avatarContainer}>
+            <View
+                style={styles.avatarContainer}
+                {...(Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+            >
                 <SessionAgentCircleIcon
                     sessionId={session.id}
                     flavor={session.metadata?.flavor}
@@ -522,7 +523,10 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                     showStatusDot={false}
                 />
             </View>
-            <View style={styles.sessionContent}>
+            <View
+                style={styles.sessionContent}
+                {...(Platform.OS === 'web' ? ({ dataSet: { srContent: 'true' } } as any) : null)}
+            >
                 {/* Title line */}
                 <View style={styles.sessionTitleRow}>
                     {sessionStatus.hasUnreadCompletion && (
@@ -534,11 +538,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                             sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected
                         ]}
                         numberOfLines={1}
-                        ref={(el: any) => {
-                            if (Platform.OS === 'web' && el) {
-                                el.title = sessionName;
-                            }
-                        }}
+                        ref={Platform.OS === 'web' ? titleRef : undefined}
                     >
                         {sessionName}
                     </Text>
@@ -629,8 +629,55 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
                     </View>
                 </View>
             </View>
-            </>)}
-            </Pressable>
+        </>
+    );
+
+    const itemContent = (
+        <View
+            style={styles.sessionRowFrame}
+            {...(Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+        >
+        <SessionContextMenu session={session} highlightShape={rowShape}>
+            {Platform.OS === 'web' ? (
+                <View
+                    {...(webRowActivation as any)}
+                    {...({
+                        dataSet: {
+                            sr: 'row',
+                            ...(selected ? { srSelected: 'true' } : null),
+                            ...(markerColor ? { srMarker: markerColor } : null),
+                        },
+                    } as any)}
+                    style={[
+                        styles.sessionRow,
+                        markerColor
+                            ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : 'rest', theme.dark) }
+                            : selected
+                                ? styles.sessionRowSelected
+                                : null,
+                    ]}
+                >
+                    {rowInnerContent}
+                </View>
+            ) : (
+                <Pressable
+                    style={({ pressed }: any) => [
+                        styles.sessionRow,
+                        markerColor
+                            ? { backgroundColor: sessionMarkerTint(markerColor, selected ? 'selected' : 'rest', theme.dark) }
+                            : selected && styles.sessionRowSelected,
+                    ]}
+                    android_ripple={Platform.OS === 'android' ? { color: theme.colors.surfaceRipple, borderless: false, foreground: true } : undefined}
+                    onPress={handlePress}
+                >
+                    {({ pressed }) => (
+                        <>
+                            {pressed && Platform.OS === 'ios' && <PressHighlight style={rowShape} />}
+                            {rowInnerContent}
+                        </>
+                    )}
+                </Pressable>
+            )}
         </SessionContextMenu>
         </View>
     );
@@ -642,7 +689,13 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     ) : null;
 
     return (
-        <View ref={setRowRef} style={styles.sessionRowOuter}>
+        <View
+            ref={setRowRef}
+            style={styles.sessionRowOuter}
+            {...(Platform.OS === 'web'
+                ? ({ dataSet: selected ? { srOuter: 'true', srCv: 'row' } : { srStatic: 'true', srCv: 'row' } } as any)
+                : null)}
+        >
             {itemContent}
             {selectionBar}
         </View>

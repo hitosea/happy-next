@@ -592,6 +592,151 @@ mod macos_notification_delegate {
     }
 }
 
+/// Sliding-window loop guard for automatic WebContent crash/OOM recovery so a page
+/// that crashes immediately on load cannot spin in an endless reload storm.
+#[derive(Debug)]
+struct WebContentRecoveryGuard {
+    window: Duration,
+    max_reloads: usize,
+    reloads: std::collections::VecDeque<Instant>,
+}
+
+impl WebContentRecoveryGuard {
+    fn new(window: Duration, max_reloads: usize) -> Self {
+        Self {
+            window,
+            max_reloads,
+            reloads: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn record_and_should_reload(&mut self, now: Instant) -> bool {
+        while let Some(&oldest) = self.reloads.front() {
+            if now.saturating_duration_since(oldest) >= self.window {
+                self.reloads.pop_front();
+            } else {
+                break;
+            }
+        }
+        if self.reloads.len() >= self.max_reloads {
+            return false;
+        }
+        self.reloads.push_back(now);
+        true
+    }
+}
+
+/// Installs a `webViewWebContentProcessDidTerminate:` handler onto the WKWebView's
+/// existing `WKNavigationDelegate` class (preserving all wry navigation callbacks) so
+/// that if macOS WebKit terminates the WebContent process (e.g. OOM / jetsam), the
+/// window automatically reloads instead of staying permanently blank white.
+#[cfg(target_os = "macos")]
+mod macos_webcontent_recovery {
+    use super::WebContentRecoveryGuard;
+    use objc2::ffi::{class_addMethod, class_getInstanceMethod, method_setImplementation};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    use objc2_web_kit::WKWebView;
+    use std::collections::{HashMap, HashSet};
+    use std::ffi::c_char;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const RECOVERY_WINDOW: Duration = Duration::from_secs(60);
+    const MAX_RELOADS_PER_WINDOW: usize = 3;
+
+    static PATCHED_CLASSES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+    static PREV_IMPS: OnceLock<Mutex<HashMap<usize, Imp>>> = OnceLock::new();
+    static RECOVERY_GUARD: OnceLock<Mutex<WebContentRecoveryGuard>> = OnceLock::new();
+
+    unsafe extern "C-unwind" fn on_web_content_process_did_terminate(
+        this: *mut AnyObject,
+        cmd: Sel,
+        webview: *mut AnyObject,
+    ) {
+        if let Some(this_ref) = unsafe { this.as_ref() } {
+            let class_key = (this_ref.class() as *const AnyClass) as usize;
+            let prev_imp = PREV_IMPS
+                .get()
+                .and_then(|map| map.lock().ok().and_then(|guard| guard.get(&class_key).copied()));
+            if let Some(imp) = prev_imp {
+                let prev_fn: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) =
+                    unsafe { std::mem::transmute(imp) };
+                unsafe { prev_fn(this, cmd, webview) };
+            }
+        }
+
+        if webview.is_null() {
+            return;
+        }
+
+        let guard = RECOVERY_GUARD
+            .get_or_init(|| Mutex::new(WebContentRecoveryGuard::new(RECOVERY_WINDOW, MAX_RELOADS_PER_WINDOW)));
+        let should_reload = guard
+            .lock()
+            .map(|mut g| g.record_and_should_reload(Instant::now()))
+            .unwrap_or(false);
+
+        if !should_reload {
+            log::error!(
+                "macOS WKWebView WebContent terminated >= {} times within {}s; skipping automatic reload",
+                MAX_RELOADS_PER_WINDOW,
+                RECOVERY_WINDOW.as_secs()
+            );
+            return;
+        }
+
+        log::warn!("macOS WKWebView WebContent process terminated; automatically reloading to recover from blank screen");
+        let nav: Option<Retained<AnyObject>> = unsafe { msg_send![webview, reload] };
+        if nav.is_none() {
+            log::warn!("macOS WKWebView reload returned nil after WebContent termination");
+        }
+    }
+
+    pub fn install(window: &tauri::WebviewWindow) {
+        let _ = window.with_webview(|webview| {
+            // SAFETY: Tauri invokes this callback on the main thread with a live WKWebView.
+            unsafe {
+                let wk_webview = &*webview.inner().cast::<WKWebView>();
+                let delegate: Option<Retained<AnyObject>> = msg_send![wk_webview, navigationDelegate];
+                let Some(delegate) = delegate else {
+                    log::warn!("macOS WKWebView has no navigationDelegate; WebContent termination recovery not attached");
+                    return;
+                };
+                let cls_ptr = delegate.class() as *const AnyClass as *mut AnyClass;
+                let class_key = cls_ptr as usize;
+                let patched = PATCHED_CLASSES.get_or_init(|| Mutex::new(HashSet::new()));
+                let Ok(mut set) = patched.lock() else {
+                    return;
+                };
+                if !set.insert(class_key) {
+                    return;
+                }
+
+                let selector = sel!(webViewWebContentProcessDidTerminate:);
+                let new_imp: Imp = std::mem::transmute(
+                    on_web_content_process_did_terminate
+                        as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                );
+                let types = b"v@:@\0".as_ptr() as *const c_char;
+                let added = class_addMethod(cls_ptr, selector, new_imp, types).as_bool();
+                if !added {
+                    let existing_method = class_getInstanceMethod(cls_ptr, selector);
+                    if !existing_method.is_null() {
+                        if let Some(prev) = method_setImplementation(existing_method, new_imp) {
+                            if let Ok(mut map) = PREV_IMPS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+                                map.insert(class_key, prev);
+                            }
+                        }
+                    }
+                }
+                log::info!("Installed macOS WKWebView WebContent termination auto-recovery");
+            }
+        });
+    }
+}
+
 #[tauri::command]
 fn set_desktop_notification_click_listener_ready(
     state: State<'_, DesktopState>,
@@ -2499,6 +2644,8 @@ pub fn run() {
             }
             if let Some(window) = app.get_webview_window("main") {
                 set_desktop_background(&window, theme_preference);
+                #[cfg(target_os = "macos")]
+                macos_webcontent_recovery::install(&window);
             }
             configure_desktop_window(app.handle(), authenticated);
             log::info!(
@@ -2732,6 +2879,20 @@ mod tests {
             &"https://example.com/content".parse::<tauri::Url>().unwrap()
         )
         .is_none());
+    }
+
+    #[test]
+    fn web_content_recovery_guard_limits_reloads_per_window_and_recovers_after_expiry() {
+        let mut guard = WebContentRecoveryGuard::new(Duration::from_secs(60), 3);
+        let t0 = Instant::now();
+
+        assert!(guard.record_and_should_reload(t0));
+        assert!(guard.record_and_should_reload(t0 + Duration::from_secs(5)));
+        assert!(guard.record_and_should_reload(t0 + Duration::from_secs(10)));
+        // 4th termination within 60s must be blocked to avoid an infinite reload storm
+        assert!(!guard.record_and_should_reload(t0 + Duration::from_secs(15)));
+        // Once the first termination falls outside the 60s window, reload is allowed again
+        assert!(guard.record_and_should_reload(t0 + Duration::from_secs(61)));
     }
 }
 

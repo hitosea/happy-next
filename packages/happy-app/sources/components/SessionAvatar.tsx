@@ -119,9 +119,14 @@ export const SessionAgentCircleIcon = React.memo(({
     const shouldTint = effectiveFlavor === 'codex' || effectiveFlavor === 'qoder' || effectiveFlavor === 'qodercn';
     const resolvedSessionIcon = sessionIcon ? resolveSessionIcon(sessionIcon) : null;
 
+    const needsRelative = Boolean(resolvedSessionIcon || (showStatusDot && statusDotColor));
     return (
-        <View style={{ width: size, height: size, position: 'relative' }}>
+        <View
+            {...(!needsRelative ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+            style={{ width: size, height: size, position: needsRelative ? 'relative' : undefined }}
+        >
             <View
+                {...({ dataSet: { srStatic: 'true' } } as any)}
                 style={{
                     width: size,
                     height: size,

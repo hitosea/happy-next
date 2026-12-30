@@ -259,6 +259,35 @@ type SessionMessagesResponse = {
 export const sessionLastViewedAt = loadSessionLastViewedAt();
 const SESSIONS_CACHE_SAVE_DEBOUNCE_MS = 1_000;
 const SESSIONS_CACHE_SAVE_MIN_INTERVAL_MS = 30_000;
+const SESSION_LAST_VIEWED_SAVE_DEBOUNCE_MS = 1_500;
+let sessionLastViewedSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionLastViewedSaveDirty = false;
+let sessionLastViewedPageHideRegistered = false;
+
+function flushSessionLastViewedAtSave() {
+    if (sessionLastViewedSaveTimer !== null) {
+        clearTimeout(sessionLastViewedSaveTimer);
+        sessionLastViewedSaveTimer = null;
+    }
+    if (!sessionLastViewedSaveDirty) return;
+    sessionLastViewedSaveDirty = false;
+    saveSessionLastViewedAt(sessionLastViewedAt);
+}
+
+function scheduleSessionLastViewedAtSave() {
+    sessionLastViewedSaveDirty = true;
+    if (Platform.OS === 'web' && !sessionLastViewedPageHideRegistered && typeof window !== 'undefined') {
+        sessionLastViewedPageHideRegistered = true;
+        window.addEventListener('pagehide', flushSessionLastViewedAtSave);
+    }
+    if (sessionLastViewedSaveTimer !== null) return;
+    sessionLastViewedSaveTimer = setTimeout(() => {
+        sessionLastViewedSaveTimer = null;
+        if (!sessionLastViewedSaveDirty) return;
+        sessionLastViewedSaveDirty = false;
+        saveSessionLastViewedAt(sessionLastViewedAt);
+    }, SESSION_LAST_VIEWED_SAVE_DEBOUNCE_MS);
+}
 
 function markSessionViewed(sessionId: string, persist: boolean = true) {
     const state = storage.getState();
@@ -270,7 +299,9 @@ function markSessionViewed(sessionId: string, persist: boolean = true) {
     // Instant local update (no network latency)
     sessionLastViewedAt.set(sessionId, now);
     if (persist) {
-        saveSessionLastViewedAt(sessionLastViewedAt);
+        // Debounce MMKV/localStorage serialization so live `update-session` ticks on the
+        // currently viewed session don't synchronously JSON.stringify + write localStorage every second.
+        scheduleSessionLastViewedAtSave();
     }
 
     // Sync to other devices via metadata (throttled to avoid feedback loops).
@@ -365,6 +396,10 @@ class Sync {
     private static readonly NORMALIZED_CACHE_MAX = 2000;
     /** Decrypted local message text used by Command+K search. Invalidated whenever cached rows change. */
     private cachedMessageSearchIndex = new Map<string, { signature: string; entries: CachedMessageSearchEntry[] }>();
+    private static readonly MAX_CACHED_MESSAGE_SEARCH_SESSIONS = 15;
+    private static readonly MAX_IN_MEMORY_SESSION_MESSAGES = 10;
+    private static readonly WEB_FOREGROUND_REFRESH_MIN_AWAY_MS = 15_000;
+    private lastBackgroundedAt: number | null = null;
     /** Per-session last-known seq for v3 incremental fetch */
     private sessionLastSeq = new Map<string, number>();
     /** Callbacks to run before applying a sent message (keyed by localId).
@@ -588,12 +623,24 @@ class Sync {
         // Refresh data when app becomes active
         AppState.addEventListener('change', (nextAppState) => {
             if (nextAppState === 'active') {
+                const awayMs = this.lastBackgroundedAt !== null ? Date.now() - this.lastBackgroundedAt : null;
+                this.lastBackgroundedAt = null;
                 log.log('📱 App became active');
                 void apiSocket.verifyConnectionOnForeground();
                 // Refresh lastViewedAt so blue dot won't flash for the session user is viewing
                 if (this.readingSessionId && userAttention.isPresent()) {
                     markSessionViewed(this.readingSessionId);
                     this.rerenderSessionRow(this.readingSessionId);
+                }
+                // On Web/Safari, quick tab switches (< 15s) while the WebSocket stays connected
+                // should not invalidate all 13 sync loops + git status across every session.
+                if (
+                    Platform.OS === 'web'
+                    && awayMs !== null
+                    && awayMs < Sync.WEB_FOREGROUND_REFRESH_MIN_AWAY_MS
+                    && storage.getState().socketStatus === 'connected'
+                ) {
+                    return;
                 }
                 this.profileSync.invalidate();
                 this.machinesSync.invalidate();
@@ -672,6 +719,8 @@ class Sync {
                     }
                 }).catch(() => {});
             } else {
+                this.lastBackgroundedAt = Date.now();
+                flushSessionLastViewedAtSave();
                 log.log(`📱 App state changed to: ${nextAppState}`);
             }
         });
@@ -1002,9 +1051,23 @@ class Sync {
             this.fetchOrchestratorActivity(sessionId);
         }
 
-        // Track which session user is viewing
+        // Track which session user is viewing and trim oldest inactive sessions from RAM
+        // so browsing dozens of sessions over hours never grows `sessionMessages` unboundedly.
         if (userInitiated) {
             this.viewingSessionId = sessionId;
+            const keepIds = [sessionId];
+            const realtimeId = getCurrentRealtimeSessionId();
+            if (realtimeId && realtimeId !== sessionId) {
+                keepIds.push(realtimeId);
+            }
+            const evictedIds = storage.getState().evictInactiveSessionMessages(
+                keepIds,
+                Sync.MAX_IN_MEMORY_SESSION_MESSAGES,
+            );
+            for (const evictedId of evictedIds) {
+                this.sessionReceivedMessages.delete(evictedId);
+                this.sessionLastSeq.delete(evictedId);
+            }
         }
 
         // Notify voice assistant about session visibility (only for user-initiated navigation)
@@ -4627,7 +4690,12 @@ class Sync {
             ? `${cacheState.updatedAt}:${cacheState.contiguousMinSeq}:${cacheState.contiguousMaxSeq}:${cacheState.oldestLoadedSeq}`
             : 'empty';
         const memo = this.cachedMessageSearchIndex.get(sessionId);
-        if (memo?.signature === signature) return memo.entries;
+        if (memo?.signature === signature) {
+            // Refresh LRU recency
+            this.cachedMessageSearchIndex.delete(sessionId);
+            this.cachedMessageSearchIndex.set(sessionId, memo);
+            return memo.entries;
+        }
 
         const PAGE_SIZE = Sync.INITIAL_MESSAGES_LIMIT;
         const entries: CachedMessageSearchEntry[] = [];
@@ -4668,7 +4736,13 @@ class Sync {
         }
 
         entries.sort((a, b) => b.seq - a.seq);
+        this.cachedMessageSearchIndex.delete(sessionId);
         this.cachedMessageSearchIndex.set(sessionId, { signature, entries });
+        while (this.cachedMessageSearchIndex.size > Sync.MAX_CACHED_MESSAGE_SEARCH_SESSIONS) {
+            const oldestKey = this.cachedMessageSearchIndex.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.cachedMessageSearchIndex.delete(oldestKey);
+        }
         return entries;
     }
 
@@ -5555,7 +5629,6 @@ class Sync {
     }
 
     private handleUpdate = async (update: unknown) => {
-        console.log('🔄 Sync: handleUpdate called with:', JSON.stringify(update).substring(0, 300));
         // Fast path BEFORE running the large discriminated-union Zod schema:
         // Off-screen background sessions emitting `new-message` only need their session list
         // timestamp/seq coalesced every 1s (and optional pendingSendCallback echo handling).
@@ -5593,7 +5666,6 @@ class Sync {
             return;
         }
         const updateData = validatedUpdate.data;
-        console.log(`🔄 Sync: Validated update type: ${updateData.body.t}`);
 
         if (updateData.body.t === 'new-message') {
             const sid = updateData.body.sid;

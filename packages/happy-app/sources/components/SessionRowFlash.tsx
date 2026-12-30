@@ -37,7 +37,13 @@ const SessionRowFlashOverlay = React.memo(({ flashKey, style, onDone }: {
 
     const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
-    return <Animated.View pointerEvents="none" style={[styles.flash, style, animatedStyle]} />;
+    return (
+        <Animated.View
+            pointerEvents="none"
+            {...({ dataSet: { srFlash: 'true' } } as any)}
+            style={[styles.flash, style, animatedStyle]}
+        />
+    );
 });
 SessionRowFlashOverlay.displayName = 'SessionRowFlashOverlay';
 

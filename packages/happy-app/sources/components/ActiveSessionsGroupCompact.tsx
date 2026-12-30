@@ -148,8 +148,9 @@ export const ActiveSessionsGroupCompact = React.memo(function ActiveSessionsGrou
         );
     }
 
+    const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
     return (
-        <View>
+        <View {...webStaticProps}>
             {projectGroups.map((projectGroup) => (
                 <ProjectSection
                     key={projectGroup.collapseKey}
@@ -223,8 +224,9 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
         )
         : 'none';
 
+    const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
     return (
-        <View style={styles.projectSection}>
+        <View style={styles.projectSection} {...webStaticProps}>
             <ProjectSectionHeader
                 projectGroup={projectGroup}
                 collapsed={collapsed}
@@ -264,7 +266,7 @@ const ProjectSection = React.memo(function ProjectSection({ projectGroup, collap
             {!collapsed && (() => {
                 const flatSessions = cardMachines.flatMap(([, machineGroup]) => machineGroup.sessions);
                 return (
-                    <View>
+                    <View {...webStaticProps}>
                         {flatSessions.map((session, index) => {
                             const isLastInProject = index === flatSessions.length - 1;
                             return (

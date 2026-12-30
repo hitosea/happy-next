@@ -25,19 +25,22 @@ function ensureProjectHeaderStyles() {
     projectHeaderStylesInjected = true;
     const style = document.createElement('style');
     style.textContent = [
-        '[data-ph="true"] { contain: layout style; }',
-        '[data-ph-hit="true"] { cursor: pointer; user-select: none; -webkit-user-select: none; }',
+        '[data-ph="true"], [data-ph="true"] div { z-index: auto !important; }',
+        '[data-ph="true"] { position: static !important; }',
+        '[data-ph="true"]:has([data-sr-flash="true"]) { position: relative !important; }',
+        '[data-ph-hit="true"] { position: static !important; cursor: pointer; user-select: none; -webkit-user-select: none; }',
         // Keep the chevron fixed at 24px (margin-right: -4px => 20px net) and shift the action slot
         // 20px to the right when unrevealed so git status sits flush on the right edge without any
-        // width animation or layout reflow on hover.
-        '[data-ph-slot="true"] { transform: translate3d(20px, 0, 0); transition: transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-slot="true"], [data-ph="true"]:hover [data-ph-slot="true"] { transform: translate3d(0, 0, 0); }',
+        // width animation or layout reflow on hover. Use 2D translateX (not translate3d) so Safari
+        // does not promote every idle project header into a permanent GPU compositing layer.
+        '[data-ph-slot="true"] { transform: translateX(20px); transition: transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
+        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-slot="true"], [data-ph="true"]:hover [data-ph-slot="true"] { transform: translateX(0); }',
         '[data-ph-content="true"] { opacity: 1; transition: opacity 150ms ease; }',
         '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-content="true"] { opacity: 0; }',
         '[data-ph-actions-layer="true"] { opacity: 0; pointer-events: none; transition: opacity 150ms ease; }',
         '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-actions-layer="true"] { opacity: 1; pointer-events: auto; }',
-        '[data-ph-chevron-wrap="true"] { opacity: 0; transform: translate3d(8px, 0, 0); pointer-events: none; transition: opacity 150ms ease, transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron-wrap="true"], [data-ph="true"]:hover [data-ph-chevron-wrap="true"] { opacity: 1; transform: translate3d(0, 0, 0); pointer-events: auto; }',
+        '[data-ph-chevron-wrap="true"] { opacity: 0; transform: translateX(8px); pointer-events: none; transition: opacity 150ms ease, transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
+        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron-wrap="true"], [data-ph="true"]:hover [data-ph-chevron-wrap="true"] { opacity: 1; transform: translateX(0); pointer-events: auto; }',
         '[data-ph-chevron="true"] { transform: rotate(90deg); transition: transform 140ms cubic-bezier(0.2, 0, 0, 1); }',
         '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron="true"] { transform: rotate(0deg); }',
         '[data-ph-btn="true"] { cursor: pointer; }',
