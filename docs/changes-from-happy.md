@@ -628,6 +628,7 @@ The CLI (`happy-next-cli`) received substantial upgrades.
 - **Happy CLI v0.35.0**: adds archived-message search support for the in-session `Cmd+F` / `Ctrl+F` floating find bar, prevents peer-info hibernation wake storms while arming idle timers on startup and deferring in-place wake backends, keeps self mark-read dismissed through turn end without firing completion alerts, and fixes Windows Node 24 build scripts
 - **Happy CLI v0.35.1**: syncs `modelMode` via session metadata so CLI model changes propagate reliably to the app and cloud config, and inherits the parent session's current model for same-agent subsessions
 - **Happy CLI v0.36.0**: automatically anchors `happy notify` inbox notices to the current session message and adds `--message-id`, `--message-seq`, and `--message-local-id` flags so opening a notice jumps straight to the linked message
+- **Happy CLI v0.36.1**: adds manual session hibernation support (including Gemini sessions) via Session Info RPC, and falls back to `get_context_usage` when Claude streaming token usage reports zero
 
 ## Server
 
@@ -700,7 +701,7 @@ Over 255 bug fixes landed. The following are grouped by area.
 - **Desktop updater**: the software updater reads `currentVersion` from diagnostics instead of a stale source
 - **Mobile project sorting**: the all-machines project order on mobile now follows the desktop machine order
 - **Mobile push navigation**: fixed iOS APNs `trigger.payload` extraction and Android OEM notification click handling so tapping session or inbox-notice pushes navigates reliably to the target screen
-- **Cross-platform performance & hibernation polish**: eliminated Web/Safari progressive slowdown and `react-native-unistyles` detached DOM/Fiber leaks, reduced Safari session-list scroll jank, eliminated Android push retry storms and UI/GPU hotspots, and hid CLI upgrade prompts on hibernated sessions
+- **Cross-platform performance & hibernation polish**: eliminated Web/Safari progressive slowdown and `react-native-unistyles` detached DOM/Fiber leaks, reduced Safari session-list scroll jank, eliminated Android push retry storms and UI/GPU hotspots, hid CLI upgrade prompts on hibernated sessions, and added on-demand manual session hibernation from Session Info (with legacy metadata compatibility and busy-state alerts)
 
 ### Message Sending
 - Fix stale text state causing double-tap send and ghost resend (use ref-based text snapshot)

@@ -628,6 +628,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **Happy CLI v0.35.0**：为会话内 `Cmd+F` / `Ctrl+F` 悬浮查找提供归档消息检索支持，防止 peer-info 引发休眠唤醒风暴并在启动时挂起空闲计时器与延迟唤醒后端，保持自标已读在回合结束后不触发完成提醒，并修复 Windows Node 24 构建脚本
 - **Happy CLI v0.35.1**：通过会话 metadata 同步 `modelMode` 使 CLI 模型变更可靠反映到应用与云端配置，并在创建同 Agent 子会话时自动继承父会话当前模型
 - **Happy CLI v0.36.0**：为 `happy notify` 自动锚定当前会话消息，并新增 `--message-id`、`--message-seq` 与 `--message-local-id` 参数，点开收件箱通知可直接跳转对应消息
+- **Happy CLI v0.36.1**：支持经会话详情 RPC 手动休眠会话（含 Gemini 会话），并在 Claude 流式 token 用量为 0 时回退至 `get_context_usage` 获取上下文用量
 
 ## 服务端
 
@@ -700,7 +701,7 @@ CLI（`happy-next-cli`）收到了大量升级。
 - **桌面端更新器**：软件更新器从诊断信息读取 `currentVersion`，不再使用过期来源
 - **移动端项目排序**：移动端「全部机器」的项目顺序现与桌面端机器顺序一致
 - **移动端推送跳转**：修复 iOS APNs `trigger.payload` 数据提取与 Android OEM 点击处理，点击会话或收件箱通知推送可可靠跳转到目标页面
-- **跨平台性能与休眠优化**：消除 Web/Safari 渐进卡顿并修补 `react-native-unistyles` 网页端 DOM/Fiber 泄漏，消除 Safari 会话列表滚动掉帧与 Android 推送重试风暴及渲染热点，并在休眠会话中隐藏不适用的 CLI 升级提示
+- **跨平台性能与休眠优化**：消除 Web/Safari 渐进卡顿并修补 `react-native-unistyles` 网页端 DOM/Fiber 泄漏，消除 Safari 会话列表滚动掉帧与 Android 推送重试风暴及渲染热点，隐藏休眠会话中不适用的 CLI 升级提示，并在会话详情页新增按需手动休眠会话（兼容缺少 `startedBy` 的旧会话元数据，忙碌时点击弹出提示）
 
 ### 消息发送
 - 修复陈旧文本状态导致的双击发送和幽灵重发（使用 ref 基础文本快照）
