@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { SessionListViewItem, useSessionListViewData, useSharedSessions, useOwnSessionsSharedByMe } from '@/sync/storage';
+import { SessionListViewItem, storage, useSessionListViewData, useSharedSessions, useOwnSessionsSharedByMe } from '@/sync/storage';
 import { Session } from '@/sync/storageTypes';
 import { compareSessionsByLastMessage, sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
 
@@ -150,7 +150,7 @@ function groupSessionsByDate(sessions: Session[]): SessionListViewItem[] {
 
 export function useSharedSessionListViewData(): SessionListViewItem[] | null {
     const sessions = useSharedSessions();
-    const isReady = useSessionListViewData() !== null;
+    const isReady = storage((state) => state.sessionListViewData !== null);
 
     return React.useMemo(() => {
         if (!isReady) {
@@ -190,7 +190,7 @@ export function useSharedSessionListViewData(): SessionListViewItem[] | null {
 // Returns list view data for sessions the current user has shared with others (isShared === true)
 export function useSharedByMeSessionListViewData(): SessionListViewItem[] | null {
     const sharedByMe = useOwnSessionsSharedByMe();
-    const isReady = useSessionListViewData() !== null;
+    const isReady = storage((state) => state.sessionListViewData !== null);
 
     return React.useMemo(() => {
         if (!isReady) {

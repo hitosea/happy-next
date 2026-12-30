@@ -137,6 +137,20 @@ export const MarkdownView = React.memo((props: {
         }
     }, [props.getSelectionMarkdown, props.markdown, router]);
 
+    const handleLongPressRef = React.useRef(handleLongPress);
+    handleLongPressRef.current = handleLongPress;
+    // Keep a single stable Gesture instance across streaming token updates so Android RNGH does
+    // not tear down and re-register native gesture handlers on every chunk.
+    const longPressGesture = React.useMemo(
+        () => Gesture.LongPress()
+            .minDuration(500)
+            .onStart(() => {
+                handleLongPressRef.current();
+            })
+            .runOnJS(true),
+        [],
+    );
+
     // Separate blocks into groups: options blocks need to be outside the parent GestureDetector
     // to prevent long press conflicts
     const renderBlockContent = (block: typeof blocks[number], index: number) => {
@@ -194,12 +208,6 @@ export const MarkdownView = React.memo((props: {
 
     // For mobile, we need to render options blocks OUTSIDE
     // the parent GestureDetector to prevent long press conflicts
-    const longPressGesture = Gesture.LongPress()
-        .minDuration(500)
-        .onStart(() => {
-            handleLongPress();
-        })
-        .runOnJS(true);
 
     // Group consecutive non-options blocks together, render options separately
     const elements: React.ReactNode[] = [];
@@ -283,7 +291,7 @@ function RenderSharedImage(props: { sessionId: string; messageId?: string; image
         : <SharedFileCard sessionId={props.sessionId} file={props.image} />;
 }
 
-function RenderTextBlock(props: { spans: MarkdownSpan[], blockIndex: number, first: boolean, last: boolean, selectable: boolean }) {
+const RenderTextBlock = React.memo(function RenderTextBlock(props: { spans: MarkdownSpan[], blockIndex: number, first: boolean, last: boolean, selectable: boolean }) {
     const hasImage = props.spans.some((s) => s.imageUrl);
     if (!hasImage) {
         return <Text selectable={props.selectable} style={[style.text, props.first && style.first, props.last && style.last]}><RenderSpans spans={props.spans} baseStyle={style.text} /></Text>;
@@ -314,15 +322,15 @@ function RenderTextBlock(props: { spans: MarkdownSpan[], blockIndex: number, fir
             )}
         </View>
     );
-}
+});
 
-function RenderHeaderBlock(props: { level: 1 | 2 | 3 | 4 | 5 | 6, spans: MarkdownSpan[], first: boolean, last: boolean, selectable: boolean }) {
+const RenderHeaderBlock = React.memo(function RenderHeaderBlock(props: { level: 1 | 2 | 3 | 4 | 5 | 6, spans: MarkdownSpan[], first: boolean, last: boolean, selectable: boolean }) {
     const s = (style as any)[`header${props.level}`];
     const headerStyle = [style.header, s, props.first && style.first, props.last && style.last];
     return <Text selectable={props.selectable} style={headerStyle}><RenderSpans spans={props.spans} baseStyle={headerStyle} isHeader={true} /></Text>;
-}
+});
 
-function RenderListBlock(props: { items: { depth: number, spans: MarkdownSpan[] }[], first: boolean, last: boolean, selectable: boolean }) {
+const RenderListBlock = React.memo(function RenderListBlock(props: { items: { depth: number, spans: MarkdownSpan[] }[], first: boolean, last: boolean, selectable: boolean }) {
     const listStyle = [style.text, style.list];
     return (
         <View style={{ flexDirection: 'column', marginBottom: 8, gap: 1 }}>
@@ -331,9 +339,9 @@ function RenderListBlock(props: { items: { depth: number, spans: MarkdownSpan[] 
             ))}
         </View>
     );
-}
+});
 
-function RenderNumberedListBlock(props: { items: { number: number, depth: number, spans: MarkdownSpan[] }[], first: boolean, last: boolean, selectable: boolean }) {
+const RenderNumberedListBlock = React.memo(function RenderNumberedListBlock(props: { items: { number: number, depth: number, spans: MarkdownSpan[] }[], first: boolean, last: boolean, selectable: boolean }) {
     const listStyle = [style.text, style.list];
     return (
         <View style={{ flexDirection: 'column', marginBottom: 8, gap: 1 }}>
@@ -342,7 +350,7 @@ function RenderNumberedListBlock(props: { items: { number: number, depth: number
             ))}
         </View>
     );
-}
+});
 
 function getListItemStyle(depth: number) {
     if (depth <= 0) return null;
@@ -442,7 +450,7 @@ function formatLanguageLabel(language: string | null): string {
     return LANGUAGE_DISPLAY_NAMES[normalized] ?? language;
 }
 
-function RenderCodeBlock(props: { content: string, language: string | null, first: boolean, last: boolean, selectable: boolean }) {
+const RenderCodeBlock = React.memo(function RenderCodeBlock(props: { content: string, language: string | null, first: boolean, last: boolean, selectable: boolean }) {
     const [isHovered, setIsHovered] = React.useState(false);
     const [isCopyHovered, setIsCopyHovered] = React.useState(false);
     const { scrollViewProps, wheelProps } = useWebHorizontalScroll();
@@ -513,7 +521,7 @@ function RenderCodeBlock(props: { content: string, language: string | null, firs
             </View>
         </LongPressCopy>
     );
-}
+});
 
 // Individual option item component to use hooks properly
 const OptionItem = React.memo((props: {
@@ -525,26 +533,38 @@ const OptionItem = React.memo((props: {
     onLongPress: () => void,
     onContextMenu?: () => void,
 }) => {
-    // Use GestureDetector to handle long press, which takes priority over parent GestureDetector
-    const longPressGesture = Gesture.LongPress()
-        .minDuration(500)
-        .onStart(() => {
-            if (!props.isDisabled) {
-                props.onLongPress();
-            }
-        })
-        .runOnJS(true);
+    const latestRef = React.useRef({
+        isDisabled: props.isDisabled,
+        onPress: props.onPress,
+        onLongPress: props.onLongPress,
+    });
+    latestRef.current = {
+        isDisabled: props.isDisabled,
+        onPress: props.onPress,
+        onLongPress: props.onLongPress,
+    };
 
-    const tapGesture = Gesture.Tap()
-        .onEnd(() => {
-            if (!props.isDisabled) {
-                props.onPress();
-            }
-        })
-        .runOnJS(true);
+    // Keep gesture objects stable across renders so Android RNGH does not re-attach handlers.
+    const composedGesture = React.useMemo(() => {
+        const longPressGesture = Gesture.LongPress()
+            .minDuration(500)
+            .onStart(() => {
+                if (!latestRef.current.isDisabled) {
+                    latestRef.current.onLongPress();
+                }
+            })
+            .runOnJS(true);
 
-    // Race between tap and long press - first one to complete wins
-    const composedGesture = Gesture.Race(tapGesture, longPressGesture);
+        const tapGesture = Gesture.Tap()
+            .onEnd(() => {
+                if (!latestRef.current.isDisabled) {
+                    latestRef.current.onPress();
+                }
+            })
+            .runOnJS(true);
+
+        return Gesture.Race(tapGesture, longPressGesture);
+    }, []);
 
     // Web: right-click mirrors mobile long-press (fill input)
     const webHandlers = Platform.OS === 'web'

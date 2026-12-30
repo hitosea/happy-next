@@ -571,7 +571,7 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
     );
     const sessionsTabBadge = getSessionsTabBadge(sessionsDot);
     const workspaceTabBadge = getWorkspaceTabBadge(scheduledTasksDot);
-    const nativeTabRoutes: NativeTabRoute[] = [
+    const nativeTabRoutes = React.useMemo<NativeTabRoute[]>(() => [
         {
             key: 'inbox',
             title: t('tabs.inbox'),
@@ -595,15 +595,41 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
             title: t('tabs.settings'),
             focusedIcon: require('@/assets/images/navigation/setting.png'),
         },
-    ];
+    ], [
+        inboxTabBadge.badge,
+        inboxTabBadge.badgeBackgroundColor,
+        inboxTabBadge.badgeTextColor,
+        sessionsTabBadge.badge,
+        sessionsTabBadge.badgeBackgroundColor,
+        sessionsTabBadge.badgeTextColor,
+        workspaceTabBadge.badge,
+        workspaceTabBadge.badgeBackgroundColor,
+        workspaceTabBadge.badgeTextColor,
+    ]);
     const nativeActiveIndex = Math.max(0, nativeTabRoutes.findIndex(r => r.key === activeTab));
+    const nativeNavigationState = React.useMemo(
+        () => ({ index: nativeActiveIndex, routes: nativeTabRoutes }),
+        [nativeActiveIndex, nativeTabRoutes],
+    );
+    const nativeTabBarStyle = React.useMemo(
+        () => ({ backgroundColor: theme.colors.surface }),
+        [theme.colors.surface],
+    );
+    const nativeTabLabelStyle = React.useMemo(
+        () => (Platform.OS === 'android' ? { fontSize: 11 } : undefined),
+        [],
+    );
+    const nativeTabRoutesRef = React.useRef(nativeTabRoutes);
+    nativeTabRoutesRef.current = nativeTabRoutes;
+    const activeTabRef = React.useRef(activeTab);
+    activeTabRef.current = activeTab;
     const handleNativeIndexChange = React.useCallback((idx: number) => {
-        const next = nativeTabRoutes[idx];
+        const next = nativeTabRoutesRef.current[idx];
         if (!next) return;
         // The native tab bar reports a tap on the selected tab as a change to the same index.
-        if (next.key === activeTab) handleTabReselect(next.key);
+        if (next.key === activeTabRef.current) handleTabReselect(next.key);
         setActiveTab(next.key);
-    }, [nativeTabRoutes, activeTab, handleTabReselect]);
+    }, [handleTabReselect]);
     const renderNativeScene = React.useCallback(({ route }: { route: NativeTabRoute }) => {
         switch (route.key) {
             case 'sessions': return <SessionsListWrapper />;
@@ -762,17 +788,17 @@ export const MainView = React.memo(({ variant }: MainViewProps) => {
                 <TabView
                     // Native selection can retain stale indices when an integration inserts a tab.
                     key={nativeTabRoutes.map((route) => route.key).join(':')}
-                    navigationState={{ index: nativeActiveIndex, routes: nativeTabRoutes }}
+                    navigationState={nativeNavigationState}
                     onIndexChange={handleNativeIndexChange}
                     renderScene={renderNativeScene}
                     tabBarActiveTintColor={theme.colors.text}
                     tabBarInactiveTintColor={theme.colors.textSecondary}
                     activeIndicatorColor={theme.colors.transparent}
-                    tabBarStyle={{ backgroundColor: theme.colors.surface }}
+                    tabBarStyle={nativeTabBarStyle}
                     translucent={false}
                     scrollEdgeAppearance="opaque"
                     labeled={Platform.OS === 'android' ? true : undefined}
-                    tabLabelStyle={Platform.OS === 'android' ? { fontSize: 11 } : undefined}
+                    tabLabelStyle={nativeTabLabelStyle}
                     hapticFeedbackEnabled
                 />
             </View>

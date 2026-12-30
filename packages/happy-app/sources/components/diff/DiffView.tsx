@@ -26,7 +26,7 @@ interface DiffViewProps {
     onPressMoreLines?: () => void;
 }
 
-export const DiffView: React.FC<DiffViewProps> = ({
+export const DiffView: React.FC<DiffViewProps> = React.memo(({
     oldText,
     newText,
     contextLines = 3,
@@ -38,6 +38,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     maxLines,
     onPressMoreLines,
 }) => {
+    const scaleTransform = fontScaleX !== 1 ? [{ scaleX: fontScaleX }] : undefined;
     // Always use light theme colors
     const { theme } = useUnistyles();
     const colors = theme.colors.diff;
@@ -158,7 +159,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             backgroundColor: colors.hunkHeaderBg,
                             paddingVertical: 8,
                             paddingHorizontal: 16,
-                            transform: [{ scaleX: fontScaleX }],
+                            ...(scaleTransform ? { transform: scaleTransform } : null),
                         }}
                     >
                         {`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`}
@@ -188,7 +189,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             fontSize: 13,
                             lineHeight: 20,
                             backgroundColor: bgColor,
-                            transform: [{ scaleX: fontScaleX }],
+                            ...(scaleTransform ? { transform: scaleTransform } : null),
                             paddingLeft: 8,
                             paddingRight: 8,
                         }}
@@ -295,5 +296,5 @@ export const DiffView: React.FC<DiffViewProps> = ({
     //         </ScrollView>
     //     </View>
     // );
-};
+});
 

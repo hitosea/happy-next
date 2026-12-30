@@ -101,9 +101,7 @@ function IOSActionMenuOverlay({ visible, items, onClose, deferItemPress, title, 
     return null;
 }
 
-function NativeActionMenuModal({ visible, items, onClose, deferItemPress, title, headerContent, footerContent, maxHeight }: ActionMenuModalProps) {
-    // Track actual modal visibility (delayed hide for animation)
-    const [modalVisible, setModalVisible] = useState(false);
+function NativeActionMenuModalContent({ visible, items, onClose, deferItemPress, title, headerContent, footerContent, maxHeight, onFullyHidden }: ActionMenuModalProps & { onFullyHidden: () => void }) {
     // Reanimated rather than Animated's native driver: a native-driven slide never reaches the
     // shadow tree, which then keeps the sheet 100 lower than it is drawn, and Android drops the
     // first tap on a row as having slid off it. Reanimated commits each frame to the shadow tree.
@@ -111,30 +109,31 @@ function NativeActionMenuModal({ visible, items, onClose, deferItemPress, title,
     const slide = useSharedValue(100);
     // Store pending action to execute after modal closes
     const pendingActionRef = useRef<(() => void) | null>(null);
+    const onFullyHiddenRef = useRef(onFullyHidden);
+    onFullyHiddenRef.current = onFullyHidden;
 
     const handleHidden = () => {
-        setModalVisible(false);
+        onFullyHiddenRef.current();
         // Execute pending action after modal is fully closed
         if (pendingActionRef.current) {
+            const action = pendingActionRef.current;
+            pendingActionRef.current = null;
             // Add small delay to ensure modal is truly dismissed on iOS
             setTimeout(() => {
-                pendingActionRef.current?.();
-                pendingActionRef.current = null;
+                action();
             }, 50);
         }
     };
 
     useEffect(() => {
         if (visible) {
-            // Show modal immediately, then animate in
-            setModalVisible(true);
             // Reset animations to initial state, then animate in
             fade.value = 0;
             slide.value = 100;
             fade.value = withTiming(1, { duration: ANIMATION_DURATION });
             slide.value = withTiming(0, { duration: ANIMATION_DURATION, easing: Easing.out(Easing.cubic) });
-        } else if (modalVisible) {
-            // Animate out, then hide modal
+        } else {
+            // Animate out, then unmount
             fade.value = withTiming(0, { duration: ANIMATION_DURATION });
             slide.value = withTiming(100, { duration: ANIMATION_DURATION, easing: Easing.in(Easing.cubic) }, (finished) => {
                 if (finished) runOnJS(handleHidden)();
@@ -164,10 +163,6 @@ function NativeActionMenuModal({ visible, items, onClose, deferItemPress, title,
         }));
     }, [items, deferItemPress]);
 
-    if (!modalVisible) {
-        return null;
-    }
-
     return (
         <Modal
             visible={true}
@@ -193,6 +188,28 @@ function NativeActionMenuModal({ visible, items, onClose, deferItemPress, title,
             </View>
         </Modal>
     );
+}
+
+function NativeActionMenuModal(props: ActionMenuModalProps) {
+    // Only allocate Reanimated SharedValues and AnimatedStyles while the sheet is actually open
+    // or animating out — closed modals across list rows and screens stay completely inert.
+    const [mounted, setMounted] = useState(props.visible);
+
+    useEffect(() => {
+        if (props.visible) {
+            setMounted(true);
+        }
+    }, [props.visible]);
+
+    const handleFullyHidden = React.useCallback(() => {
+        setMounted(false);
+    }, []);
+
+    if (!mounted && !props.visible) {
+        return null;
+    }
+
+    return <NativeActionMenuModalContent {...props} onFullyHidden={handleFullyHidden} />;
 }
 
 // Memoized: it stays mounted while closed, under screens that re-render often.

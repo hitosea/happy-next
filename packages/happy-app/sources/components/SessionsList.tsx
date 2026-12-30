@@ -1380,7 +1380,7 @@ export function SessionsList() {
                         onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
                             scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
                         }}
-                        scrollEventThrottle={16}
+                        scrollEventThrottle={Platform.OS === 'android' ? 64 : 16}
                         onScrollToIndexFailed={({ index, averageItemLength }) => {
                             listRef.current?.scrollToOffset({
                                 offset: Math.max(0, index * averageItemLength),

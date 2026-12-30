@@ -130,6 +130,7 @@ export default {
             favicon: "./sources/assets/images/favicon.png"
         },
         plugins: [
+            require("./plugins/withAndroidProfileable.js"),
             require("./plugins/withCIGradleMemory.js"),
             require("./plugins/withEinkCompatibility.js"),
             require("./plugins/withVolcEngineAndroidMaven.js"),

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, StyleSheet, ViewStyle } from 'react-native';
+import { View, StyleSheet, ViewStyle, type LayoutChangeEvent } from 'react-native';
 import Animated, {
     useSharedValue,
     useAnimatedStyle,
@@ -7,8 +7,6 @@ import Animated, {
     withTiming,
     interpolate,
     Easing,
-    useAnimatedRef,
-    measure,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import MaskedView from '@react-native-masked-view/masked-view';
@@ -31,7 +29,7 @@ export const ShimmerView = React.memo<ShimmerViewProps>(({
     style,
 }) => {
     const shimmerTranslate = useSharedValue(0);
-    const containerRef = useAnimatedRef<View>();
+    const containerWidth = useSharedValue(0);
 
     React.useEffect(() => {
         shimmerTranslate.value = withRepeat(
@@ -44,9 +42,12 @@ export const ShimmerView = React.memo<ShimmerViewProps>(({
         );
     }, [duration]);
 
+    const handleLayout = React.useCallback((event: LayoutChangeEvent) => {
+        containerWidth.value = event.nativeEvent.layout.width;
+    }, [containerWidth]);
+
     const animatedStyle = useAnimatedStyle(() => {
-        const measured = measure(containerRef);
-        const width = measured ? measured.width : 0;
+        const width = containerWidth.value;
         const shimmerWidth = width * (shimmerWidthPercent / 100);
         const translateX = interpolate(
             shimmerTranslate.value,
@@ -59,7 +60,7 @@ export const ShimmerView = React.memo<ShimmerViewProps>(({
     });
 
     return (
-        <Animated.View ref={containerRef} style={style}>
+        <View onLayout={handleLayout} style={style}>
             {/* Render invisible children first to establish size */}
             <View style={styles.hiddenChildren}>
                 {children}
@@ -88,7 +89,7 @@ export const ShimmerView = React.memo<ShimmerViewProps>(({
                     ]}
                 />
             </MaskedView>
-        </Animated.View>
+        </View>
     );
 });
 

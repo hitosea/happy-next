@@ -27,7 +27,7 @@ import { SessionRowFlash } from './SessionRowFlash';
 import { PressHighlight } from './PressHighlight';
 import { ProjectSectionHeader } from './ProjectSectionHeader';
 import { SESSION_MARKER_COLOR_VALUES, SESSION_SELECTION_BAR_GRAY, sessionMarkerTint } from './SessionColorMarker';
-import { useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
+import { SessionProjectGroup, useCollapsedSessionProjectGroups, useSessionProjectGroups } from '@/hooks/useSessionProjectGroups';
 import { SessionAgentCircleIcon } from './SessionAvatar';
 import { buildProjectSettingsHref } from '@/utils/projectSettings';
 import { sessionLastViewedAt } from '@/sync/sync';
@@ -239,15 +239,19 @@ function PinnedSessionsHeader() {
 }
 
 
-export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
+export const ActiveSessionsGroup = React.memo(function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
     const styles = stylesheet;
-    const router = useRouter();
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
     const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(
         projectGroups,
         selectedSessionId,
         subsessionChildrenByParentId,
     );
+    const toggleGroupRef = React.useRef(toggleGroup);
+    toggleGroupRef.current = toggleGroup;
+    const handleToggleGroup = React.useCallback((key: string) => {
+        toggleGroupRef.current(key);
+    }, []);
 
     if (pinned) {
         return (
@@ -275,113 +279,177 @@ export function ActiveSessionsGroup({ sessions, selectedSessionId, registerSessi
 
     return (
         <View>
-            {projectGroups.map((projectGroup) => {
-                const projectPath = projectGroup.path;
-                const collapseKey = projectGroup.collapseKey;
-                // Get the first machine name from this project's machines
-                const machineEntries = Array.from(projectGroup.machines.entries());
-                // Every machine in the project lists under the one header, in name order.
-                const cardMachines = [...machineEntries]
-                    .sort(([, machineA], [, machineB]) => machineA.machineName.localeCompare(machineB.machineName));
-                const firstMachine = machineEntries[0]?.[1];
-                const machineName = projectGroup.machines.size === 1
-                    ? firstMachine?.machineName
-                    : t('sessionScope.machineCount', { count: projectGroup.machines.size });
-                const singleMachineEntry = machineEntries.length === 1 ? machineEntries[0] : null;
-                const singleMachineId = singleMachineEntry?.[0];
-                const singleMachineSession = singleMachineEntry?.[1]?.sessions[0];
-                const newSessionSource = projectGroup.sessions[0];
-                const newSessionMetadata = newSessionSource?.metadata;
-                // The + opens /new pre-filled with this directory, which only works on a machine of
-                // my own — a session shared with me points at the owner's machine and directory —
-                // and only while that machine is online to start it.
-                const newSessionMachineOnline = !!newSessionMetadata?.machineId
-                    && !!projectGroup.machines.get(newSessionMetadata.machineId)?.machine;
-                const handleNewSession = newSessionMetadata?.path && newSessionSource && !newSessionSource.accessLevel && newSessionMachineOnline ? () => {
-                    const params = new URLSearchParams();
-                    if (newSessionMetadata.machineId) params.set('machineId', newSessionMetadata.machineId);
-                    params.set('path', newSessionMetadata.path);
-                    router.push(`/new?${params.toString()}`);
-                } : undefined;
-                const projectSettingsMachineId = !shared && newSessionSource && !newSessionSource.accessLevel
-                    ? newSessionMetadata?.machineId
-                    : undefined;
-                const projectSettingsPath = projectSettingsMachineId
-                    ? (newSessionMetadata?.worktreeBasePath || newSessionMetadata?.path)
-                    : undefined;
-                const handleProjectSettings = projectSettingsMachineId && projectSettingsPath ? () => {
-                    router.push(buildProjectSettingsHref(projectSettingsMachineId, projectSettingsPath) as any);
-                } : undefined;
-
-                const firstSessionForAvatar = projectGroup.sessions[0];
-                const projectAvatarId = firstSessionForAvatar ? getSessionAvatarId(firstSessionForAvatar) : undefined;
-                const collapsed = !!collapsedGroups[collapseKey];
-                const collapsedStatusDot = collapsed
-                    ? getCollapsedSessionsScopeDot(
-                        projectGroup.sessions,
-                        subsessionChildrenByParentId,
-                        (id) => sessionLastViewedAt.get(id) ?? 0,
-                    )
-                    : 'none';
-
-                return (
-                    <View key={collapseKey} style={styles.projectSection}>
-                        <ProjectSectionHeader
-                            projectGroup={projectGroup}
-                            collapsed={collapsed}
-                            onToggle={() => toggleGroup(collapseKey)}
-                            onNewSession={handleNewSession}
-                            onProjectSettings={handleProjectSettings}
-                            statusDot={collapsedStatusDot}
-                            avatar={shared ? (
-                                <View style={styles.sectionHeaderSharedIcon}>
-                                    <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />
-                                </View>
-                            ) : projectAvatarId && firstSessionForAvatar ? (
-                                <Avatar id={projectAvatarId} size={PROJECT_AVATAR_SIZE} hideFlavorBadge sessionIcon={firstSessionForAvatar.metadata?.sessionIcon} />
-                            ) : null}
-                            rightContent={singleMachineId && singleMachineSession?.metadata?.path ? (
-                                <ProjectGitStatus
-                                    machineId={singleMachineId}
-                                    path={singleMachineSession.metadata.path}
-                                    sessionId={singleMachineSession.id}
-                                />
-                            ) : (
-                                <Text style={styles.sectionHeaderMachine} numberOfLines={1}>
-                                    {machineName}
-                                </Text>
-                            )}
-                        />
-
-                        {/* Sessions grouped by machine under the header */}
-                        {!collapsedGroups[collapseKey] && <View>
-                            {cardMachines.map(([machineId, machineGroup]) => (
-                                <View key={`${projectPath}-${machineId}`}>
-                                    {machineGroup.sessions.map((session) => (
-                                        <React.Fragment key={session.id}>
-                                            <CompactSessionRow
-                                                session={session}
-                                                selected={selectedSessionId === session.id}
-                                                registerSessionRowRef={registerSessionRowRef}
-                                            />
-                                            <SubsessionTreeBranch
-                                                parentSession={session}
-                                                childrenByParentId={subsessionChildrenByParentId}
-                                                selectedSessionId={selectedSessionId}
-                                                registerSessionRowRef={registerSessionRowRef}
-                                                compact={false}
-                                            />
-                                        </React.Fragment>
-                                    ))}
-                                </View>
-                            ))}
-                        </View>}
-                    </View>
-                );
-            })}
+            {projectGroups.map((projectGroup) => (
+                <ProjectSection
+                    key={projectGroup.collapseKey}
+                    projectGroup={projectGroup}
+                    collapsed={!!collapsedGroups[projectGroup.collapseKey]}
+                    onToggle={handleToggleGroup}
+                    selectedSessionId={selectedSessionId}
+                    registerSessionRowRef={registerSessionRowRef}
+                    shared={shared}
+                    subsessionChildrenByParentId={subsessionChildrenByParentId}
+                />
+            ))}
         </View>
     );
+});
+
+type ProjectSectionProps = {
+    projectGroup: SessionProjectGroup;
+    collapsed: boolean;
+    onToggle: (collapseKey: string) => void;
+    selectedSessionId?: string;
+    registerSessionRowRef?: ActiveSessionsGroupProps['registerSessionRowRef'];
+    shared?: boolean;
+    subsessionChildrenByParentId?: ReadonlyMap<string, Session[]>;
+};
+
+function sameSessions(a: Session[], b: Session[]): boolean {
+    return a.length === b.length && a.every((session, index) => session === b[index]);
 }
+
+function sameProjectGroup(a: SessionProjectGroup, b: SessionProjectGroup): boolean {
+    if (a === b) return true;
+    if (a.path !== b.path || a.collapseKey !== b.collapseKey
+        || a.label.name !== b.label.name || a.label.detail !== b.label.detail
+        || !sameSessions(a.sessions, b.sessions) || a.machines.size !== b.machines.size) {
+        return false;
+    }
+    for (const [machineId, machineGroup] of a.machines) {
+        const other = b.machines.get(machineId);
+        if (!other || other.machine !== machineGroup.machine || other.machineName !== machineGroup.machineName
+            || !sameSessions(other.sessions, machineGroup.sessions)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function sameProjectSection(prev: ProjectSectionProps, next: ProjectSectionProps): boolean {
+    return prev.subsessionChildrenByParentId === next.subsessionChildrenByParentId
+        && prev.selectedSessionId === next.selectedSessionId
+        && prev.collapsed === next.collapsed
+        && prev.onToggle === next.onToggle
+        && prev.registerSessionRowRef === next.registerSessionRowRef
+        && prev.shared === next.shared
+        && sameProjectGroup(prev.projectGroup, next.projectGroup);
+}
+
+const ProjectSection = React.memo(function ProjectSection({
+    projectGroup,
+    collapsed,
+    onToggle,
+    selectedSessionId,
+    registerSessionRowRef,
+    shared,
+    subsessionChildrenByParentId,
+}: ProjectSectionProps) {
+    const styles = stylesheet;
+    const router = useRouter();
+    const projectPath = projectGroup.path;
+    const collapseKey = projectGroup.collapseKey;
+    const handleToggle = React.useCallback(() => onToggle(collapseKey), [onToggle, collapseKey]);
+    // Get the first machine name from this project's machines
+    const machineEntries = Array.from(projectGroup.machines.entries());
+    // Every machine in the project lists under the one header, in name order.
+    const cardMachines = [...machineEntries]
+        .sort(([, machineA], [, machineB]) => machineA.machineName.localeCompare(machineB.machineName));
+    const firstMachine = machineEntries[0]?.[1];
+    const machineName = projectGroup.machines.size === 1
+        ? firstMachine?.machineName
+        : t('sessionScope.machineCount', { count: projectGroup.machines.size });
+    const singleMachineEntry = machineEntries.length === 1 ? machineEntries[0] : null;
+    const singleMachineId = singleMachineEntry?.[0];
+    const singleMachineSession = singleMachineEntry?.[1]?.sessions[0];
+    const newSessionSource = projectGroup.sessions[0];
+    const newSessionMetadata = newSessionSource?.metadata;
+    // The + opens /new pre-filled with this directory, which only works on a machine of
+    // my own — a session shared with me points at the owner's machine and directory —
+    // and only while that machine is online to start it.
+    const newSessionMachineOnline = !!newSessionMetadata?.machineId
+        && !!projectGroup.machines.get(newSessionMetadata.machineId)?.machine;
+    const handleNewSession = newSessionMetadata?.path && newSessionSource && !newSessionSource.accessLevel && newSessionMachineOnline ? () => {
+        const params = new URLSearchParams();
+        if (newSessionMetadata.machineId) params.set('machineId', newSessionMetadata.machineId);
+        params.set('path', newSessionMetadata.path);
+        router.push(`/new?${params.toString()}`);
+    } : undefined;
+    const projectSettingsMachineId = !shared && newSessionSource && !newSessionSource.accessLevel
+        ? newSessionMetadata?.machineId
+        : undefined;
+    const projectSettingsPath = projectSettingsMachineId
+        ? (newSessionMetadata?.worktreeBasePath || newSessionMetadata?.path)
+        : undefined;
+    const handleProjectSettings = projectSettingsMachineId && projectSettingsPath ? () => {
+        router.push(buildProjectSettingsHref(projectSettingsMachineId, projectSettingsPath) as any);
+    } : undefined;
+
+    const firstSessionForAvatar = projectGroup.sessions[0];
+    const projectAvatarId = firstSessionForAvatar ? getSessionAvatarId(firstSessionForAvatar) : undefined;
+    const collapsedStatusDot = collapsed
+        ? getCollapsedSessionsScopeDot(
+            projectGroup.sessions,
+            subsessionChildrenByParentId,
+            (id) => sessionLastViewedAt.get(id) ?? 0,
+        )
+        : 'none';
+
+    return (
+        <View style={styles.projectSection}>
+            <ProjectSectionHeader
+                projectGroup={projectGroup}
+                collapsed={collapsed}
+                onToggle={handleToggle}
+                onNewSession={handleNewSession}
+                onProjectSettings={handleProjectSettings}
+                statusDot={collapsedStatusDot}
+                avatar={shared ? (
+                    <View style={styles.sectionHeaderSharedIcon}>
+                        <Ionicons name="people-outline" size={18} color={styles.sectionHeaderPath.color} />
+                    </View>
+                ) : projectAvatarId && firstSessionForAvatar ? (
+                    <Avatar id={projectAvatarId} size={PROJECT_AVATAR_SIZE} hideFlavorBadge sessionIcon={firstSessionForAvatar.metadata?.sessionIcon} />
+                ) : null}
+                rightContent={singleMachineId && singleMachineSession?.metadata?.path ? (
+                    <ProjectGitStatus
+                        machineId={singleMachineId}
+                        path={singleMachineSession.metadata.path}
+                        sessionId={singleMachineSession.id}
+                    />
+                ) : (
+                    <Text style={styles.sectionHeaderMachine} numberOfLines={1}>
+                        {machineName}
+                    </Text>
+                )}
+            />
+
+            {/* Sessions grouped by machine under the header */}
+            {!collapsed && <View>
+                {cardMachines.map(([machineId, machineGroup]) => (
+                    <View key={`${projectPath}-${machineId}`}>
+                        {machineGroup.sessions.map((session) => (
+                            <React.Fragment key={session.id}>
+                                <CompactSessionRow
+                                    session={session}
+                                    selected={selectedSessionId === session.id}
+                                    registerSessionRowRef={registerSessionRowRef}
+                                />
+                                <SubsessionTreeBranch
+                                    parentSession={session}
+                                    childrenByParentId={subsessionChildrenByParentId}
+                                    selectedSessionId={selectedSessionId}
+                                    registerSessionRowRef={registerSessionRowRef}
+                                    compact={false}
+                                />
+                            </React.Fragment>
+                        ))}
+                    </View>
+                ))}
+            </View>}
+        </View>
+    );
+}, sameProjectSection);
 
 // Compact session row component with status line
 // When a plain-online session last moved ("3 minutes ago"), aging on screen once a minute.

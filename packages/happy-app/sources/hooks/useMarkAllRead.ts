@@ -70,16 +70,17 @@ export function markScopeReadWithFeedback(
  * Reactive unread session count and mark-read handler for the currently selected session list scope.
  */
 export function useCurrentScopeMarkRead(scope: SessionListScope) {
-    const allSessions = storage((state) => state.sessions);
-
-    const unreadCount = React.useMemo(() => {
-        const sessions = getSessionsForSelection(scope, scope.selection);
-        return collectUnreadSessionIds(
-            sessions,
-            allSessions,
+    const scopeSessions = React.useMemo(
+        () => getSessionsForSelection(scope, scope.selection),
+        [scope],
+    );
+    const unreadCount = storage((state) =>
+        collectUnreadSessionIds(
+            scopeSessions,
+            state.sessions,
             (id) => sessionLastViewedAt.get(id) ?? 0,
-        ).length;
-    }, [scope, allSessions]);
+        ).length,
+    );
 
     const scopeRef = React.useRef(scope);
     scopeRef.current = scope;

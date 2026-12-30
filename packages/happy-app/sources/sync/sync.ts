@@ -36,6 +36,8 @@ import { getPushInstallationId } from './pushInstallationId';
 import { userAttention } from './userAttention';
 import { Platform, AppState } from 'react-native';
 import { isRunningOnMac } from '@/utils/platform';
+import { isTauriDesktop } from '@/utils/tauri';
+import { getCurrentRealtimeSessionId } from '@/realtime/RealtimeSession';
 import { NormalizedMessage, normalizeRawMessage, RawRecord, RawRecordSchema, ImageContent } from './typesRaw';
 import { uploadChatImages } from './uploadChatImage';
 import { LocalImage } from '@/components/ImagePreview';
@@ -400,6 +402,74 @@ class Sync {
     // The session whose chat is the focused screen. Narrower than `viewingSessionId`, which stays set
     // on the session's other pages (files, info, …): only this one counts as reading it.
     private readingSessionId: string | null = null;
+    // Coalesces background (non-viewed) session new-message metadata bumps so dozens of concurrent
+    // AI sessions do not trigger per-message SQLite transactions, decryptions, or session-list rebuilds.
+    private backgroundMessageSessionUpdates = new Map<string, { createdAt: number; seq: number }>();
+    private backgroundMessageFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    private static readonly BACKGROUND_MESSAGE_FLUSH_MS = 1000;
+
+    private isSessionActivelyWatched(sessionId: string): boolean {
+        return this.viewingSessionId === sessionId
+            || this.readingSessionId === sessionId
+            || getCurrentRealtimeSessionId() === sessionId
+            || isTauriDesktop();
+    }
+
+    private queueBackgroundMessageSessionUpdate(sessionId: string, createdAt: number, seq: number) {
+        const existing = this.backgroundMessageSessionUpdates.get(sessionId);
+        if (!existing || createdAt >= existing.createdAt || seq >= existing.seq) {
+            this.backgroundMessageSessionUpdates.set(sessionId, {
+                createdAt: existing ? Math.max(existing.createdAt, createdAt) : createdAt,
+                seq: existing ? Math.max(existing.seq, seq) : seq,
+            });
+        }
+        if (this.backgroundMessageFlushTimer === null) {
+            this.backgroundMessageFlushTimer = setTimeout(() => {
+                this.backgroundMessageFlushTimer = null;
+                this.flushBackgroundMessageSessionUpdates();
+            }, Sync.BACKGROUND_MESSAGE_FLUSH_MS);
+        }
+    }
+
+    private flushBackgroundMessageSessionUpdates() {
+        if (this.backgroundMessageSessionUpdates.size === 0) return;
+        const pending = new Map(this.backgroundMessageSessionUpdates);
+        this.backgroundMessageSessionUpdates.clear();
+
+        const state = storage.getState();
+        const updates: Session[] = [];
+        let missingSession = false;
+
+        for (const [sessionId, meta] of pending) {
+            const session = state.sessions[sessionId];
+            if (!session) {
+                missingSession = true;
+                continue;
+            }
+            const nextUpdatedAt = Math.max(session.updatedAt, meta.createdAt);
+            const nextLastMessageAt = Math.max(session.lastMessageAt ?? 0, meta.createdAt);
+            const nextSeq = Math.max(session.seq, meta.seq);
+            if (
+                nextUpdatedAt !== session.updatedAt
+                || nextLastMessageAt !== (session.lastMessageAt ?? 0)
+                || nextSeq !== session.seq
+            ) {
+                updates.push({
+                    ...session,
+                    updatedAt: nextUpdatedAt,
+                    lastMessageAt: nextLastMessageAt,
+                    seq: nextSeq,
+                });
+            }
+        }
+
+        if (updates.length > 0) {
+            this.applySessions(updates);
+        }
+        if (missingSession) {
+            this.sessionsSync.invalidate();
+        }
+    }
 
     private getMessageAccountKey(): string | null {
         if (!this.serverID) {
@@ -5407,7 +5477,21 @@ class Sync {
         }
 
         const projectId = Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
-        const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        let tokenData: Notifications.ExpoPushToken;
+        try {
+            tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        } catch (error) {
+            if (signal.aborted) {
+                return;
+            }
+            // Devices without GMS/FCM (e.g. Huawei HarmonyOS without HMS configured) fail
+            // deterministically here. Do not throw into InvalidateSync's retry loop — it would
+            // spin native push registration & Main-thread Firebase exceptions ~2x/sec forever.
+            // Foreground resume and reconnect already re-invalidate pushTokenSync when appropriate.
+            const errorDetail = error instanceof Error ? error.message : String(error);
+            log.log('Expo push token unavailable on this device; skipping push registration until next resume: ' + errorDetail);
+            return;
+        }
         if (signal.aborted) {
             return;
         }
@@ -5441,6 +5525,11 @@ class Sync {
         apiSocket.onReconnected(() => {
             log.log('🔌 Socket reconnected');
             this.activityAccumulator.reset();
+            this.backgroundMessageSessionUpdates.clear();
+            if (this.backgroundMessageFlushTimer !== null) {
+                clearTimeout(this.backgroundMessageFlushTimer);
+                this.backgroundMessageFlushTimer = null;
+            }
             this.sessionsSync.invalidate();
             this.machinesSync.invalidate();
             this.friendsSync.invalidate();
@@ -5450,15 +5539,8 @@ class Sync {
             this.scheduledSessionsSync.invalidate();
             if (this.viewingSessionId) {
                 this.fetchOrchestratorActivity(this.viewingSessionId);
-            }
-            const sessionsData = storage.getState().sessionsData;
-            if (sessionsData) {
-                for (const item of sessionsData) {
-                    if (typeof item !== 'string') {
-                        this.messagesSync.get(item.id)?.invalidate();
-                        this.invalidatePendingMessagesSync(item.id);
-                    }
-                }
+                this.messagesSync.get(this.viewingSessionId)?.invalidate();
+                this.invalidatePendingMessagesSync(this.viewingSessionId);
             }
         });
 
@@ -5474,6 +5556,36 @@ class Sync {
 
     private handleUpdate = async (update: unknown) => {
         console.log('🔄 Sync: handleUpdate called with:', JSON.stringify(update).substring(0, 300));
+        // Fast path BEFORE running the large discriminated-union Zod schema:
+        // Off-screen background sessions emitting `new-message` only need their session list
+        // timestamp/seq coalesced every 1s (and optional pendingSendCallback echo handling).
+        if (update && typeof update === 'object') {
+            const raw = update as {
+                createdAt?: unknown;
+                seq?: unknown;
+                body?: { t?: unknown; sid?: unknown; message?: { localId?: unknown } };
+            };
+            if (
+                raw.body?.t === 'new-message'
+                && typeof raw.body.sid === 'string'
+                && typeof raw.createdAt === 'number'
+                && typeof raw.seq === 'number'
+                && !this.isSessionActivelyWatched(raw.body.sid)
+            ) {
+                const incomingLocalId = typeof raw.body.message?.localId === 'string'
+                    ? raw.body.message.localId
+                    : null;
+                if (incomingLocalId) {
+                    const pending = this.pendingSendCallbacks.get(incomingLocalId);
+                    if (pending) {
+                        this.pendingSendCallbacks.delete(incomingLocalId);
+                        pending();
+                    }
+                }
+                this.queueBackgroundMessageSessionUpdate(raw.body.sid, raw.createdAt, raw.seq);
+                return;
+            }
+        }
         const validatedUpdate = ApiUpdateContainerSchema.safeParse(update);
         if (!validatedUpdate.success) {
             console.log('❌ Sync: Invalid update received:', validatedUpdate.error);
@@ -5486,6 +5598,25 @@ class Sync {
         if (updateData.body.t === 'new-message') {
             const sid = updateData.body.sid;
             const incomingSeq = updateData.body.message?.seq;
+            const incomingLocalId = updateData.body.message?.localId;
+
+            // Fast path for background sessions the user is NOT currently viewing:
+            // Avoid running SQLite write transactions, AES decryption, message reducer sorts, and
+            // HTTP fetchMessagesV3 catch-ups for dozens of off-screen concurrent AI sessions.
+            // Keep session list timestamps fresh via a 1s coalesced batch, and leave `sessionLastSeq`
+            // untouched so opening the session later cleanly catches up via `onSessionVisible`.
+            if (!this.isSessionActivelyWatched(sid)) {
+                if (incomingLocalId) {
+                    const pending = this.pendingSendCallbacks.get(incomingLocalId);
+                    if (pending) {
+                        this.pendingSendCallbacks.delete(incomingLocalId);
+                        pending();
+                    }
+                }
+                this.queueBackgroundMessageSessionUpdate(sid, updateData.createdAt, updateData.seq);
+                return;
+            }
+
             const currentLastSeq = this.sessionLastSeq.get(sid);
             const cacheGeneration = this.getMessageCacheGeneration(sid);
 
@@ -6111,18 +6242,35 @@ class Sync {
         }
 
         const preparedUpdates: PreparedNewMessageUpdate[] = [];
+        const matchingUpdates = updates.filter(
+            (updateData) => updateData.body.t === 'new-message' && updateData.body.sid === sessionId,
+        );
+        const rawMessages: ApiMessage[] = [];
+        const messageIndexByUpdateIndex = new Map<number, number>();
+        for (let i = 0; i < matchingUpdates.length; i++) {
+            const body = matchingUpdates[i].body;
+            if (body.t === 'new-message' && body.message) {
+                messageIndexByUpdateIndex.set(i, rawMessages.length);
+                rawMessages.push(body.message);
+            }
+        }
+        // Batch-decrypt all messages in parallel outside the lock to amortize native AES bridge overhead.
+        const decryptedMessages = rawMessages.length > 0
+            ? await encryption.decryptMessages(rawMessages)
+            : [];
 
-        for (const updateData of updates) {
+        for (let i = 0; i < matchingUpdates.length; i++) {
+            const updateData = matchingUpdates[i];
             if (updateData.body.t !== 'new-message' || updateData.body.sid !== sessionId) {
                 continue;
             }
 
-            // Decrypt message (outside lock — idempotent and potentially slow)
             let lastMessage: NormalizedMessage | null = null;
             let isTaskComplete = false;
             let isTaskStarted = false;
-            if (updateData.body.message) {
-                const decrypted = await encryption.decryptMessage(updateData.body.message);
+            const msgIdx = messageIndexByUpdateIndex.get(i);
+            if (updateData.body.message && msgIdx !== undefined) {
+                const decrypted = decryptedMessages[msgIdx] ?? null;
                 if (decrypted) {
                     let existingMessages = this.sessionReceivedMessages.get(sessionId);
                     if (!existingMessages) {
@@ -6250,8 +6398,11 @@ class Sync {
             });
         }
 
-        // Ping session once per websocket batch
-        this.onSessionVisible(sessionId);
+        // Note: Do NOT call `this.onSessionVisible(sessionId)` here. `handleUpdate` already
+        // calls `invalidateMessagesSync(sid)` whenever there is a sequence gap, missing cursor,
+        // or cache coverage refusal. Calling `onSessionVisible` unconditionally after every
+        // contiguous WebSocket batch forced redundant HTTP fetchMessagesV3 + fetchPendingMessages
+        // roundtrips and SQLite reads on every streaming chunk.
     }
 
     private flushActivityUpdates = (updates: Map<string, ApiEphemeralActivityUpdate>) => {
@@ -6359,6 +6510,24 @@ class Sync {
     }
 
     private handleEphemeralUpdate = (update: unknown) => {
+        // Fast path for high-frequency `activity` heartbeats across dozens of concurrent sessions
+        // without running the full multi-branch Zod union validator on every tick.
+        if (update && typeof update === 'object') {
+            const raw = update as Record<string, unknown>;
+            if (
+                raw.type === 'activity'
+                && typeof raw.id === 'string'
+                && typeof raw.active === 'boolean'
+                && typeof raw.activeAt === 'number'
+                && typeof raw.thinking === 'boolean'
+                && (raw.hibernated === undefined || typeof raw.hibernated === 'boolean')
+                && (raw.hibernatedAt === undefined || raw.hibernatedAt === null || typeof raw.hibernatedAt === 'number')
+            ) {
+                this.lastThinkingSignalAt.set(raw.id, Date.now());
+                this.activityAccumulator.addUpdate(raw as unknown as ApiEphemeralActivityUpdate);
+                return;
+            }
+        }
         const validatedUpdate = ApiEphemeralUpdateSchema.safeParse(update);
         if (!validatedUpdate.success) {
             console.log('Invalid ephemeral update received:', validatedUpdate.error);

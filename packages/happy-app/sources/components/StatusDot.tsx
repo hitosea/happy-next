@@ -14,8 +14,8 @@ const PULSE_MIN_OPACITY = 0.3;
 const PULSE_HALF_MS = 1000;
 /** How long a dot takes to settle back to full when the pulse stops. */
 const SETTLE_MS = 200;
-/** Held opacity levels each way on Android, where a smooth pulse redraws the window every frame. */
-const ANDROID_PULSE_STEPS = 8;
+/** Held opacity levels each way on Android, synchronized across all dots via steppedPulse. */
+const ANDROID_PULSE_STEPS = 5;
 
 /**
  * A dot that can pulse forever. The pulse is deliberately driven by `Animated`

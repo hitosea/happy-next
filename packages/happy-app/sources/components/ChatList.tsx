@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useSession, useSessionMessages, useProfile, useSetting, storage, useOrchestratorActiveRunIds } from "@/sync/storage";
 import { ActivityIndicator, Platform, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { useCallback, useRef, useState } from 'react';
@@ -104,6 +105,25 @@ const ListFooter = React.memo((props: { sessionId: string }) => {
     return (
         <ChatFooter controlledByUser={session.agentState?.controlledByUser || false} />
     )
+});
+
+// Only mount the keyboard-driven layout animation when the chat is actually empty so active
+// conversations do not register an extra Reanimated `bottom` layout style on every frame.
+const ChatEmptyOverlay = React.memo((props: {
+    listTopInset: number;
+    keyboardChatScroll: boolean;
+    composerInset?: SharedValue<number>;
+    children: React.ReactElement;
+}) => {
+    const emptyAreaStyle = useChatVisibleAreaStyle(props.keyboardChatScroll, props.composerInset);
+    return (
+        <Animated.View
+            pointerEvents="box-none"
+            style={[{ position: 'absolute', top: props.listTopInset, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }, emptyAreaStyle]}
+        >
+            {props.children}
+        </Animated.View>
+    );
 });
 
 // Avoid flashing the return-to-bottom button during transient layout adjustments.
@@ -318,16 +338,23 @@ const ChatListInternal = React.memo((props: {
         return map;
     }, [props.messages]);
     // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
+    // Select only this session's busy subsession IDs with shallow equality so unrelated background
+    // session updates never force the active ChatList to re-render.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
-    const allSessionsMap = storage((state) => state.sessions);
-    const activeDelegatedIds = React.useMemo(() => {
-        const busySubIds = Object.values(allSessionsMap)
-            .filter((s) => getSessionParentId(s) === props.sessionId && isSubsessionBusy(s))
-            .map((s) => s.id);
-        return busySubIds.length > 0
-            ? [...activeOrchestratorRunIds, ...busySubIds]
-            : activeOrchestratorRunIds;
-    }, [allSessionsMap, props.sessionId, activeOrchestratorRunIds]);
+    const busySubsessionIds = storage(useShallow((state) => {
+        const ids: string[] = [];
+        for (const s of Object.values(state.sessions)) {
+            if (getSessionParentId(s) === props.sessionId && isSubsessionBusy(s)) {
+                ids.push(s.id);
+            }
+        }
+        return ids;
+    }));
+    const activeDelegatedIds = React.useMemo(() => (
+        busySubsessionIds.length > 0
+            ? [...activeOrchestratorRunIds, ...busySubsessionIds]
+            : activeOrchestratorRunIds
+    ), [busySubsessionIds, activeOrchestratorRunIds]);
     const rowFolds = React.useMemo(() => buildChatRowFolds({
         folding,
         foldById: turns.foldById,
@@ -839,10 +866,10 @@ const ChatListInternal = React.memo((props: {
 
     // Keeps the controls floating over the list's bottom edge above the keyboard and the composer.
     const floatingControlsStyle = useChatOverlayStyle(!!props.keyboardChatScroll, props.composerInset);
-    // Laid over the list rather than inside it: in it, the empty state would move with however far
-    // the scroll view happens to have been lifted for the composer, which depends on whether the
-    // composer was measured before the list mounted.
-    const emptyAreaStyle = useChatVisibleAreaStyle(!!props.keyboardChatScroll, props.composerInset);
+    const listFooter = React.useMemo(
+        () => (isEmpty ? undefined : <ListFooter sessionId={props.sessionId} />),
+        [isEmpty, props.sessionId],
+    );
 
 
     return (
@@ -880,7 +907,7 @@ const ChatListInternal = React.memo((props: {
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
                 ListHeaderComponent={listHeader}
-                ListFooterComponent={isEmpty ? undefined : <ListFooter sessionId={props.sessionId} />}
+                ListFooterComponent={listFooter}
                 // An empty list has nothing to scroll: the composer's inset would otherwise leave
                 // it a little room to.
                 scrollEnabled={!isEmpty}
@@ -900,12 +927,13 @@ const ChatListInternal = React.memo((props: {
             />
 
             {isEmpty && props.emptyComponent && (
-                <Animated.View
-                    pointerEvents="box-none"
-                    style={[{ position: 'absolute', top: listTopInset, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }, emptyAreaStyle]}
+                <ChatEmptyOverlay
+                    listTopInset={listTopInset}
+                    keyboardChatScroll={!!props.keyboardChatScroll}
+                    composerInset={props.composerInset}
                 >
                     {props.emptyComponent}
-                </Animated.View>
+                </ChatEmptyOverlay>
             )}
 
             <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, floatingControlsStyle]}>

@@ -211,7 +211,7 @@ export const MessageView = (props: {
   const content = segmentLine === null ? runBody : <>{segmentLine}{runBody}</>;
 
   return (
-    <View style={styles.messageContainer} renderToHardwareTextureAndroid={true}>
+    <View style={styles.messageContainer}>
       <View style={styles.messageContent}>
         {header}
         {/* Only on web, and only on a row that carries a fold: the wrapper keeps the flex column the

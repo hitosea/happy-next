@@ -109,7 +109,7 @@ function PinnedSessionsHeader() {
 }
 
 
-export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
+export const ActiveSessionsGroupCompact = React.memo(function ActiveSessionsGroupCompact({ sessions, selectedSessionId, registerSessionRowRef, shared, pinned, byMachine, disconnected, subsessionChildrenByParentId }: ActiveSessionsGroupProps) {
     const styles = stylesheet;
     const projectGroups = useSessionProjectGroups(sessions, { byMachine, disconnected });
     const { collapsedGroups, toggleGroup } = useCollapsedSessionProjectGroups(
@@ -164,7 +164,7 @@ export function ActiveSessionsGroupCompact({ sessions, selectedSessionId, regist
             ))}
         </View>
     );
-}
+});
 
 type ProjectSectionProps = {
     projectGroup: SessionProjectGroup;

@@ -531,11 +531,104 @@ function useSessionQuickActions(session: Session) {
     };
 }
 
-export function SessionContextMenu({ session, children, highlightShape }: {
+const AndroidSessionContextMenuSheet = React.memo(({ session, visible, onClose }: {
+    session: Session;
+    visible: boolean;
+    onClose: () => void;
+}) => {
+    const { height } = useWindowDimensions();
+    const safeArea = useSafeAreaInsets();
+    const { actions, archiveMenu } = useSessionQuickActions(session);
+    const markerColor = useSessionMarkerColor(session.id);
+    const nativeQuickActionsMaxHeight = Math.max(
+        240,
+        height - safeArea.top - safeArea.bottom - 72,
+    );
+    const selectMarkerColor = React.useCallback((color: SessionMarkerColor | null) => {
+        onClose();
+        sync.queueSessionMarkerColorUpdate(session.id, color);
+    }, [onClose, session.id]);
+    const nativeItems = React.useMemo<ActionMenuItem[]>(() => actions.map(action => ({
+        label: action.label,
+        destructive: action.destructive,
+        disabled: action.disabled,
+        onPress: action.onPress,
+    })), [actions]);
+
+    return (
+        <>
+            <ActionMenuModal
+                visible={visible}
+                title={getSessionName(session)}
+                items={nativeItems}
+                onClose={onClose}
+                maxHeight={nativeQuickActionsMaxHeight}
+                footerContent={(
+                    <SessionColorPalette
+                        selectedColor={markerColor}
+                        onSelect={selectMarkerColor}
+                    />
+                )}
+            />
+            {archiveMenu}
+        </>
+    );
+});
+
+/**
+ * Android fast path: while the menu has never been opened for a row (99%+ of rows), avoid
+ * subscribing to global `state.sessions` scans, window dimensions, safe area insets, hover cards,
+ * and archive confirmation modals. Mount the full sheet controller lazily on first long-press.
+ */
+const AndroidSessionContextMenuLazy = React.memo(({ session, children, highlightShape }: {
     session: Session;
     children: React.ReactNode;
-    // The row's corner radii, where the list rounds and clips its first and last rows. Left out,
-    // the ring's corners are square and the clip shaves them off.
+    highlightShape?: StyleProp<ViewStyle>;
+}) => {
+    const [menuActivated, setMenuActivated] = React.useState(false);
+    const [nativeMenuVisible, setNativeMenuVisible] = React.useState(false);
+    const lastLongPressAtRef = React.useRef(0);
+    const handleClose = React.useCallback(() => setNativeMenuVisible(false), []);
+
+    const child = React.isValidElement(children)
+        ? React.cloneElement(children as React.ReactElement<any>, {
+            onLongPress: (event: unknown) => {
+                (children.props as { onLongPress?: (event: unknown) => void }).onLongPress?.(event);
+                lastLongPressAtRef.current = Date.now();
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                setMenuActivated(true);
+                setNativeMenuVisible(true);
+            },
+            onPress: (event: unknown) => {
+                if (Date.now() - lastLongPressAtRef.current < 1_000) return;
+                (children.props as { onPress?: (event: unknown) => void }).onPress?.(event);
+            },
+            delayLongPress: 450,
+        })
+        : children;
+
+    return (
+        <>
+            <View style={styles.highlightHost}>
+                {child}
+                {nativeMenuVisible ? (
+                    <View pointerEvents="none" style={[styles.highlightOverlay, highlightShape]} />
+                ) : null}
+            </View>
+            {menuActivated ? (
+                <AndroidSessionContextMenuSheet
+                    session={session}
+                    visible={nativeMenuVisible}
+                    onClose={handleClose}
+                />
+            ) : null}
+        </>
+    );
+});
+
+function SessionContextMenuFull({ session, children, highlightShape }: {
+    session: Session;
+    children: React.ReactNode;
     highlightShape?: StyleProp<ViewStyle>;
 }) {
     const { theme } = useUnistyles();
@@ -815,3 +908,16 @@ export function SessionContextMenu({ session, children, highlightShape }: {
         </>
     );
 }
+
+export const SessionContextMenu = React.memo(function SessionContextMenu(props: {
+    session: Session;
+    children: React.ReactNode;
+    // The row's corner radii, where the list rounds and clips its first and last rows. Left out,
+    // the ring's corners are square and the clip shaves them off.
+    highlightShape?: StyleProp<ViewStyle>;
+}) {
+    if (Platform.OS !== 'web' && !nativeContextMenuAvailable) {
+        return <AndroidSessionContextMenuLazy {...props} />;
+    }
+    return <SessionContextMenuFull {...props} />;
+});

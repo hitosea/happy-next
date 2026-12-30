@@ -391,6 +391,24 @@ interface StorageState {
     setRegisteredRepos: (machineId: string, repos: RegisteredRepo[], version: number) => void;
 }
 
+// Cached inactive date-grouped items and shared items for `buildSessionListViewData`:
+// Active sessions update frequently (every 1-2s during background AI runs) while hundreds of
+// archived/inactive sessions rarely change. Reusing the date-grouped suffix avoids sorting and
+// allocating hundreds of Date strings on every active-session tick.
+let cachedInactiveSessions: Session[] | null = null;
+let cachedInactiveDayKey = -1;
+let cachedInactiveItems: SessionListViewItem[] = [];
+let cachedSharedSessionsRef: Record<string, Session> | undefined = undefined;
+let cachedSharedItems: SessionListViewItem[] = [];
+
+function sameSessionArray(a: Session[] | null, b: Session[]): boolean {
+    if (!a || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
 // Helper function to build unified list view data from sessions and machines
 function buildSessionListViewData(
     sessions: Record<string, Session>,
@@ -403,17 +421,16 @@ function buildSessionListViewData(
     const activeSessions: Session[] = [];
     const inactiveSessions: Session[] = [];
 
-    Object.values(sessions).forEach(session => {
+    for (const session of Object.values(sessions)) {
         if (isSessionActive(session)) {
             activeSessions.push(session);
         } else {
             inactiveSessions.push(session);
         }
-    });
+    }
 
-    // Sort sessions by last message time (newest first)
+    // Sort active sessions by last message time (newest first)
     activeSessions.sort(compareSessionsByLastMessage);
-    inactiveSessions.sort(compareSessionsByLastMessage);
 
     // Build unified list view data
     const listData: SessionListViewItem[] = [];
@@ -423,79 +440,74 @@ function buildSessionListViewData(
         listData.push({ type: 'active-sessions', sessions: activeSessions });
     }
 
-    // Group inactive sessions by date
+    // Group inactive sessions by date (reused when the inactive set and calendar day did not change)
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (!sameSessionArray(cachedInactiveSessions, inactiveSessions) || cachedInactiveDayKey !== todayMs) {
+        const sortedInactive = [...inactiveSessions].sort(compareSessionsByLastMessage);
+        const yesterdayMs = todayMs - 24 * 60 * 60 * 1000;
+        const inactiveItems: SessionListViewItem[] = [];
 
-    let currentDateGroup: Session[] = [];
-    let currentDateString: string | null = null;
+        let currentDateGroup: Session[] = [];
+        let currentDateKey = -1;
 
-    for (const session of inactiveSessions) {
-        const sessionDate = new Date(sessionLastMessageAt(session));
-        const dateString = sessionDate.toDateString();
-
-        if (currentDateString !== dateString) {
-            // Process previous group
-            if (currentDateGroup.length > 0 && currentDateString) {
-                const groupDate = new Date(currentDateString);
-                const sessionDateOnly = new Date(groupDate.getFullYear(), groupDate.getMonth(), groupDate.getDate());
-
-                let headerTitle: string;
-                if (sessionDateOnly.getTime() === today.getTime()) {
-                    headerTitle = 'Today';
-                } else if (sessionDateOnly.getTime() === yesterday.getTime()) {
-                    headerTitle = 'Yesterday';
-                } else {
-                    const diffTime = today.getTime() - sessionDateOnly.getTime();
-                    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-                    headerTitle = `${diffDays} days ago`;
-                }
-
-                listData.push({ type: 'header', title: headerTitle });
-                currentDateGroup.forEach(sess => {
-                    listData.push({ type: 'session', session: sess });
-                });
+        const flushDateGroup = () => {
+            if (currentDateGroup.length === 0 || currentDateKey < 0) return;
+            let headerTitle: string;
+            if (currentDateKey === todayMs) {
+                headerTitle = 'Today';
+            } else if (currentDateKey === yesterdayMs) {
+                headerTitle = 'Yesterday';
+            } else {
+                const diffDays = Math.floor((todayMs - currentDateKey) / (1000 * 60 * 60 * 24));
+                headerTitle = `${diffDays} days ago`;
             }
+            inactiveItems.push({ type: 'header', title: headerTitle });
+            for (const sess of currentDateGroup) {
+                inactiveItems.push({ type: 'session', session: sess });
+            }
+        };
 
-            // Start new group
-            currentDateString = dateString;
-            currentDateGroup = [session];
+        for (const session of sortedInactive) {
+            const sessionDate = new Date(sessionLastMessageAt(session));
+            const dayKey = new Date(sessionDate.getFullYear(), sessionDate.getMonth(), sessionDate.getDate()).getTime();
+            if (currentDateKey !== dayKey) {
+                flushDateGroup();
+                currentDateKey = dayKey;
+                currentDateGroup = [session];
+            } else {
+                currentDateGroup.push(session);
+            }
+        }
+        flushDateGroup();
+
+        cachedInactiveSessions = inactiveSessions;
+        cachedInactiveDayKey = todayMs;
+        cachedInactiveItems = inactiveItems;
+    }
+
+    for (let i = 0; i < cachedInactiveItems.length; i++) {
+        listData.push(cachedInactiveItems[i]);
+    }
+
+    // Append shared sessions at the end (cached by map reference)
+    if (sharedSessions !== cachedSharedSessionsRef) {
+        cachedSharedSessionsRef = sharedSessions;
+        const sharedList = Object.values(sharedSessions ?? {});
+        if (sharedList.length > 0) {
+            sharedList.sort(compareSessionsByLastMessage);
+            const nextShared: SessionListViewItem[] = [{ type: 'header', title: 'Shared with me' }];
+            for (const session of sharedList) {
+                nextShared.push({ type: 'session', session });
+            }
+            cachedSharedItems = nextShared;
         } else {
-            currentDateGroup.push(session);
+            cachedSharedItems = [];
         }
     }
 
-    // Process final group
-    if (currentDateGroup.length > 0 && currentDateString) {
-        const groupDate = new Date(currentDateString);
-        const sessionDateOnly = new Date(groupDate.getFullYear(), groupDate.getMonth(), groupDate.getDate());
-
-        let headerTitle: string;
-        if (sessionDateOnly.getTime() === today.getTime()) {
-            headerTitle = 'Today';
-        } else if (sessionDateOnly.getTime() === yesterday.getTime()) {
-            headerTitle = 'Yesterday';
-        } else {
-            const diffTime = today.getTime() - sessionDateOnly.getTime();
-            const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-            headerTitle = `${diffDays} days ago`;
-        }
-
-        listData.push({ type: 'header', title: headerTitle });
-        currentDateGroup.forEach(sess => {
-            listData.push({ type: 'session', session: sess });
-        });
-    }
-
-    // Append shared sessions at the end
-    const sharedList = Object.values(sharedSessions ?? {});
-    if (sharedList.length > 0) {
-        sharedList.sort(compareSessionsByLastMessage);
-        listData.push({ type: 'header', title: 'Shared with me' });
-        for (const session of sharedList) {
-            listData.push({ type: 'session', session });
-        }
+    for (let i = 0; i < cachedSharedItems.length; i++) {
+        listData.push(cachedSharedItems[i]);
     }
 
     return listData;
@@ -1101,21 +1113,29 @@ export const storage = create<StorageState>()((set, get) => {
                 const messagesArray = Object.values(mergedMessagesMap)
                     .sort((a, b) => b.createdAt - a.createdAt || (b.seq ?? 0) - (a.seq ?? 0));
 
-                // Update session with latestUsage
-                // IMPORTANT: We extract latestUsage from the mutable reducerState and copy it to the Session object
-                // This ensures latestUsage is available immediately on load, even before messages are fully loaded
+                // Update session with latestUsage only when its values actually changed.
+                // Unconditionally cloning `state.sessions` on every message batch invalidates every
+                // `state.sessions` subscriber across the app even when usage is unchanged.
                 let updatedSessions = state.sessions;
-                const needsUpdate = existingSession.reducerState.latestUsage && session;
+                const nextUsage = existingSession.reducerState.latestUsage;
+                const prevUsage = session?.latestUsage;
+                const usageChanged = Boolean(nextUsage && session) && (
+                    !prevUsage
+                    || prevUsage.timestamp !== nextUsage!.timestamp
+                    || prevUsage.contextSize !== nextUsage!.contextSize
+                    || prevUsage.inputTokens !== nextUsage!.inputTokens
+                    || prevUsage.outputTokens !== nextUsage!.outputTokens
+                    || prevUsage.cacheCreation !== nextUsage!.cacheCreation
+                    || prevUsage.cacheRead !== nextUsage!.cacheRead
+                    || prevUsage.contextWindowSize !== nextUsage!.contextWindowSize
+                );
 
-                if (needsUpdate) {
+                if (usageChanged && session && nextUsage) {
                     updatedSessions = {
                         ...state.sessions,
                         [sessionId]: {
                             ...session,
-                            // Copy latestUsage from reducerState to make it immediately available
-                            latestUsage: existingSession.reducerState.latestUsage ? {
-                                ...existingSession.reducerState.latestUsage
-                            } : session.latestUsage
+                            latestUsage: { ...nextUsage }
                         }
                     };
                 }

@@ -1677,35 +1677,57 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
         [],
     );
 
-    let content = (
-        <>
-            <Deferred>
-                <SessionImageGalleryProvider
-                    sessionId={sessionId}
-                    getMessages={getGalleryMessages}
-                    getShowThinkingMessages={getGalleryShowThinking}
-                >
-                    <ChatList
-                        session={session}
-                        onFillInput={handleFillInput}
-                        // Forking from a message truncates the copy, which agy cannot do yet
-                        onForkMessage={canForkSession(session) ? handleForkFromMessage : undefined}
-                        forkingMessageId={forkingMessageId}
-                        onLoadMore={handleLoadMore}
-                        minimapCachedUserMessages={minimapCachedMessages}
-                        onMinimapItemsChange={setMinimapItems}
-                        onActiveMessageIdChange={setMinimapActiveMessageId}
-                        onRegisterMinimapJump={handleRegisterMinimapJump}
-                        onRegisterFindController={sessionFind.registerListController}
-                        headerOverlayInset={listUnderHeader ? headerInset : 0}
-                        keyboardChatScroll={useNativeChatLayout}
-                        composerInset={useFloatingComposer ? composerHeight : undefined}
-                        emptyComponent={emptyComponent}
-                    />
-                </SessionImageGalleryProvider>
-            </Deferred>
-        </>
-    );
+    const handleContentAreaLayout = React.useCallback((event: { nativeEvent: { layout: { width: number } } }) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        setContentAreaWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    }, []);
+    const canFork = canForkSession(session);
+    const content = React.useMemo(() => (
+        <Deferred>
+            <SessionImageGalleryProvider
+                sessionId={sessionId}
+                getMessages={getGalleryMessages}
+                getShowThinkingMessages={getGalleryShowThinking}
+            >
+                <ChatList
+                    session={session}
+                    onFillInput={handleFillInput}
+                    // Forking from a message truncates the copy, which agy cannot do yet
+                    onForkMessage={canFork ? handleForkFromMessage : undefined}
+                    forkingMessageId={forkingMessageId}
+                    onLoadMore={handleLoadMore}
+                    minimapCachedUserMessages={minimapCachedMessages}
+                    onMinimapItemsChange={setMinimapItems}
+                    onActiveMessageIdChange={setMinimapActiveMessageId}
+                    onRegisterMinimapJump={handleRegisterMinimapJump}
+                    onRegisterFindController={sessionFind.registerListController}
+                    headerOverlayInset={listUnderHeader ? headerInset : 0}
+                    keyboardChatScroll={useNativeChatLayout}
+                    composerInset={useFloatingComposer ? composerHeight : undefined}
+                    emptyComponent={emptyComponent}
+                />
+            </SessionImageGalleryProvider>
+        </Deferred>
+    ), [
+        sessionId,
+        getGalleryMessages,
+        getGalleryShowThinking,
+        session,
+        handleFillInput,
+        canFork,
+        handleForkFromMessage,
+        forkingMessageId,
+        handleLoadMore,
+        minimapCachedMessages,
+        handleRegisterMinimapJump,
+        sessionFind.registerListController,
+        listUnderHeader,
+        headerInset,
+        useNativeChatLayout,
+        useFloatingComposer,
+        composerHeight,
+        emptyComponent,
+    ]);
 
     const canEdit = canEditSession(session);
 
@@ -2248,8 +2270,8 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
             {/* Main content area - no padding since header is overlay */}
             <View
                 ref={dropZoneRef}
-                onLayout={(event) => setContentAreaWidth(event.nativeEvent.layout.width)}
-                {...edgeTouchHandlers}
+                onLayout={handleContentAreaLayout}
+                {...(minimapItems.length > 0 ? edgeTouchHandlers : null)}
                 style={{ flexBasis: 0, flexGrow: 1, position: 'relative', paddingBottom: useNativeChatLayout ? 0 : safeArea.bottom + ((isRunningOnMac() || Platform.OS === 'web') ? 8 : 0) }}
             >
                 <AgentContentView
