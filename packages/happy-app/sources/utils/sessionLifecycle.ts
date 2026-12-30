@@ -38,8 +38,10 @@ export function canArchiveSession(session: Session, isConnected: boolean): boole
 
 /**
  * Whether the session can be manually hibernated right now from the app:
- * only the owner's live, connected, non-hibernated, daemon-spawned sessions can
- * hibernate and transparently wake in place on the next message.
+ * only the owner's live, connected, non-hibernated sessions on a machine are eligible.
+ * Sessions explicitly marked as terminal-launched are hidden (daemon cannot respawn them);
+ * older sessions whose metadata was rewritten before `startedBy` was preserved in
+ * `MetadataSchema` remain visible and rely on the CLI's authoritative `eligible` check.
  */
 export function canHibernateSession(
     session: Pick<Session, 'accessLevel' | 'active' | 'hibernated' | 'metadata' | 'subsessionStatus'> | null | undefined,
@@ -50,7 +52,8 @@ export function canHibernateSession(
     if (!session.active || !isConnected || session.hibernated) return false;
     const metadata = session.metadata;
     if (!metadata?.machineId) return false;
-    return metadata.startedBy === 'daemon' || metadata.startedFromDaemon === true;
+    if (metadata.startedBy === 'terminal' || metadata.startedFromDaemon === false) return false;
+    return true;
 }
 
 // Older disconnected sessions are leftovers from crashes before anyone looked, not ones to resume.

@@ -154,15 +154,17 @@ describe('canHibernateSession', () => {
         } as Session;
     }
 
-    it('allows live connected daemon-spawned owner sessions', () => {
+    it('allows live connected daemon-spawned and legacy-metadata owner sessions', () => {
         expect(canHibernateSession(daemonSession(), true)).toBe(true);
         expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: true }), true)).toBe(true);
         expect(canHibernateSession(daemonSession({}, { startedBy: 'daemon', startedFromDaemon: undefined }), true)).toBe(true);
+        expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: undefined }), true)).toBe(true);
     });
 
     it('rejects terminal-started, hibernated, offline, disconnected, archived, shared, or machineless sessions', () => {
         expect(canHibernateSession(daemonSession({}, { startedBy: 'terminal', startedFromDaemon: false }), true)).toBe(false);
-        expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: undefined }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({}, { startedBy: 'terminal', startedFromDaemon: undefined }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: false }), true)).toBe(false);
         expect(canHibernateSession(daemonSession({ hibernated: true }), true)).toBe(false);
         expect(canHibernateSession(daemonSession({ active: false }), true)).toBe(false);
         expect(canHibernateSession(daemonSession(), false)).toBe(false);
