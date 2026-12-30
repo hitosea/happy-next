@@ -36,6 +36,7 @@ export interface DatePickerProps {
     date: Date;
     onChange: (date: Date) => void;
     minDate?: Date;
+    maxDate?: Date;
     timePicker?: boolean;
 }
 
@@ -45,7 +46,7 @@ export interface DatePickerProps {
  * - Time view: collapses the calendar into a top "Date  [2026-12-03]" row, followed by an
  *   active "Time  [09:00]" row (accent text) and the 216pt circular iOS wheel picker.
  */
-export const DatePicker = React.memo(function DatePicker({ date, onChange, minDate, timePicker = true }: DatePickerProps) {
+export const DatePicker = React.memo(function DatePicker({ date, onChange, minDate, maxDate, timePicker = true }: DatePickerProps) {
     const { theme } = useUnistyles();
     const styles = stylesheet;
     const locale = getDayjsLocale();
@@ -54,8 +55,12 @@ export const DatePicker = React.memo(function DatePicker({ date, onChange, minDa
     const earliest = earliestOf(minDate);
 
     const commit = React.useCallback((next: Date) => {
-        onChange(earliest && next < earliest ? new Date(earliest) : next);
-    }, [onChange, earliest?.getTime()]);
+        let clamped = earliest && next < earliest ? new Date(earliest) : next;
+        if (maxDate && clamped > maxDate) {
+            clamped = new Date(maxDate);
+        }
+        onChange(clamped);
+    }, [onChange, earliest?.getTime(), maxDate?.getTime()]);
 
     const handleCalendarChange = React.useCallback(({ date: d }: { date: DateType }) => {
         const picked = d instanceof Date ? d : d ? new Date(d as string | number) : null;
@@ -143,6 +148,7 @@ export const DatePicker = React.memo(function DatePicker({ date, onChange, minDa
                 onChange={handleCalendarChange}
                 timePicker={false}
                 minDate={minDate}
+                maxDate={maxDate}
                 styles={{
                     weekdays: { marginBottom: 8 },
                     day_cell: { padding: 3 },

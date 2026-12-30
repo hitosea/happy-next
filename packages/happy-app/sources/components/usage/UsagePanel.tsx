@@ -7,6 +7,14 @@ import { useAuth } from '@/auth/AuthContext';
 import { ItemGroup } from '@/components/ItemGroup';
 import { UsageChart } from './UsageChart';
 import { UsageBar } from './UsageBar';
+import { UsageDayNavigator } from './UsageDayNavigator';
+import { clampUsageDay, startOfLocalDay, type UsageTimePeriod } from './usageDateUtils';
+import {
+    buildUsageCacheKey,
+    getCachedUsage,
+    setCachedUsage,
+    type UsageTotals,
+} from './usageQueryCache';
 import { getUsageForPeriod, calculateTotals, UsageDataPoint } from '@/sync/apiUsage';
 import { machineSyncUsageNow } from '@/sync/ops';
 import { storage } from '@/sync/storage';
@@ -15,7 +23,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { HappyError } from '@/utils/errors';
 import { t } from '@/text';
 
-type TimePeriod = 'today' | '7days' | '30days';
+type TimePeriod = UsageTimePeriod;
 
 type ProviderFilter = 'all' | UsageProvider;
 
@@ -177,51 +185,76 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     const { theme } = useUnistyles();
     const auth = useAuth();
     const [period, setPeriod] = useState<TimePeriod>('7days');
+    const [selectedDate, setSelectedDate] = useState<Date>(() => startOfLocalDay(new Date()));
     const [provider, setProvider] = useState<ProviderFilter>('all');
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [usageData, setUsageData] = useState<UsageDataPoint[]>([]);
-    const [totals, setTotals] = useState({
-        totalTokens: 0,
-        tokensByType: {} as Record<string, number>,
+    const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
+
+    const activeDayTimestamp = period === 'today' ? selectedDate.getTime() : 0;
+    const ownerToken = auth.credentials?.token;
+    const cacheKey = buildUsageCacheKey({
+        sessionId,
+        provider,
+        period,
+        activeDayTimestamp,
     });
+
+    const [loadedResult, setLoadedResult] = useState<{
+        key: string;
+        points: UsageDataPoint[];
+        totals: UsageTotals;
+    } | null>(null);
 
     const requestSeqRef = useRef(0);
     const lastRefreshNonceRef = useRef(refreshNonce);
 
     const fetchUsage = useCallback(async (opts: { silent?: boolean } = {}) => {
         if (!auth.credentials) {
-            setError('Not authenticated');
+            setErrorState({ key: cacheKey, message: 'Not authenticated' });
             return;
         }
 
+        const token = auth.credentials.token;
+        const hasCachedData = getCachedUsage(token, cacheKey) !== null;
+        const isSilent = Boolean(opts.silent || hasCachedData);
+
         const seq = ++requestSeqRef.current;
-        if (!opts.silent) {
-            setLoading(true);
-        }
-        setError(null);
+        setErrorState((prev) => (prev && prev.key === cacheKey ? null : prev));
 
         try {
             const providers: UsageProvider[] | undefined = provider === 'all' ? undefined : [provider];
-            const response = await getUsageForPeriod(auth.credentials, period, sessionId, providers);
-            if (seq !== requestSeqRef.current) return;
+            const queryDate = period === 'today' ? new Date(activeDayTimestamp) : undefined;
+            const response = await getUsageForPeriod(auth.credentials, period, sessionId, providers, queryDate);
             const points = response.usage || [];
-            setUsageData(points);
-            setTotals(calculateTotals(points));
+            const computedTotals = calculateTotals(points);
+            setCachedUsage(token, cacheKey, { points, totals: computedTotals });
+            if (seq !== requestSeqRef.current) return;
+            setLoadedResult({
+                key: cacheKey,
+                points,
+                totals: computedTotals,
+            });
         } catch (err) {
             if (seq !== requestSeqRef.current) return;
             console.error('Failed to load usage data:', err);
-            if (err instanceof HappyError) {
-                setError(err.message);
-            } else {
-                setError('Failed to load usage data');
-            }
-        } finally {
-            if (seq === requestSeqRef.current && !opts.silent) {
-                setLoading(false);
+            if (!isSilent) {
+                const message = err instanceof HappyError ? err.message : 'Failed to load usage data';
+                setErrorState({ key: cacheKey, message });
             }
         }
-    }, [auth.credentials, period, provider, sessionId]);
+    }, [auth.credentials, cacheKey, period, activeDayTimestamp, provider, sessionId]);
+
+    const fetchUsageRef = useRef(fetchUsage);
+    fetchUsageRef.current = fetchUsage;
+
+    const onRefreshCompleteRef = useRef(onRefreshComplete);
+    onRefreshCompleteRef.current = onRefreshComplete;
+
+    // Invalidate any in-flight fetch callbacks on unmount
+    useEffect(() => {
+        return () => {
+            requestSeqRef.current += 1;
+        };
+    }, []);
 
     // Fetch whenever period, provider, or sessionId changes
     useEffect(() => {
@@ -229,20 +262,18 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     }, [fetchUsage]);
 
     // On initial mount (account-wide view), trigger a background sync on online machines;
-    // if any machine uploads fresh buckets, silently refresh the displayed stats.
+    // if any machine uploads fresh buckets, silently refresh the currently selected view.
     useEffect(() => {
         if (sessionId || !auth.credentials) return;
         let cancelled = false;
         void triggerOnlineMachinesUsageSync(3000).then((hasNewData) => {
             if (!cancelled && hasNewData) {
-                void fetchUsage({ silent: true });
+                void fetchUsageRef.current({ silent: true });
             }
         });
         return () => {
             cancelled = true;
         };
-        // Intentionally run once per mount/auth change
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sessionId, auth.credentials]);
 
     // Handle explicit pull-to-refresh from parent ScrollView
@@ -257,11 +288,11 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                     await triggerOnlineMachinesUsageSync(4000);
                 }
                 if (!cancelled) {
-                    await fetchUsage({ silent: true });
+                    await fetchUsageRef.current({ silent: true });
                 }
             } finally {
                 if (!cancelled) {
-                    onRefreshComplete?.();
+                    onRefreshCompleteRef.current?.();
                 }
             }
         })();
@@ -269,7 +300,7 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [refreshNonce, sessionId, fetchUsage, onRefreshComplete]);
+    }, [refreshNonce, sessionId]);
 
     const formatTokens = (tokens: number): string => {
         if (tokens >= 1000000) {
@@ -294,6 +325,20 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
         reasoning: t('usage.tokenReasoning'),
     };
 
+    const cachedForKey = getCachedUsage(ownerToken, cacheKey);
+    const activeResult =
+        loadedResult && loadedResult.key === cacheKey
+            ? loadedResult
+            : cachedForKey
+              ? { key: cacheKey, ...cachedForKey }
+              : null;
+
+    const usageData = activeResult?.points ?? [];
+    const totals = activeResult?.totals ?? {
+        totalTokens: 0,
+        tokensByType: {} as Record<string, number>,
+    };
+
     // Get top token types by usage (filter out zero rows so empty categories don't clutter)
     const topTypes = Object.entries(totals.tokensByType)
         .filter(([, count]) => count > 0)
@@ -309,7 +354,21 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     const totalInputSide = uncachedInput + cacheCreation + cacheRead;
     const cacheHitPercent = totalInputSide > 0 ? Math.round((cacheRead / totalInputSide) * 100) : null;
 
-    const isEmpty = !loading && !error && totals.totalTokens === 0 && usageData.length === 0;
+    const handleSelectPeriod = useCallback((nextPeriod: TimePeriod) => {
+        if (nextPeriod === 'today') {
+            setSelectedDate(startOfLocalDay(new Date()));
+        }
+        setPeriod(nextPeriod);
+    }, []);
+
+    const handleDayBarPress = useCallback((point: UsageDataPoint) => {
+        setSelectedDate(clampUsageDay(new Date(point.timestamp * 1000)));
+        setPeriod('today');
+    }, []);
+
+    const activeError = errorState && errorState.key === cacheKey ? errorState.message : null;
+    const showLoading = activeResult === null && !activeError && Boolean(auth.credentials);
+    const isEmpty = !showLoading && !activeError && activeResult !== null && totals.totalTokens === 0 && usageData.length === 0;
 
     return (
         <View style={styles.container}>
@@ -319,7 +378,7 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                     <Pressable
                         key={p}
                         style={[styles.periodButton, period === p && styles.periodButtonActive]}
-                        onPress={() => setPeriod(p)}
+                        onPress={() => handleSelectPeriod(p)}
                     >
                         <Text style={[styles.periodText, period === p && styles.periodTextActive]}>
                             {periodLabels[p]}
@@ -349,14 +408,22 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                 ))}
             </ScrollView>
 
-            {loading ? (
+            {/* Day Navigator - always visible in single-day view so empty days stay navigable */}
+            {period === 'today' && (
+                <UsageDayNavigator
+                    date={selectedDate}
+                    onChange={setSelectedDate}
+                />
+            )}
+
+            {showLoading ? (
                 <View style={styles.loadingContainer}>
                     <ActivityIndicator size="large" color="#007AFF" />
                 </View>
-            ) : error ? (
+            ) : activeError ? (
                 <View style={styles.errorContainer}>
                     <Ionicons name="alert-circle-outline" size={48} color={theme.colors.status.error} />
-                    <Text style={styles.errorText}>{error}</Text>
+                    <Text style={styles.errorText}>{activeError}</Text>
                 </View>
             ) : isEmpty ? (
                 <View style={styles.loadingContainer}>
@@ -399,6 +466,7 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                         data={usageData}
                         height={180}
                         groupBy={period === 'today' ? 'hour' : 'day'}
+                        onBarPress={period === 'today' ? undefined : handleDayBarPress}
                     />
                 </View>
             )}
