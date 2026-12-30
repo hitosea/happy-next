@@ -13,6 +13,7 @@ import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
 import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
+import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessageInChatList, shouldHideMessageInMinimap, type LandmarkRow } from './chatListVisibility';
 import { foldedLineKeepsRow, type TurnFoldControl } from './turnFold';
 import { turnHeaderProps, useTurnAnalysis } from './messageTurnTiming';
@@ -114,14 +115,6 @@ import {
 
 // --- Keep in sync with ChatList.tsx (duplicated to avoid a self-resolving
 // platform import: './ChatList' resolves back to this file on web) ---
-
-// Does a loaded list message correspond to the given minimap target (whose id may come from the
-// throwaway reducer and therefore not match the store's id)?
-function messageMatchesTarget(message: Message, target: MessageJumpTarget): boolean {
-    if (target.seq != null && message.seq === target.seq) return true;
-    if (target.localId && (message as { localId?: string | null }).localId === target.localId) return true;
-    return message.id === target.id;
-}
 
 // Describes a fork initiated from a message's inline fork icon.
 export interface ForkMessageRequest {
@@ -1568,6 +1561,17 @@ const ChatListInternal = React.memo((props: {
         const scroller = scrollerElRef.current;
         if (!scroller || scroller.clientHeight === 0) return false;
         scrollerWasHiddenRef.current = false;
+        // A pending message jump supersedes restoring the pre-hide scroll position: re-trigger
+        // layout so the jump effect lands against the now-visible viewport.
+        if (pendingJumpRef.current != null) {
+            setPendingJump((current) => {
+                if (!current) return null;
+                const next = { ...current };
+                pendingJumpRef.current = next;
+                return next;
+            });
+            return true;
+        }
         if (pendingRestoreRef.current == null && !atBottomRef.current) {
             pendingRestoreRef.current = lastVisibleRawRef.current;
         }
@@ -1912,10 +1916,7 @@ const ChatListInternal = React.memo((props: {
     // target and position it instantly from the model — the same single path
     // whether or not the row happens to be mounted. No animation, ever.
     const startJump = (target: MessageJumpTarget, silent = false): boolean => {
-        // Match exact reducer message ID first (multiple rows can share one server `seq`),
-        // falling back to `seq`/`localId` for external cache/archive targets whose IDs are API IDs.
-        const message = listedMessagesRef.current.find((m) => m.id === target.id)
-            ?? listedMessagesRef.current.find((m) => messageMatchesTarget(m, target));
+        const message = findMatchingMessage(listedMessagesRef.current, target);
         if (!message) return false;
         folding.reveal(message.id);
         cancelScrollAnimation();
@@ -2034,6 +2035,7 @@ const ChatListInternal = React.memo((props: {
                 const state = storage.getState().sessionMessages[sessionIdRef.current];
                 if (!state || !state.hasMore) break;
                 if (state.messages.some((m) => messageMatchesTarget(m, current))) break;
+                if (current.seq != null && state.oldestSeq != null && state.oldestSeq <= current.seq) break;
                 const beforeOldestSeq = state.oldestSeq;
                 await props.onLoadMore?.();
                 // Let the store subscription flush into listedMessagesRef before re-checking.
@@ -2056,6 +2058,14 @@ const ChatListInternal = React.memo((props: {
                 for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
                     if (startJumpRef.current(finalTarget, silent)) return true;
                     await new Promise<void>((resolve) => setTimeout(resolve, 50));
+                }
+                // Fallback when the exact server record (e.g. a merged tool-result or filtered
+                // bookkeeping row) has no standalone row: land on the nearest visible message by seq.
+                if (finalTarget.seq != null) {
+                    const nearest = findNearestMessageBySeq(listedMessagesRef.current, finalTarget.seq);
+                    if (nearest && startJumpRef.current({ id: nearest.id, seq: nearest.seq }, silent)) {
+                        return true;
+                    }
                 }
             }
             return false;
@@ -2373,6 +2383,11 @@ const ChatListInternal = React.memo((props: {
         if (!jump) return;
         const scroller = scrollerElRef.current;
         if (!scroller) return;
+        // Covered screen (display:none): keep the jump armed until ResizeObserver fires on reshow.
+        if (scroller.clientHeight === 0) {
+            scrollerWasHiddenRef.current = true;
+            return;
+        }
         const batch = new Map<string, { element: HTMLElement; heightPx: number }>();
         for (const [key, el] of rowElsByKeyRef.current) {
             const height = measureRowHeightPx(el);

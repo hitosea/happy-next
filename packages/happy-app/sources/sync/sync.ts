@@ -6128,6 +6128,9 @@ class Sync {
             } else {
                 storage.getState().markFeedItemRead(updateData.body.id);
             }
+            if (updateData.body.meta !== undefined) {
+                storage.getState().updateFeedItemMeta(updateData.body.id, updateData.body.meta);
+            }
         } else if (updateData.body.t === 'delete-feed-post') {
             log.log(`📰 Received delete-feed-post update: ${updateData.body.id}`);
             storage.getState().removeFeedItem(updateData.body.id);

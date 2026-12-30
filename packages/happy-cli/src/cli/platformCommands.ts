@@ -49,6 +49,9 @@ Options:
   --urgent                     Shorthand for --urgency urgent (highlights the notice as urgent in Inbox)
   --no-push                    Write to Inbox only without sending mobile push or desktop popup
   --repeat-key <key>           Optional key to replace an existing Inbox notice in-place
+  --message-id <id>            Optional session message ID to jump to when opened (auto-detected in session)
+  --message-seq <seq>          Optional session message seq to jump to when opened (auto-detected in session)
+  --message-local-id <id>      Optional session message localId to jump to when opened
   --json                       Output structured JSON
   --pretty                     Pretty-print JSON output
   --human                      Output human-readable text
@@ -1538,6 +1541,22 @@ export async function handleNotifyCommand(argv: readonly string[]): Promise<numb
             ?? (typeof jsonInput?.title === 'string' ? jsonInput.title : undefined);
         const repeatKey = getStringFlag(parsed.flags, 'repeat-key', 'repeatKey')
             ?? (typeof jsonInput?.repeatKey === 'string' ? jsonInput.repeatKey : undefined);
+        const messageId = getStringFlag(parsed.flags, 'message-id', 'messageId')
+            ?? (typeof jsonInput?.messageId === 'string' ? jsonInput.messageId : undefined);
+        const messageLocalId = getStringFlag(parsed.flags, 'message-local-id', 'messageLocalId')
+            ?? (typeof jsonInput?.messageLocalId === 'string' ? jsonInput.messageLocalId : undefined);
+        const flagMessageSeq = getIntFlag(parsed.flags, 'message-seq', 'messageSeq');
+        const jsonMessageSeq = typeof jsonInput?.messageSeq === 'number' && Number.isInteger(jsonInput.messageSeq)
+            ? jsonInput.messageSeq
+            : undefined;
+        const messageSeq = flagMessageSeq ?? jsonMessageSeq;
+        if (messageSeq !== undefined && messageSeq < 0) {
+            throw new HappyCliError(
+                'invalid_arguments',
+                `Flag "--message-seq" must be a non-negative integer (got "${messageSeq}").`,
+                { exitCode: 2 },
+            );
+        }
         const rawUrgency = getStringFlag(parsed.flags, 'urgency')
             ?? (parsed.flags.urgent === true ? 'urgent' : undefined)
             ?? (typeof jsonInput?.urgency === 'string' ? jsonInput.urgency : undefined)
@@ -1569,11 +1588,17 @@ export async function handleNotifyCommand(argv: readonly string[]): Promise<numb
                     urgency,
                     repeatKey,
                     push,
+                    messageId,
+                    messageSeq,
+                    messageLocalId,
                 }),
             };
             const data = await invokeSessionBridgeAction<{
                 noticeId: string;
                 sessionId: string;
+                messageId?: string;
+                messageSeq?: number;
+                messageLocalId?: string;
                 title: string;
                 message: string;
                 urgency: 'normal' | 'urgent';
@@ -1606,10 +1631,16 @@ export async function handleNotifyCommand(argv: readonly string[]): Promise<numb
             urgency,
             repeatKey,
             push,
+            messageId,
+            messageSeq,
+            messageLocalId,
             allowMissingFeedEndpoint: true,
         });
         const result = {
             ...(sent.noticeId ? { noticeId: sent.noticeId } : {}),
+            ...(sent.messageId ? { messageId: sent.messageId } : {}),
+            ...(sent.messageSeq !== undefined ? { messageSeq: sent.messageSeq } : {}),
+            ...(sent.messageLocalId ? { messageLocalId: sent.messageLocalId } : {}),
             title: sent.title,
             message: sent.message,
             urgency: sent.urgency,

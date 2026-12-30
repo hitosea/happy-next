@@ -1510,17 +1510,18 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
         minimapJumpRef.current = jump;
         setIsJumpReady(jump !== null);
     }, []);
-    // A search hit opened from the command palette: scroll to it once the list can jump and the
-    // messages are in, whether the session was just opened or was already on screen.
+    // A search hit or inbox notice opened from another screen: scroll to it once this session screen
+    // is actually focused, the list can jump, and the messages are in. Gating on `isFocused` prevents
+    // an unfocused instance kept mounted underneath a pushed route from stealing the pending target.
     React.useEffect(() => {
-        if (!isJumpReady || !isLoaded) return;
+        if (!isFocused || !isJumpReady || !isLoaded) return;
         const consume = () => {
             const target = takeSessionMessageJump(sessionId);
             if (target) void minimapJumpRef.current?.(target);
         };
         consume();
         return subscribeSessionMessageJump(sessionId, consume);
-    }, [isJumpReady, isLoaded, sessionId]);
+    }, [isFocused, isJumpReady, isLoaded, sessionId]);
     // The answer is handed back rather than dropped: a jump that has to page older messages in takes a
     // while, and the rail holds itself up until it lands.
     const handleMinimapJump = React.useCallback((message: MinimapMessage) => {

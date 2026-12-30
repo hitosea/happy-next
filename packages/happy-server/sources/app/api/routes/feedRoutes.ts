@@ -34,14 +34,26 @@ const feedNoticeLinkSchema = z.object({
     ),
 });
 
+const feedNoticeAnchorFields = {
+    messageId: z.string().trim().min(1).max(128).optional(),
+    messageSeq: z.number().int().nonnegative().optional(),
+    messageLocalId: z.string().trim().min(1).max(128).optional(),
+};
+
 const feedNoticeMetaSchema = z.object({
     source: z.string().trim().min(1).max(64).optional(),
     sessionId: z.string().trim().min(1).max(128).optional(),
     sessionName: z.string().trim().min(1).max(200).optional(),
+    ...feedNoticeAnchorFields,
     urgency: z.enum(['normal', 'urgent']).optional(),
     notifyDesktop: z.boolean().optional(),
     links: z.array(feedNoticeLinkSchema).max(5).optional(),
 });
+
+const feedNoticeAnchorSchema = z.object(feedNoticeAnchorFields).refine(
+    (data) => data.messageId !== undefined || data.messageSeq !== undefined || data.messageLocalId !== undefined,
+    'At least one message anchor field is required',
+);
 
 const feedKindQuerySchema = z.enum(['friend_request', 'friend_accepted', 'text', 'notice']);
 const feedBadgeQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
@@ -199,6 +211,74 @@ export function feedRoutes(app: Fastify) {
 
     registerFeedBadgeRoute('/v1/feed/:id/read', false);
     registerFeedBadgeRoute('/v1/feed/:id/unread', true);
+
+    app.patch('/v1/feed/:id/anchor', {
+        bodyLimit: 8 * 1024,
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                id: z.string().trim().min(1),
+            }),
+            body: feedNoticeAnchorSchema,
+            response: {
+                200: z.object({
+                    ok: z.boolean(),
+                    meta: z.record(z.unknown()),
+                }),
+                404: z.object({
+                    error: z.string(),
+                }),
+            },
+        },
+    }, async (request, reply) => {
+        const existing = await db.userFeedItem.findFirst({
+            where: {
+                id: request.params.id,
+                userId: request.userId,
+            },
+            select: {
+                id: true,
+                badge: true,
+                body: true,
+                meta: true,
+            },
+        });
+        const bodyKind = (existing?.body as { kind?: unknown } | null)?.kind;
+        if (!existing || bodyKind !== 'notice') {
+            return reply.code(404).send({ error: 'Feed notice not found' });
+        }
+
+        const baseMeta = (existing.meta && typeof existing.meta === 'object' && !Array.isArray(existing.meta))
+            ? { ...(existing.meta as Record<string, unknown>) }
+            : {};
+        delete baseMeta.messageId;
+        delete baseMeta.messageSeq;
+        delete baseMeta.messageLocalId;
+        if (request.body.messageId !== undefined) baseMeta.messageId = request.body.messageId;
+        if (request.body.messageSeq !== undefined) baseMeta.messageSeq = request.body.messageSeq;
+        if (request.body.messageLocalId !== undefined) baseMeta.messageLocalId = request.body.messageLocalId;
+
+        const updated = await db.userFeedItem.updateMany({
+            where: {
+                id: existing.id,
+                userId: request.userId,
+            },
+            data: {
+                meta: baseMeta,
+            },
+        });
+        if (updated.count === 0) {
+            return reply.code(404).send({ error: 'Feed notice not found' });
+        }
+
+        const updateSeq = await allocateUserSeq(request.userId);
+        eventRouter.emitUpdate({
+            userId: request.userId,
+            payload: buildUpdateFeedPostUpdate(existing.id, existing.badge, updateSeq, randomKeyNaked(12), baseMeta),
+            recipientFilter: { type: 'user-scoped-only' },
+        });
+        return reply.send({ ok: true, meta: baseMeta });
+    });
 
     app.delete('/v1/feed/:id', {
         preHandler: app.authenticate,

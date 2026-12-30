@@ -22,6 +22,7 @@ import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
 import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, UserTextMessage } from '@/sync/typesMessage';
+import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, shouldHideMessageInChatList, shouldHideMessageInMinimap } from './chatListVisibility';
 import { useTurnAnalysis } from './messageTurnTiming';
 import { useTurnInFlight } from '@/hooks/useTurnInFlight';
@@ -34,14 +35,6 @@ import { buildChatKeyIndex, buildChatLandmarkRows, selectChatLandmarkMessages } 
 import { t } from '@/text';
 import { getSessionParentId, isSubsessionBusy } from './subsessionTree';
 import type { SessionFindListController } from '@/utils/sessionFindTypes';
-
-// Does a loaded list message correspond to the given minimap target (whose id may come from the
-// throwaway reducer and therefore not match the store's id)?
-function messageMatchesTarget(message: Message, target: MessageJumpTarget): boolean {
-    if (target.seq != null && message.seq === target.seq) return true;
-    if (target.localId && (message as { localId?: string | null }).localId === target.localId) return true;
-    return message.id === target.id;
-}
 
 // Describes a fork initiated from a message's inline fork icon.
 export interface ForkMessageRequest {
@@ -533,13 +526,19 @@ const ChatListInternal = React.memo((props: {
     );
     const landmarkRowsRef = useRef(landmarkRows);
     const activeMessageIdRef = useRef<string | null>(null);
+    const revealFoldedRef = useRef(folding.reveal);
+    revealFoldedRef.current = folding.reveal;
 
     const scrollToLoadedMessage = useCallback((target: MessageJumpTarget, animated = true): boolean => {
         // Searched in the newest-first order every other index here means, then translated: the list
         // counts its rows from the oldest end. Among the rows in the list, not the loaded messages:
-        // a folded row is not one of them (a landmark never folds, but the rows around it may).
+        // a folded row is not one of them, so reveal its fold first and let the retry loop land once
+        // React commits the expanded rows.
         const loaded = committedRowsRef.current;
-        const index = loaded.findIndex((row) => messageMatchesTarget(row.message, target));
+        const exactIndex = loaded.findIndex((row) => row.message.id === target.id);
+        const index = exactIndex >= 0
+            ? exactIndex
+            : loaded.findIndex((row) => messageMatchesTarget(row.message, target));
         if (index >= 0) {
             void listRef.current?.scrollToIndex({
                 index: listIndexFromNewestFirst(index, loaded.length),
@@ -548,19 +547,34 @@ const ChatListInternal = React.memo((props: {
             });
             return true;
         }
+        const foldedMatch = findMatchingMessage(visibleMessagesRef.current, target);
+        if (foldedMatch) {
+            revealFoldedRef.current(foldedMatch.id);
+        }
         return false;
     }, []);
 
-    // Scroll to a just-paged-in target, retrying until the row is actually rendered. visibleMessagesRef
-    // only updates after React commits the re-render triggered by the store change, which a single tick
-    // doesn't guarantee — on a slow frame a one-shot scroll misses and the jump silently fails. Retry on
-    // a bounded schedule instead.
-    const scrollToTargetWithRetries = useCallback((target: MessageJumpTarget, animated: boolean) => {
+    // Scroll to a just-paged-in or just-unfolded target, retrying until the row is actually rendered.
+    // visibleMessagesRef only updates after React commits the re-render triggered by the store/fold
+    // change, which a single tick doesn't guarantee — on a slow frame a one-shot scroll misses and
+    // the jump silently fails. Retry on a bounded schedule instead.
+    const scrollToTargetWithRetries = useCallback((target: MessageJumpTarget, animated: boolean, allowNearestFallback = true) => {
         let attempts = 0;
         const MAX_ATTEMPTS = 20; // ~1s at 50ms
         const attempt = () => {
+            if (activeJumpTargetRef.current && activeJumpTargetRef.current !== target) return;
             if (scrollToLoadedMessage(target, animated)) return;
-            if (++attempts >= MAX_ATTEMPTS) return;
+            if (++attempts >= MAX_ATTEMPTS) {
+                if (allowNearestFallback && target.seq != null) {
+                    const nearest = findNearestMessageBySeq(visibleMessagesRef.current, target.seq);
+                    if (nearest) {
+                        const nearestTarget: MessageJumpTarget = { id: nearest.id, seq: nearest.seq };
+                        activeJumpTargetRef.current = nearestTarget;
+                        scrollToTargetWithRetries(nearestTarget, animated, false);
+                    }
+                }
+                return;
+            }
             setTimeout(attempt, 50);
         };
         attempt();
@@ -623,8 +637,12 @@ const ChatListInternal = React.memo((props: {
         activeJumpTargetRef.current = target;
         // A paging jump is already running — it will pick up the new target above. Keep the hint.
         if (isJumpingRef.current) return;
-        // Already loaded → scroll straight away.
+        // Already loaded → scroll straight away (or reveal its fold and retry on next commit).
         if (scrollToLoadedMessage(target)) return;
+        if (findMatchingMessage(visibleMessagesRef.current, target)) {
+            scrollToTargetWithRetries(target, true);
+            return;
+        }
         isJumpingRef.current = true;
         setIsLocating(true);
         try {
@@ -638,6 +656,7 @@ const ChatListInternal = React.memo((props: {
                 const state = storage.getState().sessionMessages[props.sessionId];
                 if (!state || !state.hasMore) break;
                 if (state.messages.some((m) => messageMatchesTarget(m, current))) break;
+                if (current.seq != null && state.oldestSeq != null && state.oldestSeq <= current.seq) break;
                 const beforeOldestSeq = state.oldestSeq;
                 if (!await pager.loadNext()) break;
                 // Let the store subscription flush into visibleMessagesRef before re-checking.

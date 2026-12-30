@@ -33,7 +33,7 @@ import { registerToolImageForCall } from '../modules/common/toolImageStore';
 import { shareMarkdownImages, shareSendFileInput } from '../modules/common/sharedFileStore';
 import { getCliRuntimeFeatureFlags, type CliRuntimeFeatureFlags } from './accountFeatureFlags';
 import { clearCrossMachinePolicyCache, getCrossMachinePolicy } from './crossMachinePolicy';
-import { PushNotificationClient } from './pushNotifications';
+import { normalizeInboxNoticeAnchor, PushNotificationClient } from './pushNotifications';
 import {
     applyPeerReadBudget,
     computeNextPeerCallChain,
@@ -225,6 +225,24 @@ function isAgentText(content: any): boolean {
     const blocks = type === 'output' && data?.type === 'assistant' && data.isSidechain !== true ? data.message?.content : null;
     return Array.isArray(blocks) && blocks.length > 0 && blocks.every((block: any) => block.type === 'text');
 }
+
+/**
+ * Any non-sidechain assistant message carrying readable text (including Claude assistant messages
+ * that pair text with thinking or tool_use blocks), used for inbox notice jump anchoring.
+ */
+function isAgentReplyText(content: unknown): boolean {
+    const record = content as { role?: unknown; content?: any } | null;
+    if (!record || record.role !== 'agent') return false;
+    const { type, data } = record.content ?? {};
+    if (type === 'output' && data?.type === 'user') return false;
+    return messageKind(record) === 'text';
+}
+
+type SessionMessageAnchor = {
+    id: string;
+    seq: number;
+    localId?: string;
+};
 
 /** Usage and completion records sent after a turn's last text; they don't make it any less the last. */
 function isTurnBookkeeping(content: any): boolean {
@@ -453,6 +471,25 @@ export class ApiSessionClient extends EventEmitter {
     }>();
     private crossMachinePushClient: PushNotificationClient | null = null;
     private inboxNoticeTimestamps: number[] = [];
+    /** Monotonic counter incremented when a new agent turn begins, bounding inbox-notice anchor upgrades to one turn. */
+    private activeTurnEpoch = 0;
+    /** Most recent server-assigned message anchor observed in this session (outbox or incoming user message). */
+    private lastFlushedMessageAnchor: SessionMessageAnchor | null = null;
+    /** Most recent agent reply text anchor flushed during the current turn. */
+    private lastFlushedTurnTextAnchor: { turnEpoch: number; anchor: SessionMessageAnchor } | null = null;
+    /** Outbox metadata by localId so flushOutbox knows which flushed records are agent replies for the active turn. */
+    private pendingOutboxAnchorMeta = new Map<string, { isAgentReplyText: boolean; turnEpoch: number }>();
+    /**
+     * Most recent auto-anchored inbox notice sent during the current turn; upgraded to the turn's
+     * final assistant reply once flushed at turn end.
+     */
+    private pendingTurnNoticeAnchor: {
+        noticeId: string;
+        turnEpoch: number;
+        sentAfterSeq: number;
+    } | null = null;
+    private static readonly INBOX_NOTICE_ANCHOR_FLUSH_TIMEOUT_MS = 2_000;
+    private static readonly INBOX_NOTICE_RECENT_TEXT_MAX_SEQ_GAP = 2;
     private static readonly SCHEDULED_TASK_ACTIVITY_THROTTLE_MS = 30_000;
     private static readonly SUBSESSION_LAST_TEXT_MAX_CHARS = 64_000;
     private static readonly INBOX_NOTICE_SHORT_WINDOW_MS = 5 * 60_000;
@@ -731,9 +768,14 @@ export class ApiSessionClient extends EventEmitter {
                             }
                         }
                         // Sent from the app, so it never passed through the outbox — archive it here
+                        const { id, seq, localId, createdAt } = data.body.message;
+                        this.recordObservedMessageAnchor({
+                            id,
+                            seq,
+                            ...(localId ? { localId } : {}),
+                        });
                         const searchable = extractSearchableMessage(body);
                         if (searchable) {
-                            const { id, seq, localId, createdAt } = data.body.message;
                             this.messageArchive.append([{ type: 'message', ...searchable, id, seq, localId: localId ?? null, createdAt }]);
                         }
                         if (this.pendingMessageCallback) {
@@ -2281,11 +2323,30 @@ export class ApiSessionClient extends EventEmitter {
         // Only clear after successful response
         this.pendingOutbox.splice(0, batch.length);
 
-        this.messageArchive.append((response.data?.messages ?? []).flatMap(({ id, seq, localId, createdAt }) => {
+        const flushedMessages = response.data?.messages ?? [];
+        for (const { id, seq, localId } of flushedMessages) {
+            const anchor: SessionMessageAnchor = { id, seq, ...(localId ? { localId } : {}) };
+            this.recordObservedMessageAnchor(anchor);
+            const anchorMeta = this.pendingOutboxAnchorMeta.get(localId);
+            if (anchorMeta?.isAgentReplyText && anchorMeta.turnEpoch === this.activeTurnEpoch) {
+                if (
+                    !this.lastFlushedTurnTextAnchor
+                    || this.lastFlushedTurnTextAnchor.turnEpoch !== anchorMeta.turnEpoch
+                    || seq >= this.lastFlushedTurnTextAnchor.anchor.seq
+                ) {
+                    this.lastFlushedTurnTextAnchor = { turnEpoch: anchorMeta.turnEpoch, anchor };
+                }
+            }
+        }
+
+        this.messageArchive.append(flushedMessages.flatMap(({ id, seq, localId, createdAt }) => {
             const searchable = this.pendingArchive.get(localId);
             return searchable ? [{ type: 'message' as const, ...searchable, id, seq, localId, createdAt }] : [];
         }));
-        batch.forEach((item) => this.pendingArchive.delete(item.localId));
+        batch.forEach((item) => {
+            this.pendingArchive.delete(item.localId);
+            this.pendingOutboxAnchorMeta.delete(item.localId);
+        });
 
         // More than one batch was queued — keep draining the remainder.
         if (this.pendingOutbox.length > 0) {
@@ -2334,6 +2395,10 @@ export class ApiSessionClient extends EventEmitter {
         const localId = randomUUID();
         const searchable = extractSearchableMessage(content);
         if (searchable) this.pendingArchive.set(localId, searchable);
+        this.pendingOutboxAnchorMeta.set(localId, {
+            isAgentReplyText: isAgentReplyText(content),
+            turnEpoch: this.activeTurnEpoch,
+        });
         this.pendingOutbox.push({
             content: encrypted,
             localId,
@@ -2671,6 +2736,9 @@ export class ApiSessionClient extends EventEmitter {
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
         const turnEnded = this.thinking && !thinking;
         if (thinking && !this.thinking) {
+            void this.finalizePendingTurnNoticeAnchor();
+            this.activeTurnEpoch += 1;
+            this.lastFlushedTurnTextAnchor = null;
             this.clearPendingSelfTurnDismissal();
             if (this.scheduledTaskCompleted) {
                 this.scheduledTaskUserIntervened = true;
@@ -2704,6 +2772,7 @@ export class ApiSessionClient extends EventEmitter {
             this.reportedThinking = false;
             this.emitAlive(false, mode);
             if (turnEnded) {
+                void this.finalizePendingTurnNoticeAnchor();
                 this.reportScheduledTaskCompleted();
                 this.reportSubsessionOutcome('completed');
             }
@@ -3342,6 +3411,69 @@ export class ApiSessionClient extends EventEmitter {
         };
     }
 
+    private recordObservedMessageAnchor(anchor: SessionMessageAnchor) {
+        if (!this.lastFlushedMessageAnchor || anchor.seq >= this.lastFlushedMessageAnchor.seq) {
+            this.lastFlushedMessageAnchor = anchor;
+        }
+    }
+
+    private async flushOutboxForNoticeAnchor(): Promise<void> {
+        this.releaseHeldText(false);
+        if (this.pendingOutbox.length === 0) {
+            return;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        try {
+            await Promise.race([
+                this.sendSync.invalidateAndAwait(),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, ApiSessionClient.INBOX_NOTICE_ANCHOR_FLUSH_TIMEOUT_MS);
+                    timer.unref?.();
+                }),
+            ]);
+        } catch (error) {
+            logger.debug('[NOTIFY] Best-effort outbox flush before inbox notice failed:', error);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    private pickInitialNoticeAnchor(): SessionMessageAnchor | null {
+        const turnText = this.lastFlushedTurnTextAnchor;
+        if (turnText && turnText.turnEpoch === this.activeTurnEpoch) {
+            const latest = this.lastFlushedMessageAnchor;
+            const gap = latest ? latest.seq - turnText.anchor.seq : 0;
+            if (gap <= ApiSessionClient.INBOX_NOTICE_RECENT_TEXT_MAX_SEQ_GAP) {
+                return turnText.anchor;
+            }
+        }
+        return this.lastFlushedMessageAnchor;
+    }
+
+    private finalizePendingTurnNoticeAnchor(): Promise<void> {
+        const pending = this.pendingTurnNoticeAnchor;
+        if (!pending) return Promise.resolve();
+        this.pendingTurnNoticeAnchor = null;
+        const candidate = this.lastFlushedTurnTextAnchor;
+        if (!candidate || candidate.turnEpoch !== pending.turnEpoch) {
+            return Promise.resolve();
+        }
+        const target = candidate.anchor;
+        if (target.seq <= pending.sentAfterSeq) {
+            return Promise.resolve();
+        }
+        if (!this.crossMachinePushClient) {
+            this.crossMachinePushClient = new PushNotificationClient(this.token, configuration.serverUrl);
+        }
+        return this.crossMachinePushClient.updateInboxNoticeAnchor(pending.noticeId, {
+            messageId: target.id,
+            messageSeq: target.seq,
+            messageLocalId: target.localId,
+        }).then(() => undefined).catch((error) => {
+            logger.debug('[NOTIFY] Best-effort inbox notice anchor upgrade failed:', error);
+        });
+    }
+
     /**
      * Send an explicit inbox notice for the user (and optionally bypass session
      * Do Not Disturb to deliver mobile push & desktop system notifications).
@@ -3352,9 +3484,15 @@ export class ApiSessionClient extends EventEmitter {
         urgency?: 'normal' | 'urgent';
         repeatKey?: string;
         push?: boolean;
+        messageId?: string;
+        messageSeq?: number;
+        messageLocalId?: string;
     }): Promise<{
         noticeId: string;
         sessionId: string;
+        messageId?: string;
+        messageSeq?: number;
+        messageLocalId?: string;
         title: string;
         message: string;
         urgency: 'normal' | 'urgent';
@@ -3406,6 +3544,28 @@ export class ApiSessionClient extends EventEmitter {
             || this.metadata?.summary?.text?.trim()
             || undefined;
 
+        const explicitAnchor = normalizeInboxNoticeAnchor(opts);
+        const hasExplicitAnchor = Object.keys(explicitAnchor).length > 0;
+
+        let messageId = explicitAnchor.messageId;
+        let messageSeq = explicitAnchor.messageSeq;
+        let messageLocalId = explicitAnchor.messageLocalId;
+        let sentAfterSeq = this.lastFlushedMessageAnchor?.seq ?? -1;
+
+        if (!hasExplicitAnchor) {
+            // If an earlier auto-anchored notice was sent in this same turn, finalize it before
+            // registering the new notice so each notice stays anchored to its own point in the turn.
+            void this.finalizePendingTurnNoticeAnchor();
+            await this.flushOutboxForNoticeAnchor();
+            sentAfterSeq = this.lastFlushedMessageAnchor?.seq ?? -1;
+            const initialAnchor = this.pickInitialNoticeAnchor();
+            if (initialAnchor) {
+                messageId = initialAnchor.id;
+                messageSeq = initialAnchor.seq;
+                messageLocalId = initialAnchor.localId;
+            }
+        }
+
         const result = await this.crossMachinePushClient.sendInboxNotice({
             title: opts.title,
             message,
@@ -3414,12 +3574,26 @@ export class ApiSessionClient extends EventEmitter {
             push: opts.push,
             sessionId: this.sessionId,
             sessionName,
+            messageId,
+            messageSeq,
+            messageLocalId,
         });
         this.inboxNoticeTimestamps.push(Date.now());
+
+        if (!hasExplicitAnchor && result.noticeId) {
+            this.pendingTurnNoticeAnchor = {
+                noticeId: result.noticeId,
+                turnEpoch: this.activeTurnEpoch,
+                sentAfterSeq,
+            };
+        }
 
         return {
             noticeId: result.noticeId!,
             sessionId: this.sessionId,
+            ...(result.messageId ? { messageId: result.messageId } : {}),
+            ...(result.messageSeq !== undefined ? { messageSeq: result.messageSeq } : {}),
+            ...(result.messageLocalId ? { messageLocalId: result.messageLocalId } : {}),
             title: result.title,
             message: result.message,
             urgency: result.urgency,
@@ -6442,6 +6616,7 @@ export class ApiSessionClient extends EventEmitter {
         } catch (error) {
             logger.debug('[API] close: final outbox flush failed:', error);
         }
+        await this.finalizePendingTurnNoticeAnchor();
         this.sendSync.stop();
         this.socket.close();
     }

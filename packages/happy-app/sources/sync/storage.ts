@@ -373,6 +373,7 @@ interface StorageState {
     removeFeedItem: (itemId: string) => void;
     markFeedItemRead: (itemId: string) => void;
     markFeedItemUnread: (itemId: string) => void;
+    updateFeedItemMeta: (itemId: string, meta: Record<string, unknown> | null) => void;
     markAllNoticesRead: () => void;
     removeReadNotices: () => void;
     clearFeed: () => void;
@@ -2658,6 +2659,12 @@ export const storage = create<StorageState>()((set, get) => {
             ...state,
             feedItems: state.feedItems.map(item =>
                 item.id === itemId ? { ...item, badge: true } : item
+            )
+        })),
+        updateFeedItemMeta: (itemId: string, meta: Record<string, unknown> | null) => set((state) => ({
+            ...state,
+            feedItems: state.feedItems.map(item =>
+                item.id === itemId ? { ...item, meta } : item
             )
         })),
         markAllNoticesRead: () => set((state) => ({

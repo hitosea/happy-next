@@ -7,8 +7,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFeedItems, useFeedLoaded, useSession, storage } from '@/sync/storage';
 import { useAuth } from '@/auth/AuthContext';
 import { deleteFeedItem, markFeedItemRead, markFeedItemUnread } from '@/sync/apiFeed';
+import { extractNoticeMessageJumpTarget, requestSessionMessageJump } from '@/sync/sessionMessageJump';
 import { sync } from '@/sync/sync';
 import { getSessionName } from '@/utils/sessionUtils';
+import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { Text } from '@/components/StyledText';
 import type { ActionMenuItem } from '@/components/ActionMenu';
 import { ActionMenuModal } from '@/components/ActionMenuModal';
@@ -24,6 +26,7 @@ export default memo(function NoticeDetailPage() {
     const { theme } = useUnistyles();
     const { credentials } = useAuth();
     const router = useRouter();
+    const navigateToSession = useNavigateToSession();
     const feedItems = useFeedItems();
     const feedLoaded = useFeedLoaded();
     const item = feedItems.find(i => i.id === id);
@@ -79,7 +82,7 @@ export default memo(function NoticeDetailPage() {
             : [];
 
         if (!metaSessionId) {
-            return parsed;
+            return parsed.map((l) => ({ ...l, isSessionLink: false }));
         }
 
         const sessionUrl = `/session/${encodeURIComponent(metaSessionId)}`;
@@ -91,8 +94,24 @@ export default memo(function NoticeDetailPage() {
             : t('feed.openSession');
 
         const otherLinks = parsed.filter((l) => l.url !== sessionUrl && l.url !== `/session/${metaSessionId}`);
-        return [{ label: sessionLabel, url: sessionUrl }, ...otherLinks];
+        return [{ label: sessionLabel, url: sessionUrl, isSessionLink: true }, ...otherLinks.map((l) => ({ ...l, isSessionLink: false }))];
     }, [item, metaSessionId, liveSession]);
+
+    const messageJumpTarget = React.useMemo(
+        () => extractNoticeMessageJumpTarget(item?.meta),
+        [item?.meta],
+    );
+
+    const handleOpenLink = React.useCallback((link: { url: string; isSessionLink: boolean }) => {
+        if (link.isSessionLink && metaSessionId) {
+            if (messageJumpTarget) {
+                requestSessionMessageJump(metaSessionId, messageJumpTarget);
+            }
+            navigateToSession(metaSessionId);
+            return;
+        }
+        router.push(link.url as any);
+    }, [metaSessionId, messageJumpTarget, navigateToSession, router]);
 
     const isValidNotice = Boolean(item && item.body.kind === 'notice');
 
@@ -235,7 +254,7 @@ export default memo(function NoticeDetailPage() {
                     <Text style={styles.bodyText}>{item.body.text}</Text>
                 </View>
                 {links.map((link, i) => (
-                    <Pressable key={i} onPress={() => router.push(link.url as any)} style={styles.linkAction}>
+                    <Pressable key={i} onPress={() => handleOpenLink(link)} style={styles.linkAction}>
                         <Ionicons name="open-outline" size={18} color={theme.colors.textLink} />
                         <Text style={styles.linkLabel}>{link.label}</Text>
                         <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />

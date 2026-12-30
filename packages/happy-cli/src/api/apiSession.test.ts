@@ -3043,3 +3043,206 @@ describe('ApiSessionClient subsessionControl', () => {
         expect(qcnByTitle.get('qoder-intl')?.modelMode).toBeUndefined();
     });
 });
+
+describe('ApiSessionClient inbox notice message anchoring', () => {
+    let mockSocket: any;
+    let mockSession: any;
+
+    beforeEach(() => {
+        mockSocket = {
+            connected: true,
+            connect: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            emit: vi.fn(),
+            disconnect: vi.fn(),
+            close: vi.fn(),
+            volatile: { emit: vi.fn() },
+        };
+        mockIo.mockReturnValue(mockSocket);
+        mockSession = {
+            id: 'notice-anchor-session',
+            seq: 0,
+            metadata: {
+                path: '/tmp',
+                host: 'localhost',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+                name: 'Editorial Session',
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: new Uint8Array(32),
+            encryptionVariant: 'legacy' as const,
+        };
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('anchors initially to current message and upgrades to the turn final assistant reply when turn ends', async () => {
+        let nextSeq = 10;
+        const postCalls: Array<{ url: string; body: any }> = [];
+        const patchCalls: Array<{ url: string; body: any }> = [];
+
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            postCalls.push({ url, body });
+            if (url.includes('/v3/sessions/') && url.endsWith('/messages')) {
+                const messages = (body.messages as Array<{ localId: string }>).map((item) => {
+                    const seq = nextSeq++;
+                    return { id: `msg-${seq}`, seq, localId: item.localId, createdAt: 1700000000000 + seq };
+                });
+                return { data: { messages } } as any;
+            }
+            if (url.endsWith('/v1/feed/notice')) {
+                return { data: { item: { id: 'notice-1', createdAt: 1700000005000 } } } as any;
+            }
+            return { data: {} } as any;
+        });
+
+        vi.spyOn(axios, 'patch').mockImplementation(async (url: string, body: any) => {
+            patchCalls.push({ url, body });
+            return { data: { ok: true, meta: body } } as any;
+        });
+
+        const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
+        client.keepAlive(true, 'remote');
+
+        // Agent calls happy notify tool before writing its final reply
+        client.sendAgentMessage('codex', {
+            type: 'tool-call',
+            callId: 'call-notify',
+            id: 'call-notify',
+            name: 'shell',
+            input: { command: 'happy notify --message "Ready for review"' },
+        });
+
+        const sent = await client.sendInboxNotice({
+            title: 'Draft Ready',
+            message: 'Ready for review',
+            push: false,
+        });
+
+        expect(sent.noticeId).toBe('notice-1');
+        expect(sent.messageId).toBe('msg-10');
+        expect(sent.messageSeq).toBe(10);
+        const noticePost = postCalls.find((call) => call.url.endsWith('/v1/feed/notice'));
+        expect(noticePost?.body.meta).toMatchObject({
+            sessionId: 'notice-anchor-session',
+            messageId: 'msg-10',
+            messageSeq: 10,
+        });
+        expect(patchCalls).toHaveLength(0);
+
+        // Agent now writes its final assistant reply in the same turn and goes idle
+        client.sendAgentMessage('codex', {
+            type: 'message',
+            message: 'Here is the full review checklist for article #4.',
+        });
+        client.keepAlive(false, 'remote');
+
+        // Wait for keepAlive idle drain + best-effort anchor PATCH
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(patchCalls).toHaveLength(1);
+        expect(patchCalls[0].url).toContain('/v1/feed/notice-1/anchor');
+        expect(patchCalls[0].body).toMatchObject({
+            messageId: 'msg-11',
+            messageSeq: 11,
+        });
+    });
+
+    it('prefers recent turn assistant text before happy notify and skips redundant PATCH when no later reply arrives', async () => {
+        let nextSeq = 20;
+        const patchSpy = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { ok: true } } as any);
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            if (url.includes('/v3/sessions/') && url.endsWith('/messages')) {
+                const messages = (body.messages as Array<{ localId: string }>).map((item) => {
+                    const seq = nextSeq++;
+                    return { id: `msg-${seq}`, seq, localId: item.localId, createdAt: 1700000000000 + seq };
+                });
+                return { data: { messages } } as any;
+            }
+            if (url.endsWith('/v1/feed/notice')) {
+                return { data: { item: { id: 'notice-2', createdAt: 1700000006000 } } } as any;
+            }
+            return { data: {} } as any;
+        });
+
+        const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
+        client.keepAlive(true, 'remote');
+
+        // Agent writes final reply first, then invokes happy notify
+        client.sendAgentMessage('codex', {
+            type: 'message',
+            message: 'Article #4 draft is complete and checked.',
+        });
+        client.sendAgentMessage('codex', {
+            type: 'tool-call',
+            callId: 'call-notify-2',
+            id: 'call-notify-2',
+            name: 'shell',
+            input: { command: 'happy notify --message "Done"' },
+        });
+
+        const sent = await client.sendInboxNotice({
+            title: 'Done',
+            message: 'Done',
+            push: false,
+        });
+
+        // Initial anchor immediately selects the preceding assistant text (seq 20) instead of tool call (seq 21)
+        expect(sent.messageId).toBe('msg-20');
+        expect(sent.messageSeq).toBe(20);
+
+        client.keepAlive(false, 'remote');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(patchSpy).not.toHaveBeenCalled();
+    });
+
+    it('preserves explicit messageId/messageSeq without overwriting at turn end', async () => {
+        let nextSeq = 30;
+        const patchSpy = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { ok: true } } as any);
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            if (url.includes('/v3/sessions/') && url.endsWith('/messages')) {
+                const messages = (body.messages as Array<{ localId: string }>).map((item) => {
+                    const seq = nextSeq++;
+                    return { id: `msg-${seq}`, seq, localId: item.localId, createdAt: 1700000000000 + seq };
+                });
+                return { data: { messages } } as any;
+            }
+            if (url.endsWith('/v1/feed/notice')) {
+                return { data: { item: { id: 'notice-3', createdAt: 1700000007000 } } } as any;
+            }
+            return { data: {} } as any;
+        });
+
+        const client = new ApiSessionClient('fake-token', mockSession, async () => new Uint8Array(32));
+        client.keepAlive(true, 'remote');
+
+        const sent = await client.sendInboxNotice({
+            title: 'Pinned',
+            message: 'Jump to explicit target',
+            messageId: 'custom-msg-5',
+            messageSeq: 5,
+            push: false,
+        });
+
+        expect(sent.messageId).toBe('custom-msg-5');
+        expect(sent.messageSeq).toBe(5);
+
+        client.sendAgentMessage('codex', {
+            type: 'message',
+            message: 'Follow-up text that should not overwrite explicit anchor.',
+        });
+        client.keepAlive(false, 'remote');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(patchSpy).not.toHaveBeenCalled();
+    });
+});

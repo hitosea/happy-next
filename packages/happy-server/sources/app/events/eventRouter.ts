@@ -138,6 +138,7 @@ export type UpdateEvent = {
     type: 'update-feed-post';
     id: string;
     badge: boolean;
+    meta?: Record<string, unknown> | null;
 } | {
     type: 'delete-feed-post';
     id: string;
@@ -948,7 +949,8 @@ export function buildUpdateFeedPostUpdate(
     feedItemId: string,
     badge: boolean,
     updateSeq: number,
-    updateId: string
+    updateId: string,
+    meta?: Record<string, unknown> | null
 ): UpdatePayload {
     return {
         id: updateId,
@@ -957,6 +959,7 @@ export function buildUpdateFeedPostUpdate(
             t: 'update-feed-post',
             id: feedItemId,
             badge,
+            ...(meta !== undefined ? { meta } : {}),
         },
         createdAt: Date.now()
     };

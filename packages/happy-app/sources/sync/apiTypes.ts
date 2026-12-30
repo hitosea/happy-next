@@ -183,6 +183,7 @@ export const ApiUpdateFeedPostSchema = z.object({
     t: z.literal('update-feed-post'),
     id: z.string(),
     badge: z.boolean(),
+    meta: z.record(z.unknown()).nullable().optional(),
 });
 
 export const ApiDeleteFeedPostSchema = z.object({

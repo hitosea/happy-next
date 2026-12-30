@@ -94,17 +94,44 @@ export interface InboxNoticeRequest {
     push?: boolean
     sessionId?: string
     sessionName?: string
+    messageId?: string
+    messageSeq?: number
+    messageLocalId?: string
     allowMissingFeedEndpoint?: boolean
 }
 
 export interface InboxNoticeResult {
     noticeId: string | null
     sessionId?: string
+    messageId?: string
+    messageSeq?: number
+    messageLocalId?: string
     title: string
     message: string
     urgency: 'normal' | 'urgent'
     pushSent: boolean
     createdAt: number
+}
+
+export interface InboxNoticeAnchor {
+    messageId?: string
+    messageSeq?: number
+    messageLocalId?: string
+}
+
+export function normalizeInboxNoticeAnchor(anchor: InboxNoticeAnchor): InboxNoticeAnchor {
+    const messageId = anchor.messageId?.trim() || undefined
+    const messageSeq = typeof anchor.messageSeq === 'number'
+        && Number.isInteger(anchor.messageSeq)
+        && anchor.messageSeq >= 0
+        ? anchor.messageSeq
+        : undefined
+    const messageLocalId = anchor.messageLocalId?.trim() || undefined
+    return {
+        ...(messageId ? { messageId } : {}),
+        ...(messageSeq !== undefined ? { messageSeq } : {}),
+        ...(messageLocalId ? { messageLocalId } : {}),
+    }
 }
 
 
@@ -482,6 +509,7 @@ export class PushNotificationClient {
         const message = req.message.trim().slice(0, 4000)
         const push = req.push !== false
         const repeatKey = req.repeatKey?.trim() || undefined
+        const { messageId, messageSeq, messageLocalId } = normalizeInboxNoticeAnchor(req)
 
         let noticeId: string | null = null
         let createdAt = Date.now()
@@ -498,6 +526,9 @@ export class PushNotificationClient {
                         source: 'cli',
                         ...(req.sessionId ? { sessionId: req.sessionId } : {}),
                         ...(sessionName ? { sessionName } : {}),
+                        ...(messageId ? { messageId } : {}),
+                        ...(messageSeq !== undefined ? { messageSeq } : {}),
+                        ...(messageLocalId ? { messageLocalId } : {}),
                         urgency,
                         notifyDesktop: push,
                         ...(req.sessionId
@@ -558,11 +589,43 @@ export class PushNotificationClient {
         return {
             noticeId,
             ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+            ...(messageId ? { messageId } : {}),
+            ...(messageSeq !== undefined ? { messageSeq } : {}),
+            ...(messageLocalId ? { messageLocalId } : {}),
             title,
             message,
             urgency,
             pushSent,
             createdAt,
+        }
+    }
+
+    /**
+     * Best-effort update of an Inbox notice's target message anchor (e.g. upgrading
+     * an in-flight notice to point to the turn's final assistant reply once flushed).
+     */
+    async updateInboxNoticeAnchor(noticeId: string, anchor: InboxNoticeAnchor): Promise<boolean> {
+        const trimmedNoticeId = noticeId.trim()
+        const normalized = normalizeInboxNoticeAnchor(anchor)
+        if (!trimmedNoticeId || Object.keys(normalized).length === 0) {
+            return false
+        }
+        try {
+            await axios.patch(
+                `${this.baseUrl}/v1/feed/${encodeURIComponent(trimmedNoticeId)}/anchor`,
+                normalized,
+                {
+                    headers: {
+                        'Authorization': `Bearer ${this.token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    timeout: 10_000,
+                },
+            )
+            return true
+        } catch (error) {
+            logger.debug('[NOTIFY] Best-effort inbox notice anchor update failed:', error)
+            return false
         }
     }
 

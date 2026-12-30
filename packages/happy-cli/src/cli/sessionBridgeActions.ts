@@ -1336,6 +1336,9 @@ export function registerPlatformSessionBridgeActions(
             urgency: z.enum(['normal', 'urgent']).optional(),
             repeatKey: z.string().trim().min(1).max(128).optional(),
             push: z.boolean().optional(),
+            messageId: z.string().trim().min(1).max(128).optional(),
+            messageSeq: z.number().int().nonnegative().optional(),
+            messageLocalId: z.string().trim().min(1).max(128).optional(),
         }, normalizedRaw);
         try {
             return await client.sendInboxNotice({
@@ -1344,6 +1347,9 @@ export function registerPlatformSessionBridgeActions(
                 urgency: args.urgency,
                 repeatKey: args.repeatKey,
                 push: args.push,
+                ...(args.messageId !== undefined ? { messageId: args.messageId } : {}),
+                ...(args.messageSeq !== undefined ? { messageSeq: args.messageSeq } : {}),
+                ...(args.messageLocalId !== undefined ? { messageLocalId: args.messageLocalId } : {}),
             });
         } catch (error) {
             wrapActionError('notify_send_failed', 'Failed to send inbox notification', error);

@@ -54,6 +54,31 @@ describe('sessionBridge notify.send action', () => {
         expect(res).toMatchObject({ noticeId: 'notice-1', urgency: 'urgent', pushSent: true });
     });
 
+    it('forwards optional message anchor fields to client.sendInboxNotice', async () => {
+        const handler = actions.get('notify.send')!;
+        await handler(
+            {
+                title: 'Review',
+                message: 'Check this reply',
+                messageId: 'msg-88',
+                messageSeq: 88,
+                messageLocalId: 'local-88',
+            },
+            { client: mockClient, signal: new AbortController().signal },
+        );
+
+        expect(sendInboxNotice).toHaveBeenCalledWith({
+            title: 'Review',
+            message: 'Check this reply',
+            urgency: undefined,
+            repeatKey: undefined,
+            push: undefined,
+            messageId: 'msg-88',
+            messageSeq: 88,
+            messageLocalId: 'local-88',
+        });
+    });
+
     it('surfaces notify_rate_limited as HTTP 429 SessionBridgeActionError', async () => {
         const handler = actions.get('notify.send')!;
         sendInboxNotice.mockRejectedValueOnce(Object.assign(

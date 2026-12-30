@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 
-const { mockGet, mockPost, mockDebug } = vi.hoisted(() => ({
+const { mockGet, mockPost, mockPatch, mockDebug } = vi.hoisted(() => ({
     mockGet: vi.fn(),
     mockPost: vi.fn(),
+    mockPatch: vi.fn(),
     mockDebug: vi.fn(),
 }))
 
@@ -11,6 +12,7 @@ vi.mock('axios', () => ({
     default: {
         get: mockGet,
         post: mockPost,
+        patch: mockPatch,
         isAxiosError: (error: unknown) => Boolean(
             error && typeof error === 'object' && 'isAxiosError' in error
         ),
@@ -67,6 +69,7 @@ describe('PushNotificationClient completion notifications', () => {
         vi.useFakeTimers()
         mockGet.mockReset()
         mockPost.mockReset()
+        mockPatch.mockReset()
         mockDebug.mockReset()
         client = new PushNotificationClient('token', 'http://server')
         send = vi.spyOn(client, 'sendToAllDevices').mockImplementation(() => undefined)
@@ -446,5 +449,72 @@ describe('PushNotificationClient completion notifications', () => {
         expect(mockPost).toHaveBeenCalledTimes(2)
 
         client.unregisterSessionCompletionPushSuppressor('self-dismiss-session')
+    })
+
+    it('includes message anchor fields in sendInboxNotice and updates anchor via PATCH', async () => {
+        mockPost.mockResolvedValueOnce({
+            data: { item: { id: 'notice-99', createdAt: 1700000001234 } },
+        })
+        mockPatch.mockResolvedValueOnce({
+            data: { ok: true, meta: { messageId: 'msg-20', messageSeq: 20 } },
+        })
+
+        const sent = await client.sendInboxNotice({
+            title: 'Article Ready',
+            message: 'Draft #4 is ready for review.',
+            sessionId: 'sess-9',
+            sessionName: 'Writing',
+            messageId: 'msg-18',
+            messageSeq: 18,
+            messageLocalId: 'local-18',
+            push: false,
+        })
+
+        expect(sent).toEqual({
+            noticeId: 'notice-99',
+            sessionId: 'sess-9',
+            messageId: 'msg-18',
+            messageSeq: 18,
+            messageLocalId: 'local-18',
+            title: 'Article Ready',
+            message: 'Draft #4 is ready for review.',
+            urgency: 'normal',
+            pushSent: false,
+            createdAt: 1700000001234,
+        })
+        expect(mockPost).toHaveBeenCalledWith(
+            'http://server/v1/feed/notice',
+            expect.objectContaining({
+                meta: expect.objectContaining({
+                    sessionId: 'sess-9',
+                    messageId: 'msg-18',
+                    messageSeq: 18,
+                    messageLocalId: 'local-18',
+                }),
+            }),
+            expect.any(Object),
+        )
+
+        const updated = await client.updateInboxNoticeAnchor('notice-99', {
+            messageId: 'msg-20',
+            messageSeq: 20,
+            messageLocalId: 'local-20',
+        })
+        expect(updated).toBe(true)
+        expect(mockPatch).toHaveBeenCalledWith(
+            'http://server/v1/feed/notice-99/anchor',
+            {
+                messageId: 'msg-20',
+                messageSeq: 20,
+                messageLocalId: 'local-20',
+            },
+            expect.objectContaining({
+                headers: expect.objectContaining({ Authorization: 'Bearer token' }),
+            }),
+        )
+
+        mockPatch.mockRejectedValueOnce(new Error('network error'))
+        const failed = await client.updateInboxNoticeAnchor('notice-99', { messageSeq: 21 })
+        expect(failed).toBe(false)
     })
 })
