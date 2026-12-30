@@ -36,6 +36,23 @@ export function canArchiveSession(session: Session, isConnected: boolean): boole
     return isConnected || (!session.active && !!session.metadata?.machineId);
 }
 
+/**
+ * Whether the session can be manually hibernated right now from the app:
+ * only the owner's live, connected, non-hibernated, daemon-spawned sessions can
+ * hibernate and transparently wake in place on the next message.
+ */
+export function canHibernateSession(
+    session: Pick<Session, 'accessLevel' | 'active' | 'hibernated' | 'metadata' | 'subsessionStatus'> | null | undefined,
+    isConnected: boolean,
+): boolean {
+    if (!session || session.accessLevel) return false;
+    if (isSessionArchived(session)) return false;
+    if (!session.active || !isConnected || session.hibernated) return false;
+    const metadata = session.metadata;
+    if (!metadata?.machineId) return false;
+    return metadata.startedBy === 'daemon' || metadata.startedFromDaemon === true;
+}
+
 // Older disconnected sessions are leftovers from crashes before anyone looked, not ones to resume.
 export const DISCONNECTED_SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

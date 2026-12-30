@@ -47,10 +47,13 @@ export interface InPlaceRestartResult {
 
 export function registerInPlaceRestartRpc(
     rpcHandlerManager: { registerHandler: <TParams, TResult>(method: string, handler: (params: TParams) => Promise<TResult>) => void },
-    controller: Pick<IdleSessionHibernateController, 'requestInPlaceRestart'>,
+    controller: Pick<IdleSessionHibernateController, 'requestInPlaceRestart' | 'requestHibernateNow'>,
 ): void {
     rpcHandlerManager.registerHandler<Record<string, never>, InPlaceRestartResult>('restartInPlace', async () => {
         return await controller.requestInPlaceRestart();
+    });
+    rpcHandlerManager.registerHandler<Record<string, never>, InPlaceRestartResult>('hibernateNow', async () => {
+        return await controller.requestHibernateNow();
     });
 }
 
@@ -99,16 +102,31 @@ export class IdleSessionHibernateController {
      * the same sessionId with the newly installed CLI binary.
      */
     async requestInPlaceRestart(): Promise<InPlaceRestartResult> {
+        return this.requestImmediateHibernate('restart');
+    }
+
+    /**
+     * Explicit manual hibernation initiated by the user from the app or CLI.
+     * Bypasses the automatic `idleSessionHibernateEnabled` feature toggle,
+     * writes a wake snapshot, transitions the session to hibernated on the server,
+     * returns `{ ok: true }`, and exits cleanly so the daemon can transparently
+     * wake the same sessionId on the next message.
+     */
+    async requestHibernateNow(): Promise<InPlaceRestartResult> {
+        return this.requestImmediateHibernate('manual');
+    }
+
+    private async requestImmediateHibernate(kind: 'manual' | 'restart'): Promise<InPlaceRestartResult> {
         if (!this.opts.eligible) {
             return { ok: false, reason: 'not_eligible' };
         }
         if (this.disposed || this.hibernating) {
             return { ok: false, reason: 'busy' };
         }
-        const canRestart = this.opts.canRestartInPlace
+        const canHibernateNow = this.opts.canRestartInPlace
             ? this.opts.canRestartInPlace()
             : this.opts.canHibernate();
-        if (!canRestart) {
+        if (!canHibernateNow) {
             return { ok: false, reason: 'busy' };
         }
 
@@ -130,7 +148,9 @@ export class IdleSessionHibernateController {
             }
 
             this.opts.onLog?.(
-                `[idleSessionHibernate] Session ${snapshot.sessionId} prepared for in-place restart; exiting process after RPC ack`,
+                kind === 'manual'
+                    ? `[idleSessionHibernate] Session ${snapshot.sessionId} manually hibernated; exiting process after RPC ack`
+                    : `[idleSessionHibernate] Session ${snapshot.sessionId} prepared for in-place restart; exiting process after RPC ack`,
             );
             this.disposed = true;
             const exitHandler = this.opts.onRestartInPlace ?? this.opts.onHibernated;

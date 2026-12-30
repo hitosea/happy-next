@@ -23,13 +23,13 @@ import {
 import { agentModelName, generateCopyTitle, getSessionName, useSessionStatus, formatOSPlatform, formatPathRelativeToHome, copySessionMetadata, copySessionModeSettings } from '@/utils/sessionUtils';
 import { buildAppendSystemPrompt } from '@/sync/prompt/systemPrompt';
 import { resolveResumeMcpServers } from '@/sync/mcp/sessionMcp';
-import { canArchiveSession, isSessionArchived } from '@/utils/sessionLifecycle';
+import { canArchiveSession, canHibernateSession, isSessionArchived } from '@/utils/sessionLifecycle';
 import { promptRenameSession } from '@/utils/sessionRename';
 import * as Clipboard from 'expo-clipboard';
 import { Modal } from '@/modal';
 import { hapticsLight } from '@/components/haptics';
-import { showCopiedToast } from '@/components/Toast';
-import { sessionDelete, machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionSetNotificationsMuted, sessionUpdateMetadataFields } from '@/sync/ops';
+import { showCopiedToast, showToast } from '@/components/Toast';
+import { sessionDelete, sessionHibernate, machineForkClaudeSession, machineForkGeminiSession, machineForkCodexSession, machineForkQoderSession, machineForkAntigravitySession, machineForkDeepSeekSession, machineSpawnNewSession, sessionSetNotificationsMuted, sessionUpdateMetadataFields } from '@/sync/ops';
 import { leaveSharedSession } from '@/sync/apiSharing';
 import { archiveAfterResume } from '@/sync/archiveSessionFromApp';
 import { tryResumeSessionInPlace } from '@/sync/resumeSessionInPlace';
@@ -417,6 +417,48 @@ function SessionInfoContent({
     const { archiving: archivingSession, archive: handleArchiveSession, archiveMenu } = useSessionArchive(session, {
         onArchived: () => setArchived(true),
     });
+
+    const [hibernatingSession, setHibernatingSession] = React.useState(false);
+    const hibernatingRef = React.useRef(false);
+    const isSessionBusyForHibernate = sessionStatus.state === 'thinking'
+        || sessionStatus.state === 'awaiting'
+        || sessionStatus.state === 'permission_required';
+    const handleHibernateSession = useCallback(async () => {
+        if (hibernatingRef.current) return;
+        const latestSession = storage.getState().sessions[session.id] ?? session;
+        if (latestSession.hibernated) return;
+        if (latestSession.thinking || isSessionBusyForHibernate) {
+            Modal.alert(t('sessionInfo.hibernateSession'), t('sessionInfo.hibernateSessionBusy'));
+            return;
+        }
+        hibernatingRef.current = true;
+        setHibernatingSession(true);
+        try {
+            const result = await sessionHibernate(session.id);
+            if (result.ok) {
+                hapticsLight();
+                showToast(t('sessionInfo.sessionHibernated'), { icon: 'moon' });
+                if (!storage.getState().sessions[session.id]?.hibernated) {
+                    void sync.refreshSessions().catch(() => {});
+                }
+                return;
+            }
+            if (result.reason === 'busy') {
+                Modal.alert(t('sessionInfo.hibernateSession'), t('sessionInfo.hibernateSessionBusy'));
+                return;
+            }
+            if (result.unsupported) {
+                Modal.alert(t('sessionInfo.hibernateSession'), t('sessionInfo.hibernateSessionUnsupported'));
+                return;
+            }
+            Modal.alert(t('common.error'), t('sessionInfo.hibernateSessionFailed'));
+        } catch {
+            Modal.alert(t('common.error'), t('sessionInfo.hibernateSessionFailed'));
+        } finally {
+            hibernatingRef.current = false;
+            setHibernatingSession(false);
+        }
+    }, [isSessionBusyForHibernate, session]);
 
     // Use HappyAction for deletion - it handles errors automatically
     const [deletingSession, performDelete] = useHappyAction(async () => {
@@ -1109,6 +1151,17 @@ function SessionInfoContent({
                                 disabled={forkingSession}
                                 loading={forkingSession}
                                 showChevron={!forkingSession}
+                            />
+                        )}
+                        {!archived && !session.hibernated && (hibernatingSession || canHibernateSession(session, sessionStatus.isConnected)) && (
+                            <Item
+                                title={t('sessionInfo.hibernateSession')}
+                                subtitle={isSessionBusyForHibernate ? t('sessionInfo.hibernateSessionBusy') : t('sessionInfo.hibernateSessionSubtitle')}
+                                icon={<Ionicons name="moon-outline" size={27} color={isSessionBusyForHibernate ? theme.colors.textSecondary : '#5856D6'} />}
+                                onPress={handleHibernateSession}
+                                disabled={hibernatingSession || isSessionBusyForHibernate || isUpgrading || archivingSession}
+                                loading={hibernatingSession}
+                                showChevron={!hibernatingSession && !isSessionBusyForHibernate && !isUpgrading && !archivingSession}
                             />
                         )}
                         {/* The optimistic stop hides archive mid-flight for most sessions, so keep it while it runs. */}

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     IdleSessionHibernateController,
     DEFAULT_IDLE_SESSION_HIBERNATE_DELAY_MS,
+    registerInPlaceRestartRpc,
     resolveIdleSessionHibernateDelayMs,
 } from './idleSessionHibernate';
 import * as hibernatedSessions from '@/daemon/hibernatedSessions';
@@ -207,5 +208,71 @@ describe('IdleSessionHibernateController', () => {
         resolveEnabled!(true);
         await vi.advanceTimersByTimeAsync(0);
         expect(onHibernated).not.toHaveBeenCalled();
+    });
+
+    it('supports explicit manual hibernation even when automatic hibernation is disabled', async () => {
+        const onHibernated = vi.fn();
+        const logs: string[] = [];
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            delayMs: 1000,
+            isEnabled: async () => false,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated,
+            onLog: (m) => logs.push(m),
+        });
+
+        const res = await ctrl.requestHibernateNow();
+        expect(res).toEqual({ ok: true });
+        expect(hibernatedSessions.writeHibernatedSessionSnapshot).toHaveBeenCalledWith(baseSnapshot);
+        expect(onHibernated).not.toHaveBeenCalled();
+        expect(logs.some((m) => m.includes('manually hibernated'))).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(60);
+        expect(onHibernated).toHaveBeenCalledTimes(1);
+    });
+
+    it('cleans up snapshot when server rejects manual hibernation', async () => {
+        const onHibernated = vi.fn();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            isEnabled: async () => true,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: false, reason: 'busy' }),
+            onHibernated,
+        });
+
+        const res = await ctrl.requestHibernateNow();
+        expect(res).toEqual({ ok: false, reason: 'busy' });
+        expect(hibernatedSessions.deleteHibernatedSessionSnapshot).toHaveBeenCalledWith('sess-123');
+        await vi.advanceTimersByTimeAsync(60);
+        expect(onHibernated).not.toHaveBeenCalled();
+    });
+
+    it('registers both restartInPlace and hibernateNow RPC handlers', async () => {
+        const handlers = new Map<string, (params: Record<string, never>) => Promise<unknown>>();
+        const ctrl = new IdleSessionHibernateController({
+            eligible: true,
+            isEnabled: async () => false,
+            canHibernate: () => true,
+            buildSnapshot: () => baseSnapshot,
+            requestHibernate: async () => ({ ok: true }),
+            onHibernated: vi.fn(),
+        });
+        registerInPlaceRestartRpc(
+            {
+                registerHandler: (method, handler) => {
+                    handlers.set(method, handler as (params: Record<string, never>) => Promise<unknown>);
+                },
+            },
+            ctrl,
+        );
+
+        expect(handlers.has('restartInPlace')).toBe(true);
+        expect(handlers.has('hibernateNow')).toBe(true);
+        expect(await handlers.get('hibernateNow')!({})).toEqual({ ok: true });
     });
 });

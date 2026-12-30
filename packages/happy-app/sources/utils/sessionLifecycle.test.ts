@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MetadataSchema, type Session } from '@/sync/storageTypes';
-import { canArchiveSession, canEditSession, canForkSession, DISCONNECTED_SESSION_MAX_AGE_MS, isSessionArchived, isSessionDisconnected, shouldArchiveAfterResume } from './sessionLifecycle';
+import { canArchiveSession, canEditSession, canForkSession, canHibernateSession, DISCONNECTED_SESSION_MAX_AGE_MS, isSessionArchived, isSessionDisconnected, shouldArchiveAfterResume } from './sessionLifecycle';
 
 function session(flavor: string, lifecycleState?: string): Session {
     return {
@@ -133,5 +133,43 @@ describe('shouldArchiveAfterResume', () => {
     it('leaves a live original, which was copied, and an archived one', () => {
         expect(shouldArchiveAfterResume({ ...session('claude', 'running'), active: true })).toBe(false);
         expect(shouldArchiveAfterResume({ ...session('claude', 'archived'), active: false })).toBe(false);
+    });
+});
+
+describe('canHibernateSession', () => {
+    function daemonSession(overrides: Partial<Session> = {}, metaOverrides: Record<string, unknown> = {}): Session {
+        return {
+            active: true,
+            hibernated: false,
+            metadata: MetadataSchema.parse({
+                path: '/project',
+                host: 'host',
+                machineId: 'm1',
+                flavor: 'claude',
+                startedBy: 'daemon',
+                startedFromDaemon: true,
+                ...metaOverrides,
+            }),
+            ...overrides,
+        } as Session;
+    }
+
+    it('allows live connected daemon-spawned owner sessions', () => {
+        expect(canHibernateSession(daemonSession(), true)).toBe(true);
+        expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: true }), true)).toBe(true);
+        expect(canHibernateSession(daemonSession({}, { startedBy: 'daemon', startedFromDaemon: undefined }), true)).toBe(true);
+    });
+
+    it('rejects terminal-started, hibernated, offline, disconnected, archived, shared, or machineless sessions', () => {
+        expect(canHibernateSession(daemonSession({}, { startedBy: 'terminal', startedFromDaemon: false }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({}, { startedBy: undefined, startedFromDaemon: undefined }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({ hibernated: true }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({ active: false }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession(), false)).toBe(false);
+        expect(canHibernateSession(daemonSession({}, { lifecycleState: 'archived' }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({ subsessionStatus: 'archived' }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({ accessLevel: 'admin' }), true)).toBe(false);
+        expect(canHibernateSession(daemonSession({}, { machineId: undefined }), true)).toBe(false);
+        expect(canHibernateSession(undefined, true)).toBe(false);
     });
 });

@@ -1124,6 +1124,13 @@ export async function runGemini(opts: {
         messageQueue.size() === 0 &&
         (!geminiBackend || geminiBackend.supportsLoadSession()) &&
         Boolean(acpSessionId ?? idleResumeSessionId),
+      canRestartInPlace: () =>
+        !shouldExit &&
+        !isProcessingMessage &&
+        !thinking &&
+        !pending &&
+        messageQueue.size() === 0 &&
+        (!geminiBackend || geminiBackend.supportsLoadSession()),
       buildSnapshot: () => {
         const snapMeta = session.getMetadataSnapshot();
         const nativeSessionId = acpSessionId ?? idleResumeSessionId;

@@ -1675,22 +1675,22 @@ export async function sessionKill(sessionId: string): Promise<SessionKillRespons
     }
 }
 
-export interface SessionRestartInPlaceResponse {
+export interface SessionHibernateResponse {
     ok: boolean;
     reason?: string;
     unsupported?: boolean;
 }
 
-/**
- * Ask a running daemon-spawned CLI process to snapshot its state, transition to
- * hibernated on the server (without ending the session), and exit cleanly so the
- * daemon can immediately wake the same sessionId with the latest CLI binary.
- */
-export async function sessionRestartInPlace(sessionId: string): Promise<SessionRestartInPlaceResponse> {
+export type SessionRestartInPlaceResponse = SessionHibernateResponse;
+
+async function invokeSessionHibernateRpc(
+    sessionId: string,
+    method: 'hibernateNow' | 'restartInPlace',
+): Promise<SessionHibernateResponse> {
     try {
         const response = await apiSocket.sessionRPC<{ ok?: boolean; reason?: string }, Record<string, never>>(
             sessionId,
-            'restartInPlace',
+            method,
             {}
         );
         if (response?.ok) {
@@ -1710,6 +1710,31 @@ export async function sessionRestartInPlace(sessionId: string): Promise<SessionR
             unsupported,
         };
     }
+}
+
+/**
+ * Ask a running daemon-spawned CLI process to snapshot its state, transition to
+ * hibernated on the server (without ending the session), and exit cleanly so the
+ * daemon can immediately wake the same sessionId with the latest CLI binary.
+ */
+export function sessionRestartInPlace(sessionId: string): Promise<SessionRestartInPlaceResponse> {
+    return invokeSessionHibernateRpc(sessionId, 'restartInPlace');
+}
+
+/**
+ * Manually hibernate a running daemon-spawned CLI session immediately so it
+ * releases memory down to 0 MB while staying online and waking transparently
+ * on the next message.
+ *
+ * Uses the dedicated `hibernateNow` RPC and falls back to `restartInPlace`
+ * (without waking) for older CLIs that predate `hibernateNow`.
+ */
+export async function sessionHibernate(sessionId: string): Promise<SessionHibernateResponse> {
+    const result = await invokeSessionHibernateRpc(sessionId, 'hibernateNow');
+    if (!result.ok && result.unsupported && result.reason === 'unsupported') {
+        return invokeSessionHibernateRpc(sessionId, 'restartInPlace');
+    }
+    return result;
 }
 
 export interface SessionWakeResponse {

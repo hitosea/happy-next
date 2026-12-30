@@ -150,6 +150,9 @@ export const MetadataSchema = z.object({
     permissionMode: PermissionModeSchema.optional().catch(undefined),
     /** Initial or CLI-applied model mode for spawned/peer/subsession sessions. */
     modelMode: z.string().min(1).optional().catch(undefined),
+    /** How this session was launched on the host machine (`daemon` supports hibernation & in-place wake). */
+    startedBy: z.enum(['daemon', 'terminal']).optional().catch(undefined),
+    startedFromDaemon: z.boolean().optional().catch(undefined),
     /** Do Not Disturb flag: when true, suppresses push and desktop notifications for this session. */
     notificationsMuted: z.boolean().optional(),
 });
