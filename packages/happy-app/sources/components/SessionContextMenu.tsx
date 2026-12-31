@@ -1122,7 +1122,9 @@ const WebSessionContextMenuLazy = React.memo(({ session, children, highlightShap
             >
                 {children}
                 {position !== null ? (
-                    <View pointerEvents="none" style={[styles.highlightOverlay, highlightShape]} />
+                    // `srAbs` opts back out of the sessions list's `position: static` flattening;
+                    // without it the ring falls into the flow as a thick bar under the row.
+                    <View pointerEvents="none" {...({ dataSet: { srAbs: 'true' } } as any)} style={[styles.highlightOverlay, highlightShape]} />
                 ) : null}
             </View>
             {menuActivated ? (
