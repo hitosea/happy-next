@@ -29,20 +29,18 @@ function ensureProjectHeaderStyles() {
         '[data-ph="true"] { position: static !important; }',
         '[data-ph="true"]:has([data-sr-flash="true"]) { position: relative !important; }',
         '[data-ph-hit="true"] { position: static !important; cursor: pointer; user-select: none; -webkit-user-select: none; }',
-        // Keep the chevron fixed at 24px (margin-right: -4px => 20px net) and shift the action slot
-        // 20px to the right when unrevealed so git status sits flush on the right edge without any
-        // width animation or layout reflow on hover. Use 2D translateX (not translate3d) so Safari
-        // does not promote every idle project header into a permanent GPU compositing layer.
-        '[data-ph-slot="true"] { transform: translateX(20px); transition: transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-slot="true"], [data-ph="true"]:hover [data-ph-slot="true"] { transform: translateX(0); }',
-        '[data-ph-content="true"] { opacity: 1; transition: opacity 150ms ease; }',
-        '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-content="true"] { opacity: 0; }',
-        '[data-ph-actions-layer="true"] { opacity: 0; pointer-events: none; transition: opacity 150ms ease; }',
-        '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-actions-layer="true"] { opacity: 1; pointer-events: auto; }',
-        '[data-ph-chevron-wrap="true"] { opacity: 0; transform: translateX(8px); pointer-events: none; transition: opacity 150ms ease, transform 150ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron-wrap="true"], [data-ph="true"]:hover [data-ph-chevron-wrap="true"] { opacity: 1; transform: translateX(0); pointer-events: auto; }',
-        '[data-ph-chevron="true"] { transform: rotate(90deg); transition: transform 140ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron="true"] { transform: rotate(0deg); }',
+        // Avoid permanent `transform` / `opacity: 0` / `position: relative` RenderLayers on every idle
+        // project header (which previously created 4 RenderLayers per header in WebKit's
+        // RenderLayerCompositor). Hide hover-only actions and expanded chevrons with `display: none`
+        // at rest so git status naturally sits flush on the right edge with zero RenderLayers.
+        '[data-ph-slot="true"] { position: static !important; }',
+        '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-slot="true"] { position: relative !important; }',
+        '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-content="true"] { visibility: hidden; }',
+        '[data-ph-actions-layer="true"] { display: none !important; pointer-events: none; }',
+        '[data-ph="true"][data-ph-actions="true"]:hover [data-ph-actions-layer="true"] { display: flex !important; pointer-events: auto; }',
+        '[data-ph-chevron-wrap="true"] { display: none !important; }',
+        '[data-ph="true"][data-ph-collapsed="true"] [data-ph-chevron-wrap="true"], [data-ph="true"]:hover [data-ph-chevron-wrap="true"] { display: flex !important; }',
+        '[data-ph="true"]:not([data-ph-collapsed="true"]):hover [data-ph-chevron="true"] { transform: rotate(90deg); }',
         '[data-ph-btn="true"] { cursor: pointer; }',
         '[data-ph-btn="true"]:active { background-color: rgba(0, 0, 0, 0.07); }',
     ].join('\n');
@@ -254,6 +252,7 @@ function ProjectSectionHeaderWeb({
                             <View style={styles.sectionHeaderNewSessionLayer} {...({ dataSet: { phActionsLayer: 'true' } } as any)}>
                                 <View
                                     pointerEvents="none"
+                                    {...({ dataSet: { phActionsFade: 'true' } } as any)}
                                     style={[
                                         styles.sectionHeaderActionsFade,
                                         {

@@ -73,16 +73,18 @@ export function countDesktopAttentionSessions(
     lastViewedAt: ReadonlyMap<string, number>,
     now: number = Date.now(),
 ): number {
-    const uniqueSessions = new Map<string, Session>();
-    for (const session of Object.values(sharedSessions)) {
-        uniqueSessions.set(session.id, session);
-    }
-    for (const session of Object.values(sessions)) {
-        uniqueSessions.set(session.id, session);
-    }
-
     let count = 0;
-    for (const session of uniqueSessions.values()) {
+    for (const id in sessions) {
+        if (!Object.prototype.hasOwnProperty.call(sessions, id)) continue;
+        const session = sessions[id];
+        if (sessionNeedsDesktopAttention(session, lastViewedAt.get(session.id) ?? 0, now)) {
+            count += 1;
+        }
+    }
+    for (const id in sharedSessions) {
+        if (!Object.prototype.hasOwnProperty.call(sharedSessions, id)) continue;
+        if (Object.prototype.hasOwnProperty.call(sessions, id)) continue;
+        const session = sharedSessions[id];
         if (sessionNeedsDesktopAttention(session, lastViewedAt.get(session.id) ?? 0, now)) {
             count += 1;
         }

@@ -180,7 +180,16 @@ export function DesktopBridge() {
         };
 
         syncDesktopAttentionCount();
-        return storage.subscribe(syncDesktopAttentionCount);
+        return storage.subscribe((state, prevState) => {
+            if (
+                state.sessions === prevState.sessions
+                && state.sharedSessions === prevState.sharedSessions
+                && state.feedItems === prevState.feedItems
+            ) {
+                return;
+            }
+            syncDesktopAttentionCount();
+        });
     }, []);
 
     React.useEffect(() => {

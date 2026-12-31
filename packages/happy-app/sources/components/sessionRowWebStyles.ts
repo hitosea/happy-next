@@ -49,24 +49,36 @@ export function ensureSessionListWebStyles(params: {
     });
 
     style.textContent = [
-        '[data-sessions-scroller="true"] { overscroll-behavior: contain; }',
-        // Let Safari skip layout/paint/RenderLayerCompositor work for all off-screen session rows
-        // with exact intrinsic row heights (zero scrollbar jump).
-        '[data-sessions-scroller="true"] [data-sr-cv="row"] { content-visibility: auto; contain-intrinsic-size: 1px 64px; }',
-        '[data-sessions-scroller="true"] [data-sr-cv="compact"] { content-visibility: auto; contain-intrinsic-size: 1px 44px; }',
-        '[data-sessions-scroller="true"] [data-sr-cv="sub"] { content-visibility: auto; contain-intrinsic-size: 1px 34px; }',
-        // Collapse react-native-web's default `position: relative; z-index: 0` on non-positioned
-        // session list wrappers & row internals so WebKit does not allocate thousands of RenderLayers
-        // and walk them in `RenderLayerCompositor::computeCompositingRequirements` on every scroll frame.
-        '[data-sessions-scroller="true"] [data-sr-static="true"], [data-sessions-scroller="true"] [data-sr-content="true"], [data-sessions-scroller="true"] [data-sr-content="true"] div { position: static !important; z-index: auto !important; }',
-        '[data-sessions-scroller="true"] [data-sr-outer="true"] { z-index: auto !important; }',
-        '[data-sessions-scroller="true"] [data-sr="row"], [data-sessions-scroller="true"] [data-sr="item"] { position: static !important; z-index: auto !important; }',
-        '[data-sessions-scroller="true"] [data-sr="row"]:has([data-sr-flash="true"]), [data-sessions-scroller="true"] [data-sr="item"]:has([data-sr-flash="true"]) { position: relative !important; }',
-        // Temporarily demote pulsing StatusDot GPU layers inside the sidebar only during active
-        // scroll bursts so WebKit's `RenderLayerScrollableArea::updateCompositingLayersAfterScroll`
-        // does not trigger full-document `computeCompositingRequirements` on every scroll frame.
-        // Smooth CoreAnimation breathing resumes automatically 140ms after scrolling settles.
-        '[data-sessions-scrolling="true"] [data-status-dot-pulse="true"] { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; }',
+        // Isolate the sidebar scroll viewport so Safari/WebKit's RenderLayerCompositor does not
+        // walk overlap bounds into the chat pane on scroll frames. Do NOT use `content-visibility: auto`
+        // on individual rows: WebKit fails to re-evaluate intersection visibility when a row reorders
+        // into view without a scroll event (leaving blank 64px gaps), and its implied `contain: paint`
+        // forces a clipping RenderLayer per row.
+        '[data-sessions-scroller="true"] { overscroll-behavior: contain; isolation: isolate; contain: layout style paint; -webkit-overflow-scrolling: touch; }',
+        // Collapse react-native-web's default `position: relative; z-index: 0` across ALL `div`s
+        // inside the sidebar scroller by default so WebKit does not allocate thousands of nested
+        // RenderLayers (which previously drove >50% of scroll CPU in computeCompositingRequirements,
+        // hitTestLayer, and recursiveUpdateLayerPositionsAfterScroll). Only elements that genuinely
+        // need positioning opt back in via explicit `data-sr-*` / `data-ph-*` attributes below.
+        '[data-sessions-scroller="true"] div { position: static !important; z-index: auto !important; }',
+        '[data-sessions-scroller="true"] [data-sr-sticky="true"] { position: sticky !important; top: 0; z-index: 10 !important; }',
+        '[data-sessions-scroller="true"] [data-sr-rel="true"] { position: relative !important; }',
+        '[data-sessions-scroller="true"] [data-sr-abs="true"] { position: absolute !important; }',
+        '[data-sessions-scroller="true"] [data-sr-flash="true"] { position: absolute !important; }',
+        '[data-sessions-scroller="true"] [data-sr-marker-bar="true"] { position: absolute !important; }',
+        '[data-sessions-scroller="true"] [data-sr="row"]:has([data-sr-flash="true"]), [data-sessions-scroller="true"] [data-sr="item"]:has([data-sr-flash="true"]), [data-sessions-scroller="true"] [data-ph="true"]:has([data-sr-flash="true"]), [data-sessions-scroller="true"] [data-sr="item"]:has([data-sr-marker-bar="true"]) { position: relative !important; }',
+        '[data-sessions-scroller="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-slot="true"] { position: relative !important; }',
+        '[data-sessions-scroller="true"] [data-ph-actions-layer="true"], [data-sessions-scroller="true"] [data-ph-actions-fade="true"] { position: absolute !important; }',
+        // Preserve `position: relative` on `expo-image`'s outer `[data-expoimage="true"]` host
+        // (and any canvas host), while keeping `AnimationManager`'s 0x0 inner wrapper `div` static
+        // so the child `<img style="position: absolute; width: 100%; height: 100%">` sizes against
+        // `[data-expoimage="true"]` rather than collapsing to 0x0.
+        '[data-sessions-scroller="true"] [data-expoimage="true"], [data-sessions-scroller="true"] div:has(> canvas) { position: relative !important; }',
+        // Temporarily demote pulsing StatusDot GPU layers inside the sidebar during active scroll
+        // bursts AND disable the 200ms opacity transition so WebKit does not start a composited
+        // opacity transition on scroll start or trigger full-document `computeCompositingRequirements`.
+        '[data-sessions-scrolling="true"] [data-status-dot="true"] { transition: none !important; }',
+        '[data-sessions-scrolling="true"] [data-status-dot-pulse="true"] { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; transition: none !important; }',
         '[data-sr="row"], [data-sr="item"] { cursor: pointer; user-select: none; -webkit-user-select: none; }',
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sr="row"]:not([data-sr-selected="true"]):not([data-sr-marker]):hover, [data-sr="row"]:not([data-sr-selected="true"]):not([data-sr-marker]):active { background-color: ${params.rowHover} !important; }`,
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sr="item"]:not([data-sr-selected="true"]):hover, [data-sr="item"]:not([data-sr-selected="true"]):active { background-color: ${params.surfaceSelected} !important; }`,
@@ -76,13 +88,13 @@ export function ensureSessionListWebStyles(params: {
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sfp="blue"]:hover { background-color: ${foldHoverBlue} !important; }`,
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sfp="amber"]:hover { background-color: ${foldHoverAmber} !important; }`,
         '[data-sfp]:active { opacity: 0.78; }',
-        // Suppress ProjectSectionHeader and SessionSectionHeader hover GPU transitions while scrolling
+        // Suppress ProjectSectionHeader and SessionSectionHeader hover layers while scrolling
         // so Safari does not promote/demote compositing layers as headers pass under a stationary cursor.
-        '[data-sessions-scrolling="true"] [data-ph="true"]:not([data-ph-collapsed="true"]):hover [data-ph-slot="true"] { transform: translateX(20px) !important; transition: none !important; }',
-        '[data-sessions-scrolling="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-content="true"] { opacity: 1 !important; transition: none !important; }',
-        '[data-sessions-scrolling="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-actions-layer="true"] { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
-        '[data-sessions-scrolling="true"] [data-ph="true"]:not([data-ph-collapsed="true"]):hover [data-ph-chevron-wrap="true"] { opacity: 0 !important; transform: translateX(8px) !important; pointer-events: none !important; transition: none !important; }',
-        '[data-sessions-scrolling="true"] [data-sh="true"]:not([data-sh-collapsed="true"]):hover [data-sh-chevron="true"] { opacity: 0 !important; transition: none !important; }',
+        '[data-sessions-scrolling="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-slot="true"] { position: static !important; }',
+        '[data-sessions-scrolling="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-content="true"] { visibility: visible !important; }',
+        '[data-sessions-scrolling="true"] [data-ph="true"][data-ph-actions="true"]:hover [data-ph-actions-layer="true"] { display: none !important; }',
+        '[data-sessions-scrolling="true"] [data-ph="true"]:not([data-ph-collapsed="true"]):hover [data-ph-chevron-wrap="true"] { display: none !important; }',
+        '[data-sessions-scrolling="true"] [data-sh="true"]:not([data-sh-collapsed="true"]):hover [data-sh-chevron="true"] { visibility: hidden !important; transform: none !important; }',
     ].join('\n');
 }
 

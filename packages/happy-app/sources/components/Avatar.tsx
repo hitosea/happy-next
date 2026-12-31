@@ -97,13 +97,16 @@ export const Avatar = React.memo((props: AvatarProps) => {
         const resolved = resolveSessionIcon(sessionIcon);
         if (resolved.type === 'image') {
             return (
-                <View style={[styles.sessionIconBadge, {
-                    right: offsetRight,
-                    width: circleSize,
-                    height: circleSize,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                }]}>
+                <View
+                    {...({ dataSet: { srAbs: 'true' } } as any)}
+                    style={[styles.sessionIconBadge, {
+                        right: offsetRight,
+                        width: circleSize,
+                        height: circleSize,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                    }]}
+                >
                     <Image
                         source={resolved.source}
                         style={{ width: circleSize - 4, height: circleSize - 4, borderRadius: 100 }}
@@ -114,13 +117,16 @@ export const Avatar = React.memo((props: AvatarProps) => {
         }
         // Emoji
         return (
-            <View style={[styles.sessionIconBadge, {
-                right: offsetRight,
-                width: circleSize,
-                height: circleSize,
-                alignItems: 'center',
-                justifyContent: 'center',
-            }]}>
+            <View
+                {...({ dataSet: { srAbs: 'true' } } as any)}
+                style={[styles.sessionIconBadge, {
+                    right: offsetRight,
+                    width: circleSize,
+                    height: circleSize,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }]}
+            >
                 <Text style={{ fontSize: circleSize * 0.55 }}>{resolved.value}</Text>
             </View>
         );
@@ -147,16 +153,19 @@ export const Avatar = React.memo((props: AvatarProps) => {
         if (hasSessionIcon || hasFlavorIcon) {
             const sessionIconRight = hasFlavorIcon ? Math.round(circleSize * 0.55) : -2;
             return (
-                <View style={[styles.container, { width: size, height: size }]}>
+                <View {...({ dataSet: { srRel: 'true' } } as any)} style={[styles.container, { width: size, height: size }]}>
                     {imageElement}
                     {hasSessionIcon && renderSessionIconBadge(sessionIconRight)}
                     {hasFlavorIcon && (
-                        <View style={[styles.flavorIcon, {
-                            width: circleSize,
-                            height: circleSize,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                        }]}>
+                        <View
+                            {...({ dataSet: { srAbs: 'true' } } as any)}
+                            style={[styles.flavorIcon, {
+                                width: circleSize,
+                                height: circleSize,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                            }]}
+                        >
                             <Image
                                 source={flavorIcon}
                                 style={{ width: iconSize, height: iconSize }}
@@ -191,16 +200,19 @@ export const Avatar = React.memo((props: AvatarProps) => {
         const sessionIconRight = hasFlavorIcon ? Math.round(circleSize * 0.55) : -2;
 
         return (
-            <View style={[styles.container, { width: size, height: size }]}>
+            <View {...({ dataSet: { srRel: 'true' } } as any)} style={[styles.container, { width: size, height: size }]}>
                 <AvatarComponent {...avatarProps} size={size} />
                 {hasSessionIcon && renderSessionIconBadge(sessionIconRight)}
                 {hasFlavorIcon && (
-                    <View style={[styles.flavorIcon, {
-                        width: circleSize,
-                        height: circleSize,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                    }]}>
+                    <View
+                        {...({ dataSet: { srAbs: 'true' } } as any)}
+                        style={[styles.flavorIcon, {
+                            width: circleSize,
+                            height: circleSize,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                        }]}
+                    >
                         <Image
                             source={flavorIcon}
                             style={{ width: iconSize, height: iconSize }}

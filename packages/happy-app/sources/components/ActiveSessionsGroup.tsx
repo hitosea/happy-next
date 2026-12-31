@@ -684,6 +684,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
     const selectionBar = selected ? (
         <View
             pointerEvents="none"
+            {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
             style={[styles.selectionBar, { backgroundColor: markerColor ? SESSION_MARKER_COLOR_VALUES[markerColor] : SESSION_SELECTION_BAR_GRAY }]}
         />
     ) : null;
@@ -693,7 +694,7 @@ const CompactSessionRow = React.memo(({ session, selected, registerSessionRowRef
             ref={setRowRef}
             style={styles.sessionRowOuter}
             {...(Platform.OS === 'web'
-                ? ({ dataSet: selected ? { srOuter: 'true', srCv: 'row' } : { srStatic: 'true', srCv: 'row' } } as any)
+                ? ({ dataSet: selected ? { srRel: 'true' } : { srStatic: 'true' } } as any)
                 : null)}
         >
             {itemContent}

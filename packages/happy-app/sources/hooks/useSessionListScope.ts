@@ -9,6 +9,7 @@ import { isMachineOnline } from '@/utils/machineUtils';
 import { useIsTablet } from '@/utils/responsive';
 import { useArchivingSessionIds } from '@/sync/archiveSessionFromApp';
 import { useVisibleSessionListViewData, useSharedSessionListViewData, useSharedByMeSessionListViewData } from '@/hooks/useVisibleSessionListViewData';
+import { buildSubsessionTree, type SubsessionTree } from '@/components/subsessionTree';
 import {
     buildSessionMachineGroups,
     getSessionScopeDot,
@@ -39,6 +40,8 @@ export type SessionListScope = {
     disconnectedSessions: Session[];
     // Each machine's sessions: the active ones, then the disconnected ones.
     groups: SessionMachineGroup[];
+    // Shared subsession tree across `activeSessions` + `disconnectedSessions` so callers don't rebuild it.
+    subsessionTree: SubsessionTree;
     // Whether any synced machine is online — unaffected by hideIdleMachines filtering `groups`.
     hasOnlineMachine: boolean;
     sharedSessions: Session[];
@@ -51,6 +54,47 @@ export type SessionListScope = {
     selection: SessionListSelection;
     setSelection: (selection: SessionListSelection) => void;
 };
+
+const EMPTY_SESSIONS: Session[] = [];
+
+// Shared 1-entry caches across all mounted callers of `useSessionListScope` (`SidebarView`,
+// `SidebarSearchRow`, `SessionsListWrapper`, `SessionsList`, `MainView`) so `buildSubsessionTree`
+// and `buildSessionMachineGroups` run once per update instead of 5x in parallel.
+let sharedMachineSessionsCache: {
+    activeSessions: Session[];
+    disconnectedSessions: Session[];
+    machineSessions: Session[];
+    subsessionTree: SubsessionTree;
+} | null = null;
+
+function getSharedSubsessionTree(activeSessions: Session[], disconnectedSessions: Session[]) {
+    if (
+        sharedMachineSessionsCache
+        && sharedMachineSessionsCache.activeSessions === activeSessions
+        && sharedMachineSessionsCache.disconnectedSessions === disconnectedSessions
+    ) {
+        return sharedMachineSessionsCache;
+    }
+    const machineSessions = [...activeSessions, ...disconnectedSessions];
+    const subsessionTree = buildSubsessionTree(machineSessions);
+    sharedMachineSessionsCache = {
+        activeSessions,
+        disconnectedSessions,
+        machineSessions,
+        subsessionTree,
+    };
+    return sharedMachineSessionsCache;
+}
+
+let sharedMachineGroupsCache: {
+    machineSessions: Session[];
+    machines: Record<string, import('@/sync/storageTypes').Machine>;
+    nameCache: Record<string, string>;
+    machineOrder: readonly string[];
+    hideIdle: boolean;
+    keepMachineId: string | null;
+    groups: SessionMachineGroup[];
+} | null = null;
 
 export function useSessionListScope(): SessionListScope {
     const data = useVisibleSessionListViewData();
@@ -69,28 +113,57 @@ export function useSessionListScope(): SessionListScope {
 
     const activeSessions = React.useMemo(() => {
         const item = data?.find(i => i.type === 'active-sessions');
-        return item && item.type === 'active-sessions' ? item.sessions : [];
+        return item && item.type === 'active-sessions' ? item.sessions : EMPTY_SESSIONS;
     }, [data]);
     // Sessions cut off by their machine dropping stay on it, shown offline, until resumed or archived.
     // Filtered here rather than in a selector, which would rescan on every store change.
     // One being archived stays out, or a live one would pass through here on its way out.
     const allDisconnected = useDisconnectedSessions();
     const archivingIds = useArchivingSessionIds();
-    const disconnectedSessions = React.useMemo(
-        () => allDisconnected.filter(session => !archivingIds[session.id]),
-        [allDisconnected, archivingIds],
-    );
-    const machineSessions = React.useMemo(
-        () => [...activeSessions, ...disconnectedSessions],
+    const disconnectedSessions = React.useMemo(() => {
+        if (allDisconnected.length === 0) return allDisconnected;
+        let anyArchiving = false;
+        for (let i = 0; i < allDisconnected.length; i++) {
+            if (archivingIds[allDisconnected[i].id]) {
+                anyArchiving = true;
+                break;
+            }
+        }
+        return anyArchiving ? allDisconnected.filter(session => !archivingIds[session.id]) : allDisconnected;
+    }, [allDisconnected, archivingIds]);
+    const { machineSessions, subsessionTree } = React.useMemo(
+        () => getSharedSubsessionTree(activeSessions, disconnectedSessions),
         [activeSessions, disconnectedSessions],
     );
-    const groups = React.useMemo(
-        () => buildSessionMachineGroups(machineSessions, machines, nameCache, machineOrder, {
-            hideIdle: isTablet && hideIdleMachines,
+    const hideIdle = isTablet && hideIdleMachines;
+    const groups = React.useMemo(() => {
+        if (
+            sharedMachineGroupsCache
+            && sharedMachineGroupsCache.machineSessions === machineSessions
+            && sharedMachineGroupsCache.machines === machines
+            && sharedMachineGroupsCache.nameCache === nameCache
+            && sharedMachineGroupsCache.machineOrder === machineOrder
+            && sharedMachineGroupsCache.hideIdle === hideIdle
+            && sharedMachineGroupsCache.keepMachineId === persisted
+        ) {
+            return sharedMachineGroupsCache.groups;
+        }
+        const computed = buildSessionMachineGroups(machineSessions, machines, nameCache, machineOrder, {
+            hideIdle,
             keepMachineId: persisted,
-        }),
-        [machineSessions, machines, nameCache, machineOrder, isTablet, hideIdleMachines, persisted],
-    );
+            subsessionTree,
+        });
+        sharedMachineGroupsCache = {
+            machineSessions,
+            machines,
+            nameCache,
+            machineOrder,
+            hideIdle,
+            keepMachineId: persisted,
+            groups: computed,
+        };
+        return computed;
+    }, [machineSessions, machines, nameCache, machineOrder, hideIdle, persisted, subsessionTree]);
     const hasOnlineMachine = React.useMemo(
         () => Object.values(machines).some(isMachineOnline),
         [machines],
@@ -125,6 +198,7 @@ export function useSessionListScope(): SessionListScope {
         activeSessions,
         disconnectedSessions,
         groups,
+        subsessionTree,
         hasOnlineMachine,
         sharedSessions,
         sharedByMeSessions,

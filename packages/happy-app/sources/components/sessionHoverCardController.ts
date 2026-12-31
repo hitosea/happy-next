@@ -96,14 +96,16 @@ function isTargetInsideCard(target: EventTarget | null): boolean {
     return typeof Node !== 'undefined' && target instanceof Node && !!cardElement?.contains(target);
 }
 
-function markScrolling() {
-    scrolling = true;
-    clearShowTimer();
-    if (scrollSettleTimer !== null) {
-        clearTimeout(scrollSettleTimer);
-    }
+let lastScrollEventAt = 0;
+
+function scheduleScrollSettleCheck(delay: number) {
     scrollSettleTimer = setTimeout(() => {
         scrollSettleTimer = null;
+        const remaining = SCROLL_SETTLE_MS - (Date.now() - lastScrollEventAt);
+        if (remaining > 16) {
+            scheduleScrollSettleCheck(remaining);
+            return;
+        }
         scrolling = false;
         if (blocked || !enabled || overCard || editing || waitForMove) return;
         const row = findRowUnderPointer();
@@ -111,7 +113,18 @@ function markScrolling() {
             hoveredRow = row;
             requestShow();
         }
-    }, SCROLL_SETTLE_MS);
+    }, delay);
+}
+
+function markScrolling() {
+    lastScrollEventAt = Date.now();
+    if (!scrolling) {
+        scrolling = true;
+        clearShowTimer();
+    }
+    if (scrollSettleTimer === null) {
+        scheduleScrollSettleCheck(SCROLL_SETTLE_MS);
+    }
 }
 
 // Moves the one card to the hovered row — a new position and session, never a second card.

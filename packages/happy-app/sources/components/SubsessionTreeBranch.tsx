@@ -680,8 +680,10 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
     ) : null;
 
     const webStaticProps = Platform.OS === 'web' ? ({ dataSet: { srStatic: 'true' } } as any) : null;
+    const webRelProps = Platform.OS === 'web' ? ({ dataSet: { srRel: 'true' } } as any) : null;
+    const webAbsProps = Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null;
     return (
-        <View style={containerStyle} {...(!compact ? webStaticProps : null)}>
+        <View style={containerStyle} {...(compact ? webRelProps : webStaticProps)}>
             {visible.map((child, index) => {
                 const isLastSibling = !hasOverflow && index === visible.length - 1;
                 const childSessions = childrenByParentId?.get(child.id);
@@ -726,11 +728,15 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
             })}
 
             {hasOverflow ? (
-                <View style={styles.rowOuter}>
+                <View
+                    style={styles.rowOuter}
+                    {...(!compact && ((ancestorRails && ancestorRails.length > 0) || elbowWidth > 0) ? webRelProps : null)}
+                >
                     {!compact && ancestorRails?.map((rail, index) => (
                         <View
                             key={`more-${rail.left}-${rail.width}-${index}`}
                             pointerEvents="none"
+                            {...webAbsProps}
                             style={[
                                 styles.treeRailColumn,
                                 { left: rail.left, width: rail.width },
@@ -742,6 +748,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
                     {!compact && elbowWidth > 0 ? (
                         <View
                             pointerEvents="none"
+                            {...webAbsProps}
                             style={[
                                 styles.railElbow,
                                 { left: guideX - COMPACT_TREE_RAIL_WIDTH / 2, width: elbowWidth },
@@ -826,6 +833,7 @@ export const SubsessionTreeBranch = React.memo(function SubsessionTreeBranch({
             {compact ? (
                 <View
                     pointerEvents="none"
+                    {...webAbsProps}
                     style={[
                         styles.threadBar,
                         hasContinuingProjectRail && styles.threadBarContinueRoot,

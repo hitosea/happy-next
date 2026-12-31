@@ -129,7 +129,7 @@ import { fetchFeed, markAllNoticesRead as apiMarkAllNoticesRead } from './apiFee
 import { isUnreadNotice } from '@/utils/inboxFeed';
 import { FeedItem } from './feedTypes';
 import { UserProfile } from './friendTypes';
-import { getClaudeContextWindowOptions, resolveModelSelectionForFlavor, type MessageAttachment } from 'happy-wire';
+import { getClaudeContextWindowOptions, isSessionNotificationsMuted, resolveModelSelectionForFlavor, type MessageAttachment } from 'happy-wire';
 import { getOrchestratorActivity, getOrchestratorActivityBatch } from './apiOrchestrator';
 import { sessionUpdateMetadataFields } from './ops';
 import { shouldInvalidateGitStatusOnActivityTransition } from './gitStatusRefreshPolicy';
@@ -443,12 +443,79 @@ class Sync {
     private backgroundMessageSessionUpdates = new Map<string, { createdAt: number; seq: number }>();
     private backgroundMessageFlushTimer: ReturnType<typeof setTimeout> | null = null;
     private static readonly BACKGROUND_MESSAGE_FLUSH_MS = 1000;
+    // Coalesces background desktop notification previews on Tauri desktop without writing to IndexedDB,
+    // loading `sessionMessages` into RAM, or triggering `fetchMessagesV3` catch-ups for off-screen sessions.
+    private backgroundDesktopNotifMessages = new Map<string, ApiMessage[]>();
+    private backgroundDesktopNotifTimer: ReturnType<typeof setTimeout> | null = null;
+    private static readonly BACKGROUND_DESKTOP_NOTIF_FLUSH_MS = 500;
+    private static readonly MAX_BACKGROUND_DESKTOP_NOTIF_PER_SESSION = 32;
 
     private isSessionActivelyWatched(sessionId: string): boolean {
         return this.viewingSessionId === sessionId
             || this.readingSessionId === sessionId
-            || getCurrentRealtimeSessionId() === sessionId
-            || isTauriDesktop();
+            || getCurrentRealtimeSessionId() === sessionId;
+    }
+
+    private queueBackgroundDesktopNotificationMessage(sessionId: string, message: ApiMessage) {
+        if (!isTauriDesktop()) return;
+        const state = storage.getState();
+        if (!state.localSettings.desktopNotificationsEnabled) return;
+        const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
+        if (session && isSessionNotificationsMuted(session)) return;
+        if (!this.encryption.getSessionEncryption(sessionId)) return;
+
+        let queue = this.backgroundDesktopNotifMessages.get(sessionId);
+        if (!queue) {
+            queue = [];
+            this.backgroundDesktopNotifMessages.set(sessionId, queue);
+        }
+        queue.push(message);
+        if (queue.length > Sync.MAX_BACKGROUND_DESKTOP_NOTIF_PER_SESSION) {
+            queue.splice(0, queue.length - Sync.MAX_BACKGROUND_DESKTOP_NOTIF_PER_SESSION);
+        }
+        if (this.backgroundDesktopNotifTimer === null) {
+            this.backgroundDesktopNotifTimer = setTimeout(() => {
+                this.backgroundDesktopNotifTimer = null;
+                void this.flushBackgroundDesktopNotificationMessages();
+            }, Sync.BACKGROUND_DESKTOP_NOTIF_FLUSH_MS);
+        }
+    }
+
+    private flushBackgroundDesktopNotificationMessages = async () => {
+        if (this.backgroundDesktopNotifMessages.size === 0) return;
+        const pending = new Map(this.backgroundDesktopNotifMessages);
+        this.backgroundDesktopNotifMessages.clear();
+
+        const state = storage.getState();
+        if (!state.localSettings.desktopNotificationsEnabled) return;
+
+        for (const [sessionId, rawMessages] of pending) {
+            if (rawMessages.length === 0) continue;
+            const session = state.sessions[sessionId] ?? state.sharedSessions[sessionId];
+            if (session && isSessionNotificationsMuted(session)) continue;
+            const sessionEncryption = this.encryption.getSessionEncryption(sessionId);
+            if (!sessionEncryption) continue;
+
+            try {
+                const decryptedMessages = await sessionEncryption.decryptMessages(rawMessages);
+                const normalized: NormalizedMessage[] = [];
+                for (const decrypted of decryptedMessages) {
+                    if (!decrypted) continue;
+                    const msg = normalizeRawMessage(decrypted.id, decrypted.localId, decrypted.createdAt, decrypted.content);
+                    if (msg) {
+                        msg.seq = decrypted.seq;
+                        msg.sentBy = decrypted.sentBy;
+                        msg.sentByName = decrypted.sentByName;
+                        normalized.push(msg);
+                    }
+                }
+                if (normalized.length > 0) {
+                    emitDesktopMessages({ sessionId, messages: normalized });
+                }
+            } catch (error) {
+                console.warn(`Failed to decrypt background desktop notification batch for ${sessionId}:`, error);
+            }
+        }
     }
 
     private queueBackgroundMessageSessionUpdate(sessionId: string, createdAt: number, seq: number) {
@@ -5620,6 +5687,11 @@ class Sync {
                 clearTimeout(this.backgroundMessageFlushTimer);
                 this.backgroundMessageFlushTimer = null;
             }
+            this.backgroundDesktopNotifMessages.clear();
+            if (this.backgroundDesktopNotifTimer !== null) {
+                clearTimeout(this.backgroundDesktopNotifTimer);
+                this.backgroundDesktopNotifTimer = null;
+            }
             this.sessionsSync.invalidate();
             this.machinesSync.invalidate();
             this.friendsSync.invalidate();
@@ -5652,7 +5724,7 @@ class Sync {
             const raw = update as {
                 createdAt?: unknown;
                 seq?: unknown;
-                body?: { t?: unknown; sid?: unknown; message?: { localId?: unknown } };
+                body?: { t?: unknown; sid?: unknown; message?: ApiMessage & { localId?: unknown } };
             };
             if (
                 raw.body?.t === 'new-message'
@@ -5672,6 +5744,14 @@ class Sync {
                     }
                 }
                 this.queueBackgroundMessageSessionUpdate(raw.body.sid, raw.createdAt, raw.seq);
+                if (
+                    isTauriDesktop()
+                    && raw.body.message
+                    && typeof raw.body.message.id === 'string'
+                    && raw.body.message.content
+                ) {
+                    this.queueBackgroundDesktopNotificationMessage(raw.body.sid, raw.body.message);
+                }
                 return;
             }
         }
@@ -5702,6 +5782,9 @@ class Sync {
                     }
                 }
                 this.queueBackgroundMessageSessionUpdate(sid, updateData.createdAt, updateData.seq);
+                if (isTauriDesktop() && updateData.body.message) {
+                    this.queueBackgroundDesktopNotificationMessage(sid, updateData.body.message);
+                }
                 return;
             }
 

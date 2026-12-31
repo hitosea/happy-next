@@ -3558,12 +3558,43 @@ export function useRequestedFriends() {
 }
 
 // Shared sessions hooks
+// Cached per map reference so unrelated store updates (messages, drafts, machines, UI) never
+// re-allocate `Object.values(...)` arrays or scan all sessions for every subscriber.
+let sharedSessionsListCache: { sharedSessions: Record<string, Session>; result: Session[] } | null = null;
+function selectSharedSessions(state: { sharedSessions: Record<string, Session> }): Session[] {
+    if (sharedSessionsListCache?.sharedSessions !== state.sharedSessions) {
+        const result = Object.values(state.sharedSessions);
+        const previous = sharedSessionsListCache?.result;
+        const unchanged = previous?.length === result.length && result.every((session, i) => session === previous[i]);
+        sharedSessionsListCache = { sharedSessions: state.sharedSessions, result: unchanged && previous ? previous : result };
+    }
+    return sharedSessionsListCache.result;
+}
+
 export function useSharedSessions() {
-    return storage(useShallow((state) => Object.values(state.sharedSessions)));
+    return storage(selectSharedSessions);
+}
+
+let ownSessionsSharedByMeCache: { sessions: Record<string, Session>; result: Session[] } | null = null;
+function selectOwnSessionsSharedByMe(state: { sessions: Record<string, Session> }): Session[] {
+    if (ownSessionsSharedByMeCache?.sessions !== state.sessions) {
+        const result: Session[] = [];
+        for (const id in state.sessions) {
+            if (!Object.prototype.hasOwnProperty.call(state.sessions, id)) continue;
+            const session = state.sessions[id];
+            if (session.isShared) {
+                result.push(session);
+            }
+        }
+        const previous = ownSessionsSharedByMeCache?.result;
+        const unchanged = previous?.length === result.length && result.every((session, i) => session === previous[i]);
+        ownSessionsSharedByMeCache = { sessions: state.sessions, result: unchanged && previous ? previous : result };
+    }
+    return ownSessionsSharedByMeCache.result;
 }
 
 export function useOwnSessionsSharedByMe() {
-    return storage(useShallow((state) => Object.values(state.sessions).filter(s => s.isShared)));
+    return storage(selectOwnSessionsSharedByMe);
 }
 
 export function useSessionAccessLevel(sessionId: string) {

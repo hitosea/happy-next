@@ -671,7 +671,7 @@ function SessionContextMenuFull({ session, children, highlightShape }: {
     // Rendered over `children` here rather than set on the row, so every list gets it without
     // having to know the menu exists. `pointerEvents: 'none'` keeps the row clickable underneath.
     const highlight = menuOpen
-        ? <View pointerEvents="none" style={[styles.highlightOverlay, highlightShape]} />
+        ? <View pointerEvents="none" {...({ dataSet: { srAbs: 'true' } } as any)} style={[styles.highlightOverlay, highlightShape]} />
         : null;
     const forking = useSessionForking(session.id);
 
@@ -860,7 +860,7 @@ function SessionContextMenuFull({ session, children, highlightShape }: {
             <View
                 {...webContextMenuProps}
                 {...(hoverCard.rowProps as any)}
-                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : ({ dataSet: { srRel: 'true' } } as any))}
                 ref={setAnchorRef}
                 style={styles.highlightHost}
             >
@@ -1116,7 +1116,7 @@ const WebSessionContextMenuLazy = React.memo(({ session, children, highlightShap
             <View
                 {...webContextMenuProps}
                 {...(hoverCard.rowProps as any)}
-                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+                {...(position === null ? ({ dataSet: { srStatic: 'true' } } as any) : ({ dataSet: { srRel: 'true' } } as any))}
                 ref={setAnchorRef}
                 style={styles.highlightHost}
             >

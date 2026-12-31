@@ -49,6 +49,7 @@ const stylesheet = StyleSheet.create((theme, runtime) => ({
     listColumn: {
         flex: 1,
         minWidth: 0,
+        ...(Platform.OS === 'web' ? ({ isolation: 'isolate', contain: 'layout style paint' } as any) : null),
     },
     railLogoCell: {
         width: MACHINE_RAIL_WIDTH,

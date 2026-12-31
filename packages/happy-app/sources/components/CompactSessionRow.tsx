@@ -165,7 +165,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginLeft: 8,
         flexShrink: 0,
         maxWidth: 100,
-        overflow: 'hidden',
+        overflow: Platform.OS === 'web' ? undefined : 'hidden',
     },
     rightTagIcon: {
         opacity: 0.78,
@@ -489,6 +489,7 @@ export const CompactSessionRow = React.memo(({
     const selectionBar = selected ? (
         <View
             pointerEvents="none"
+            {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
             style={[
                 styles.selectionBar,
                 hasCustomRowHeight || hasCustomRowGap
@@ -500,13 +501,12 @@ export const CompactSessionRow = React.memo(({
     ) : null;
 
     const needsPositionedOuter = Boolean(selected || (ancestorRails && ancestorRails.length > 0) || (!unindented && !hideOwnTreeRail));
-    const srCv = hasCustomRowHeight ? 'sub' : 'compact';
     return (
         <View
             ref={setRowRef}
             style={styles.sessionRowOuter}
             {...(Platform.OS === 'web'
-                ? ({ dataSet: needsPositionedOuter ? { srOuter: 'true', srCv } : { srStatic: 'true', srCv } } as any)
+                ? ({ dataSet: needsPositionedOuter ? { srRel: 'true' } : { srStatic: 'true' } } as any)
                 : null)}
         >
             {itemContent}
@@ -514,6 +514,7 @@ export const CompactSessionRow = React.memo(({
                 <View
                     key={`${rail.left}-${rail.width}-${index}`}
                     pointerEvents="none"
+                    {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
                     style={[
                         styles.treeRailColumn,
                         { left: rail.left, width: rail.width },
@@ -525,6 +526,7 @@ export const CompactSessionRow = React.memo(({
             {!unindented && !hideOwnTreeRail && (
                 <View
                     pointerEvents="none"
+                    {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
                     style={[
                         styles.treeRailColumn,
                         treeLeft !== COMPACT_LIST_INSET ? { left: treeLeft } : null,
@@ -532,6 +534,7 @@ export const CompactSessionRow = React.memo(({
                     ]}
                 >
                     <View
+                        {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
                         style={[
                             styles.treeRailTop,
                             hasCustomRowHeight ? { height: railTopHeight } : null,
@@ -539,6 +542,7 @@ export const CompactSessionRow = React.memo(({
                     />
                     {!isLastInProject && (
                         <View
+                            {...(Platform.OS === 'web' ? ({ dataSet: { srAbs: 'true' } } as any) : null)}
                             style={[
                                 styles.treeRailBottom,
                                 hasCustomRowHeight ? { top: railBottomTop } : null,

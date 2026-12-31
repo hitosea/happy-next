@@ -3,7 +3,7 @@ import { View, Pressable, FlatList, Platform, RefreshControl, NativeScrollEvent,
 import { Text } from '@/components/StyledText';
 import { usePathname } from 'expo-router';
 import { SessionListViewItem, storage, useSessionAppearanceLoaded, useSessionHasPendingScheduledTask, useSessionHasDraft, useSessionHasScheduled, useSessionPins, useSocketStatus } from '@/sync/storage';
-import { buildSubsessionTree, isSubsessionBusy } from './subsessionTree';
+import { isSubsessionBusy } from './subsessionTree';
 import { isSessionNotificationsMuted } from 'happy-wire';
 import { useCompactSessionView } from '@/hooks/useCompactSessionView';
 import { Ionicons } from '@expo/vector-icons';
@@ -111,7 +111,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     sessionItemContainer: {
         marginHorizontal: 16,
-        overflow: 'hidden',
+        overflow: Platform.OS === 'web' ? undefined : 'hidden',
     },
     sessionItemFirst: {
         borderTopLeftRadius: 12,
@@ -284,6 +284,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     // A full-width band per machine, stuck to the top while its sessions scroll under it.
     sectionDividerHeader: {
+        width: '100%',
         flexDirection: 'row',
         alignItems: 'center',
         height: 34,
@@ -503,9 +504,9 @@ function ensureSectionHeaderStyles() {
     const style = document.createElement('style');
     style.textContent = [
         '[data-sh="true"] { cursor: pointer; user-select: none; -webkit-user-select: none; }',
-        '[data-sh-chevron="true"] { opacity: 0; transform: rotate(90deg); transition: opacity 150ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1); }',
-        '[data-sh="true"]:hover [data-sh-chevron="true"] { opacity: 1; }',
-        '[data-sh="true"][data-sh-collapsed="true"] [data-sh-chevron="true"] { opacity: 1; transform: rotate(0deg); }',
+        '[data-sh-chevron="true"] { visibility: hidden; }',
+        '[data-sh="true"]:hover [data-sh-chevron="true"] { visibility: visible; transform: rotate(90deg); }',
+        '[data-sh="true"][data-sh-collapsed="true"] [data-sh-chevron="true"] { visibility: visible; transform: none; }',
     ].join('\n');
     document.head.appendChild(style);
 }
@@ -525,6 +526,7 @@ const SessionSectionHeaderWeb = React.memo(({ section, collapsed, statusDot = 'n
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const sectionId = section.id;
+    const nameTitleRef = useWebTitleRef(section.name);
     const handlePress = React.useCallback(() => onToggle(sectionId), [onToggle, sectionId]);
 
     return (
@@ -554,7 +556,7 @@ const SessionSectionHeaderWeb = React.memo(({ section, collapsed, statusDot = 'n
                 style={styles.sectionDividerName}
                 numberOfLines={1}
                 selectable={false}
-                ref={(el: any) => { if (el) el.title = section.name; }}
+                ref={nameTitleRef}
             >
                 {section.name}
             </Text>
@@ -575,6 +577,7 @@ const SessionSectionHeaderNative = React.memo(({ section, collapsed, statusDot =
     const styles = stylesheet;
     const { theme } = useUnistyles();
     const sectionId = section.id;
+    const nameTitleRef = useWebTitleRef(section.name);
     const handlePress = React.useCallback(() => onToggle(sectionId), [onToggle, sectionId]);
 
     const expansion = React.useRef(new Animated.Value(collapsed ? 0 : 1)).current;
@@ -634,6 +637,7 @@ export function SessionsList() {
         sharedData,
         sharedByMeData,
         groups,
+        subsessionTree,
         switchable,
         selection: activeTab,
         setSelection: setActiveTab,
@@ -727,12 +731,6 @@ export function SessionsList() {
         [machineGroups, activeTab],
     );
 
-    // Build first-class subsession tree across active + disconnected own sessions so subsessions
-    // stay anchored under their parent regardless of worktree path, remote machine, or offline state.
-    const subsessionTree = React.useMemo(
-        () => buildSubsessionTree([...allActiveSessions, ...disconnectedSessions]),
-        [allActiveSessions, disconnectedSessions],
-    );
     const excludeNestedSubsessions = React.useCallback(
         (sessions: Session[]) => sessions.filter((s) => !subsessionTree.nestedIds.has(s.id)),
         [subsessionTree.nestedIds],
@@ -855,6 +853,7 @@ export function SessionsList() {
     }, [groupByMachine, dataWithSelected]);
 
     const listRef = React.useRef<FlatList<ListItem> | null>(null);
+    const webScrollerRef = React.useRef<HTMLDivElement | null>(null);
     const listViewportRef = React.useRef<View | null>(null);
     const sessionRowRefs = React.useRef(new Map<string, View>());
     const scrollOffsetRef = React.useRef(0);
@@ -882,6 +881,10 @@ export function SessionsList() {
     // list itself, so padding here would push it down from the header too; it spaces the rows itself.
     const listTopPadding = showsSearchRow ? 0 : (groupByMachine ? 16 : 12);
     const scrollListToTop = React.useCallback(() => {
+        if (Platform.OS === 'web') {
+            webScrollerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+        }
         listRef.current?.scrollToOffset({ offset: -getVisibleInsets().top, animated: true });
     }, [getVisibleInsets]);
     const revealFrameRef = React.useRef<number | null>(null);
@@ -894,15 +897,19 @@ export function SessionsList() {
     // 'nearest' scrolls just enough to bring the row into view; 'roomy' brings it a quarter of the
     // view in from the edge it was beyond, rather than flush against it; 'center' puts it mid-view.
     const revealRow = React.useCallback((row: View, align: RevealAlign = 'nearest'): boolean => {
-        const margin = align === 'roomy'
-            ? Math.max(8, Math.round(viewportHeightRef.current * REVEAL_MARGIN_RATIO))
-            : 8;
-
         if (Platform.OS === 'web' && typeof (row as any).scrollIntoView === 'function') {
+            const viewportHeight = (listViewportRef.current as unknown as HTMLElement | null)?.clientHeight ?? viewportHeightRef.current;
+            const margin = align === 'roomy'
+                ? Math.max(8, Math.round(viewportHeight * REVEAL_MARGIN_RATIO))
+                : 8;
             (row as any).style.scrollMargin = align === 'roomy' ? `${margin}px 0` : '';
             (row as any).scrollIntoView({ behavior: 'smooth', block: align === 'center' ? 'center' : 'nearest' });
             return true;
         }
+
+        const margin = align === 'roomy'
+            ? Math.max(8, Math.round(viewportHeightRef.current * REVEAL_MARGIN_RATIO))
+            : 8;
 
         const viewport = listViewportRef.current;
         if (!viewport) return false;
@@ -1349,22 +1356,33 @@ export function SessionsList() {
     const hasData = !!data;
     React.useEffect(() => {
         if (Platform.OS !== 'web' || !hasData) return;
-        const scroller = (listRef.current as any)?.getScrollableNode?.() as HTMLElement | null | undefined;
-        if (!scroller || typeof scroller.setAttribute !== 'function') return;
-        scroller.setAttribute('data-sessions-scroller', 'true');
+        const scroller = webScrollerRef.current;
+        if (!scroller) return;
+        const SCROLL_IDLE_MS = 260;
         let idleTimer: ReturnType<typeof setTimeout> | null = null;
         let isScrolling = false;
+        let lastEventAt = 0;
+        const scheduleSettleCheck = (delay: number) => {
+            idleTimer = setTimeout(() => {
+                idleTimer = null;
+                const remaining = SCROLL_IDLE_MS - (Date.now() - lastEventAt);
+                if (remaining > 16) {
+                    scheduleSettleCheck(remaining);
+                    return;
+                }
+                isScrolling = false;
+                scroller.removeAttribute('data-sessions-scrolling');
+            }, delay);
+        };
         const markScrolling = () => {
+            lastEventAt = Date.now();
             if (!isScrolling) {
                 isScrolling = true;
                 scroller.setAttribute('data-sessions-scrolling', 'true');
             }
-            if (idleTimer !== null) clearTimeout(idleTimer);
-            idleTimer = setTimeout(() => {
-                idleTimer = null;
-                isScrolling = false;
-                scroller.removeAttribute('data-sessions-scrolling');
-            }, 140);
+            if (idleTimer === null) {
+                scheduleSettleCheck(SCROLL_IDLE_MS);
+            }
         };
         scroller.addEventListener('wheel', markScrolling, { passive: true });
         scroller.addEventListener('scroll', markScrolling, { passive: true });
@@ -1373,7 +1391,6 @@ export function SessionsList() {
             scroller.removeEventListener('scroll', markScrolling);
             if (idleTimer !== null) clearTimeout(idleTimer);
             scroller.removeAttribute('data-sessions-scrolling');
-            scroller.removeAttribute('data-sessions-scroller');
         };
     }, [activeTab, hasData]);
 
@@ -1394,54 +1411,104 @@ export function SessionsList() {
             >
                 {Platform.OS === 'ios' && <ViewportInsetsProbe onChange={setViewportInsets} />}
                 <SessionProjectLabelsContext.Provider value={projectLabel}>
-                    <FlatList
-                        // A different machine or sharing view starts from its top. Remounting rather than
-                        // scrolling to offset 0: on iOS the top of the list sits at minus the header inset
-                        // the system adds, so offset 0 would leave it scrolled under the header.
-                        key={activeTab}
-                        ref={listRef}
-                        contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
-                        // iOS clamps programmatic scrolls to -contentInset.top, which leaves out the
-                        // automatic inset: the top (-inset.top) would end up under the header. The
-                        // offsets are bounded by clampScrollOffset instead.
-                        scrollToOverflowEnabled
-                        data={dataWithSelected}
-                        renderItem={renderItem}
-                        keyExtractor={keyExtractor}
-                        stickyHeaderIndices={stickyHeaderIndices}
-                        contentContainerStyle={[
-                            { paddingTop: listTopPadding, paddingBottom: safeArea.bottom + 128, maxWidth: layout.maxWidth },
-                            isEmpty && emptyContentStyle,
-                        ]}
-                        ListHeaderComponent={showsSearchRow ? <SessionsSearchField /> : undefined}
-                        ListEmptyComponent={EmptyComponent}
-                        // Not on iOS: a row the system's context menu lifts and flies back is taken
-                        // out as clipped, and stays blank for a second or two after the menu closes.
-                        removeClippedSubviews={Platform.OS !== 'ios'}
-                        onLayout={event => {
-                            viewportHeightRef.current = event.nativeEvent.layout.height;
-                        }}
-                        onContentSizeChange={(_width, height) => {
-                            contentHeightRef.current = height;
-                        }}
-                        onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
-                            scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
-                        }}
-                        scrollEventThrottle={Platform.OS === 'ios' ? 16 : 64}
-                        onScrollToIndexFailed={({ index, averageItemLength }) => {
-                            listRef.current?.scrollToOffset({
-                                offset: Math.max(0, index * averageItemLength),
-                                animated: false,
-                            });
-                        }}
-                        refreshControl={
-                            <RefreshControl
-                                refreshing={refreshing}
-                                onRefresh={handleRefresh}
-                                tintColor={theme.colors.textSecondary}
-                            />
-                        }
-                    />
+                    {Platform.OS === 'web' ? (
+                        // On web, bypass react-native-web's FlatList/VirtualizedList/ScrollViewBase:
+                        // `dataWithSelected` only holds a handful of top-level blocks so FlatList
+                        // never virtualized individual rows, yet VirtualizedList unconditionally
+                        // attached bound scroll listeners, ResizeObservers, and nested CellRenderer
+                        // `position: relative; z-index: 0` RenderLayers that choked WebKit scroll.
+                        <div
+                            key={activeTab}
+                            ref={webScrollerRef}
+                            data-sessions-scroller="true"
+                            style={{
+                                flex: 1,
+                                minHeight: 0,
+                                overflowY: 'auto',
+                                overflowX: 'hidden',
+                                display: 'flex',
+                                flexDirection: 'column',
+                            }}
+                        >
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    paddingTop: listTopPadding,
+                                    paddingBottom: safeArea.bottom + 128,
+                                    maxWidth: layout.maxWidth,
+                                    width: '100%',
+                                    ...(isEmpty ? { flexGrow: 1 } : null),
+                                }}
+                            >
+                                {isEmpty ? (
+                                    <EmptyComponent />
+                                ) : (
+                                    (dataWithSelected ?? []).map((item, index) => {
+                                        const key = keyExtractor(item, index);
+                                        const element = renderItem({ item, index });
+                                        if (groupByMachine && item.type === 'machine-header') {
+                                            return (
+                                                <div key={key} data-sr-sticky="true" style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+                                                    {element}
+                                                </div>
+                                            );
+                                        }
+                                        return <React.Fragment key={key}>{element}</React.Fragment>;
+                                    })
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        <FlatList
+                            // A different machine or sharing view starts from its top. Remounting rather than
+                            // scrolling to offset 0: on iOS the top of the list sits at minus the header inset
+                            // the system adds, so offset 0 would leave it scrolled under the header.
+                            key={activeTab}
+                            ref={listRef}
+                            contentInsetAdjustmentBehavior={Platform.OS === 'ios' ? 'automatic' : undefined}
+                            // iOS clamps programmatic scrolls to -contentInset.top, which leaves out the
+                            // automatic inset: the top (-inset.top) would end up under the header. The
+                            // offsets are bounded by clampScrollOffset instead.
+                            scrollToOverflowEnabled
+                            data={dataWithSelected}
+                            renderItem={renderItem}
+                            keyExtractor={keyExtractor}
+                            stickyHeaderIndices={stickyHeaderIndices}
+                            contentContainerStyle={[
+                                { paddingTop: listTopPadding, paddingBottom: safeArea.bottom + 128, maxWidth: layout.maxWidth },
+                                isEmpty && emptyContentStyle,
+                            ]}
+                            ListHeaderComponent={showsSearchRow ? <SessionsSearchField /> : undefined}
+                            ListEmptyComponent={EmptyComponent}
+                            // Not on iOS: a row the system's context menu lifts and flies back is taken
+                            // out as clipped, and stays blank for a second or two after the menu closes.
+                            removeClippedSubviews={Platform.OS !== 'ios'}
+                            onLayout={event => {
+                                viewportHeightRef.current = event.nativeEvent.layout.height;
+                            }}
+                            onContentSizeChange={(_width, height) => {
+                                contentHeightRef.current = height;
+                            }}
+                            onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+                                scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+                            }}
+                            scrollEventThrottle={Platform.OS === 'ios' ? 16 : 64}
+                            onScrollToIndexFailed={({ index, averageItemLength }) => {
+                                listRef.current?.scrollToOffset({
+                                    offset: Math.max(0, index * averageItemLength),
+                                    animated: false,
+                                });
+                            }}
+                            refreshControl={
+                                <RefreshControl
+                                    refreshing={refreshing}
+                                    onRefresh={handleRefresh}
+                                    tintColor={theme.colors.textSecondary}
+                                />
+                            }
+                        />
+                    )}
                 </SessionProjectLabelsContext.Provider>
             </View>
         </View>
@@ -1499,10 +1566,15 @@ const SessionItem = React.memo(({ session, selected, isFirst, isLast, isSingle, 
                 unmarked row costs nothing and nothing shifts. See SessionMarkerBar. */}
             <SessionMarkerBar sessionId={session.id} />
             {!compactSessionView && (
-                <View style={styles.avatarContainer}>
+                <View
+                    style={styles.avatarContainer}
+                    {...((hasDraft || showMutedIndicator || hasPendingScheduledTask || hasScheduled || forking)
+                        ? ({ dataSet: { srRel: 'true' } } as any)
+                        : null)}
+                >
                     <Avatar id={avatarId} size={48} monochrome={!sessionStatus.isConnected} flavor={session.metadata?.flavor || 'claude'} sessionIcon={session.metadata?.sessionIcon} />
                     {(hasDraft || showMutedIndicator || hasPendingScheduledTask || hasScheduled || forking) && (
-                        <View style={styles.avatarBadges}>
+                        <View style={styles.avatarBadges} {...({ dataSet: { srAbs: 'true' } } as any)}>
                             {hasDraft && (
                                 <View style={styles.draftIconContainer}>
                                     <EditSquareIcon

@@ -34,6 +34,12 @@ function makeScope(overrides: Partial<SessionListScope> = {}): SessionListScope 
         activeSessions: [],
         disconnectedSessions: [],
         groups: [],
+        subsessionTree: {
+            rootSessions: [],
+            childrenByParentId: new Map(),
+            nestedIds: new Set(),
+            rootBySessionId: new Map(),
+        },
         hasOnlineMachine: false,
         sharedSessions: [],
         sharedByMeSessions: [],

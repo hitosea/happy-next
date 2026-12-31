@@ -115,6 +115,7 @@ export function SessionMarkerBar({ sessionId, style }: { sessionId: string; styl
     return (
         <View
             pointerEvents="none"
+            {...({ dataSet: { srMarkerBar: 'true' } } as any)}
             style={[styles.markerBar, style, { backgroundColor: SESSION_MARKER_COLOR_VALUES[color] }]}
         />
     );

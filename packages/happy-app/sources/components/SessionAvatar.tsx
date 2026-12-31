@@ -122,11 +122,11 @@ export const SessionAgentCircleIcon = React.memo(({
     const needsRelative = Boolean(resolvedSessionIcon || (showStatusDot && statusDotColor));
     return (
         <View
-            {...(!needsRelative ? ({ dataSet: { srStatic: 'true' } } as any) : null)}
+            {...(needsRelative ? ({ dataSet: { srRel: 'true' } } as any) : ({ dataSet: { srStatic: 'true' } } as any))}
             style={{ width: size, height: size, position: needsRelative ? 'relative' : undefined }}
         >
             <View
-                {...({ dataSet: { srStatic: 'true' } } as any)}
+                {...({ dataSet: { srStatic: 'true', srAvatar: 'true' } } as any)}
                 style={{
                     width: size,
                     height: size,
@@ -154,6 +154,7 @@ export const SessionAgentCircleIcon = React.memo(({
             </View>
             {resolvedSessionIcon && (
                 <View
+                    {...({ dataSet: { srAbs: 'true' } } as any)}
                     style={{
                         position: 'absolute',
                         right: -2,
@@ -185,6 +186,7 @@ export const SessionAgentCircleIcon = React.memo(({
             )}
             {!resolvedSessionIcon && showStatusDot && statusDotColor && (
                 <View
+                    {...({ dataSet: { srAbs: 'true' } } as any)}
                     style={{
                         position: 'absolute',
                         right: -1,

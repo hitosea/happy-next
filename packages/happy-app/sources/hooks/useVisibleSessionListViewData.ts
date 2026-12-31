@@ -3,6 +3,11 @@ import { SessionListViewItem, storage, useSessionListViewData, useSharedSessions
 import { Session } from '@/sync/storageTypes';
 import { compareSessionsByLastMessage, sessionLastMessageAt } from '@/utils/sessionLastMessageAt';
 
+// Module-level 1-entry caches so the 5+ mounted components calling `useSessionListScope`
+// (`SidebarView`, `SidebarSearchRow`, `SessionsListWrapper`, `SessionsList`, `MainView`) share
+// a single derivation per store update instead of running the same O(N log N) work 5x.
+let visibleDataCache: { data: SessionListViewItem[] | null; result: SessionListViewItem[] | null } | null = null;
+
 // Returns only active sessions for the main "Active" tab
 export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
     const data = useSessionListViewData();
@@ -10,6 +15,9 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
     return React.useMemo(() => {
         if (!data) {
             return data;
+        }
+        if (visibleDataCache && visibleDataCache.data === data) {
+            return visibleDataCache.result;
         }
 
         const filtered: SessionListViewItem[] = [];
@@ -58,6 +66,7 @@ export function useVisibleSessionListViewData(): SessionListViewItem[] | null {
             }
         }
 
+        visibleDataCache = { data, result: filtered };
         return filtered;
     }, [data]);
 }
@@ -102,26 +111,22 @@ export function useInactiveSessionListViewData(): SessionListViewItem[] | null {
 function groupSessionsByDate(sessions: Session[]): SessionListViewItem[] {
     const listData: SessionListViewItem[] = [];
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const yesterdayMs = todayMs - 24 * 60 * 60 * 1000;
 
     let currentDateGroup: Session[] = [];
-    let currentDateString: string | null = null;
+    let currentDayKey = -1;
 
     const flushGroup = () => {
-        if (currentDateGroup.length === 0 || !currentDateString) return;
-
-        const groupDate = new Date(currentDateString);
-        const sessionDateOnly = new Date(groupDate.getFullYear(), groupDate.getMonth(), groupDate.getDate());
+        if (currentDateGroup.length === 0 || currentDayKey < 0) return;
 
         let headerTitle: string;
-        if (sessionDateOnly.getTime() === today.getTime()) {
+        if (currentDayKey === todayMs) {
             headerTitle = 'Today';
-        } else if (sessionDateOnly.getTime() === yesterday.getTime()) {
+        } else if (currentDayKey === yesterdayMs) {
             headerTitle = 'Yesterday';
         } else {
-            const diffTime = today.getTime() - sessionDateOnly.getTime();
-            const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+            const diffDays = Math.floor((todayMs - currentDayKey) / (1000 * 60 * 60 * 24));
             headerTitle = `${diffDays} days ago`;
         }
 
@@ -133,11 +138,11 @@ function groupSessionsByDate(sessions: Session[]): SessionListViewItem[] {
 
     for (const session of sessions) {
         const sessionDate = new Date(sessionLastMessageAt(session));
-        const dateString = sessionDate.toDateString();
+        const dayKey = new Date(sessionDate.getFullYear(), sessionDate.getMonth(), sessionDate.getDate()).getTime();
 
-        if (currentDateString !== dateString) {
+        if (currentDayKey !== dayKey) {
             flushGroup();
-            currentDateString = dateString;
+            currentDayKey = dayKey;
             currentDateGroup = [session];
         } else {
             currentDateGroup.push(session);
@@ -148,6 +153,8 @@ function groupSessionsByDate(sessions: Session[]): SessionListViewItem[] {
     return listData;
 }
 
+let sharedViewDataCache: { sessions: Session[]; result: SessionListViewItem[] } | null = null;
+
 export function useSharedSessionListViewData(): SessionListViewItem[] | null {
     const sessions = useSharedSessions();
     const isReady = storage((state) => state.sessionListViewData !== null);
@@ -157,8 +164,14 @@ export function useSharedSessionListViewData(): SessionListViewItem[] | null {
             return null;
         }
 
+        if (sharedViewDataCache && sharedViewDataCache.sessions === sessions) {
+            return sharedViewDataCache.result;
+        }
+
         if (sessions.length === 0) {
-            return [];
+            const empty: SessionListViewItem[] = [];
+            sharedViewDataCache = { sessions, result: empty };
+            return empty;
         }
 
         const activeSessions: Session[] = [];
@@ -183,9 +196,12 @@ export function useSharedSessionListViewData(): SessionListViewItem[] | null {
 
         listData.push(...groupSessionsByDate(inactiveSessions));
 
+        sharedViewDataCache = { sessions, result: listData };
         return listData;
     }, [sessions, isReady]);
 }
+
+let sharedByMeViewDataCache: { sessions: Session[]; result: SessionListViewItem[] } | null = null;
 
 // Returns list view data for sessions the current user has shared with others (isShared === true)
 export function useSharedByMeSessionListViewData(): SessionListViewItem[] | null {
@@ -197,8 +213,14 @@ export function useSharedByMeSessionListViewData(): SessionListViewItem[] | null
             return null;
         }
 
+        if (sharedByMeViewDataCache && sharedByMeViewDataCache.sessions === sharedByMe) {
+            return sharedByMeViewDataCache.result;
+        }
+
         if (sharedByMe.length === 0) {
-            return [];
+            const empty: SessionListViewItem[] = [];
+            sharedByMeViewDataCache = { sessions: sharedByMe, result: empty };
+            return empty;
         }
 
         const activeSessions: Session[] = [];
@@ -223,6 +245,7 @@ export function useSharedByMeSessionListViewData(): SessionListViewItem[] | null
 
         listData.push(...groupSessionsByDate(inactiveSessions));
 
+        sharedByMeViewDataCache = { sessions: sharedByMe, result: listData };
         return listData;
     }, [sharedByMe, isReady]);
 }
