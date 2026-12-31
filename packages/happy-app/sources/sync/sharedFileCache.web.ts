@@ -5,7 +5,10 @@
  */
 
 const MAX_CACHE_BYTES = 300 * 1024 * 1024;
-const MAX_LIVE_OBJECT_URLS = 150;
+// Keep decoded Blob URLs bounded so long-lived desktop WebKit sessions don't pin hundreds of
+// image backing stores in RAM/VRAM (`owned unmapped (graphics)`); evicted entries still reload
+// immediately from the 300 MB IndexedDB store above.
+const MAX_LIVE_OBJECT_URLS = 40;
 const STORE = 'files';
 
 type Entry = { key: string; blob: Blob; size: number; usedAt: number };

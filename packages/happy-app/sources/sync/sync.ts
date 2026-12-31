@@ -259,7 +259,8 @@ type SessionMessagesResponse = {
  */
 export const sessionLastViewedAt = loadSessionLastViewedAt();
 const SESSIONS_CACHE_SAVE_DEBOUNCE_MS = 1_000;
-const SESSIONS_CACHE_SAVE_MIN_INTERVAL_MS = 30_000;
+const SESSIONS_CACHE_SAVE_MIN_INTERVAL_MS = Platform.OS === 'web' ? 60_000 : 30_000;
+const SESSIONS_CACHE_SCROLL_DEFER_MS = 1_500;
 const SESSION_LAST_VIEWED_SAVE_DEBOUNCE_MS = 1_500;
 let sessionLastViewedSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let sessionLastViewedSaveDirty = false;
@@ -394,11 +395,14 @@ class Sync {
     // valid. Only read-only consumers (the minimap scan and the search index) take from this
     // cache: the batch fetch path keeps its own copies because the reducer mutates them.
     private normalizedMessageCache = new Map<string, NormalizedMessage | null>();
-    private static readonly NORMALIZED_CACHE_MAX = 2000;
+    private static readonly NORMALIZED_CACHE_MAX = Platform.OS === 'web' ? 1000 : 2000;
     /** Decrypted local message text used by Command+K search. Invalidated whenever cached rows change. */
     private cachedMessageSearchIndex = new Map<string, { signature: string; entries: CachedMessageSearchEntry[] }>();
-    private static readonly MAX_CACHED_MESSAGE_SEARCH_SESSIONS = 15;
-    private static readonly MAX_IN_MEMORY_SESSION_MESSAGES = 10;
+    private static readonly MAX_CACHED_MESSAGE_SEARCH_SESSIONS = Platform.OS === 'web' ? 8 : 15;
+    // On desktop Web/WKWebView, IndexedDB restores messages in milliseconds; keeping at most 4
+    // sessions in RAM (vs 10 on mobile) prevents 1+ GB JSC heap buildup and critical WebKit
+    // synchronous memory pressure sweeps after hours of switching across long sessions.
+    private static readonly MAX_IN_MEMORY_SESSION_MESSAGES = Platform.OS === 'web' ? 4 : 10;
     private static readonly WEB_FOREGROUND_REFRESH_MIN_AWAY_MS = 15_000;
     private lastBackgroundedAt: number | null = null;
     /** Per-session last-known seq for v3 incremental fetch */
@@ -7033,6 +7037,32 @@ class Sync {
         this.scheduleSessionsCacheSave();
     }
 
+    private isWebListActivelyScrolling(): boolean {
+        if (Platform.OS !== 'web' || typeof document === 'undefined') return false;
+        return Boolean(
+            document.querySelector('[data-sessions-scrolling="true"], [data-chat-scrolling="true"]')
+        );
+    }
+
+    private runSessionsCacheSave = () => {
+        if (!this.serverID) return;
+        if (this.isWebListActivelyScrolling()) {
+            this.sessionsCacheSaveTimer = setTimeout(() => {
+                this.sessionsCacheSaveTimer = null;
+                this.runSessionsCacheSave();
+            }, SESSIONS_CACHE_SCROLL_DEFER_MS);
+            return;
+        }
+        const state = storage.getState();
+        saveSessionsCache(this.serverID, {
+            lastSessionsCursorMs: this.lastSessionsCursorMs,
+            sessions: state.sessions,
+            sharedSessions: state.sharedSessions,
+            sessionDataKeys: Object.fromEntries(this.encryptedSessionDataKeys),
+        });
+        this.lastSessionsCacheSaveAt = Date.now();
+    }
+
     private scheduleSessionsCacheSave = () => {
         if (!this.serverID) return;
         if (this.sessionsCacheSaveTimer) {
@@ -7047,14 +7077,13 @@ class Sync {
             );
         this.sessionsCacheSaveTimer = setTimeout(() => {
             this.sessionsCacheSaveTimer = null;
-            const state = storage.getState();
-            saveSessionsCache(this.serverID, {
-                lastSessionsCursorMs: this.lastSessionsCursorMs,
-                sessions: state.sessions,
-                sharedSessions: state.sharedSessions,
-                sessionDataKeys: Object.fromEntries(this.encryptedSessionDataKeys),
-            });
-            this.lastSessionsCacheSaveAt = Date.now();
+            if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+                (window as any).requestIdleCallback(() => {
+                    this.runSessionsCacheSave();
+                }, { timeout: 5_000 });
+                return;
+            }
+            this.runSessionsCacheSave();
         }, delay);
     }
 

@@ -64,5 +64,17 @@ export function ensureChatListWebStyles() {
         '[data-md-table-block="true"]:hover [data-md-table-btn="true"]:hover { opacity: 1 !important; }',
         '[data-chat-scrolling="true"] [data-md-table-block="true"]:hover [data-md-table-actions="true"] { visibility: hidden !important; pointer-events: none !important; }',
         '[data-chat-scrolling="true"] [data-md-table-btn="true"], [data-chat-scrolling="true"] [data-md-code-copy="true"] { transition: none !important; }',
+        // Pause infinite transform/opacity GPU animations (TextShimmer & StatusDot) inside the
+        // chat pane during active scroll so WebKit skips `computeAnimationExtent` overlap walks.
+        '[data-chat-scrolling="true"] [data-status-dot="true"] { transition: none !important; }',
+        '[data-chat-scrolling="true"] [data-status-dot-pulse="true"] { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; transition: none !important; }',
+        '[data-chat-scrolling="true"] .happy-text-shimmer-window, [data-chat-scrolling="true"] .happy-text-shimmer-highlight { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; }',
+        // GPU overlay scrollbar on the right edge of ChatList (replaces the second native
+        // overflow-y proxy scroller whose per-frame `scrollTop` writes forced WebKit to run a
+        // second full-document `RenderLayerCompositor::computeCompositingRequirements` pass).
+        '[data-chat-scrollbar="true"] { position: absolute; top: 0; right: 0; bottom: 0; width: 12px; z-index: 1; user-select: none; -webkit-user-select: none; touch-action: none; contain: strict; }',
+        '[data-chat-scrollbar-thumb="true"] { position: absolute; top: 0; right: 2px; width: 6px; border-radius: 999px; will-change: transform; opacity: 0; transition: opacity 0.22s ease, width 0.12s ease, background-color 0.12s ease; cursor: default; }',
+        '[data-chat-scrollbar="true"][data-visible="true"] [data-chat-scrollbar-thumb="true"], [data-chat-scrollbar="true"]:hover [data-chat-scrollbar-thumb="true"], [data-chat-scrollbar="true"][data-dragging="true"] [data-chat-scrollbar-thumb="true"] { opacity: 1; }',
+        '[data-chat-scrollbar="true"]:hover [data-chat-scrollbar-thumb="true"], [data-chat-scrollbar="true"][data-dragging="true"] [data-chat-scrollbar-thumb="true"] { width: 8px; }',
     ].join('\n');
 }

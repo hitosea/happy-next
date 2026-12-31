@@ -30,14 +30,33 @@ const SESSIONS_CACHE_VERSION = 2;
 const TEMP_TEXT_PREFIX = 'temp_text_';
 const TEMP_TEXT_MAX_AGE_MS = 10 * 60 * 1000;
 const TEMP_TEXT_MAX_ENTRIES = 3;
-const savedSessionsCacheContent = new Map<string, string>();
+const savedSessionsCacheDigest = new Map<string, string>();
 const sessionsCacheWriteGenerations = new Map<string, number>();
 let persistenceGeneration = 0;
 const LEGACY_GITHUB_DATA_CACHE_KEY = 'github-data-cache-v1';
 
 onMmkvKeyEvicted((evictedKey) => {
-    savedSessionsCacheContent.delete(evictedKey);
+    savedSessionsCacheDigest.delete(evictedKey);
 });
+
+/**
+ * Computes a tiny deterministic dual-FNV-1a fingerprint (`len:h1:h2`) over a serialized
+ * sessions-cache string so we can detect durable changes without retaining a ~10 MB JSON
+ * string permanently in RAM.
+ */
+function digestSerializedContent(serialized: string): string {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    const len = serialized.length;
+    for (let i = 0; i < len; i++) {
+        const code = serialized.charCodeAt(i);
+        h1 ^= code;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= (code + (i & 0xff));
+        h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return `${len}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
 
 function bumpSessionsCacheGeneration(key: string): number {
     const next = (sessionsCacheWriteGenerations.get(key) ?? 0) + 1;
@@ -806,7 +825,7 @@ export async function loadSessionsCache(accountKey: string): Promise<SessionsCac
     const key = sessionsCacheKey(accountKey);
     const startPersistGen = persistenceGeneration;
     const startWriteGen = sessionsCacheWriteGenerations.get(key) ?? 0;
-    savedSessionsCacheContent.delete(key);
+    savedSessionsCacheDigest.delete(key);
 
     let raw: string | undefined;
     let cameFromLegacyMmkv = false;
@@ -854,11 +873,11 @@ export async function loadSessionsCache(accountKey: string): Promise<SessionsCac
             persistenceGeneration === startPersistGen
             && (sessionsCacheWriteGenerations.get(key) ?? 0) === startWriteGen
         ) {
-            savedSessionsCacheContent.set(key, serializeSessionsCacheContent({
+            savedSessionsCacheDigest.set(key, digestSerializedContent(serializeSessionsCacheContent({
                 sessions: payload.sessions,
                 sharedSessions: payload.sharedSessions,
                 sessionDataKeys: payload.sessionDataKeys,
-            }));
+            })));
         }
         return payload;
     } catch (e) {
@@ -875,28 +894,29 @@ export function saveSessionsCache(accountKey: string, data: {
     sessionDataKeys: Record<string, string | null>;
 }): void {
     const key = sessionsCacheKey(accountKey);
-    const sessions = Object.fromEntries(
-        Object.entries(data.sessions).map(([id, session]) => [id, stripVolatileSessionFields(session)])
-    );
-    const sharedSessions = Object.fromEntries(
-        Object.entries(data.sharedSessions).map(([id, session]) => [id, stripVolatileSessionFields(session)])
-    );
-    const content = {
-        lastSessionsCursorMs: data.lastSessionsCursorMs,
+    const sessions: Record<string, Session> = {};
+    for (const id in data.sessions) {
+        sessions[id] = stripVolatileSessionFields(data.sessions[id]);
+    }
+    const sharedSessions: Record<string, Session> = {};
+    for (const id in data.sharedSessions) {
+        sharedSessions[id] = stripVolatileSessionFields(data.sharedSessions[id]);
+    }
+
+    // Serialize durable content ONCE (previously `JSON.stringify` ran twice over ~10 MB of
+    // sessions and pinned the full 10 MB string in RAM). Reuse `serializedContent` directly
+    // to construct the versioned payload envelope.
+    const serializedContent = serializeSessionsCacheContent({
         sessions,
         sharedSessions,
         sessionDataKeys: data.sessionDataKeys,
-    };
-    const serializedContent = serializeSessionsCacheContent({ sessions, sharedSessions, sessionDataKeys: data.sessionDataKeys });
-    if (savedSessionsCacheContent.get(key) === serializedContent) {
+    });
+    const digest = digestSerializedContent(serializedContent);
+    if (savedSessionsCacheDigest.get(key) === digest) {
         return;
     }
 
-    const serializedPayload = JSON.stringify({
-        version: SESSIONS_CACHE_VERSION,
-        savedAt: Date.now(),
-        ...content,
-    } satisfies SessionsCachePayload);
+    const serializedPayload = `{"version":${SESSIONS_CACHE_VERSION},"savedAt":${Date.now()},"lastSessionsCursorMs":${data.lastSessionsCursorMs},${serializedContent.slice(1)}`;
 
     bumpSessionsCacheGeneration(key);
 
@@ -904,10 +924,10 @@ export function saveSessionsCache(accountKey: string, data: {
         if (readLegacyMmkv(key) !== undefined) {
             safeMmkvDelete(mmkv, key);
         }
-        savedSessionsCacheContent.set(key, serializedContent);
+        savedSessionsCacheDigest.set(key, digest);
         void setWebCacheItem(key, serializedPayload).then((ok) => {
-            if (!ok && savedSessionsCacheContent.get(key) === serializedContent) {
-                savedSessionsCacheContent.delete(key);
+            if (!ok && savedSessionsCacheDigest.get(key) === digest) {
+                savedSessionsCacheDigest.delete(key);
             }
         });
         return;
@@ -915,10 +935,10 @@ export function saveSessionsCache(accountKey: string, data: {
 
     const persisted = safeMmkvSet(mmkv, key, serializedPayload, { evictSessionsCache: false });
     if (persisted) {
-        savedSessionsCacheContent.set(key, serializedContent);
+        savedSessionsCacheDigest.set(key, digest);
     } else {
         // Avoid keeping an older cache whose cursor lags behind server state
-        savedSessionsCacheContent.delete(key);
+        savedSessionsCacheDigest.delete(key);
         safeMmkvDelete(mmkv, key);
     }
 }
@@ -926,13 +946,13 @@ export function saveSessionsCache(accountKey: string, data: {
 export function clearSessionsCache(accountKey: string): void {
     const key = sessionsCacheKey(accountKey);
     bumpSessionsCacheGeneration(key);
-    savedSessionsCacheContent.delete(key);
+    savedSessionsCacheDigest.delete(key);
     deleteCacheValue(key);
 }
 
 export async function clearPersistence(): Promise<void> {
     persistenceGeneration += 1;
-    savedSessionsCacheContent.clear();
+    savedSessionsCacheDigest.clear();
     sessionsCacheWriteGenerations.clear();
     try {
         mmkv.clearAll();

@@ -2,7 +2,7 @@ import React from 'react';
 import { Keyboard, View, Text, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Typography } from '@/constants/Typography';
 import { useShallow } from 'zustand/react/shallow';
-import { useAllMachines, storage, useLocalSetting, useScheduledTask, useSession, useSessionModeLastUsed, useSetting } from '@/sync/storage';
+import { useAllMachines, storage, selectSessionsData, useLocalSetting, useScheduledTask, useSession, useSessionModeLastUsed, useSetting } from '@/sync/storage';
 import { Switch } from '@/components/Switch';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
@@ -298,7 +298,7 @@ function NewSessionWizard() {
     // page, and the input under it, on every update of any session.
     const dooTaskProjectRecentConfig = storage(useShallow((state) => getRecentDooTaskProjectConfig(
         dooTaskProjectId,
-        state.isDataReady ? state.sessionsData : null,
+        selectSessionsData(state),
         machineIds,
     )));
 

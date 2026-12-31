@@ -28,9 +28,7 @@ import { useFoldAnimation, type FoldFrame } from '@/hooks/useFoldAnimation';
 import { isSessionBusy } from '@/utils/sessionUtils';
 import { layout as appLayout } from './layout';
 import { createScrollButtonVisibilityController } from './scrollButtonVisibilityController';
-import { createProxyScrollIntent } from './proxyScrollIntent';
 import { createScrollDistanceController } from './scrollDistanceController';
-import { proxyStripWidthPx } from './proxyScrollbarWidth';
 import { CHAT_SCROLLBAR_HIDE_CLASS, ensureChatListWebStyles } from './chatListWebStyles';
 import { t } from '@/text';
 import type { SessionFindListController } from '@/utils/sessionFindTypes';
@@ -233,16 +231,14 @@ const RESTORE_TOLERANCE_PX = 24;
 // Start loading the next older page when the viewport gets this close to the
 // visual top of the loaded content.
 const LOAD_MORE_DISTANCE_PX = 800;
-// Scrolling counts as in-flight until both input and scroll events have been
-// quiet this long (the proxy scrollbar's intent tracker).
-const GESTURE_QUIET_MS = 160;
-// A proxy scroll event this close (time and px) to our own last write is the
-// echo of that write, not the user dragging the proxy's scrollbar.
-const SELF_ECHO_WINDOW_MS = 120;
 // Re-check the load-more trigger this often after a load completes — a load
 // with no (or not-yet-visible) progress otherwise strands a motionless
 // viewport with nothing left to re-fire the trigger.
 const LOAD_MORE_RETRY_MS = 300;
+/** How long the overlay scrollbar thumb stays visible after scrolling settles. */
+const SCROLLBAR_FADE_IDLE_MS = 900;
+const SCROLLBAR_TRACK_PAD_PX = 4;
+const SCROLLBAR_MIN_THUMB_PX = 32;
 /** How close a jump's scroll write has to land to count as taken. */
 const JUMP_LAND_TOLERANCE_PX = 1;
 /** How many commits a jump may be repositioned on before it gives up. */
@@ -368,28 +364,9 @@ const scrollerStyle = {
     // on smooth scrolling.
     scrollBehavior: 'auto',
     // The native bar would render the canvas's top slack as phantom scroll
-    // range; the PROXY scrollbar next to the scroller shows the honest loaded
-    // height instead (see the proxy-scrollbar section).
+    // range; the GPU overlay scrollbar next to the scroller shows the honest
+    // loaded height instead without triggering a second native scroll pass.
     scrollbarWidth: 'none',
-} as React.CSSProperties;
-
-// The proxy scrollbar: a narrow native scroller overlaying the right edge
-// whose only child is an invisible ghost sized to the HONEST loaded content
-// height (header inset + model total + footer — no canvas slack). Its native
-// scrollbar is the one the user sees; positions sync both ways in
-// content-space, so canvas slack and the frozen bottom offset never distort
-// the thumb. Proxy drags also route through our coordinate math instead of
-// letting the engine steer a scroller whose range includes phantom space.
-const proxyScrollerStyle = {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    overflowY: 'auto',
-    overflowX: 'hidden',
-    overscrollBehavior: 'contain',
-    scrollBehavior: 'auto',
-    zIndex: 1,
 } as React.CSSProperties;
 
 const contentColumnStyle = {
@@ -1255,91 +1232,117 @@ const ChatListInternal = React.memo((props: {
         glide.frame = window.requestAnimationFrame(step);
     };
 
-    // ---- Proxy scrollbar (see proxyScrollerStyle) ----
+    // ---- GPU overlay scrollbar (zero scrollTop writes, honest loaded height) ----
 
     const headerInsetRef = useRef(headerInsetPx);
     headerInsetRef.current = headerInsetPx;
     const proxyElRef = useRef<HTMLDivElement | null>(null);
-    const proxyGhostElRef = useRef<HTMLDivElement | null>(null);
-    const proxyGhostHeightRef = useRef(-1);
-    // While the user holds the proxy (thumb drag), the proxy owns the
-    // position and its ghost height is frozen — release resyncs.
+    const proxyThumbElRef = useRef<HTMLDivElement | null>(null);
+    const proxyThumbHeightRef = useRef(-1);
+    const proxyHonestHeightRef = useRef(0);
+    const proxyFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // While the user drags the thumb, drag coordinates own the position.
     const proxyDraggingRef = useRef(false);
-    const proxyScrollIntentRef = useRef(createProxyScrollIntent(GESTURE_QUIET_MS));
-    const proxySelfWriteRef = useRef<{ topPx: number; atMs: number } | null>(null);
+    const proxyDragStateRef = useRef<{
+        pointerId: number;
+        startClientY: number;
+        startTopPx: number;
+        maxTopPx: number;
+        usableTrackPx: number;
+    } | null>(null);
 
-    // Real → proxy: mirror the content-space position onto the proxy's
-    // native scrollbar. Proxy scrollTop 0 = content top, max = content bottom.
-    const syncProxyFromReal = () => {
-        const proxy = proxyElRef.current;
-        const ghost = proxyGhostElRef.current;
+    const flashOverlayScrollbar = () => {
+        const track = proxyElRef.current;
+        if (!track) return;
+        if (track.dataset.visible !== 'true') {
+            track.dataset.visible = 'true';
+        }
+        if (proxyFadeTimerRef.current !== null) {
+            clearTimeout(proxyFadeTimerRef.current);
+        }
+        proxyFadeTimerRef.current = setTimeout(() => {
+            proxyFadeTimerRef.current = null;
+            const currentTrack = proxyElRef.current;
+            if (currentTrack && !proxyDraggingRef.current) {
+                delete currentTrack.dataset.visible;
+            }
+        }, SCROLLBAR_FADE_IDLE_MS);
+    };
+
+    // Real → overlay thumb: map content-space position onto a GPU `translate3d`
+    // transform. Zero DOM `scrollTop` writes and zero layout invalidation.
+    const syncProxyFromReal = (revealThumb: boolean = false) => {
+        const track = proxyElRef.current;
+        const thumb = proxyThumbElRef.current;
         const scroller = scrollerElRef.current;
-        if (!proxy || !ghost || !scroller || proxyDraggingRef.current) return;
-        // Hidden (covered screen): both boxes read 0 — resynced on re-display.
-        if (proxy.clientHeight === 0) return;
+        if (!track || !thumb || !scroller) return;
+        const viewHeight = scroller.clientHeight;
+        // Hidden (covered screen): box reads 0 — resynced on re-display.
+        if (viewHeight === 0) return;
         const honestHeight = Math.max(0, Math.round(
             headerInsetRef.current + layoutRef.current.totalHeightPx + footerHeightRef.current,
         ));
-        if (proxyGhostHeightRef.current !== honestHeight) {
-            proxyGhostHeightRef.current = honestHeight;
-            ghost.style.height = `${honestHeight}px`;
+        proxyHonestHeightRef.current = honestHeight;
+        if (honestHeight <= viewHeight + 1) {
+            track.style.display = 'none';
+            return;
         }
-        const maxTop = Math.max(0, honestHeight - proxy.clientHeight);
-        const target = Math.max(0, Math.min(maxTop, maxTop - getRawDistance()));
-        if (Math.abs(proxy.scrollTop - target) > 1) {
-            proxy.scrollTop = target;
-            proxySelfWriteRef.current = { topPx: proxy.scrollTop, atMs: performance.now() };
+        if (track.style.display === 'none') {
+            track.style.display = '';
+        }
+        const trackHeight = Math.max(1, viewHeight - SCROLLBAR_TRACK_PAD_PX * 2);
+        const thumbHeight = Math.max(
+            SCROLLBAR_MIN_THUMB_PX,
+            Math.min(trackHeight, Math.round((viewHeight / honestHeight) * trackHeight)),
+        );
+        if (proxyThumbHeightRef.current !== thumbHeight) {
+            proxyThumbHeightRef.current = thumbHeight;
+            thumb.style.height = `${thumbHeight}px`;
+        }
+        const maxTop = Math.max(1, honestHeight - viewHeight);
+        const top = Math.max(0, Math.min(maxTop, maxTop - getRawDistance()));
+        const usableTrack = Math.max(1, trackHeight - thumbHeight);
+        const thumbY = SCROLLBAR_TRACK_PAD_PX + (top / maxTop) * usableTrack;
+        thumb.style.transform = `translate3d(0, ${thumbY.toFixed(1)}px, 0)`;
+        if (revealThumb) {
+            flashOverlayScrollbar();
         }
     };
     const syncProxyFromRealRef = useRef(syncProxyFromReal);
     syncProxyFromRealRef.current = syncProxyFromReal;
     const proxySyncRafRef = useRef<number | null>(null);
-    const scheduleProxySyncFromReal = () => {
+    const proxySyncRevealPendingRef = useRef(false);
+    const scheduleProxySyncFromReal = (revealThumb: boolean = false) => {
+        if (revealThumb) {
+            proxySyncRevealPendingRef.current = true;
+        }
         if (proxySyncRafRef.current != null) return;
         proxySyncRafRef.current = window.requestAnimationFrame(() => {
             proxySyncRafRef.current = null;
-            syncProxyFromRealRef.current();
+            const shouldReveal = proxySyncRevealPendingRef.current;
+            proxySyncRevealPendingRef.current = false;
+            syncProxyFromRealRef.current(shouldReveal);
         });
     };
     const scheduleProxySyncFromRealRef = useRef(scheduleProxySyncFromReal);
     scheduleProxySyncFromRealRef.current = scheduleProxySyncFromReal;
 
-    // Proxy → real: the user drags the proxy thumb, clicks its track or
-    // wheels over the strip. Both sides count the same distance from the same
-    // content bottom, so a position routes straight across.
-    const handleProxyScroll = () => {
-        const proxy = proxyElRef.current;
+    const applyOverlayTopPx = (nextTopPx: number) => {
         const scroller = scrollerElRef.current;
-        if (!proxy || !scroller) return;
-        // Hidden: a zeroed offset is box destruction, not a user drag. Just
-        // re-displayed: the proxy hasn't been resynced yet — its offset is
-        // engine noise until the re-show routine runs.
-        if (proxy.clientHeight === 0 || scroller.clientHeight === 0) return;
-        if (scrollerWasHiddenRef.current) return;
-        const top = proxy.scrollTop;
-        const selfWrite = proxySelfWriteRef.current;
-        if (selfWrite != null
-            && performance.now() - selfWrite.atMs < SELF_ECHO_WINDOW_MS
-            && Math.abs(top - selfWrite.topPx) <= 1) {
-            return;
-        }
-        if (!proxyScrollIntentRef.current.acceptScroll(performance.now())) {
-            // Safari can deliver an old proxy offset after a jump. The real
-            // list remains authoritative unless the user operated the proxy.
-            syncProxyFromRealRef.current();
-            return;
-        }
+        if (!scroller || scroller.clientHeight === 0 || scrollerWasHiddenRef.current) return;
+        const maxTop = Math.max(0, proxyHonestHeightRef.current - scroller.clientHeight);
+        const clampedTop = Math.max(0, Math.min(maxTop, nextTopPx));
+        const content = Math.max(0, maxTop - clampedTop);
         lastUserInputAtRef.current = performance.now();
         pendingRestoreRef.current = null;
         cancelScrollAnimation();
-        const maxTop = Math.max(0, proxyGhostHeightRef.current - proxy.clientHeight);
-        const content = Math.max(0, maxTop - top);
         setRawDistance(content);
         updateViewportRef.current(Math.abs(scroller.scrollTop), scroller.clientHeight);
         maybeLoadMoreRef.current();
+        syncProxyFromRealRef.current(true);
     };
-    const handleProxyScrollRef = useRef(handleProxyScroll);
-    handleProxyScrollRef.current = handleProxyScroll;
+    const applyOverlayTopPxRef = useRef(applyOverlayTopPx);
+    applyOverlayTopPxRef.current = applyOverlayTopPx;
 
     const detachProxyListenersRef = useRef<(() => void) | null>(null);
     const handleProxyEl = useCallback((el: HTMLDivElement | null) => {
@@ -1348,88 +1351,119 @@ const ChatListInternal = React.memo((props: {
         detachProxyListenersRef.current = null;
         proxyElRef.current = el;
         if (!el) return;
-        const onScroll = () => handleProxyScrollRef.current();
-        // Grabbing the proxy's scrollbar fires pointerdown with the proxy
-        // itself as the target (scrollbars belong to the element).
-        const onPointerDown = () => {
-            proxyScrollIntentRef.current.pointerDown(performance.now());
-            proxySelfWriteRef.current = null;
-            proxyDraggingRef.current = true;
-            lastUserInputAtRef.current = performance.now();
-            pendingRestoreRef.current = null;
-            cancelScrollAnimation();
+
+        const finishDrag = () => {
+            const drag = proxyDragStateRef.current;
+            proxyDragStateRef.current = null;
+            proxyDraggingRef.current = false;
+            delete el.dataset.dragging;
+            if (drag) {
+                try {
+                    if (el.hasPointerCapture?.(drag.pointerId)) {
+                        el.releasePointerCapture(drag.pointerId);
+                    }
+                } catch {
+                    // Ignore capture release errors on detached nodes.
+                }
+            }
+            flashOverlayScrollbar();
         };
+
+        const onPointerDown = (event: PointerEvent) => {
+            if (event.button !== 0) return;
+            const scroller = scrollerElRef.current;
+            const thumb = proxyThumbElRef.current;
+            if (!scroller || !thumb || scroller.clientHeight === 0) return;
+            event.preventDefault();
+            const viewHeight = scroller.clientHeight;
+            const honestHeight = proxyHonestHeightRef.current;
+            if (honestHeight <= viewHeight + 1) return;
+            const maxTop = Math.max(1, honestHeight - viewHeight);
+            const trackHeight = Math.max(1, viewHeight - SCROLLBAR_TRACK_PAD_PX * 2);
+            const thumbHeight = Math.max(
+                SCROLLBAR_MIN_THUMB_PX,
+                Math.min(trackHeight, Math.round((viewHeight / honestHeight) * trackHeight)),
+            );
+            const usableTrack = Math.max(1, trackHeight - thumbHeight);
+
+            const hitThumb = event.target === thumb;
+            let startTopPx: number;
+            if (hitThumb) {
+                startTopPx = Math.max(0, Math.min(maxTop, maxTop - getRawDistance()));
+            } else {
+                // Click on track: center thumb at pointer Y immediately, then allow dragging.
+                const rect = el.getBoundingClientRect();
+                const localY = event.clientY - rect.top - SCROLLBAR_TRACK_PAD_PX - thumbHeight / 2;
+                const ratio = Math.max(0, Math.min(1, localY / usableTrack));
+                startTopPx = ratio * maxTop;
+                applyOverlayTopPxRef.current(startTopPx);
+            }
+
+            proxyDraggingRef.current = true;
+            el.dataset.dragging = 'true';
+            el.dataset.visible = 'true';
+            proxyDragStateRef.current = {
+                pointerId: event.pointerId,
+                startClientY: event.clientY,
+                startTopPx,
+                maxTopPx: maxTop,
+                usableTrackPx: usableTrack,
+            };
+            try {
+                el.setPointerCapture?.(event.pointerId);
+            } catch {
+                // Fallback to window pointermove/pointerup listeners below.
+            }
+        };
+
+        const onPointerMove = (event: PointerEvent) => {
+            const drag = proxyDragStateRef.current;
+            if (!drag) return;
+            if (event.buttons === 0) {
+                finishDrag();
+                return;
+            }
+            const deltaY = event.clientY - drag.startClientY;
+            const nextTop = drag.startTopPx + (deltaY / drag.usableTrackPx) * drag.maxTopPx;
+            applyOverlayTopPxRef.current(nextTop);
+        };
+
         const onPointerUp = () => {
             if (!proxyDraggingRef.current) return;
-            proxyScrollIntentRef.current.pointerUp(performance.now());
-            handleProxyScrollRef.current();
-            proxyDraggingRef.current = false;
-            syncProxyFromRealRef.current();
+            finishDrag();
         };
-        // Releasing a native scrollbar thumb in Chrome and WebKit does not deliver
-        // pointerup to window; the next move with no buttons pressed (or a press
-        // elsewhere, or window blur) ends the stale drag without re-applying the
-        // proxy's frozen offset.
-        const finishStaleProxyDrag = (cancelIntent: boolean) => {
-            if (!proxyDraggingRef.current) return;
-            proxyDraggingRef.current = false;
-            if (cancelIntent) {
-                proxyScrollIntentRef.current.cancel();
-            } else {
-                proxyScrollIntentRef.current.pointerUp(performance.now());
-            }
-            syncProxyFromRealRef.current();
+
+        // Wheel over the thin 12px overlay strip forwards straight to the real scroller.
+        const onWheel = (event: WheelEvent) => {
+            const scroller = scrollerElRef.current;
+            if (!scroller || event.deltaY === 0) return;
+            scroller.scrollTop += event.deltaY;
         };
-        const onWindowPointerMove = (event: PointerEvent) => {
-            if (proxyDraggingRef.current && event.buttons === 0) {
-                finishStaleProxyDrag(false);
-            }
-        };
-        const onWindowPointerDown = (event: PointerEvent) => {
-            if (!proxyDraggingRef.current) return;
-            const target = event.target;
-            if (target instanceof Node ? !el.contains(target) : target !== el) {
-                finishStaleProxyDrag(true);
-            }
-        };
-        const onWindowBlur = () => {
-            finishStaleProxyDrag(true);
-        };
-        const onWheel = () => {
-            proxyScrollIntentRef.current.input(performance.now());
-            proxySelfWriteRef.current = null;
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (SCROLL_KEYS.has(event.key)) onWheel();
-        };
-        el.addEventListener('scroll', onScroll, { passive: true });
-        el.addEventListener('pointerdown', onPointerDown, { passive: true });
+
+        el.addEventListener('pointerdown', onPointerDown);
         el.addEventListener('wheel', onWheel, { passive: true });
-        el.addEventListener('keydown', onKeyDown);
+        window.addEventListener('pointermove', onPointerMove, { passive: true });
         window.addEventListener('pointerup', onPointerUp, { passive: true });
         window.addEventListener('pointercancel', onPointerUp, { passive: true });
-        window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
-        window.addEventListener('pointerdown', onWindowPointerDown, { capture: true, passive: true });
-        window.addEventListener('blur', onWindowBlur);
+        window.addEventListener('blur', onPointerUp);
         detachProxyListenersRef.current = () => {
-            el.removeEventListener('scroll', onScroll);
             el.removeEventListener('pointerdown', onPointerDown);
             el.removeEventListener('wheel', onWheel);
-            el.removeEventListener('keydown', onKeyDown);
-            proxyDraggingRef.current = false;
-            proxyScrollIntentRef.current.cancel();
+            window.removeEventListener('pointermove', onPointerMove);
             window.removeEventListener('pointerup', onPointerUp);
             window.removeEventListener('pointercancel', onPointerUp);
-            window.removeEventListener('pointermove', onWindowPointerMove);
-            window.removeEventListener('pointerdown', onWindowPointerDown, { capture: true });
-            window.removeEventListener('blur', onWindowBlur);
+            window.removeEventListener('blur', onPointerUp);
+            proxyDragStateRef.current = null;
+            proxyDraggingRef.current = false;
         };
+        syncProxyFromRealRef.current(false);
     }, []);
-    const handleProxyGhostEl = useCallback((el: HTMLDivElement | null) => {
-        proxyGhostElRef.current = el;
+
+    const handleProxyThumbEl = useCallback((el: HTMLDivElement | null) => {
+        proxyThumbElRef.current = el;
         if (el) {
-            proxyGhostHeightRef.current = -1;
-            syncProxyFromRealRef.current();
+            proxyThumbHeightRef.current = -1;
+            syncProxyFromRealRef.current(false);
         }
     }, []);
 
@@ -1855,7 +1889,7 @@ const ChatListInternal = React.memo((props: {
         updateSessionRestoreScroll(props.sessionId, raw, atBottom);
         updateViewportRef.current(Math.abs(scroller.scrollTop), scroller.clientHeight);
         maybeLoadMoreRef.current();
-        scheduleProxySyncFromRealRef.current();
+        scheduleProxySyncFromRealRef.current(moved);
     };
 
     const detachScrollerListenersRef = useRef<(() => void) | null>(null);
@@ -2137,7 +2171,8 @@ const ChatListInternal = React.memo((props: {
     const activeJumpTargetRef = useRef<MessageJumpTarget | null>(null);
     const jumpToMessageWithOptions = useCallback(async (target: MessageJumpTarget, options?: { silent?: boolean }): Promise<boolean> => {
         const silent = options?.silent === true;
-        proxyScrollIntentRef.current.cancel();
+        proxyDraggingRef.current = false;
+        proxyDragStateRef.current = null;
         activeJumpTargetRef.current = target;
         // A paging jump is already running — it will pick up the new target above. Keep the hint.
         if (isJumpingRef.current) return false;
@@ -2703,6 +2738,10 @@ const ChatListInternal = React.memo((props: {
             window.cancelAnimationFrame(proxySyncRafRef.current);
             proxySyncRafRef.current = null;
         }
+        if (proxyFadeTimerRef.current !== null) {
+            clearTimeout(proxyFadeTimerRef.current);
+            proxyFadeTimerRef.current = null;
+        }
         const scroller = scrollerElRef.current;
         const vp = viewportRef.current;
         const anchorKey = vp.keys[vp.renderedRange.startIndex] ?? null;
@@ -2747,7 +2786,7 @@ const ChatListInternal = React.memo((props: {
             setPendingJump(null);
         }
         proxyDraggingRef.current = false;
-        proxyScrollIntentRef.current.cancel();
+        proxyDragStateRef.current = null;
         cancelScrollAnimation();
         releaseCanvasHold();
         const start = Math.abs(scroller.scrollTop);
@@ -3058,11 +3097,19 @@ const ChatListInternal = React.memo((props: {
                 </div>
             )}
 
-            {/* Proxy scrollbar: shows the honest loaded height (no canvas
-                slack); the real scroller's native bar is hidden. */}
+            {/* GPU overlay scrollbar: shows the honest loaded height via a single
+                `translate3d` thumb without writing `scrollTop` on a second DOM scroller. */}
             {listedMessages.length > 0 && (
-                <div ref={handleProxyEl} style={{ ...proxyScrollerStyle, width: proxyStripWidthPx() }}>
-                    <div ref={handleProxyGhostEl} style={{ width: 1 }} />
+                <div ref={handleProxyEl} data-chat-scrollbar="true">
+                    <div
+                        ref={handleProxyThumbEl}
+                        data-chat-scrollbar-thumb="true"
+                        style={{
+                            backgroundColor: theme.dark
+                                ? 'rgba(255, 255, 255, 0.28)'
+                                : 'rgba(15, 23, 42, 0.28)',
+                        }}
+                    />
                 </div>
             )}
 

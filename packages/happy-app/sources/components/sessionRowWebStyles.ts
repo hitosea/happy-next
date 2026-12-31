@@ -74,11 +74,12 @@ export function ensureSessionListWebStyles(params: {
         // so the child `<img style="position: absolute; width: 100%; height: 100%">` sizes against
         // `[data-expoimage="true"]` rather than collapsing to 0x0.
         '[data-sessions-scroller="true"] [data-expoimage="true"], [data-sessions-scroller="true"] div:has(> canvas) { position: relative !important; }',
-        // Temporarily demote pulsing StatusDot GPU layers inside the sidebar during active scroll
-        // bursts AND disable the 200ms opacity transition so WebKit does not start a composited
-        // opacity transition on scroll start or trigger full-document `computeCompositingRequirements`.
+        // Temporarily demote pulsing StatusDot and TextShimmer GPU layers inside the sidebar
+        // during active scroll bursts so WebKit does not run `computeAnimationExtent` or full-tree
+        // `computeCompositingRequirements` on every scroll frame.
         '[data-sessions-scrolling="true"] [data-status-dot="true"] { transition: none !important; }',
         '[data-sessions-scrolling="true"] [data-status-dot-pulse="true"] { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; transition: none !important; }',
+        '[data-sessions-scrolling="true"] .happy-text-shimmer-window, [data-sessions-scrolling="true"] .happy-text-shimmer-highlight { animation: none !important; will-change: auto !important; transform: none !important; -webkit-transform: none !important; }',
         '[data-sr="row"], [data-sr="item"] { cursor: pointer; user-select: none; -webkit-user-select: none; }',
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sr="row"]:not([data-sr-selected="true"]):not([data-sr-marker]):hover, [data-sr="row"]:not([data-sr-selected="true"]):not([data-sr-marker]):active { background-color: ${params.rowHover} !important; }`,
         `[data-sessions-scroller="true"]:not([data-sessions-scrolling="true"]) [data-sr="item"]:not([data-sr-selected="true"]):hover, [data-sr="item"]:not([data-sr-selected="true"]):active { background-color: ${params.surfaceSelected} !important; }`,

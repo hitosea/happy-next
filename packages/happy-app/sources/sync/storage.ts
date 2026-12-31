@@ -983,66 +983,35 @@ export const storage = create<StorageState>()((set, get) => {
                 return state;
             }
 
-            // Legacy sessionsData - to be removed
-            // Machines are now integrated into sessionListViewData
-            let listData: SessionListItem[] | null = state.sessionsData;
             let sessionListViewData: SessionListViewItem[] | null = state.sessionListViewData;
             if (hasSessionChanges) {
-                // Build active set from all sessions (including existing ones)
-                const activeSet = new Set<string>();
-                Object.values(mergedSessions).forEach(session => {
-                    if (isSessionActive(session)) {
-                        activeSet.add(session.id);
-                    }
-                });
-
-                // Separate active and inactive sessions
-                const activeSessions: Session[] = [];
-                const inactiveSessions: Session[] = [];
-
-                // Process all sessions from merged set
-                Object.values(mergedSessions).forEach(session => {
-                    if (activeSet.has(session.id)) {
-                        activeSessions.push(session);
-                    } else {
-                        inactiveSessions.push(session);
-                    }
-                });
-
-                // Sort both arrays by creation date for stable ordering
-                activeSessions.sort((a, b) => b.createdAt - a.createdAt);
-                inactiveSessions.sort((a, b) => b.createdAt - a.createdAt);
-
-                // Build flat list data for FlashList
-                const nextListData: SessionListItem[] = [];
-
-                if (activeSessions.length > 0) {
-                    nextListData.push('online');
-                    nextListData.push(...activeSessions);
-                }
-
-                if (inactiveSessions.length > 0) {
-                    nextListData.push('offline');
-                    nextListData.push(...inactiveSessions);
-                }
-
-                listData = nextListData;
                 sessionListViewData = buildSessionListViewData(mergedSessions, state.sharedSessions);
-            }
 
-            // Update project manager with current sessions and machines
-            const machineMetadataMap = new Map<string, any>();
-            Object.values(state.machines).forEach(machine => {
-                if (machine.metadata) {
-                    machineMetadataMap.set(machine.id, machine.metadata);
+                // Incrementally sync only sessions whose project assignment (machineId/path)
+                // changed or that are newly added, avoiding an O(N) full-store rebuild + Set/Map
+                // allocations in `projectManager.updateSessions` on every websocket tick.
+                for (let i = 0; i < sessions.length; i++) {
+                    const id = sessions[i].id;
+                    const oldSession = state.sessions[id];
+                    const nextSession = mergedSessions[id];
+                    if (!nextSession) continue;
+                    const oldMachineId = oldSession?.metadata?.machineId;
+                    const nextMachineId = nextSession.metadata?.machineId;
+                    const oldPath = oldSession?.metadata?.path;
+                    const nextPath = nextSession.metadata?.path;
+                    if (!oldSession || oldMachineId !== nextMachineId || oldPath !== nextPath) {
+                        if (nextMachineId && nextPath) {
+                            projectManager.addSession(nextSession, state.machines[nextMachineId]?.metadata);
+                        } else if (oldSession) {
+                            projectManager.removeSession(id);
+                        }
+                    }
                 }
-            });
-            projectManager.updateSessions([...Object.values(mergedSessions), ...Object.values(state.sharedSessions)], machineMetadataMap);
+            }
 
             return {
                 ...state,
                 sessions: hasSessionChanges ? mergedSessions : state.sessions,
-                sessionsData: hasSessionChanges ? listData : state.sessionsData,  // Legacy - to be removed
                 sessionListViewData: hasSessionChanges ? sessionListViewData : state.sessionListViewData,
                 sessionMessages: hasSessionMessageChanges ? updatedSessionMessages : state.sessionMessages
             };
@@ -3087,8 +3056,49 @@ if (isWebCacheStoreAvailable()) {
     }).catch(() => { /* best effort */ });
 }
 
+let cachedLegacySessionsRef: Record<string, Session> | null = null;
+let cachedLegacySessionsData: SessionListItem[] = [];
+
+/**
+ * Lazily derives the legacy `['online', ...active, 'offline', ...inactive]` session list
+ * from `state.sessions` only when a consumer screen (e.g. `/new` or `/machine/[id]`) reads it,
+ * instead of eagerly re-sorting all 1k+ sessions inside `applySessions` on every websocket tick.
+ */
+export function selectSessionsData(state: Pick<StorageState, 'isDataReady' | 'sessions'>): SessionListItem[] | null {
+    if (!state.isDataReady) return null;
+    if (state.sessions === cachedLegacySessionsRef) {
+        return cachedLegacySessionsData;
+    }
+    const activeSessions: Session[] = [];
+    const inactiveSessions: Session[] = [];
+    for (const id in state.sessions) {
+        const session = state.sessions[id];
+        if (!session) continue;
+        if (isSessionActive(session)) {
+            activeSessions.push(session);
+        } else {
+            inactiveSessions.push(session);
+        }
+    }
+    activeSessions.sort((a, b) => b.createdAt - a.createdAt);
+    inactiveSessions.sort((a, b) => b.createdAt - a.createdAt);
+
+    const nextListData: SessionListItem[] = [];
+    if (activeSessions.length > 0) {
+        nextListData.push('online');
+        nextListData.push(...activeSessions);
+    }
+    if (inactiveSessions.length > 0) {
+        nextListData.push('offline');
+        nextListData.push(...inactiveSessions);
+    }
+    cachedLegacySessionsRef = state.sessions;
+    cachedLegacySessionsData = nextListData;
+    return nextListData;
+}
+
 export function useSessions() {
-    return storage(useShallow((state) => state.isDataReady ? state.sessionsData : null));
+    return storage(useShallow(selectSessionsData));
 }
 
 export function useSession(id: string): Session | null {
