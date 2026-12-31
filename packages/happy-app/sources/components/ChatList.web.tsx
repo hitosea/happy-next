@@ -1,3 +1,4 @@
+import { noteListScrolling } from '@/utils/listScrollActivity';
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSession, useSessionMessages, useProfile, useSetting, storage, useOrchestratorActiveRunIds } from "@/sync/storage";
@@ -946,6 +947,7 @@ const ChatListInternal = React.memo((props: {
         }
     }, []);
     const markChatScrolling = useCallback(() => {
+        noteListScrolling();
         const scroller = scrollerElRef.current;
         if (!scroller) return;
         chatScrollLastEventAtRef.current = performance.now();

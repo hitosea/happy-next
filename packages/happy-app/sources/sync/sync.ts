@@ -1,3 +1,4 @@
+import { cancelListScrollIdle, runWhenListScrollIdle } from '@/utils/listScrollActivity';
 import Constants from 'expo-constants';
 import { apiSocket } from '@/sync/apiSocket';
 import { AuthCredentials } from '@/auth/tokenStorage';
@@ -533,7 +534,9 @@ class Sync {
         if (this.backgroundMessageFlushTimer === null) {
             this.backgroundMessageFlushTimer = setTimeout(() => {
                 this.backgroundMessageFlushTimer = null;
-                this.flushBackgroundMessageSessionUpdates();
+                // Re-sorting the session list mid-scroll costs a big commit and moves rows under
+                // the reader; the batch keeps accumulating in place until the list settles.
+                runWhenListScrollIdle('background-session-updates', () => this.flushBackgroundMessageSessionUpdates());
             }, Sync.BACKGROUND_MESSAGE_FLUSH_MS);
         }
     }
@@ -681,7 +684,7 @@ class Sync {
             );
         }
         this.pushTokenSync = new InvalidateSync(registerPushToken);
-        this.activityAccumulator = new ActivityUpdateAccumulator(this.flushActivityUpdates.bind(this), 2000);
+        this.activityAccumulator = new ActivityUpdateAccumulator(this.flushActivityUpdatesWhenScrollIdle, 2000);
 
         // Web/desktop: an open session left unread while the window was unfocused or idle is read
         // the moment they are back at it.
@@ -5686,6 +5689,8 @@ class Sync {
         apiSocket.onReconnected(() => {
             log.log('🔌 Socket reconnected');
             this.activityAccumulator.reset();
+            cancelListScrollIdle('activity');
+            this.pendingScrollDeferredActivity = null;
             this.backgroundMessageSessionUpdates.clear();
             if (this.backgroundMessageFlushTimer !== null) {
                 clearTimeout(this.backgroundMessageFlushTimer);
@@ -6582,6 +6587,22 @@ class Sync {
         // contiguous WebSocket batch forced redundant HTTP fetchMessagesV3 + fetchPendingMessages
         // roundtrips and SQLite reads on every streaming chunk.
     }
+
+    // Activity batches that arrived while a long list was being scrolled (web). Each batch carries
+    // the latest full activity state per session, so merging by session keeps the newest one.
+    private pendingScrollDeferredActivity: Map<string, ApiEphemeralActivityUpdate> | null = null;
+    private flushActivityUpdatesWhenScrollIdle = (updates: Map<string, ApiEphemeralActivityUpdate>) => {
+        if (!this.pendingScrollDeferredActivity) {
+            this.pendingScrollDeferredActivity = new Map(updates);
+        } else {
+            for (const [sessionId, update] of updates) this.pendingScrollDeferredActivity.set(sessionId, update);
+        }
+        runWhenListScrollIdle('activity', () => {
+            const batch = this.pendingScrollDeferredActivity;
+            this.pendingScrollDeferredActivity = null;
+            if (batch && batch.size > 0) this.flushActivityUpdates(batch);
+        });
+    };
 
     private flushActivityUpdates = (updates: Map<string, ApiEphemeralActivityUpdate>) => {
         // log.log(`🔄 Flushing activity updates for ${updates.size} sessions - acquiring lock`);

@@ -1,3 +1,4 @@
+import { noteListScrolling } from '@/utils/listScrollActivity';
 import React from 'react';
 import { View, Pressable, FlatList, Platform, RefreshControl, NativeScrollEvent, NativeSyntheticEvent, Animated } from 'react-native';
 import { Text } from '@/components/StyledText';
@@ -1375,6 +1376,7 @@ export function SessionsList() {
             }, delay);
         };
         const markScrolling = () => {
+            noteListScrolling();
             lastEventAt = Date.now();
             if (!isScrolling) {
                 isScrolling = true;
