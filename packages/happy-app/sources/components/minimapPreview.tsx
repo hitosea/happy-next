@@ -21,6 +21,21 @@ const MAX_PREVIEW_CHARS = 180;
 const VIRTUALIZE_THRESHOLD_ROWS = 60;
 const VIRTUAL_OVERSCAN_ROWS = 20;
 const VIRTUAL_CHUNK_ROWS = 16;
+/**
+ * Longest auto-follow glide, in rows. The glide keeps both its start and end rows mounted, and the
+ * virtual window (overscan + chunk slack) only guarantees ~21 rows of extra coverage; longer jumps
+ * start the glide this many rows short of the target instead.
+ */
+const GLIDE_MAX_ROWS = 18;
+/** CSS equivalents of the cubic easings the old rAF glide used. */
+const GLIDE_EASE_OUT = 'cubic-bezier(0.33, 1, 0.68, 1)';
+const GLIDE_EASE_IN_OUT = 'cubic-bezier(0.65, 0, 0.35, 1)';
+
+type MinimapGlide = {
+    animation: Animation;
+    fromY: number;
+    toY: number;
+};
 
 let minimapScrollerStyleInjected = false;
 function ensureMinimapScrollerStyle() {
@@ -707,14 +722,12 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     // Windowed virtual slice start index (chunk-aligned to multiples of VIRTUAL_CHUNK_ROWS).
     const [virtualStart, setVirtualStart] = React.useState(0);
     const scrollRafRef = React.useRef<number | null>(null);
-    const smoothScrollRafRef = React.useRef<number | null>(null);
+    // In-flight auto-follow glide. The scroller already sits at `toY`; the content carries a
+    // compositor-driven transform animation from `toY - fromY` back to 0, so the glide keeps
+    // running smoothly even while the chat list blocks the main thread mounting rows.
+    const glideRef = React.useRef<MinimapGlide | null>(null);
+    const contentElRef = React.useRef<HTMLDivElement | null>(null);
     const didInitialCenterRef = React.useRef(false);
-    const cancelSmoothScroll = React.useCallback(() => {
-        if (smoothScrollRafRef.current !== null) {
-            cancelAnimationFrame(smoothScrollRafRef.current);
-            smoothScrollRafRef.current = null;
-        }
-    }, []);
     const onLoadMoreRef = React.useRef(onLoadMore);
     onLoadMoreRef.current = onLoadMore;
     const showLoadMoreRef = React.useRef(showLoadMore);
@@ -736,8 +749,9 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             cancelAnimationFrame(scrollRafRef.current);
             scrollRafRef.current = null;
         }
-        cancelSmoothScroll();
-    }, [cancelSmoothScroll]);
+        glideRef.current?.animation.cancel();
+        glideRef.current = null;
+    }, []);
 
     const triggerLoadMore = React.useCallback(() => {
         if (!visibleRef.current || !showLoadMoreRef.current || loadingMoreRef.current || loadMoreLockRef.current) {
@@ -778,7 +792,11 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             setVirtualStart((prev) => (prev === 0 ? prev : 0));
             return;
         }
-        const firstVisible = Math.max(0, Math.floor((scrollY - headerOffsetRef.current) / LIST_ROW_HEIGHT));
+        // While a glide is in flight the visible rows move between `fromY` and `toY`; anchor on
+        // the upper one so the window keeps both ends mounted (see GLIDE_MAX_ROWS).
+        const glide = glideRef.current;
+        const anchorY = glide ? Math.min(scrollY, glide.fromY, glide.toY) : scrollY;
+        const firstVisible = Math.max(0, Math.floor((anchorY - headerOffsetRef.current) / LIST_ROW_HEIGHT));
         const desiredStart = Math.max(
             0,
             Math.floor((firstVisible - VIRTUAL_OVERSCAN_ROWS) / VIRTUAL_CHUNK_ROWS) * VIRTUAL_CHUNK_ROWS,
@@ -793,60 +811,92 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
     const activeIndexRef = React.useRef(activeIndex);
     activeIndexRef.current = activeIndex;
 
+    // Stop an in-flight glide and pin the scroller where the reader currently SEES the ticks, so
+    // wheel / thumb / expand interrupts never make the list jump. Returns that committed Y.
+    const cancelSmoothScroll = React.useCallback((): number | null => {
+        const glide = glideRef.current;
+        if (!glide) return null;
+        let visualY = glide.toY;
+        const content = contentElRef.current;
+        if (content && typeof DOMMatrixReadOnly !== 'undefined') {
+            const transform = getComputedStyle(content).transform;
+            if (transform && transform !== 'none') {
+                visualY = glide.toY - new DOMMatrixReadOnly(transform).m42;
+            }
+        }
+        glideRef.current = null;
+        glide.animation.cancel();
+        scrollYRef.current = visualY;
+        prevScrollYRef.current = visualY;
+        updateThumbTransform(visualY);
+        syncVirtualWindow(visualY);
+        const el = scrollerElRef.current;
+        if (el) el.scrollTop = visualY;
+        return visualY;
+    }, [syncVirtualWindow, updateThumbTransform]);
+
     const scrollToTarget = React.useCallback((
         target: number,
         animated: boolean,
         options?: { durationMs?: number; easing?: 'easeOut' | 'easeInOut' },
     ) => {
-        cancelSmoothScroll();
+        const interruptedY = cancelSmoothScroll();
         const el = scrollerElRef.current;
+        const jumpTo = () => {
+            scrollYRef.current = target;
+            prevScrollYRef.current = target;
+            updateThumbTransform(target);
+            syncVirtualWindow(target);
+            if (el) el.scrollTop = target;
+        };
         if (!el) {
-            scrollYRef.current = target;
-            prevScrollYRef.current = target;
-            updateThumbTransform(target);
-            syncVirtualWindow(target);
+            jumpTo();
             return;
         }
-        const startY = el.scrollTop;
-        const delta = target - startY;
-        if (!animated || Math.abs(delta) < 1) {
-            scrollYRef.current = target;
-            prevScrollYRef.current = target;
-            updateThumbTransform(target);
-            syncVirtualWindow(target);
-            el.scrollTop = target;
+        const startY = interruptedY ?? el.scrollTop;
+        const content = contentElRef.current;
+        if (!animated || Math.abs(target - startY) < 1 || !content || typeof content.animate !== 'function') {
+            jumpTo();
             return;
         }
-        // Custom rAF eased scroll: WebKit's native `behavior: 'smooth'` snaps 30px nudges in
-        // ~3 frames and feels stiff on longer recenter returns. Scale duration gently with distance.
-        const distance = Math.abs(delta);
+        // FLIP glide: jump the native scroll position to the target right away, then let the
+        // compositor animate the content from where it was back to rest. A rAF loop that writes
+        // `scrollTop` every frame stalls whenever the chat list holds the main thread (mounting
+        // rows, WebKit style recalc) — which is exactly while the reader is scrolling the chat.
+        const maxGlide = GLIDE_MAX_ROWS * LIST_ROW_HEIGHT;
+        const fromY = Math.abs(target - startY) > maxGlide
+            ? target - Math.sign(target - startY) * maxGlide
+            : startY;
+        const distance = Math.abs(target - fromY);
         const durationMs = options?.durationMs ?? Math.min(460, Math.max(300, 260 + distance * 0.25));
         const easing = options?.easing ?? (distance > LIST_ROW_HEIGHT * 3 ? 'easeInOut' : 'easeOut');
-        const startTime = performance.now();
-        const step = (now: number) => {
-            const node = scrollerElRef.current;
-            if (!node) {
-                smoothScrollRafRef.current = null;
-                return;
-            }
-            const progress = Math.min(1, Math.max(0, (now - startTime) / durationMs));
-            const eased = easing === 'easeInOut'
-                ? (progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2)
-                : 1 - Math.pow(1 - progress, 3);
-            const nextY = progress >= 1 ? target : startY + delta * eased;
-            scrollYRef.current = nextY;
-            prevScrollYRef.current = nextY;
-            node.scrollTop = nextY;
-            updateThumbTransform(nextY);
-            syncVirtualWindow(nextY);
-            if (progress < 1) {
-                smoothScrollRafRef.current = window.requestAnimationFrame(step);
-            } else {
-                smoothScrollRafRef.current = null;
-            }
+        const animation = content.animate(
+            [
+                { transform: `translate3d(0px, ${target - fromY}px, 0px)` },
+                { transform: 'translate3d(0px, 0px, 0px)' },
+            ],
+            { duration: durationMs, easing: easing === 'easeInOut' ? GLIDE_EASE_IN_OUT : GLIDE_EASE_OUT },
+        );
+        const glide: MinimapGlide = { animation, fromY, toY: target };
+        // Set before syncing the virtual window so both ends of the glide stay mounted.
+        glideRef.current = glide;
+        jumpTo();
+        animation.onfinish = () => {
+            if (glideRef.current !== glide) return;
+            glideRef.current = null;
+            syncVirtualWindow(scrollYRef.current);
         };
-        smoothScrollRafRef.current = window.requestAnimationFrame(step);
     }, [cancelSmoothScroll, syncVirtualWindow, updateThumbTransform]);
+
+    // Auto-follow scroll positions sit on the row grid: the top edge lands exactly one vertical
+    // padding above a row and, because the card height is whole rows (see ConversationMinimap),
+    // the bottom edge lands one padding below a row — no tick is ever cut in half by an edge.
+    const snapToRowGrid = React.useCallback((y: number, maxScroll: number) => {
+        const gridOrigin = headerOffsetRef.current - LIST_CARD_VERTICAL_PADDING;
+        const minY = ((gridOrigin % LIST_ROW_HEIGHT) + LIST_ROW_HEIGHT) % LIST_ROW_HEIGHT;
+        const snapped = gridOrigin + Math.round((y - gridOrigin) / LIST_ROW_HEIGHT) * LIST_ROW_HEIGHT;
+        return Math.max(Math.min(minY, maxScroll), Math.min(maxScroll, snapped));
+    }, []);
 
     const centreActive = React.useCallback((animated = false) => {
         const viewport = viewportRef.current;
@@ -854,9 +904,9 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
         if (viewport <= 0 || content <= 0) return;
         const maxScroll = Math.max(0, content - viewport);
         const rowCentre = headerOffsetRef.current + activeIndexRef.current * LIST_ROW_HEIGHT + LIST_ROW_HEIGHT / 2;
-        const target = Math.max(0, Math.min(maxScroll, rowCentre - viewport / 2));
+        const target = snapToRowGrid(rowCentre - viewport / 2, maxScroll);
         scrollToTarget(target, animated);
-    }, [scrollToTarget]);
+    }, [scrollToTarget, snapToRowGrid]);
 
     // DeepSeek-style tracking: while the active tick is already inside the visible minimap window,
     // leave the ticks stationary so the active indicator glides naturally from tick to tick as the
@@ -878,10 +928,10 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
             return;
         }
         const rowCentre = rowTop + LIST_ROW_HEIGHT / 2;
-        const target = Math.max(0, Math.min(maxScroll, rowCentre - viewport / 2));
+        const target = snapToRowGrid(rowCentre - viewport / 2, maxScroll);
         if (Math.abs(target - currentY) < 1) return;
         scrollToTarget(target, animated, options);
-    }, [scrollToTarget]);
+    }, [scrollToTarget, snapToRowGrid]);
 
     const scrollFromThumb = React.useCallback((y: number) => {
         scrollToTarget(y, false);
@@ -1088,7 +1138,7 @@ export const MinimapListCard = React.memo(function MinimapListCard({ messages, a
                         boxSizing: 'border-box',
                     }}
                 >
-                    <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+                    <div ref={contentElRef} style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
                         {showLoadMore ? (
                             <Pressable
                                 onPress={triggerLoadMore}

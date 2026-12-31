@@ -117,7 +117,11 @@ function WebMinimap(props: ConversationMinimapProps) {
     }, []);
 
     const showLoadMore = !!(props.hasMore && props.onLoadMore);
-    const cardMaxHeight = Math.max(180, Math.min(availableHeight || 360, 360));
+    // Whole rows only (vertical padding + N × row height): together with the grid-snapped scroll
+    // positions in `MinimapListCard`, the collapsed ticks never get sliced in half by an edge.
+    const rawCardMaxHeight = Math.max(180, Math.min(availableHeight || 360, 360));
+    const cardMaxHeight = LIST_CARD_VERTICAL_PADDING * 2
+        + Math.floor((rawCardMaxHeight - LIST_CARD_VERTICAL_PADDING * 2) / LIST_ROW_HEIGHT) * LIST_ROW_HEIGHT;
     const cardHeight = Math.min(
         LIST_CARD_VERTICAL_PADDING * 2
         + (showLoadMore ? LIST_LOAD_MORE_HEIGHT : 0)
