@@ -361,5 +361,8 @@ export async function markSessionEndedOnServer(params: {
         sessionId: params.sessionId,
         payload: sessionActivity,
         recipientFilter: { type: 'user-scoped-only' },
+    }).catch((error) => {
+        // Not awaited: an unhandled rejection here would exit the whole process
+        log({ module: 'session-wake', level: 'error', sessionId: params.sessionId }, `Error broadcasting session end: ${error}`);
     });
 }

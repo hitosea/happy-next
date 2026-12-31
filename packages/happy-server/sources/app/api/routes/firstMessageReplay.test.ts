@@ -68,8 +68,14 @@ vi.mock("@/utils/randomKeyNaked", () => ({
     randomKeyNaked: vi.fn(() => "update-id"),
 }));
 
+vi.mock("@/utils/log", () => ({
+    log: vi.fn(),
+}));
+
 import { eventRouter } from "@/app/events/eventRouter";
-import { replayFirstMessageToCliWhenConnected } from "./firstMessageReplay";
+import { log } from "@/utils/log";
+import { collectUnhandledRejections } from "@/utils/testing/collectUnhandledRejections";
+import { replayFirstMessageToCliWhenConnected, scheduleFirstMessageReplay } from "./firstMessageReplay";
 
 const message = {
     id: "msg-1",
@@ -157,5 +163,23 @@ describe("replayFirstMessageToCliWhenConnected", () => {
         expect(replayed).toBe(false);
         expect(allocateUserSeqMock).not.toHaveBeenCalled();
         expect(emitMock).not.toHaveBeenCalled();
+    });
+
+    it("logs a failed background replay instead of leaving the rejection unhandled", async () => {
+        state.connected = true;
+        allocateUserSeqMock.mockRejectedValueOnce(new Error("Can't reach database server"));
+
+        const unhandled = await collectUnhandledRejections(() => scheduleFirstMessageReplay({
+            sessionId: "session-1",
+            ownerId: "owner-1",
+            message,
+        }));
+
+        expect(unhandled).toEqual([]);
+        expect(emitMock).not.toHaveBeenCalled();
+        expect(log).toHaveBeenCalledWith(
+            expect.objectContaining({ level: "error", sessionId: "session-1" }),
+            expect.stringContaining("Can't reach database server"),
+        );
     });
 });

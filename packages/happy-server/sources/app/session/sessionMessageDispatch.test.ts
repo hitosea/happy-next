@@ -51,6 +51,8 @@ vi.mock('@/utils/randomKeyNaked', () => ({
     randomKeyNaked: () => 'rand',
 }));
 
+vi.mock('@/utils/log', () => ({ log: vi.fn() }));
+
 vi.mock('@/storage/db', () => ({
     db: {
         session: {
@@ -67,6 +69,8 @@ vi.mock('@/storage/db', () => ({
 }));
 
 import { clearSessionTurnState, isSessionBusy, markDispatched } from '@/app/presence/sessionTurnRuntime';
+import { log } from '@/utils/log';
+import { collectUnhandledRejections } from '@/utils/testing/collectUnhandledRejections';
 import { dispatchSessionMessage } from './sessionMessageDispatch';
 
 describe('dispatchSessionMessage hibernation wake behavior', () => {
@@ -137,6 +141,31 @@ describe('dispatchSessionMessage hibernation wake behavior', () => {
             update: { status: 'error', reason: 'no_cli_connection' },
         }));
         expect(mockEmitEphemeralToSessionSubscribers).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs a background wake that throws and does not leave the session busy', async () => {
+        mockSessionFindFirst.mockResolvedValue({ hibernatedMachineId: 'm-1' });
+        mockEnsureSessionAwake.mockRejectedValue(new Error("Can't reach database server"));
+        markDispatched('sess-hib');
+
+        const unhandled = await collectUnhandledRejections(() => dispatchSessionMessage({
+            ownerId: 'u1',
+            sessionId: 'sess-hib',
+            content: 'cipher',
+            localId: 'loc-1',
+            sentBy: 'u1',
+            sentByName: null,
+            trackCliDelivery: false,
+            kind: 'text',
+            landmark: null,
+        }));
+
+        expect(unhandled).toEqual([]);
+        expect(isSessionBusy('sess-hib')).toBe(false);
+        expect(log).toHaveBeenCalledWith(
+            expect.objectContaining({ level: 'error', sessionId: 'sess-hib' }),
+            expect.stringContaining("Can't reach database server"),
+        );
     });
 
     it('does not create waiting record or wake when trackCliDelivery is false and session is not hibernated', async () => {

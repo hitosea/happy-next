@@ -23,11 +23,10 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
         try {
             let result = await db.$transaction(wrapped, { isolationLevel: 'Serializable', timeout: 10000 });
             for (let callback of result.callbacks) {
-                try {
-                    callback();
-                } catch (e) { // Ignore errors in callbacks because they are used mostly for notifications
-                    console.error(e);
-                }
+                // Ignore errors in callbacks because they are used mostly for notifications. The async
+                // wrapper also catches rejections of async callbacks, which nobody awaits and which
+                // would otherwise exit the whole process.
+                (async () => callback())().catch((e) => console.error(e));
             }
             return result.result;
         } catch (e) {

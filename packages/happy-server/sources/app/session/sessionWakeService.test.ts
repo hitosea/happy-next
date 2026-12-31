@@ -53,6 +53,9 @@ vi.mock('@/utils/log', () => ({ log: vi.fn() }));
 vi.mock('@/utils/randomKeyNaked', () => ({ randomKeyNaked: () => 'rand' }));
 vi.mock('@/app/presence/sessionCache', () => ({ activityCache: { markSessionEnded: vi.fn() } }));
 
+import { eventRouter } from '@/app/events/eventRouter';
+import { log } from '@/utils/log';
+import { collectUnhandledRejections } from '@/utils/testing/collectUnhandledRejections';
 import { ensureSessionAwake, handleSessionCliConnected, markSessionEndedOnServer, waitForCliSocketDisconnect } from './sessionWakeService';
 import { __resetSessionTurnRuntimeForTests, isSessionThinking, updateThinkingState } from '@/app/presence/sessionTurnRuntime';
 
@@ -182,5 +185,28 @@ describe('sessionWakeService', () => {
         });
 
         expect(isSessionThinking('sess-ended')).toBe(false);
+    });
+
+    it('logs a failed session end broadcast instead of leaving the rejection unhandled', async () => {
+        const original = eventRouter.emitEphemeralToSessionSubscribers;
+        eventRouter.emitEphemeralToSessionSubscribers = async () => {
+            throw new Error("Can't reach database server");
+        };
+        try {
+            const unhandled = await collectUnhandledRejections(() => markSessionEndedOnServer({
+                userId: 'u1',
+                sessionId: 'sess-ended',
+                hibernatedMachineId: null,
+                endedAtMs: 5000,
+            }));
+
+            expect(unhandled).toEqual([]);
+            expect(log).toHaveBeenCalledWith(
+                expect.objectContaining({ level: 'error', sessionId: 'sess-ended' }),
+                expect.stringContaining("Can't reach database server"),
+            );
+        } finally {
+            eventRouter.emitEphemeralToSessionSubscribers = original;
+        }
     });
 });

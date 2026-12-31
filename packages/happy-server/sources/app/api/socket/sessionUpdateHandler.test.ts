@@ -179,6 +179,9 @@ vi.mock("@/app/session/pendingMessageSteer", () => ({
     releaseSteeringPendingMessages: vi.fn(async () => undefined),
 }));
 
+import { eventRouter } from "@/app/events/eventRouter";
+import { log } from "@/utils/log";
+import { collectUnhandledRejections } from "@/utils/testing/collectUnhandledRejections";
 import { sessionUpdateHandler } from "./sessionUpdateHandler";
 import { __resetSessionTurnRuntimeForTests } from "@/app/presence/sessionTurnRuntime";
 
@@ -371,5 +374,28 @@ describe("sessionUpdateHandler session-alive auto-dispatch", () => {
         const falseIdx = operationLog.indexOf("broadcast:thinking=false");
         const dispatchEndIdx = operationLog.indexOf("dispatch-end");
         expect(falseIdx).toBeLessThan(dispatchEndIdx);
+    });
+
+    it("logs a failed activity broadcast instead of leaving the rejection unhandled", async () => {
+        const original = eventRouter.emitEphemeralToSessionSubscribers;
+        eventRouter.emitEphemeralToSessionSubscribers = async () => {
+            throw new Error("Can't reach database server");
+        };
+        try {
+            const { socket, trigger } = createSocket();
+            sessionUpdateHandler("user-1", socket, createConnection(socket));
+
+            const unhandled = await collectUnhandledRejections(() => (
+                trigger("session-alive", { sid: "session-1", time: Date.now(), thinking: true })
+            ));
+
+            expect(unhandled).toEqual([]);
+            expect(log).toHaveBeenCalledWith(
+                expect.objectContaining({ level: "error", sessionId: "session-1" }),
+                expect.stringContaining("Can't reach database server"),
+            );
+        } finally {
+            eventRouter.emitEphemeralToSessionSubscribers = original;
+        }
     });
 });

@@ -1,6 +1,7 @@
 import { buildNewMessageUpdate, eventRouter } from "@/app/events/eventRouter";
 import { allocateUserSeq } from "@/storage/seq";
 import { delay } from "@/utils/delay";
+import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
 
 type ReplayableMessage = {
@@ -57,5 +58,8 @@ export function scheduleFirstMessageReplay(params: {
     maxWaitMs?: number;
     pollIntervalMs?: number;
 }): void {
-    void replayFirstMessageToCliWhenConnected(params);
+    void replayFirstMessageToCliWhenConnected(params).catch((error) => {
+        // Not awaited: an unhandled rejection here would exit the whole process
+        log({ module: 'first-message-replay', level: 'error', sessionId: params.sessionId }, `Error replaying first message: ${error}`);
+    });
 }

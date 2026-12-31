@@ -265,6 +265,9 @@ export function sessionUpdateHandler(userId: string, socket: Socket, connection:
                 sessionId: sid,
                 payload: sessionActivity,
                 recipientFilter: { type: 'user-scoped-only' }
+            }).catch((error) => {
+                // Not awaited: an unhandled rejection here would exit the whole process
+                log({ module: 'websocket', level: 'error', sessionId: sid }, `Error broadcasting session activity: ${error}`);
             });
 
             if (thinkingState.turnEnded) {

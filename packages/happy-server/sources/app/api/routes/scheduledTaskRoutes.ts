@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { type Fastify } from "../types";
 import { db } from "@/storage/db";
+import { log } from "@/utils/log";
 import { hasUserRpcMethod } from "@/app/api/socket/rpcRegistry";
 import {
     classifyInactiveScheduledTask,
@@ -746,6 +747,10 @@ export function scheduledTaskRoutes(app: Fastify) {
                 timeoutSec: task.timeoutSec,
                 notifyPolicy: task.notifyPolicy as 'always' | 'on_error' | 'never',
             },
+        }).catch((error) => {
+            // Not awaited: an unhandled rejection here would exit the whole process. The run stays
+            // `dispatching` until the scheduled task worker settles it as `DISPATCH_STALE`.
+            log({ module: 'scheduled-tasks', level: 'error', taskId: task.id, runId: run.id }, `Error dispatching manual run: ${error}`);
         });
 
         return reply.code(202).send({ run: serializeScheduledTaskRun(run) });
