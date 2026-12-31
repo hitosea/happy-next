@@ -35,14 +35,19 @@ export function useChatStickToEnd(thresholdPx: number) {
         setStuck(next);
     }, []);
 
-    const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const onScroll = useCallback((
+        event: NativeSyntheticEvent<NativeScrollEvent>,
+        options?: { suppressAutoStick?: boolean },
+    ) => {
         const offset = event.nativeEvent.contentOffset.y;
         const distance = distanceFromEnd(event.nativeEvent);
         const previousOffset = lastOffsetRef.current;
         lastOffsetRef.current = offset;
         lastDistanceRef.current = distance;
         if (distance <= 1) {
-            update(true);
+            if (!options?.suppressAutoStick) {
+                update(true);
+            }
             return;
         }
         if ((!draggingRef.current && !flingingRef.current) || previousOffset === null) return;

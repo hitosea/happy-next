@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHAT_END_THRESHOLD_PX, CHAT_MAINTAIN_SCROLL_AT_END, chatEndThreshold, chatScrollToEndOptions, createChatHistoryPager, waitForChatHistoryLayout } from './chatListScrollController';
+import {
+    CHAT_END_THRESHOLD_PX,
+    CHAT_JUMP_TOP_MARGIN_PX,
+    CHAT_MAINTAIN_SCROLL_AT_END,
+    chatEndThreshold,
+    chatScrollToEndOptions,
+    computeNativeJumpAlignment,
+    computeNativeJumpExpectedOffset,
+    createChatHistoryPager,
+    createNativeJumpSettler,
+    waitForChatHistoryLayout,
+    type NativeJumpScrollCall,
+} from './chatListScrollController';
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -224,5 +236,306 @@ describe('history layout settling', () => {
         await vi.runAllTimersAsync();
         expect(await work).toBe(false);
         expect(readGeometry).not.toHaveBeenCalled();
+    });
+});
+
+describe('native chat jump alignment', () => {
+    it('centers short messages within the usable viewport between topInset and bottomInset', () => {
+        const alignment = computeNativeJumpAlignment({
+            viewportHeight: 800,
+            itemSize: 100,
+            topInset: 100,
+            bottomInset: 90,
+        });
+        expect(alignment).toEqual({
+            viewPosition: 0.5,
+            viewOffset: 50,
+            viewPositionFallback: 'start',
+            topAligned: false,
+        });
+
+        // Visible area is [100, 710], center is 405. For itemSize=100, itemTop should land at 355.
+        // itemPosition=2000, headerSize=132 -> itemTop=2132 -> scroll=2132-355=1777.
+        const expected = computeNativeJumpExpectedOffset({
+            itemPosition: 2000,
+            itemSize: 100,
+            headerSize: 132,
+            viewportHeight: 800,
+            contentLength: 5000,
+            topInset: 100,
+            bottomInset: 90,
+        });
+        expect(expected).toBe(1777);
+    });
+
+    it('top-aligns tall messages below topInset + margin so they open at their beginning', () => {
+        // Usable height = 800 - 100 - 90 = 610; threshold = 610 - 32 = 578.
+        const alignment = computeNativeJumpAlignment({
+            viewportHeight: 800,
+            itemSize: 1200,
+            topInset: 100,
+            bottomInset: 90,
+        });
+        expect(alignment).toEqual({
+            viewPosition: 0,
+            viewOffset: 100 + CHAT_JUMP_TOP_MARGIN_PX,
+            topAligned: true,
+        });
+
+        // itemTop = 2132; top should land at 116 -> scroll = 2016.
+        const expected = computeNativeJumpExpectedOffset({
+            itemPosition: 2000,
+            itemSize: 1200,
+            headerSize: 132,
+            viewportHeight: 800,
+            contentLength: 5000,
+            topInset: 100,
+            bottomInset: 90,
+        });
+        expect(expected).toBe(2016);
+    });
+
+    it('uses centered alignment with start fallback while item size is not yet measured', () => {
+        expect(computeNativeJumpAlignment({
+            viewportHeight: 800,
+            itemSize: undefined,
+            topInset: 96,
+            bottomInset: 80,
+        })).toEqual({
+            viewPosition: 0.5,
+            viewOffset: 48,
+            viewPositionFallback: 'start',
+            topAligned: false,
+        });
+    });
+
+    it('clamps expected offset to the reachable scroll range', () => {
+        expect(computeNativeJumpExpectedOffset({
+            itemPosition: 0,
+            itemSize: 100,
+            headerSize: 100,
+            viewportHeight: 800,
+            contentLength: 3000,
+            topInset: 100,
+            bottomInset: 90,
+        })).toBe(0);
+
+        expect(computeNativeJumpExpectedOffset({
+            itemPosition: 2700,
+            itemSize: 100,
+            headerSize: 100,
+            viewportHeight: 800,
+            contentLength: 3000,
+            topInset: 100,
+            bottomInset: 90,
+        })).toBe(2200);
+    });
+});
+
+describe('native chat jump settler', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('waits until the list is ready before dispatching scrollToIndex', async () => {
+        vi.useFakeTimers();
+        let ready = false;
+        let scroll = 4200;
+        const calls: NativeJumpScrollCall[] = [];
+        const settler = createNativeJumpSettler<{ id: string }>({
+            isListReady: () => ready,
+            resolveKey: (target) => target.id,
+            revealFolded: vi.fn(),
+            readList: () => ({
+                scroll,
+                scrollLength: 800,
+                contentLength: 5000,
+                headerSize: 132,
+                topInset: 100,
+                bottomInset: 90,
+                indexByKey: (key) => (key === 'm5' ? 5 : undefined),
+                measuredSizeByKey: () => 100,
+                positionAtIndex: () => 2000,
+            }),
+            scrollToIndex: (call) => {
+                calls.push(call);
+                scroll = 1777;
+            },
+        });
+
+        settler.start({ id: 'm5' });
+        expect(settler.isSettling()).toBe(true);
+        expect(calls).toHaveLength(0);
+
+        ready = true;
+        settler.notifyListReady();
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toEqual({
+            index: 5,
+            animated: false,
+            viewPosition: 0.5,
+            viewOffset: 50,
+            viewPositionFallback: 'start',
+        });
+
+        await vi.runAllTimersAsync();
+        expect(settler.isSettling()).toBe(false);
+        expect(calls).toHaveLength(1);
+    });
+
+    it('re-aligns to the top when an initially unmeasured row measures taller than the viewport', async () => {
+        vi.useFakeTimers();
+        let measuredSize: number | undefined = undefined;
+        let itemPosition = 1200; // Initial estimate before rows above finish measuring.
+        let scroll = 4200;
+        const calls: NativeJumpScrollCall[] = [];
+
+        const settler = createNativeJumpSettler<{ id: string }>({
+            isListReady: () => true,
+            resolveKey: (target) => target.id,
+            revealFolded: vi.fn(),
+            readList: () => ({
+                scroll,
+                scrollLength: 800,
+                contentLength: 8000,
+                headerSize: 132,
+                topInset: 100,
+                bottomInset: 90,
+                indexByKey: () => 10,
+                measuredSizeByKey: () => measuredSize,
+                positionAtIndex: () => itemPosition,
+            }),
+            scrollToIndex: (call) => {
+                calls.push(call);
+                if (calls.length === 1) {
+                    // Initial jump uses estimate; native layout then measures surrounding rows + tall target.
+                    scroll = 1000;
+                    measuredSize = 1500;
+                    itemPosition = 2600;
+                } else {
+                    // Top-aligned target lands at itemTop (2732) - (100 + 16) = 2616.
+                    scroll = 2616;
+                }
+            },
+        });
+
+        settler.start({ id: 'tall' });
+        expect(calls).toHaveLength(1);
+        expect(calls[0].viewPosition).toBe(0.5);
+
+        await vi.runAllTimersAsync();
+        expect(calls).toHaveLength(2);
+        expect(calls[1]).toEqual({
+            index: 10,
+            animated: false,
+            viewPosition: 0,
+            viewOffset: 116,
+        });
+        expect(settler.isSettling()).toBe(false);
+    });
+
+    it('unfolds a hidden row, waits for LegendList data commit, and falls back to nearest on miss', async () => {
+        vi.useFakeTimers();
+        let revealed = false;
+        let committed = false;
+        let scroll = 0;
+        const revealFolded = vi.fn(() => { revealed = true; });
+        const calls: NativeJumpScrollCall[] = [];
+
+        const settler = createNativeJumpSettler<{ id: string }>({
+            isListReady: () => true,
+            resolveKey: (target) => (revealed ? target.id : null),
+            revealFolded,
+            readList: () => ({
+                scroll,
+                scrollLength: 800,
+                contentLength: 4000,
+                headerSize: 32,
+                topInset: 0,
+                bottomInset: 0,
+                indexByKey: (key) => (committed && key === 'folded' ? 2 : undefined),
+                measuredSizeByKey: () => 120,
+                positionAtIndex: () => 900,
+            }),
+            scrollToIndex: (call) => {
+                calls.push(call);
+                // 900 + 32 - (800 - 120) / 2 = 592
+                scroll = 592;
+            },
+        });
+
+        settler.start({ id: 'folded' });
+        expect(revealFolded).toHaveBeenCalledWith({ id: 'folded' });
+        expect(calls).toHaveLength(0);
+
+        committed = true;
+        await vi.runAllTimersAsync();
+        expect(calls).toHaveLength(1);
+        expect(settler.isSettling()).toBe(false);
+    });
+
+    it('yields immediately when cancelled by a user drag', async () => {
+        vi.useFakeTimers();
+        const calls: NativeJumpScrollCall[] = [];
+        const settler = createNativeJumpSettler<{ id: string }>({
+            isListReady: () => true,
+            resolveKey: (target) => target.id,
+            revealFolded: vi.fn(),
+            readList: () => ({
+                scroll: 0,
+                scrollLength: 800,
+                contentLength: 5000,
+                headerSize: 32,
+                topInset: 0,
+                bottomInset: 0,
+                indexByKey: () => 3,
+                measuredSizeByKey: () => undefined,
+                positionAtIndex: () => 1500,
+            }),
+            scrollToIndex: (call) => calls.push(call),
+        });
+
+        settler.start({ id: 'm3' });
+        expect(calls).toHaveLength(1);
+        expect(settler.isSettling()).toBe(true);
+
+        settler.cancel();
+        expect(settler.isSettling()).toBe(false);
+
+        await vi.runAllTimersAsync();
+        expect(calls).toHaveLength(1);
+    });
+
+    it('falls back to nearest target when exact row never materializes', async () => {
+        vi.useFakeTimers();
+        let scroll = 0;
+        const calls: NativeJumpScrollCall[] = [];
+        const settler = createNativeJumpSettler<{ id: string }>({
+            isListReady: () => true,
+            resolveKey: (target) => (target.id === 'nearest' ? 'nearest' : null),
+            revealFolded: vi.fn(),
+            resolveNearestFallback: () => ({ id: 'nearest' }),
+            readList: () => ({
+                scroll,
+                scrollLength: 800,
+                contentLength: 4000,
+                headerSize: 32,
+                topInset: 0,
+                bottomInset: 0,
+                indexByKey: (key) => (key === 'nearest' ? 4 : undefined),
+                measuredSizeByKey: () => 100,
+                positionAtIndex: () => 1200,
+            }),
+            scrollToIndex: (call) => {
+                calls.push(call);
+                // 1200 + 32 - 350 = 882
+                scroll = 882;
+            },
+            maxMissingAttempts: 2,
+        });
+
+        settler.start({ id: 'missing' });
+        await vi.runAllTimersAsync();
+        expect(calls).toHaveLength(1);
+        expect(calls[0].index).toBe(4);
+        expect(settler.isSettling()).toBe(false);
     });
 });

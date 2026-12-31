@@ -247,24 +247,88 @@ export function pickCompensationAnchor(args: {
     return null;
 }
 
-// Distance that centers the entry in the viewport, clamped to the reachable scroll range
-// `[0, totalHeightPx - viewportHeightPx]` so jumping to the very first/topmost entry never asks
-// for an unreachable scroll offset beyond the top edge.
+/** Breathing room left below any floating top header when top-aligning a tall jump target. */
+export const CHAT_JUMP_TOP_MARGIN_PX = 16;
+
+/**
+ * Shared viewport/alignment classification for message jumps on both web and native:
+ * - Short entries that fit within `[topInset + topMargin, viewport - bottomInset - topMargin]`
+ *   are vertically centered in the usable viewport.
+ * - Tall entries that exceed that band are top-aligned so the reader starts at the beginning.
+ */
+export function resolveMessageJumpViewport(args: {
+    viewportHeightPx: number;
+    entryHeightPx?: number;
+    topInsetPx?: number;
+    bottomInsetPx?: number;
+    topMarginPx?: number;
+}): {
+    viewportHeightPx: number;
+    topInsetPx: number;
+    bottomInsetPx: number;
+    usableHeightPx: number;
+    topMarginPx: number;
+    topAligned: boolean;
+} {
+    const viewportHeightPx = Math.max(0, args.viewportHeightPx);
+    const topInsetPx = Math.max(0, args.topInsetPx ?? 0);
+    const bottomInsetPx = Math.max(0, args.bottomInsetPx ?? 0);
+    const usableHeightPx = Math.max(0, viewportHeightPx - topInsetPx - bottomInsetPx);
+    const topMarginPx = Math.min(Math.max(0, args.topMarginPx ?? 0), usableHeightPx / 4);
+    const topAligned = args.entryHeightPx != null
+        && args.entryHeightPx > usableHeightPx - 2 * topMarginPx;
+    return {
+        viewportHeightPx,
+        topInsetPx,
+        bottomInsetPx,
+        usableHeightPx,
+        topMarginPx,
+        topAligned,
+    };
+}
+
+// Distance that positions an entry in the viewport for a message jump:
+// - Short entries that fit within the usable viewport (below any floating top inset, with optional
+//   top/bottom breathing margin) are vertically centered in that usable area.
+// - Tall entries that exceed the usable viewport are top-aligned so the reader starts from the
+//   beginning of the message instead of landing mid-message.
+// Clamped to the reachable scroll range `[0, totalHeightPx + maxExtraTopPx - viewportHeightPx]` so
+// jumping to the topmost entry never asks for an unreachable scroll offset beyond the top edge.
 export function distanceToCenterEntry(args: {
     layout: LayoutModel;
     key: string;
     viewportHeightPx: number;
+    /** Floating header height covering the top edge of the viewport (px). */
+    topInsetPx?: number;
+    /** Breathing room below `topInsetPx` when top-aligning a tall entry (px). */
+    topMarginPx?: number;
+    /** Spacer height above the model canvas (e.g. header spacer) extending the reachable top scroll range. */
+    maxExtraTopPx?: number;
 }): number | null {
     const index = args.layout.indexByKey.get(args.key);
     if (index == null) return null;
-    const maxDistance = Math.max(0, args.layout.totalHeightPx - args.viewportHeightPx);
-    return Math.min(
-        maxDistance,
-        Math.max(
-            0,
-            (args.layout.bottomOffsetsPx[index] ?? 0) - args.viewportHeightPx / 2 + (args.layout.heightsPx[index] ?? 0) / 2,
-        ),
-    );
+    const entryBottomPx = args.layout.bottomOffsetsPx[index] ?? 0;
+    const entryHeightPx = args.layout.heightsPx[index] ?? 0;
+    const {
+        viewportHeightPx,
+        usableHeightPx,
+        topMarginPx,
+        topAligned,
+    } = resolveMessageJumpViewport({
+        viewportHeightPx: args.viewportHeightPx,
+        entryHeightPx,
+        topInsetPx: args.topInsetPx,
+        topMarginPx: args.topMarginPx,
+    });
+    const maxExtraTopPx = Math.max(0, args.maxExtraTopPx ?? 0);
+    const maxDistance = Math.max(0, args.layout.totalHeightPx + maxExtraTopPx - viewportHeightPx);
+
+    // Both branches meet continuously at `entryHeightPx === usableHeightPx - 2 * topMarginPx`.
+    const rawDistance = topAligned
+        ? entryBottomPx + entryHeightPx - usableHeightPx + topMarginPx
+        : entryBottomPx + entryHeightPx / 2 - usableHeightPx / 2;
+
+    return Math.min(maxDistance, Math.max(0, rawDistance));
 }
 
 export function rangeContains(outer: RenderRange, inner: RenderRange): boolean {

@@ -233,6 +233,89 @@ describe('distanceToCenterEntry', () => {
         expect(distanceToCenterEntry({ layout, key: 'A', viewportHeightPx: 150 })).toBe(350);
         expect(distanceToCenterEntry({ layout, key: 'Z', viewportHeightPx: 150 })).toBeNull();
     });
+
+    it('top-aligns entries taller than the usable viewport below the floating header inset', () => {
+        const layout = buildLayoutModel({
+            keys: ['A', 'B', 'C'],
+            measuredHeightsByKey: { A: 400, B: 1200, C: 500 },
+            estimateHeightPx: 100,
+        });
+        // Total = 2100. B spans [500, 1700] from bottom (height 1200).
+        // Viewport = 800, topInset = 56 → usable = 744, topMargin = 16.
+        // B's top (1700) should sit 16px below the 56px header:
+        // distance + 744 - 16 = 1700 → distance = 972.
+        expect(distanceToCenterEntry({
+            layout,
+            key: 'B',
+            viewportHeightPx: 800,
+            topInsetPx: 56,
+            topMarginPx: 16,
+            maxExtraTopPx: 88,
+        })).toBe(972);
+    });
+
+    it('opens a tall newest message at its beginning instead of leaving it pinned to the bottom', () => {
+        const layout = buildLayoutModel({
+            keys: ['old', 'tall-latest'],
+            measuredHeightsByKey: { old: 1000, 'tall-latest': 1500 },
+            estimateHeightPx: 100,
+        });
+        // tall-latest spans [0, 1500]; usable = 800 - 60 = 740, margin = 16 → 1500 - 740 + 16 = 776.
+        expect(distanceToCenterEntry({
+            layout,
+            key: 'tall-latest',
+            viewportHeightPx: 800,
+            topInsetPx: 60,
+            topMarginPx: 16,
+            maxExtraTopPx: 92,
+        })).toBe(776);
+    });
+
+    it('centers short entries within the usable area below a floating header and stays continuous at the threshold', () => {
+        // Usable = 800 - 60 = 740, margin = 16 → threshold height = 740 - 32 = 708.
+        const layout = buildLayoutModel({
+            keys: ['top', 'short', 'exact', 'bottom'],
+            measuredHeightsByKey: { top: 1000, short: 100, exact: 708, bottom: 1000 },
+            estimateHeightPx: 100,
+        });
+        // short spans [1708, 1808]: centered in 740 → 1708 + 50 - 370 = 1388.
+        expect(distanceToCenterEntry({
+            layout,
+            key: 'short',
+            viewportHeightPx: 800,
+            topInsetPx: 60,
+            topMarginPx: 16,
+            maxExtraTopPx: 92,
+        })).toBe(1388);
+        // exact spans [1000, 1708]: both center (1000 + 354 - 370 = 984) and top-align (1708 - 740 + 16 = 984) match.
+        expect(distanceToCenterEntry({
+            layout,
+            key: 'exact',
+            viewportHeightPx: 800,
+            topInsetPx: 60,
+            topMarginPx: 16,
+            maxExtraTopPx: 92,
+        })).toBe(984);
+    });
+
+    it('allows top-aligning the oldest tall message into the header spacer range', () => {
+        const layout = buildLayoutModel({
+            keys: ['oldest-tall', 'newer'],
+            measuredHeightsByKey: { 'oldest-tall': 1200, newer: 800 },
+            estimateHeightPx: 100,
+        });
+        // Total = 2000. oldest-tall spans [800, 2000].
+        // topInset = 56, topMargin = 16, headerSpacer = 88 → maxDistance = 2000 + 88 - 800 = 1288.
+        // Desired distance = 2000 - (800 - 56) + 16 = 1272 <= 1288 (not clamped).
+        expect(distanceToCenterEntry({
+            layout,
+            key: 'oldest-tall',
+            viewportHeightPx: 800,
+            topInsetPx: 56,
+            topMarginPx: 16,
+            maxExtraTopPx: 88,
+        })).toBe(1272);
+    });
 });
 
 describe('nextViewportState', () => {

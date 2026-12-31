@@ -94,6 +94,16 @@ describe('useChatStickToEnd', () => {
         expect(api!.stuck).toBe(true);
     });
 
+    it('does not re-stick on end contact while auto-stick is suppressed during a jump', () => {
+        mount();
+        scrollTo(END);
+        act(() => api!.release());
+        expect(api!.stuck).toBe(false);
+        const event = { nativeEvent: { contentOffset: { x: 0, y: END }, contentSize: { width: 0, height: CONTENT }, layoutMeasurement: { width: 0, height: VIEWPORT } } };
+        act(() => api!.onScroll(event as unknown as NativeSyntheticEvent<NativeScrollEvent>, { suppressAutoStick: true }));
+        expect(api!.stuck).toBe(false);
+    });
+
     it('ignores movement nobody dragged, such as a jump or the keyboard', () => {
         mount();
         scrollTo(END);

@@ -34,6 +34,7 @@ import { CHAT_SCROLLBAR_HIDE_CLASS, ensureChatListWebStyles } from './chatListWe
 import { t } from '@/text';
 import type { SessionFindListController } from '@/utils/sessionFindTypes';
 import {
+    CHAT_JUMP_TOP_MARGIN_PX,
     buildLayoutModel,
     computeVisibleRange,
     distanceToCenterEntry,
@@ -636,7 +637,8 @@ const ChatListInternal = React.memo((props: {
     ensureChatListWebStyles();
     // The floating header overlays the scroller top; the top spacer keeps the
     // oldest content readable beneath it.
-    const headerInsetPx = headerHeight + safeArea.top + 32;
+    const headerOverlayInsetPx = headerHeight + safeArea.top;
+    const headerInsetPx = headerOverlayInsetPx + 32;
     const scrollerElRef = useRef<HTMLDivElement | null>(null);
     // Cached `scroller.clientHeight` updated by ResizeObserver and mount so hot scroll/rAF paths
     // never force a synchronous Safari style+layout flush by reading `scroller.clientHeight`.
@@ -2250,7 +2252,14 @@ const ChatListInternal = React.memo((props: {
     // the target in the same commit that asked for it) and the landing effect (which positions it
     // from exact heights). One mapping, so the two can never disagree.
     const jumpDistanceFor = (jump: PendingJump, viewportHeightPx: number): number | null =>
-        distanceToCenterEntry({ layout, key: jump.key, viewportHeightPx });
+        distanceToCenterEntry({
+            layout,
+            key: jump.key,
+            viewportHeightPx,
+            topInsetPx: headerOverlayInsetPx,
+            topMarginPx: CHAT_JUMP_TOP_MARGIN_PX,
+            maxExtraTopPx: headerInsetPx,
+        });
 
     // ---- Render-phase window overrides ----
     // A pending jump mounts its target in the SAME commit that requested it;
@@ -2573,7 +2582,8 @@ const ChatListInternal = React.memo((props: {
             clearJump();
             return;
         }
-        const wantedRaw = Math.max(0, fromModelDistance(modelDistance));
+        const maxRawPx = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const wantedRaw = Math.min(maxRawPx, Math.max(0, fromModelDistance(modelDistance)));
         setRawDistance(wantedRaw);
         jump.attempts = (jump.attempts ?? 0) + 1;
         // Where the scroller ACTUALLY landed, not where we asked it to: this is the one read of the

@@ -16,7 +16,7 @@ export type ChatScrollViewProps = ScrollViewProps & {
     /** The list scrolling in it, told how much of its bottom the composer and the keyboard cover. */
     listRef: React.RefObject<Pick<LegendListRef, 'reportContentInset'> | null>;
     /** Called after each bottom inset the list is told of, once the list has taken it in. */
-    onBottomInsetReported?: () => void;
+    onBottomInsetReported?: (bottom: number) => void;
 };
 
 /** How much of the keyboard's height `ChatScrollView` leaves out of the lift (the part below the composer's padding). */
@@ -55,7 +55,7 @@ export const ChatScrollView = React.forwardRef<React.ElementRef<typeof KeyboardC
                 if (bottom === reportedBottom.current) return;
                 reportedBottom.current = bottom;
                 listRef.current?.reportContentInset({ bottom });
-                onBottomInsetReported?.();
+                onBottomInsetReported?.(bottom);
             },
             [listRef, onBottomInsetReported],
         );

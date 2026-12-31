@@ -29,8 +29,8 @@ import { useTurnInFlight } from '@/hooks/useTurnInFlight';
 import { isSessionBusy } from '@/utils/sessionUtils';
 import { layout } from './layout';
 import { createScrollButtonVisibilityController } from './scrollButtonVisibilityController';
-import { buildChatRowModels, chatRowModelsAreEqual, distanceFromEnd, listIndexFromNewestFirst, toListOrder, type ChatRowModel } from './chatListRowModel';
-import { CHAT_END_THRESHOLD_PX, CHAT_HISTORY_THRESHOLD, CHAT_MAINTAIN_SCROLL_AT_END, chatEndThreshold, chatScrollToEndOptions, createChatHistoryPager, waitForChatHistoryLayout } from './chatListScrollController';
+import { buildChatRowModels, chatRowModelsAreEqual, distanceFromEnd, toListOrder, type ChatRowModel } from './chatListRowModel';
+import { CHAT_END_THRESHOLD_PX, CHAT_HISTORY_THRESHOLD, CHAT_MAINTAIN_SCROLL_AT_END, chatEndThreshold, chatScrollToEndOptions, createChatHistoryPager, createNativeJumpSettler, waitForChatHistoryLayout } from './chatListScrollController';
 import { buildChatKeyIndex, buildChatLandmarkRows, selectChatLandmarkMessages } from './chatListDerivedData';
 import { t } from '@/text';
 import { getSessionParentId, isSubsessionBusy } from './subsessionTree';
@@ -397,8 +397,8 @@ const ChatListInternal = React.memo((props: {
     React.useLayoutEffect(() => { committedRowsRef.current = rows; }, [rows]);
 
     // The list renders oldest-first; everything else here — the turn analysis, the rail's landmark
-    // indexes, `visibleMessages` itself — stays newest-first. The two orders meet at the index
-    // translations in `scrollToLoadedMessage` and `handleViewableItemsChanged`, and nowhere else.
+    // indexes, `visibleMessages` itself — stays newest-first. Jumps look up the row's live oldest-first
+    // index by key via LegendList's `indexByKey`, and viewability reports translate back by key.
     const listRows = React.useMemo(() => toListOrder(rows), [rows]);
 
     // Where each row sits in the newest-first order, by key. A viewability report arrives with the
@@ -538,57 +538,67 @@ const ChatListInternal = React.memo((props: {
     const activeMessageIdRef = useRef<string | null>(null);
     const revealFoldedRef = useRef(folding.reveal);
     revealFoldedRef.current = folding.reveal;
+    const listReadyRef = useRef(false);
+    const listTopInsetRef = useRef(listTopInset);
+    listTopInsetRef.current = listTopInset;
+    const listHeaderSizeRef = useRef(0);
+    const reportedBottomInsetRef = useRef(0);
 
-    const scrollToLoadedMessage = useCallback((target: MessageJumpTarget, animated = true): boolean => {
-        // Searched in the newest-first order every other index here means, then translated: the list
-        // counts its rows from the oldest end. Among the rows in the list, not the loaded messages:
-        // a folded row is not one of them, so reveal its fold first and let the retry loop land once
-        // React commits the expanded rows.
+    const resolveJumpTargetKey = useCallback((target: MessageJumpTarget): string | null => {
+        // Among the rows in the list, not the loaded messages: a folded row is not one of them,
+        // so reveal its fold first and let the settler land once React commits the expanded rows.
         const loaded = committedRowsRef.current;
-        const exactIndex = loaded.findIndex((row) => row.message.id === target.id);
-        const index = exactIndex >= 0
-            ? exactIndex
-            : loaded.findIndex((row) => messageMatchesTarget(row.message, target));
-        if (index >= 0) {
-            void listRef.current?.scrollToIndex({
-                index: listIndexFromNewestFirst(index, loaded.length),
-                animated,
-                viewPosition: 0.5,
-            });
-            return true;
-        }
+        const match = loaded.find((row) => row.message.id === target.id)
+            ?? loaded.find((row) => messageMatchesTarget(row.message, target));
+        return match ? match.key : null;
+    }, []);
+
+    const revealFoldedTarget = useCallback((target: MessageJumpTarget) => {
         const foldedMatch = findMatchingMessage(visibleMessagesRef.current, target);
         if (foldedMatch) {
             revealFoldedRef.current(foldedMatch.id);
         }
-        return false;
     }, []);
 
-    // Scroll to a just-paged-in or just-unfolded target, retrying until the row is actually rendered.
-    // visibleMessagesRef only updates after React commits the re-render triggered by the store/fold
-    // change, which a single tick doesn't guarantee — on a slow frame a one-shot scroll misses and
-    // the jump silently fails. Retry on a bounded schedule instead.
-    const scrollToTargetWithRetries = useCallback((target: MessageJumpTarget, animated: boolean, allowNearestFallback = true) => {
-        let attempts = 0;
-        const MAX_ATTEMPTS = 20; // ~1s at 50ms
-        const attempt = () => {
-            if (activeJumpTargetRef.current && activeJumpTargetRef.current !== target) return;
-            if (scrollToLoadedMessage(target, animated)) return;
-            if (++attempts >= MAX_ATTEMPTS) {
-                if (allowNearestFallback && target.seq != null) {
-                    const nearest = findNearestMessageBySeq(visibleMessagesRef.current, target.seq);
-                    if (nearest) {
-                        const nearestTarget: MessageJumpTarget = { id: nearest.id, seq: nearest.seq };
-                        activeJumpTargetRef.current = nearestTarget;
-                        scrollToTargetWithRetries(nearestTarget, animated, false);
-                    }
-                }
-                return;
-            }
-            setTimeout(attempt, 50);
+    const jumpSettlerRef = useRef<ReturnType<typeof createNativeJumpSettler<MessageJumpTarget>> | null>(null);
+    React.useLayoutEffect(() => {
+        const settler = createNativeJumpSettler<MessageJumpTarget>({
+            isListReady: () => listReadyRef.current,
+            resolveKey: resolveJumpTargetKey,
+            revealFolded: revealFoldedTarget,
+            readList: () => {
+                const state = listRef.current?.getState();
+                if (!state) return null;
+                return {
+                    scroll: state.scroll,
+                    scrollLength: state.scrollLength,
+                    contentLength: state.contentLength,
+                    headerSize: listHeaderSizeRef.current,
+                    topInset: listTopInsetRef.current,
+                    bottomInset: reportedBottomInsetRef.current,
+                    indexByKey: state.indexByKey,
+                    measuredSizeByKey: (key) => state.sizes.get(key),
+                    positionAtIndex: state.positionAtIndex,
+                };
+            },
+            scrollToIndex: (call) => {
+                void listRef.current?.scrollToIndex(call);
+            },
+            resolveNearestFallback: (target) => {
+                if (target.seq == null) return null;
+                const nearest = findNearestMessageBySeq(visibleMessagesRef.current, target.seq);
+                if (!nearest) return null;
+                const nearestTarget: MessageJumpTarget = { id: nearest.id, seq: nearest.seq };
+                activeJumpTargetRef.current = nearestTarget;
+                return nearestTarget;
+            },
+        });
+        jumpSettlerRef.current = settler;
+        return () => {
+            settler.dispose();
+            jumpSettlerRef.current = null;
         };
-        attempt();
-    }, [scrollToLoadedMessage]);
+    }, [props.sessionId, resolveJumpTargetKey, revealFoldedTarget]);
 
     // Guards against a jump-triggered load-more racing with the scroll-driven one.
     const isJumpingRef = useRef(false);
@@ -647,12 +657,13 @@ const ChatListInternal = React.memo((props: {
         activeJumpTargetRef.current = target;
         // A paging jump is already running — it will pick up the new target above. Keep the hint.
         if (isJumpingRef.current) return;
-        // Already loaded → scroll straight away (or reveal its fold and retry on next commit).
-        if (scrollToLoadedMessage(target)) return;
-        if (findMatchingMessage(visibleMessagesRef.current, target)) {
-            scrollToTargetWithRetries(target, true);
+        // Already loaded → settle onto it (waiting for list readiness, unfolding if needed, and
+        // refining position once native layout measures the target and surrounding rows).
+        if (resolveJumpTargetKey(target) !== null || findMatchingMessage(visibleMessagesRef.current, target)) {
+            jumpSettlerRef.current?.start(target);
             return;
         }
+        jumpSettlerRef.current?.cancel();
         isJumpingRef.current = true;
         setIsLocating(true);
         try {
@@ -685,15 +696,14 @@ const ChatListInternal = React.memo((props: {
             isJumpingRef.current = false;
             if (historyPagerRef.current === pager) setIsLocating(false);
         }
-        // Far target (just paged in): jump instantly (with retries). An animated scroll over a long
-        // distance would render/measure every intervening row frame-by-frame (janky); a direct jump
-        // only lays out around the target.
+        // Far target (just paged in): settle onto it without animation, refining position once
+        // native layout measures the target and surrounding rows.
         if (historyPagerRef.current !== pager) return;
         const finalTarget = activeJumpTargetRef.current;
         if (finalTarget) {
-            scrollToTargetWithRetries(finalTarget, false);
+            jumpSettlerRef.current?.start(finalTarget);
         }
-    }, [scrollToLoadedMessage, scrollToTargetWithRetries, props.sessionId]);
+    }, [resolveJumpTargetKey, stickToEnd.release, props.sessionId]);
 
     React.useEffect(() => {
         props.onRegisterMinimapJump?.(handleJumpToMessage);
@@ -778,8 +788,19 @@ const ChatListInternal = React.memo((props: {
     const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
         const shouldShow = distanceFromEnd(event.nativeEvent) > CHAT_END_THRESHOLD_PX;
         visibilityControllerRef.current?.update(shouldShow);
-        stickToEnd.onScroll(event);
+        // While a programmatic jump is paging or settling onto a target (which may sit near the
+        // tail or briefly brush the bottom before re-aligning a tall message to its start), do not
+        // let a transient end-contact re-arm `maintainScrollAtEnd` and yank the reader to the tail.
+        const suppressAutoStick = isJumpingRef.current || (jumpSettlerRef.current?.isSettling() ?? false);
+        stickToEnd.onScroll(event, suppressAutoStick ? { suppressAutoStick: true } : undefined);
     }, [stickToEnd.onScroll]);
+
+    const handleScrollBeginDrag = useCallback(() => {
+        // User takes over scrolling: abort any in-flight jump settle so we never fight their finger.
+        activeJumpTargetRef.current = null;
+        jumpSettlerRef.current?.cancel();
+        stickToEnd.onScrollBeginDrag();
+    }, [stickToEnd.onScrollBeginDrag]);
 
     // Where the composer's padding ends above the screen's bottom, which its keyboard offset is
     // measured from: the floating composer sits lower than the safe-area layout's.
@@ -788,6 +809,7 @@ const ChatListInternal = React.memo((props: {
         const list = listRef.current;
         if (!list) return;
         activeJumpTargetRef.current = null;
+        jumpSettlerRef.current?.cancel();
         stickToEnd.stick();
         void list.scrollToEnd(chatScrollToEndOptions(list.getState()));
     }, [stickToEnd.stick]);
@@ -822,7 +844,6 @@ const ChatListInternal = React.memo((props: {
     // (and the list becoming ready) lands it there again — a no-op when it is already, as it is after
     // the keyboard's native lift.
     // Not before the list is ready: until then its own initial scroll to the end is in charge.
-    const listReadyRef = useRef(false);
     // While a chat opens it is not animated: the distance is a few lines, and a slide reads as the
     // list moving on its own. It is checked at once, so a gap already there is closed before it is
     // drawn, and again a frame later for an inset the list takes in only after this call. Once the
@@ -830,7 +851,10 @@ const ChatListInternal = React.memo((props: {
     // announced (see `ComposerInputHeight.expectSendShrink`) changes the inset while the list is
     // sliding to the sent prompt, and landing at once would cut that slide short.
     const settledRef = useRef(false);
-    const followEndIfStuck = useCallback(() => {
+    const followEndIfStuck = useCallback((reportedBottom?: number) => {
+        if (typeof reportedBottom === 'number') {
+            reportedBottomInsetRef.current = reportedBottom;
+        }
         if (!listReadyRef.current) return;
         const land = () => {
             const list = listRef.current;
@@ -850,6 +874,7 @@ const ChatListInternal = React.memo((props: {
         listReadyRef.current = true;
         setReadySessionId(props.sessionId);
         followEndIfStuck();
+        jumpSettlerRef.current?.notifyListReady();
         requestAnimationFrame(() => requestAnimationFrame(() => {
             settledRef.current = true;
             setSettled(true);
@@ -887,6 +912,7 @@ const ChatListInternal = React.memo((props: {
     // Height of that header, so the list can lay out its first frame without waiting a commit to
     // measure it. Exact, not estimated: it is the same arithmetic `ListHeader` renders with.
     const listHeaderSize = listTopInset + LIST_TOP_GAP + (showLoadOlder ? LOAD_OLDER_ROW_HEIGHT : 0);
+    listHeaderSizeRef.current = listHeaderSize;
 
     const renderScrollComponent = React.useCallback(
         (scrollProps: ScrollViewProps) => <ChatScrollView {...scrollProps} bottomInset={keyboardBottomInset} topInset={listTopInset} composerInset={props.composerInset} listRef={listRef} onBottomInsetReported={followEndIfStuck} />,
@@ -943,7 +969,7 @@ const ChatListInternal = React.memo((props: {
                 onLayout={handleListLayout}
                 onReady={handleListReady}
                 onScroll={handleScroll}
-                onScrollBeginDrag={stickToEnd.onScrollBeginDrag}
+                onScrollBeginDrag={handleScrollBeginDrag}
                 onScrollEndDrag={stickToEnd.onScrollEndDrag}
                 onMomentumScrollBegin={stickToEnd.onMomentumScrollBegin}
                 onMomentumScrollEnd={stickToEnd.onMomentumScrollEnd}
