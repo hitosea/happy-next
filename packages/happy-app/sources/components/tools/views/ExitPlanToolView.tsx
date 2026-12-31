@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { LayoutChangeEvent, Pressable, Text, View, ViewStyle } from 'react-native';
+import { LayoutChangeEvent, Platform, Pressable, Text, View, ViewStyle } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ToolViewProps } from "./_all";
@@ -69,18 +69,27 @@ export const ExitPlanToolView = React.memo<ToolViewProps>(({ tool, messageId }) 
                 {/* The plan is cut here, and nothing else lives inside this box: the fade covers the
                     cut, and the button is below the box, on the card's own background — over the
                     plan's last lines it would sit on top of what it is offering to reveal. */}
-                <View style={folded ? styles.frameFolded : undefined}>
+                <View
+                    style={folded ? styles.frameFolded : undefined}
+                    {...(Platform.OS === 'web' && folded ? ({ dataSet: { chatRel: 'true' } } as any) : {})}
+                >
                     {/* Measured, never clipped: this is the plan's own height, and the box above is
                         the one that decides how much of it shows. */}
                     <View style={styles.content} onLayout={handleLayout}>
                         <MarkdownView markdown={plan} />
                     </View>
                     {folded && (
-                        <LinearGradient
-                            colors={[withAlpha(theme.colors.surfaceHigh, 0), theme.colors.surfaceHigh]}
+                        <View
                             style={FADE_STYLE}
                             pointerEvents="none"
-                        />
+                            {...(Platform.OS === 'web' ? ({ dataSet: { chatAbs: 'true' } } as any) : {})}
+                        >
+                            <LinearGradient
+                                colors={[withAlpha(theme.colors.surfaceHigh, 0), theme.colors.surfaceHigh]}
+                                style={{ flex: 1 }}
+                                pointerEvents="none"
+                            />
+                        </View>
                     )}
                 </View>
                 {oversize === true && (

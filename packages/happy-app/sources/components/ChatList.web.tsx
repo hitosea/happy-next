@@ -31,6 +31,7 @@ import { createScrollButtonVisibilityController } from './scrollButtonVisibility
 import { createProxyScrollIntent } from './proxyScrollIntent';
 import { createScrollDistanceController } from './scrollDistanceController';
 import { proxyStripWidthPx } from './proxyScrollbarWidth';
+import { CHAT_SCROLLBAR_HIDE_CLASS, ensureChatListWebStyles } from './chatListWebStyles';
 import { t } from '@/text';
 import type { SessionFindListController } from '@/utils/sessionFindTypes';
 import {
@@ -185,6 +186,8 @@ const ListFooter = React.memo((props: { sessionId: string }) => {
 const SCROLL_THRESHOLD = 100;
 /** Quiet time after the last scroll event that counts as rest where `scrollend` does not arrive. */
 const CANVAS_HOLD_IDLE_MS = 200;
+/** Quiet time after the last scroll event before removing `data-chat-scrolling="true"`. */
+const CHAT_SCROLL_IDLE_MS = 220;
 const SHOW_SCROLL_BUTTON_DELAY_MS = 300;
 // Inside the glue band but not exactly at 0, an upward touchpad gesture moves
 // only a few px per frame; snapping back to the bottom mid-gesture would trap
@@ -304,6 +307,43 @@ function rememberSessionRestoreState(sessionId: string, state: SessionRestoreSta
         }
     }
 }
+function updateSessionRestoreScroll(sessionId: string, scrollDistancePx: number, atBottom: boolean) {
+    const existing = sessionRestoreStates.get(sessionId);
+    if (existing) {
+        existing.scrollDistancePx = scrollDistancePx;
+        existing.atBottom = atBottom;
+        return;
+    }
+    rememberSessionRestoreState(sessionId, {
+        scrollDistancePx,
+        atBottom,
+        heightsByKey: {},
+        renderedWindow: null,
+    });
+}
+
+const EMPTY_BUSY_SUBSESSIONS: string[] = [];
+const busySubsessionsCache = new WeakMap<Record<string, Session>, Map<string, string[]>>();
+function getBusySubsessionIdsForParent(sessions: Record<string, Session>, parentSessionId: string): string[] {
+    let byParent = busySubsessionsCache.get(sessions);
+    if (!byParent) {
+        byParent = new Map<string, string[]>();
+        for (const id in sessions) {
+            const session = sessions[id];
+            if (!session) continue;
+            const parentId = getSessionParentId(session);
+            if (!parentId || !isSubsessionBusy(session)) continue;
+            let list = byParent.get(parentId);
+            if (!list) {
+                list = [];
+                byParent.set(parentId, list);
+            }
+            list.push(session.id);
+        }
+        busySubsessionsCache.set(sessions, byParent);
+    }
+    return byParent.get(parentSessionId) ?? EMPTY_BUSY_SUBSESSIONS;
+}
 
 const scrollerStyle = {
     position: 'absolute',
@@ -332,18 +372,6 @@ const scrollerStyle = {
     // height instead (see the proxy-scrollbar section).
     scrollbarWidth: 'none',
 } as React.CSSProperties;
-
-// ::-webkit-scrollbar has no inline-style equivalent (needed for WebKit
-// engines that ignore scrollbar-width).
-const SCROLLBAR_HIDE_CLASS = 'chatlist-hide-native-scrollbar';
-let scrollbarHideStyleInjected = false;
-function ensureScrollbarHideStyle() {
-    if (scrollbarHideStyleInjected || typeof document === 'undefined') return;
-    scrollbarHideStyleInjected = true;
-    const style = document.createElement('style');
-    style.textContent = `.${SCROLLBAR_HIDE_CLASS}::-webkit-scrollbar{display:none;}`;
-    document.head.appendChild(style);
-}
 
 // The proxy scrollbar: a narrow native scroller overlaying the right edge
 // whose only child is an invisible ghost sized to the HONEST loaded content
@@ -487,6 +515,7 @@ const ChatRow = React.memo((props: {
         <div ref={props.outerRefCallback} style={outerStyle}>
             <div
                 ref={props.refCallback}
+                data-chat-row="true"
                 data-message-id={message.id}
                 data-message-folded={isBodyFolded ? 'true' : undefined}
                 style={rowInnerStyle}
@@ -626,7 +655,7 @@ const ChatListInternal = React.memo((props: {
     const showThinkingMessages = useSetting('showThinkingMessages');
     const headerHeight = useHeaderHeight();
     const safeArea = useSafeAreaInsets();
-    ensureScrollbarHideStyle();
+    ensureChatListWebStyles();
     // The floating header overlays the scroller top; the top spacer keeps the
     // oldest content readable beneath it.
     const headerInsetPx = headerHeight + safeArea.top + 32;
@@ -682,17 +711,12 @@ const ChatListInternal = React.memo((props: {
     });
     // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
-    // Subscribe only to busy child subsession IDs of THIS session (not the entire sessions map)
-    // so unrelated background sessions updating every 1–2s do not re-render this 3000-line list.
-    const busySubsessionIds = storage(useShallow((state) => {
-        const ids: string[] = [];
-        for (const s of Object.values(state.sessions)) {
-            if (getSessionParentId(s) === props.sessionId && isSubsessionBusy(s)) {
-                ids.push(s.id);
-            }
-        }
-        return ids;
-    }));
+    // Subscribe only to busy child subsession IDs of THIS session via a WeakMap index keyed by
+    // `state.sessions` reference — avoids allocating `Object.values(state.sessions)` (1k+ items)
+    // on unrelated store updates.
+    const busySubsessionIds = storage(useShallow((state) => (
+        getBusySubsessionIdsForParent(state.sessions, props.sessionId)
+    )));
     const activeDelegatedIds = React.useMemo(() => {
         return busySubsessionIds.length > 0
             ? [...activeOrchestratorRunIds, ...busySubsessionIds]
@@ -722,6 +746,15 @@ const ChatListInternal = React.memo((props: {
     const foldLineRef = useRef<{ key: string; line: 'turn' | 'segment' } | null>(null);
     const listedMessagesRef = useRef(listedMessages);
     listedMessagesRef.current = listedMessages;
+    const listedMessageIndexById = React.useMemo(() => {
+        const map = new Map<string, number>();
+        for (let i = 0; i < listedMessages.length; i++) {
+            map.set(listedMessages[i].id, i);
+        }
+        return map;
+    }, [listedMessages]);
+    const listedMessageIndexByIdRef = useRef(listedMessageIndexById);
+    listedMessageIndexByIdRef.current = listedMessageIndexById;
 
     // Compute which user-text messages should show sender name labels.
     // In the newest-first array (index 0 = newest), show name when the next item
@@ -895,7 +928,9 @@ const ChatListInternal = React.memo((props: {
         return { distanceFromBottomPx: distance, renderedRange: range, keys: layout.keys, viewportHeightPx: INITIAL_VIEWPORT_GUESS_PX };
     });
     const viewportRef = useRef(viewport);
-    viewportRef.current = viewport;
+    // Intentionally do NOT overwrite `viewportRef.current = viewport` on render: `updateViewport`
+    // keeps `viewportRef.current.distanceFromBottomPx` fresh on every scroll event while skipping
+    // `setViewport` whenever `renderedRange`, `viewportHeightPx`, and `keys` are unchanged.
 
     // ---- Canvas geometry (architecture note 3) ----
     // Derived: the canvas is the model plus the fill a short conversation needs to sit at the bottom
@@ -917,6 +952,43 @@ const ChatListInternal = React.memo((props: {
     const [, setCanvasHoldReleases] = useState(0);
     const canvasHoldPxRef = useRef<number | null>(null);
     const canvasHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const canvasHoldLastMoveAtRef = useRef(0);
+    const chatScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const chatScrollLastEventAtRef = useRef(0);
+    const clearChatScrollingState = useCallback(() => {
+        if (chatScrollIdleTimerRef.current != null) {
+            clearTimeout(chatScrollIdleTimerRef.current);
+            chatScrollIdleTimerRef.current = null;
+        }
+        const scroller = scrollerElRef.current;
+        if (scroller && scroller.dataset.chatScrolling === 'true') {
+            delete scroller.dataset.chatScrolling;
+        }
+    }, []);
+    const markChatScrolling = useCallback(() => {
+        const scroller = scrollerElRef.current;
+        if (!scroller) return;
+        chatScrollLastEventAtRef.current = performance.now();
+        if (scroller.dataset.chatScrolling !== 'true') {
+            scroller.dataset.chatScrolling = 'true';
+        }
+        if (chatScrollIdleTimerRef.current != null) return;
+        const scheduleCheck = (delayMs: number) => {
+            chatScrollIdleTimerRef.current = setTimeout(() => {
+                const elapsed = performance.now() - chatScrollLastEventAtRef.current;
+                if (elapsed < CHAT_SCROLL_IDLE_MS) {
+                    scheduleCheck(Math.max(16, CHAT_SCROLL_IDLE_MS - elapsed));
+                    return;
+                }
+                chatScrollIdleTimerRef.current = null;
+                const el = scrollerElRef.current;
+                if (el && el.dataset.chatScrolling === 'true') {
+                    delete el.dataset.chatScrolling;
+                }
+            }, delayMs);
+        };
+        scheduleCheck(CHAT_SCROLL_IDLE_MS);
+    }, []);
     // ...and except while a fold slides at the bottom, when the canvas follows the rows as they are
     // drawn rather than the model (see `handleFoldFrame`).
     const foldFollowRef = useRef<FoldFollow | null>(null);
@@ -938,11 +1010,25 @@ const ChatListInternal = React.memo((props: {
     }, []);
     const holdCanvasWhileMoving = useCallback(() => {
         canvasHoldPxRef.current ??= renderedCanvasHeightPxRef.current;
-        // scrollend ends the hold; the timer covers engines without it and motion that never ends
-        // in one (a write of ours cutting an animation short).
-        if (canvasHoldTimerRef.current != null) clearTimeout(canvasHoldTimerRef.current);
-        canvasHoldTimerRef.current = setTimeout(releaseCanvasHold, CANVAS_HOLD_IDLE_MS);
-    }, [releaseCanvasHold]);
+        canvasHoldLastMoveAtRef.current = performance.now();
+        // scrollend ends the hold; the single-timer timestamp check covers engines without it
+        // without churning clearTimeout/setTimeout on every scroll event.
+        if (canvasHoldTimerRef.current != null) return;
+        const scheduleReleaseCheck = (delayMs: number) => {
+            canvasHoldTimerRef.current = setTimeout(() => {
+                const elapsed = performance.now() - canvasHoldLastMoveAtRef.current;
+                if (elapsed < CANVAS_HOLD_IDLE_MS) {
+                    scheduleReleaseCheck(Math.max(16, CANVAS_HOLD_IDLE_MS - elapsed));
+                    return;
+                }
+                canvasHoldTimerRef.current = null;
+                if (canvasHoldPxRef.current == null) return;
+                canvasHoldPxRef.current = null;
+                setCanvasHoldReleases((n) => n + 1);
+            }, delayMs);
+        };
+        scheduleReleaseCheck(CANVAS_HOLD_IDLE_MS);
+    }, []);
 
     const [pendingJump, setPendingJump] = useState<PendingJump | null>(null);
     const pendingJumpRef = useRef<PendingJump | null>(null);
@@ -1207,6 +1293,16 @@ const ChatListInternal = React.memo((props: {
     };
     const syncProxyFromRealRef = useRef(syncProxyFromReal);
     syncProxyFromRealRef.current = syncProxyFromReal;
+    const proxySyncRafRef = useRef<number | null>(null);
+    const scheduleProxySyncFromReal = () => {
+        if (proxySyncRafRef.current != null) return;
+        proxySyncRafRef.current = window.requestAnimationFrame(() => {
+            proxySyncRafRef.current = null;
+            syncProxyFromRealRef.current();
+        });
+    };
+    const scheduleProxySyncFromRealRef = useRef(scheduleProxySyncFromReal);
+    scheduleProxySyncFromRealRef.current = scheduleProxySyncFromReal;
 
     // Proxy → real: the user drags the proxy thumb, clicks its track or
     // wheels over the strip. Both sides count the same distance from the same
@@ -1493,9 +1589,17 @@ const ChatListInternal = React.memo((props: {
         if (movingDistance) setRawDistance(wantedRawPx);
         const commit = () => {
             setMeasuredHeights(next);
-            if (nextViewport !== viewportRef.current) {
+            const prevVp = viewportRef.current;
+            if (nextViewport !== prevVp) {
                 viewportRef.current = nextViewport;
-                setViewport(nextViewport);
+                if (
+                    prevVp.viewportHeightPx !== nextViewport.viewportHeightPx
+                    || prevVp.renderedRange.startIndex !== nextViewport.renderedRange.startIndex
+                    || prevVp.renderedRange.endIndex !== nextViewport.renderedRange.endIndex
+                    || !sameKeys(prevVp.keys, nextViewport.keys)
+                ) {
+                    setViewport(nextViewport);
+                }
             }
         };
         if (useFlushSyncCommit) {
@@ -1515,16 +1619,27 @@ const ChatListInternal = React.memo((props: {
         // A hidden scroller reads 0/0 — teleporting the window to the bottom
         // on those coordinates would unmount the rows the user was reading.
         if (viewportHeightPx <= 0) return;
+        const prev = viewportRef.current;
         const next = nextViewportState({
-            current: viewportRef.current,
+            current: prev,
             layout: layoutRef.current,
             distanceFromBottomPx: toModelDistance(rawDistance),
             viewportHeightPx,
             overscanCount: OVERSCAN_ROWS,
         });
-        if (next !== viewportRef.current) {
+        if (next !== prev) {
             viewportRef.current = next;
-            setViewport(next);
+            // `distanceFromBottomPx` is only read from `viewportRef.current`, never during render.
+            // Skip `setViewport` when `renderedRange`, `viewportHeightPx`, and `keys` are unchanged
+            // so scrolling within the overscan window causes zero React commits.
+            if (
+                prev.viewportHeightPx !== next.viewportHeightPx
+                || prev.renderedRange.startIndex !== next.renderedRange.startIndex
+                || prev.renderedRange.endIndex !== next.renderedRange.endIndex
+                || !sameKeys(prev.keys, next.keys)
+            ) {
+                setViewport(next);
+            }
         }
     };
     const updateViewportRef = useRef(updateViewport);
@@ -1627,9 +1742,7 @@ const ChatListInternal = React.memo((props: {
     onActiveMessageIdChangeRef.current = props.onActiveMessageIdChange;
 
     const recomputeActiveIds = useCallback(() => {
-        const items = listedMessagesRef.current;
-        const indexById = new Map<string, number>();
-        items.forEach((message, index) => indexById.set(message.id, index));
+        const indexById = listedMessageIndexByIdRef.current;
 
         const visibleIndexes: number[] = [];
         for (const id of visibleIdsRef.current) {
@@ -1731,22 +1844,18 @@ const ChatListInternal = React.memo((props: {
         // scrollDistanceController.ts). A clamp inside a commit never gets this far: the correction
         // that commit makes runs before the event, from the distance the reader was at.
         const { distancePx: raw, moved } = scrollDistance.noteScrollEvent();
-        if (moved) holdCanvasWhileMoving();
+        if (moved) {
+            markChatScrolling();
+            holdCanvasWhileMoving();
+        }
         lastVisibleRawRef.current = raw;
         const atBottom = raw <= SCROLL_THRESHOLD;
         atBottomRef.current = atBottom;
         visibilityControllerRef.current?.update(!atBottom);
-        rememberSessionRestoreState(props.sessionId, {
-            scrollDistancePx: raw,
-            atBottom,
-            // Heights/window are captured on unmount; scroll events only keep
-            // the cheap fields fresh.
-            heightsByKey: sessionRestoreStates.get(props.sessionId)?.heightsByKey ?? {},
-            renderedWindow: sessionRestoreStates.get(props.sessionId)?.renderedWindow ?? null,
-        });
+        updateSessionRestoreScroll(props.sessionId, raw, atBottom);
         updateViewportRef.current(Math.abs(scroller.scrollTop), scroller.clientHeight);
         maybeLoadMoreRef.current();
-        syncProxyFromRealRef.current();
+        scheduleProxySyncFromRealRef.current();
     };
 
     const detachScrollerListenersRef = useRef<(() => void) | null>(null);
@@ -1792,6 +1901,7 @@ const ChatListInternal = React.memo((props: {
                 el.removeEventListener('scrollend', releaseCanvasHold);
                 el.removeEventListener('wheel', onWheel);
                 releaseCanvasHold();
+                clearChatScrollingState();
                 el.removeEventListener('touchstart', onPress);
                 el.removeEventListener('touchmove', onUserInput);
                 el.removeEventListener('pointerdown', onPress);
@@ -2588,6 +2698,11 @@ const ChatListInternal = React.memo((props: {
     // cheap fields fresh; the height cache and window anchor are captured here.
     React.useEffect(() => () => {
         cancelScrollAnimation();
+        clearChatScrollingState();
+        if (proxySyncRafRef.current != null) {
+            window.cancelAnimationFrame(proxySyncRafRef.current);
+            proxySyncRafRef.current = null;
+        }
         const scroller = scrollerElRef.current;
         const vp = viewportRef.current;
         const anchorKey = vp.keys[vp.renderedRange.startIndex] ?? null;
@@ -2912,7 +3027,7 @@ const ChatListInternal = React.memo((props: {
                 // column-reverse scroller with a SINGLE normal-order child:
                 // header spacer, older-pages spinner, the virtualized window
                 // inside a fixed-height container, footer (visual bottom).
-                <div ref={handleScrollerEl} className={SCROLLBAR_HIDE_CLASS} style={scrollerStyle}>
+                <div ref={handleScrollerEl} data-chat-scroller="true" className={CHAT_SCROLLBAR_HIDE_CLASS} style={scrollerStyle}>
                     <div style={contentColumnStyle}>
                         {/* The spacer under the floating header is the only blank box above the
                             content, so the paging spinner lives at its bottom edge: absolutely

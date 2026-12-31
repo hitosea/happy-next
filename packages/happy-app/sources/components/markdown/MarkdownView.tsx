@@ -31,6 +31,7 @@ import { LongPressCopy } from '@/components/LongPressCopy';
 import { SharedImage as SharedImageView, SharedFileCard } from '@/components/sharedFiles/SharedFiles';
 import { calculateChatImageSize, chatImageHitSlop, resolveChatImageMaxWidth } from '@/components/sharedFiles/chatImageSize';
 import { useSessionImageGallery } from '@/components/SessionImageGalleryContext';
+import { ensureChatListWebStyles } from '@/components/chatListWebStyles';
 import { showsAsImage } from 'happy-wire';
 import { localImagePathFromMarkdownUrl, type SharedImage } from 'happy-wire';
 
@@ -451,24 +452,12 @@ function formatLanguageLabel(language: string | null): string {
 }
 
 const RenderCodeBlock = React.memo(function RenderCodeBlock(props: { content: string, language: string | null, first: boolean, last: boolean, selectable: boolean }) {
-    const [isHovered, setIsHovered] = React.useState(false);
-    const [isCopyHovered, setIsCopyHovered] = React.useState(false);
+    const useCssHover = Platform.OS === 'web';
+    if (useCssHover) ensureChatListWebStyles();
     const { scrollViewProps, wheelProps } = useWebHorizontalScroll();
     const { theme } = useUnistyles();
 
     const displayLanguage = formatLanguageLabel(props.language);
-
-    // Copy icon visibility:
-    // - non-web: always at full opacity
-    // - web: hidden until the code block is hovered, dimmed (0.6) while hovering
-    //   the block, full opacity when hovering the icon itself
-    const copyStateStyle = Platform.OS !== 'web'
-        ? style.copyButtonVisible
-        : !isHovered
-            ? style.copyButtonHidden
-            : isCopyHovered
-                ? style.copyButtonVisible
-                : style.copyButtonDimmed;
 
     const copyCode = React.useCallback(async () => {
         try {
@@ -484,23 +473,17 @@ const RenderCodeBlock = React.memo(function RenderCodeBlock(props: { content: st
         <LongPressCopy text={props.content} language={props.language ?? 'plaintext'}>
             <View
                 style={[style.codeBlock, props.first && style.first, props.last && style.last]}
-                // @ts-ignore - Web only events
-                onMouseEnter={() => setIsHovered(true)}
-                // @ts-ignore - Web only events
-                onMouseLeave={() => setIsHovered(false)}
+                {...(useCssHover ? ({ dataSet: { mdCodeBlock: 'true' } } as any) : {})}
                 {...wheelProps}
             >
                 <View style={style.codeBlockHeader}>
                     <Text selectable={props.selectable} style={style.codeLanguage}>{displayLanguage}</Text>
                     <Pressable
-                        style={[style.copyButton, copyStateStyle]}
+                        style={[style.copyButton, !useCssHover && style.copyButtonVisible]}
                         onPress={copyCode}
                         hitSlop={8}
                         accessibilityLabel={t('common.copy')}
-                        // @ts-ignore - Web only events
-                        onMouseEnter={() => setIsCopyHovered(true)}
-                        // @ts-ignore - Web only events
-                        onMouseLeave={() => setIsCopyHovered(false)}
+                        {...(useCssHover ? ({ dataSet: { mdCodeCopy: 'true' } } as any) : {})}
                     >
                         <Ionicons name="copy-outline" size={16} color={theme.colors.textSecondary} />
                     </Pressable>
@@ -585,6 +568,7 @@ const OptionItem = React.memo((props: {
                     style.optionItem,
                     props.isDisabled && style.optionItemDisabled,
                 ]}
+                {...(Platform.OS === 'web' && props.isThisLoading ? ({ dataSet: { chatRel: 'true' } } as any) : {})}
                 {...webHandlers}
             >
                 <Text
@@ -598,7 +582,10 @@ const OptionItem = React.memo((props: {
                     {props.item.title}
                 </Text>
                 {props.isThisLoading && (
-                    <View style={style.optionLoadingOverlay}>
+                    <View
+                        style={style.optionLoadingOverlay}
+                        {...(Platform.OS === 'web' ? ({ dataSet: { chatAbs: 'true' } } as any) : {})}
+                    >
                         <ActivityIndicator size="small" />
                     </View>
                 )}
@@ -1132,9 +1119,8 @@ function RenderTableBlock(props: {
 }) {
     const { theme } = useUnistyles();
     const isTouchDevice = useIsTouchDevice();
-    const [isHovered, setIsHovered] = React.useState(false);
-    const [isCopyHovered, setIsCopyHovered] = React.useState(false);
-    const [isExpandHovered, setIsExpandHovered] = React.useState(false);
+    const useCssHover = Platform.OS === 'web' && !isTouchDevice;
+    if (useCssHover) ensureChatListWebStyles();
     const [isFullscreen, setIsFullscreen] = React.useState(false);
 
     const openFullscreen = () => setIsFullscreen(true);
@@ -1151,10 +1137,13 @@ function RenderTableBlock(props: {
     return (
         <View
             style={[style.tableContainer, props.first && style.first, props.last && style.last]}
-            // @ts-ignore - Web only events
-            onMouseEnter={() => setIsHovered(true)}
-            // @ts-ignore - Web only events
-            onMouseLeave={() => setIsHovered(false)}
+            {...(Platform.OS === 'web'
+                ? ({
+                    dataSet: useCssHover
+                        ? { chatRel: 'true', mdTableBlock: 'true' }
+                        : { chatRel: 'true' },
+                } as any)
+                : {})}
         >
             <TableGrid headers={props.headers} rows={props.rows} />
             {isTouchDevice ? (
@@ -1172,45 +1161,35 @@ function RenderTableBlock(props: {
                     <Text style={style.tableExpandBarText}>{t('markdown.mermaidTapToExpand')}</Text>
                 </Pressable>
             ) : (
-                // Desktop pointer: the top-right controls fade in semi-transparent while the
-                // table is hovered, and each button reaches full opacity under the pointer itself.
+                // Desktop pointer: pure CSS hover reveals the top-right controls without React
+                // re-renders or idle opacity:0 RenderLayers during scroll.
                 <View
                     style={style.tableActionGroup}
-                    pointerEvents={isHovered ? 'auto' : 'none'}
+                    {...(Platform.OS === 'web'
+                        ? ({ dataSet: { chatAbs: 'true', mdTableActions: 'true' } } as any)
+                        : {})}
                 >
                     <Pressable
-                        style={[
-                            style.tableActionButton,
-                            !isHovered && style.tableActionButtonHidden,
-                            isHovered && !isCopyHovered && style.tableActionButtonDimmed,
-                        ]}
+                        style={style.tableActionButton}
                         onPress={copyTable}
                         hitSlop={4}
                         accessibilityRole="button"
                         accessibilityLabel={t('common.copy')}
-                        // @ts-ignore - Web only events
-                        onMouseEnter={() => setIsCopyHovered(true)}
-                        // @ts-ignore - Web only events
-                        onMouseLeave={() => setIsCopyHovered(false)}
-                        {...(Platform.OS === 'web' ? { title: t('common.copy') } : {})}
+                        {...(Platform.OS === 'web'
+                            ? ({ title: t('common.copy'), dataSet: { mdTableBtn: 'true' } } as any)
+                            : {})}
                     >
                         <Ionicons name="copy-outline" size={16} color={theme.colors.textSecondary} />
                     </Pressable>
                     <Pressable
-                        style={[
-                            style.tableActionButton,
-                            !isHovered && style.tableActionButtonHidden,
-                            isHovered && !isExpandHovered && style.tableActionButtonDimmed,
-                        ]}
+                        style={style.tableActionButton}
                         onPress={openFullscreen}
                         hitSlop={4}
                         accessibilityRole="button"
                         accessibilityLabel={t('files.preview.fullscreen')}
-                        // @ts-ignore - Web only events
-                        onMouseEnter={() => setIsExpandHovered(true)}
-                        // @ts-ignore - Web only events
-                        onMouseLeave={() => setIsExpandHovered(false)}
-                        {...(Platform.OS === 'web' ? { title: t('files.preview.fullscreen') } : {})}
+                        {...(Platform.OS === 'web'
+                            ? ({ title: t('files.preview.fullscreen'), dataSet: { mdTableBtn: 'true' } } as any)
+                            : {})}
                     >
                         <Ionicons name="expand-outline" size={16} color={theme.colors.textSecondary} />
                     </Pressable>

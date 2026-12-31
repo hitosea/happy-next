@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {
     ActivityIndicator,
+    Platform,
     Pressable,
     Text,
     View,
@@ -147,6 +148,7 @@ function SeekBar({
     return (
         <View
             style={styles.seekHit}
+            {...(Platform.OS === 'web' ? ({ dataSet: { chatRel: 'true' } } as any) : {})}
             onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
             onStartShouldSetResponder={() => max > 0}
             onMoveShouldSetResponder={() => max > 0}
@@ -178,6 +180,7 @@ function SeekBar({
             {max > 0 && width > 0 ? (
                 <View
                     pointerEvents="none"
+                    {...(Platform.OS === 'web' ? ({ dataSet: { chatAbs: 'true' } } as any) : {})}
                     style={[
                         styles.seekThumb,
                         { left: thumbLeft, backgroundColor: theme.colors.textLink },

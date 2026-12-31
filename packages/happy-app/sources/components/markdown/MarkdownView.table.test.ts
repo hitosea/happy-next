@@ -390,9 +390,18 @@ describe('MarkdownView table row alignment', () => {
 
         const hoverTarget = renderer.root.findAll(
             (node: ReactTestInstance) =>
-                node.type === 'View' && typeof node.props.onMouseEnter === 'function'
+                node.type === 'View' && node.props.dataSet?.mdTableBlock === 'true'
         );
         expect(hoverTarget).toHaveLength(1);
+        expect(hoverTarget[0].props.dataSet?.chatRel).toBe('true');
+        expect(hoverTarget[0].props.onMouseEnter).toBeUndefined();
+
+        const actionGroup = renderer.root.findAll(
+            (node: ReactTestInstance) =>
+                node.type === 'View' && node.props.dataSet?.mdTableActions === 'true'
+        );
+        expect(actionGroup).toHaveLength(1);
+        expect(actionGroup[0].props.dataSet?.chatAbs).toBe('true');
 
         const findCopyButton = () => renderer.root.find(
             (node: ReactTestInstance) =>
@@ -403,43 +412,17 @@ describe('MarkdownView table row alignment', () => {
                 node.type === 'Pressable' && node.props.accessibilityLabel === 'files.preview.fullscreen'
         );
 
-        // Desktop pointer: invisible until the table is hovered, then slightly transparent
-        // until the pointer is over each control itself.
-        const opacityOf = (node: ReactTestInstance) => {
-            const entries = Array.isArray(node.props.style) ? node.props.style : [node.props.style];
-            return entries.reduce(
-                (value: number, entry: any) =>
-                    entry && typeof entry === 'object' && typeof entry.opacity === 'number'
-                        ? entry.opacity
-                        : value,
-                1
-            );
-        };
-        expect(opacityOf(findCopyButton())).toBe(0);
-        expect(opacityOf(findExpandButton())).toBe(0);
-
-        act(() => {
-            hoverTarget[0].props.onMouseEnter();
-        });
-        expect(opacityOf(findCopyButton())).toBe(0.9);
-        expect(opacityOf(findExpandButton())).toBe(0.9);
-
-        act(() => {
-            findCopyButton().props.onMouseEnter();
-        });
-        expect(opacityOf(findCopyButton())).toBe(1);
-        expect(opacityOf(findExpandButton())).toBe(0.9);
+        // Desktop pointer: pure CSS hover controls visibility/opacity without JS mouse handlers.
+        expect(findCopyButton().props.dataSet?.mdTableBtn).toBe('true');
+        expect(findExpandButton().props.dataSet?.mdTableBtn).toBe('true');
+        expect(findCopyButton().props.onMouseEnter).toBeUndefined();
+        expect(findExpandButton().props.onMouseEnter).toBeUndefined();
 
         await act(async () => {
             await findCopyButton().props.onPress();
         });
         expect(mockSetStringAsync).toHaveBeenCalledWith(markdown);
         expect(mockShowCopiedToast).toHaveBeenCalledTimes(1);
-
-        act(() => {
-            findExpandButton().props.onMouseEnter();
-        });
-        expect(opacityOf(findExpandButton())).toBe(1);
 
         act(() => {
             findExpandButton().props.onPress();

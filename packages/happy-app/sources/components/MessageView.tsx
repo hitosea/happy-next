@@ -40,6 +40,7 @@ import { userTextPresentation, type CollapsedTextReason } from './messageCollaps
 import { isPeerAutoReplyLimitReached, resolveUserMessageDisplay } from './peerMessageDisplay';
 import { Tooltip } from './Tooltip';
 import { textGroupEndingAt } from './messageTextGroup';
+import { ensureChatListWebStyles } from './chatListWebStyles';
 
 export const MessageView = (props: {
   message: Message;
@@ -262,6 +263,8 @@ function MessageActionBar(props: {
   // While a fork is in progress, or TTS is loading/playing/queued, force the bar visible
   // on desktop too so the spinner / play state stays shown even if the cursor moved away.
   const ttsActive = ttsState !== 'idle';
+  const useCssHover = Platform.OS === 'web' && !isTouchDevice;
+  if (useCssHover) ensureChatListWebStyles();
   const contentVisible = isTouchDevice || props.hovered || !!props.forkLoading || ttsActive
     || !!props.isNewestMessage;
   // The time states the time and nothing more: no hover tooltip on web, here
@@ -280,13 +283,19 @@ function MessageActionBar(props: {
   );
   return (
     <View
-      {...(Platform.OS === 'web' ? ({ dataSet: { findIgnore: 'true' } } as any) : {})}
+      {...(Platform.OS === 'web'
+        ? ({
+          dataSet: useCssHover
+            ? { findIgnore: 'true', msgActionBar: contentVisible ? 'visible' : 'hidden' }
+            : { findIgnore: 'true' },
+        } as any)
+        : {})}
       style={[
         styles.actionBar,
         props.side === 'right' ? styles.actionBarRight : styles.actionBarLeft,
-        !isTouchDevice && { opacity: contentVisible ? 1 : 0 },
+        !isTouchDevice && !useCssHover && { opacity: contentVisible ? 1 : 0 },
       ]}
-      pointerEvents={contentVisible ? 'auto' : 'none'}
+      pointerEvents={useCssHover ? undefined : (contentVisible ? 'auto' : 'none')}
     >
       {props.side === 'right' && time}
       {props.onCopy ? (
@@ -354,13 +363,21 @@ function MessageActionBar(props: {
 // the container edge (e.g. over the inter-message gap) before settling.
 const HOVER_LEAVE_DEBOUNCE_MS = 200;
 
+const EMPTY_HOVER_HANDLERS = {};
+const WEB_MSG_HOVER_HOST_PROPS = { dataSet: { msgHoverHost: 'true' } } as any;
+
 function useMessageHover() {
   const isTouchDevice = useIsTouchDevice();
+  const useCssHover = Platform.OS === 'web' && !isTouchDevice;
   const [hovered, setHovered] = React.useState(false);
   const leaveTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => {
     if (leaveTimer.current) clearTimeout(leaveTimer.current);
   }, []);
+  if (useCssHover) {
+    ensureChatListWebStyles();
+    return { hovered: false, handlers: WEB_MSG_HOVER_HOST_PROPS };
+  }
   const handlers = !isTouchDevice
     ? {
       onMouseEnter: () => {
@@ -375,7 +392,7 @@ function useMessageHover() {
         leaveTimer.current = setTimeout(() => setHovered(false), HOVER_LEAVE_DEBOUNCE_MS);
       },
     }
-    : {};
+    : EMPTY_HOVER_HANDLERS;
   return { hovered, handlers };
 }
 
