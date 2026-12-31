@@ -20,6 +20,276 @@ index 6edb373..477eca2 100644
        if (typeof forwardedRef === 'function') {
          return forwardedRef(ref);
        }
+diff --git a/node_modules/react-native-unistyles/lib/commonjs/web/css/state.js b/node_modules/react-native-unistyles/lib/commonjs/web/css/state.js
+index 7c7214e..45e935c 100644
+--- a/node_modules/react-native-unistyles/lib/commonjs/web/css/state.js
++++ b/node_modules/react-native-unistyles/lib/commonjs/web/css/state.js
+@@ -20,12 +20,28 @@ class CSSState {
+   mainMap = new Map();
+   mqMap = new Map();
+   styleTag = null;
++  themesStyleTag = null;
+   themesCSS = new Map();
++  themesDirty = false;
++  insertedRules = new Map();
++  insertedRuleTexts = new Map();
++  warmRuleKeys = new Set();
++  hashToRuleKeys = new Map();
++  _collectingKeys = null;
++  static MAX_WARM_RULES = 1500;
+   constructor(services) {
+     this.services = services;
+     if ((0, _utils.isServer)()) {
+       return;
+     }
++    const existingThemesTag = document.getElementById('unistyles-web-themes');
++    if (existingThemesTag) {
++      this.themesStyleTag = existingThemesTag;
++    } else {
++      this.themesStyleTag = document.createElement('style');
++      this.themesStyleTag.id = 'unistyles-web-themes';
++      document.head.appendChild(this.themesStyleTag);
++    }
+     const ssrTag = document.getElementById('unistyles-web');
+     if (ssrTag) {
+       this.styleTag = ssrTag;
+@@ -35,6 +51,53 @@ class CSSState {
+     this.styleTag.id = 'unistyles-web';
+     document.head.appendChild(this.styleTag);
+   }
++  syncThemesStyleTag = () => {
++    if (!this.themesStyleTag || !this.themesDirty) {
++      return;
++    }
++    this.themesDirty = false;
++    this.themesStyleTag.textContent = Array.from(this.themesCSS.values()).join('');
++  };
++  formatRule = (mediaQuery, className, thirdLevelMap) => {
++    if (!thirdLevelMap || thirdLevelMap.size === 0) {
++      return '';
++    }
++    let decls = '';
++    for (const [propertyKey, value] of thirdLevelMap) {
++      if (value === undefined) {
++        continue;
++      }
++      decls += `${(0, _utils.hyphenate)(propertyKey)}:${value};`;
++    }
++    if (!decls) {
++      return '';
++    }
++    const inner = `.${className}{${decls}}`;
++    return mediaQuery ? `${mediaQuery}{${inner}}` : inner;
++  };
++  getSheet = () => {
++    const sheet = this.styleTag && this.styleTag.sheet;
++    if (sheet && typeof sheet.insertRule === 'function' && typeof sheet.deleteRule === 'function' && sheet.cssRules) {
++      return sheet;
++    }
++    return null;
++  };
++  deleteInsertedRule = (sheet, ruleKey) => {
++    const existing = this.insertedRules.get(ruleKey);
++    this.insertedRuleTexts.delete(ruleKey);
++    this.warmRuleKeys.delete(ruleKey);
++    if (!existing) {
++      return;
++    }
++    this.insertedRules.delete(ruleKey);
++    const rules = sheet.cssRules;
++    for (let i = rules.length - 1; i >= 0; i--) {
++      if (rules[i] === existing) {
++        sheet.deleteRule(i);
++        return;
++      }
++    }
++  };
+   set = ({
+     className,
+     propertyKey,
+@@ -46,15 +109,104 @@ class CSSState {
+     const secondLevelMap = safeGetMap(firstLevelMap, mediaQuery);
+     const thirdLevelMap = safeGetMap(secondLevelMap, className);
+     thirdLevelMap.set(propertyKey, value);
++    if (this._collectingKeys) {
++      this._collectingKeys.add(`${isMq ? '1' : '0'}\0${mediaQuery}\0${className}`);
++    }
+   };
+   add = (hash, values) => {
+-    (0, _core.convertToCSS)(hash, (0, _convert.convertUnistyles)(values, this.services.runtime), this);
+-    this.recreate();
++    this.syncThemesStyleTag();
++    const dirtyKeys = new Set();
++    this._collectingKeys = dirtyKeys;
++    try {
++      (0, _core.convertToCSS)(hash, (0, _convert.convertUnistyles)(values, this.services.runtime), this);
++    } finally {
++      this._collectingKeys = null;
++    }
++    const sheet = this.getSheet();
++    if (!sheet) {
++      this.recreate();
++      return;
++    }
++    let tracked = this.hashToRuleKeys.get(hash);
++    if (!tracked) {
++      tracked = new Set();
++      this.hashToRuleKeys.set(hash, tracked);
++    }
++    try {
++      for (const ruleKey of dirtyKeys) {
++        const [isMqFlag, mediaQuery, className] = ruleKey.split('\0');
++        const map = isMqFlag === '1' ? this.mqMap : this.mainMap;
++        const thirdLevelMap = map.get(mediaQuery)?.get(className);
++        const ruleText = this.formatRule(mediaQuery, className, thirdLevelMap);
++        if (!ruleText) {
++          continue;
++        }
++        // Fast path: rule is already warm in the stylesheet with identical CSS text — reuse it
++        // with zero CSSOM mutations (prevents Safari from destroying Style::Resolver during
++        // virtualized list scroll when rows unmount and remount the same static classes).
++        if (this.insertedRuleTexts.get(ruleKey) === ruleText) {
++          this.warmRuleKeys.delete(ruleKey);
++          tracked.add(ruleKey);
++          continue;
++        }
++        this.deleteInsertedRule(sheet, ruleKey);
++        const insertIndex = sheet.insertRule(ruleText, sheet.cssRules.length);
++        const insertedRule = sheet.cssRules[insertIndex];
++        if (insertedRule) {
++          this.insertedRules.set(ruleKey, insertedRule);
++          this.insertedRuleTexts.set(ruleKey, ruleText);
++        }
++        tracked.add(ruleKey);
++      }
++    } catch {
++      this.recreate();
++    }
+   };
+   recreate = () => {
+-    if (this.styleTag) {
+-      this.styleTag.innerText = this.getStyles();
++    this.syncThemesStyleTag();
++    if (!this.styleTag) {
++      return;
++    }
++    this.insertedRules.clear();
++    this.insertedRuleTexts.clear();
++    this.warmRuleKeys.clear();
++    this.hashToRuleKeys.clear();
++    const sheet = this.getSheet();
++    if (!sheet) {
++      this.styleTag.textContent = this.getComponentStyles();
++      return;
++    }
++    while (sheet.cssRules.length > 0) {
++      sheet.deleteRule(sheet.cssRules.length - 1);
+     }
++    const insertAll = (map, isMqFlag) => {
++      for (const [mediaQuery, secondLevelMap] of map) {
++        for (const [className, thirdLevelMap] of secondLevelMap) {
++          const ruleText = this.formatRule(mediaQuery, className, thirdLevelMap);
++          if (!ruleText) continue;
++          try {
++            const idx = sheet.insertRule(ruleText, sheet.cssRules.length);
++            const ruleKey = `${isMqFlag}\0${mediaQuery}\0${className}`;
++            const insertedRule = sheet.cssRules[idx];
++            if (insertedRule) {
++              this.insertedRules.set(ruleKey, insertedRule);
++              this.insertedRuleTexts.set(ruleKey, ruleText);
++            }
++            const baseHash = className.split(':')[0];
++            let tracked = this.hashToRuleKeys.get(baseHash);
++            if (!tracked) {
++              tracked = new Set();
++              this.hashToRuleKeys.set(baseHash, tracked);
++            }
++            tracked.add(ruleKey);
++          } catch {
++            // Skip invalid/unsupported rule without blowing away the whole sheet.
++          }
++        }
++      }
++    };
++    insertAll(this.mainMap, '0');
++    insertAll(this.mqMap, '1');
+   };
+   addTheme = (theme, values) => {
+     let themeVars = '';
+@@ -71,20 +223,49 @@ class CSSState {
+       this.themesCSS.set(`media ${theme}`, `@media (prefers-color-scheme: ${theme}){:root{${themeVars}}}`);
+     }
+     this.themesCSS.set(theme, `:root.${theme}{${themeVars}}`);
++    this.themesDirty = true;
++    this.syncThemesStyleTag();
+   };
+   remove = hash => {
+-    this.mainMap.forEach(styles => {
+-      styles.delete(hash);
+-    });
+-    this.mqMap.forEach(styles => {
+-      styles.delete(hash);
+-    });
+-    this.recreate();
++    const deleteFromMap = map => {
++      map.forEach(styles => {
++        styles.delete(hash);
++        for (const key of styles.keys()) {
++          if (key.startsWith(`${hash}:`)) {
++            styles.delete(key);
++          }
++        }
++      });
++    };
++    deleteFromMap(this.mainMap);
++    deleteFromMap(this.mqMap);
++    const sheet = this.getSheet();
++    const tracked = this.hashToRuleKeys.get(hash);
++    if (sheet && tracked) {
++      this.hashToRuleKeys.delete(hash);
++      for (const ruleKey of tracked) {
++        if (this.insertedRules.size < CSSState.MAX_WARM_RULES) {
++          this.warmRuleKeys.add(ruleKey);
++        } else {
++          this.deleteInsertedRule(sheet, ruleKey);
++        }
++      }
++      if (this.insertedRules.size >= CSSState.MAX_WARM_RULES && this.warmRuleKeys.size > 0) {
++        const pruneTarget = Math.floor(CSSState.MAX_WARM_RULES * 0.75);
++        for (const warmKey of Array.from(this.warmRuleKeys)) {
++          if (this.insertedRules.size <= pruneTarget) break;
++          this.deleteInsertedRule(sheet, warmKey);
++        }
++      }
++      return;
++    }
++    this.hashToRuleKeys.delete(hash);
++    if (!sheet && this.styleTag) {
++      this.styleTag.textContent = this.getComponentStyles();
++    }
+   };
+-  getStyles = () => {
+-    let styles = Array.from(this.themesCSS.entries()).reduce((acc, [, themeCss]) => {
+-      return acc + themeCss;
+-    }, '');
++  getComponentStyles = () => {
++    let styles = '';
+     const generate = (mediaQuery, secondLevelMap) => {
+       if (mediaQuery) {
+         styles += `${mediaQuery}{`;
+@@ -111,6 +292,12 @@ class CSSState {
+     }
+     return styles;
+   };
++  getStyles = () => {
++    const themes = Array.from(this.themesCSS.entries()).reduce((acc, [, themeCss]) => {
++      return acc + themeCss;
++    }, '');
++    return themes + this.getComponentStyles();
++  };
+   getState = () => {
+     const getState = map => {
+       return Array.from(map).map(([mediaQuery, classNames]) => {
 diff --git a/node_modules/react-native-unistyles/lib/commonjs/web/registry.js b/node_modules/react-native-unistyles/lib/commonjs/web/registry.js
 index 120ff60..28fb40a 100644
 --- a/node_modules/react-native-unistyles/lib/commonjs/web/registry.js
@@ -88,6 +358,276 @@ index 2df3099..9981c8f 100644
        if (typeof forwardedRef === 'function') {
          return forwardedRef(ref);
        }
+diff --git a/node_modules/react-native-unistyles/lib/module/web/css/state.js b/node_modules/react-native-unistyles/lib/module/web/css/state.js
+index 88e02b3..0e8d930 100644
+--- a/node_modules/react-native-unistyles/lib/module/web/css/state.js
++++ b/node_modules/react-native-unistyles/lib/module/web/css/state.js
+@@ -16,12 +16,28 @@ export class CSSState {
+   mainMap = new Map();
+   mqMap = new Map();
+   styleTag = null;
++  themesStyleTag = null;
+   themesCSS = new Map();
++  themesDirty = false;
++  insertedRules = new Map();
++  insertedRuleTexts = new Map();
++  warmRuleKeys = new Set();
++  hashToRuleKeys = new Map();
++  _collectingKeys = null;
++  static MAX_WARM_RULES = 1500;
+   constructor(services) {
+     this.services = services;
+     if (isServer()) {
+       return;
+     }
++    const existingThemesTag = document.getElementById('unistyles-web-themes');
++    if (existingThemesTag) {
++      this.themesStyleTag = existingThemesTag;
++    } else {
++      this.themesStyleTag = document.createElement('style');
++      this.themesStyleTag.id = 'unistyles-web-themes';
++      document.head.appendChild(this.themesStyleTag);
++    }
+     const ssrTag = document.getElementById('unistyles-web');
+     if (ssrTag) {
+       this.styleTag = ssrTag;
+@@ -31,6 +47,53 @@ export class CSSState {
+     this.styleTag.id = 'unistyles-web';
+     document.head.appendChild(this.styleTag);
+   }
++  syncThemesStyleTag = () => {
++    if (!this.themesStyleTag || !this.themesDirty) {
++      return;
++    }
++    this.themesDirty = false;
++    this.themesStyleTag.textContent = Array.from(this.themesCSS.values()).join('');
++  };
++  formatRule = (mediaQuery, className, thirdLevelMap) => {
++    if (!thirdLevelMap || thirdLevelMap.size === 0) {
++      return '';
++    }
++    let decls = '';
++    for (const [propertyKey, value] of thirdLevelMap) {
++      if (value === undefined) {
++        continue;
++      }
++      decls += `${hyphenate(propertyKey)}:${value};`;
++    }
++    if (!decls) {
++      return '';
++    }
++    const inner = `.${className}{${decls}}`;
++    return mediaQuery ? `${mediaQuery}{${inner}}` : inner;
++  };
++  getSheet = () => {
++    const sheet = this.styleTag && this.styleTag.sheet;
++    if (sheet && typeof sheet.insertRule === 'function' && typeof sheet.deleteRule === 'function' && sheet.cssRules) {
++      return sheet;
++    }
++    return null;
++  };
++  deleteInsertedRule = (sheet, ruleKey) => {
++    const existing = this.insertedRules.get(ruleKey);
++    this.insertedRuleTexts.delete(ruleKey);
++    this.warmRuleKeys.delete(ruleKey);
++    if (!existing) {
++      return;
++    }
++    this.insertedRules.delete(ruleKey);
++    const rules = sheet.cssRules;
++    for (let i = rules.length - 1; i >= 0; i--) {
++      if (rules[i] === existing) {
++        sheet.deleteRule(i);
++        return;
++      }
++    }
++  };
+   set = ({
+     className,
+     propertyKey,
+@@ -42,15 +105,104 @@ export class CSSState {
+     const secondLevelMap = safeGetMap(firstLevelMap, mediaQuery);
+     const thirdLevelMap = safeGetMap(secondLevelMap, className);
+     thirdLevelMap.set(propertyKey, value);
++    if (this._collectingKeys) {
++      this._collectingKeys.add(`${isMq ? '1' : '0'}\0${mediaQuery}\0${className}`);
++    }
+   };
+   add = (hash, values) => {
+-    convertToCSS(hash, convertUnistyles(values, this.services.runtime), this);
+-    this.recreate();
++    this.syncThemesStyleTag();
++    const dirtyKeys = new Set();
++    this._collectingKeys = dirtyKeys;
++    try {
++      convertToCSS(hash, convertUnistyles(values, this.services.runtime), this);
++    } finally {
++      this._collectingKeys = null;
++    }
++    const sheet = this.getSheet();
++    if (!sheet) {
++      this.recreate();
++      return;
++    }
++    let tracked = this.hashToRuleKeys.get(hash);
++    if (!tracked) {
++      tracked = new Set();
++      this.hashToRuleKeys.set(hash, tracked);
++    }
++    try {
++      for (const ruleKey of dirtyKeys) {
++        const [isMqFlag, mediaQuery, className] = ruleKey.split('\0');
++        const map = isMqFlag === '1' ? this.mqMap : this.mainMap;
++        const thirdLevelMap = map.get(mediaQuery)?.get(className);
++        const ruleText = this.formatRule(mediaQuery, className, thirdLevelMap);
++        if (!ruleText) {
++          continue;
++        }
++        // Fast path: rule is already warm in the stylesheet with identical CSS text — reuse it
++        // with zero CSSOM mutations (prevents Safari from destroying Style::Resolver during
++        // virtualized list scroll when rows unmount and remount the same static classes).
++        if (this.insertedRuleTexts.get(ruleKey) === ruleText) {
++          this.warmRuleKeys.delete(ruleKey);
++          tracked.add(ruleKey);
++          continue;
++        }
++        this.deleteInsertedRule(sheet, ruleKey);
++        const insertIndex = sheet.insertRule(ruleText, sheet.cssRules.length);
++        const insertedRule = sheet.cssRules[insertIndex];
++        if (insertedRule) {
++          this.insertedRules.set(ruleKey, insertedRule);
++          this.insertedRuleTexts.set(ruleKey, ruleText);
++        }
++        tracked.add(ruleKey);
++      }
++    } catch {
++      this.recreate();
++    }
+   };
+   recreate = () => {
+-    if (this.styleTag) {
+-      this.styleTag.innerText = this.getStyles();
++    this.syncThemesStyleTag();
++    if (!this.styleTag) {
++      return;
++    }
++    this.insertedRules.clear();
++    this.insertedRuleTexts.clear();
++    this.warmRuleKeys.clear();
++    this.hashToRuleKeys.clear();
++    const sheet = this.getSheet();
++    if (!sheet) {
++      this.styleTag.textContent = this.getComponentStyles();
++      return;
++    }
++    while (sheet.cssRules.length > 0) {
++      sheet.deleteRule(sheet.cssRules.length - 1);
+     }
++    const insertAll = (map, isMqFlag) => {
++      for (const [mediaQuery, secondLevelMap] of map) {
++        for (const [className, thirdLevelMap] of secondLevelMap) {
++          const ruleText = this.formatRule(mediaQuery, className, thirdLevelMap);
++          if (!ruleText) continue;
++          try {
++            const idx = sheet.insertRule(ruleText, sheet.cssRules.length);
++            const ruleKey = `${isMqFlag}\0${mediaQuery}\0${className}`;
++            const insertedRule = sheet.cssRules[idx];
++            if (insertedRule) {
++              this.insertedRules.set(ruleKey, insertedRule);
++              this.insertedRuleTexts.set(ruleKey, ruleText);
++            }
++            const baseHash = className.split(':')[0];
++            let tracked = this.hashToRuleKeys.get(baseHash);
++            if (!tracked) {
++              tracked = new Set();
++              this.hashToRuleKeys.set(baseHash, tracked);
++            }
++            tracked.add(ruleKey);
++          } catch {
++            // Skip invalid/unsupported rule without blowing away the whole sheet.
++          }
++        }
++      }
++    };
++    insertAll(this.mainMap, '0');
++    insertAll(this.mqMap, '1');
+   };
+   addTheme = (theme, values) => {
+     let themeVars = '';
+@@ -67,20 +219,49 @@ export class CSSState {
+       this.themesCSS.set(`media ${theme}`, `@media (prefers-color-scheme: ${theme}){:root{${themeVars}}}`);
+     }
+     this.themesCSS.set(theme, `:root.${theme}{${themeVars}}`);
++    this.themesDirty = true;
++    this.syncThemesStyleTag();
+   };
+   remove = hash => {
+-    this.mainMap.forEach(styles => {
+-      styles.delete(hash);
+-    });
+-    this.mqMap.forEach(styles => {
+-      styles.delete(hash);
+-    });
+-    this.recreate();
++    const deleteFromMap = map => {
++      map.forEach(styles => {
++        styles.delete(hash);
++        for (const key of styles.keys()) {
++          if (key.startsWith(`${hash}:`)) {
++            styles.delete(key);
++          }
++        }
++      });
++    };
++    deleteFromMap(this.mainMap);
++    deleteFromMap(this.mqMap);
++    const sheet = this.getSheet();
++    const tracked = this.hashToRuleKeys.get(hash);
++    if (sheet && tracked) {
++      this.hashToRuleKeys.delete(hash);
++      for (const ruleKey of tracked) {
++        if (this.insertedRules.size < CSSState.MAX_WARM_RULES) {
++          this.warmRuleKeys.add(ruleKey);
++        } else {
++          this.deleteInsertedRule(sheet, ruleKey);
++        }
++      }
++      if (this.insertedRules.size >= CSSState.MAX_WARM_RULES && this.warmRuleKeys.size > 0) {
++        const pruneTarget = Math.floor(CSSState.MAX_WARM_RULES * 0.75);
++        for (const warmKey of Array.from(this.warmRuleKeys)) {
++          if (this.insertedRules.size <= pruneTarget) break;
++          this.deleteInsertedRule(sheet, warmKey);
++        }
++      }
++      return;
++    }
++    this.hashToRuleKeys.delete(hash);
++    if (!sheet && this.styleTag) {
++      this.styleTag.textContent = this.getComponentStyles();
++    }
+   };
+-  getStyles = () => {
+-    let styles = Array.from(this.themesCSS.entries()).reduce((acc, [, themeCss]) => {
+-      return acc + themeCss;
+-    }, '');
++  getComponentStyles = () => {
++    let styles = '';
+     const generate = (mediaQuery, secondLevelMap) => {
+       if (mediaQuery) {
+         styles += `${mediaQuery}{`;
+@@ -107,6 +288,12 @@ export class CSSState {
+     }
+     return styles;
+   };
++  getStyles = () => {
++    const themes = Array.from(this.themesCSS.entries()).reduce((acc, [, themeCss]) => {
++      return acc + themeCss;
++    }, '');
++    return themes + this.getComponentStyles();
++  };
+   getState = () => {
+     const getState = map => {
+       return Array.from(map).map(([mediaQuery, classNames]) => {
 diff --git a/node_modules/react-native-unistyles/lib/module/web/registry.js b/node_modules/react-native-unistyles/lib/module/web/registry.js
 index 6362f43..eb19e2c 100644
 --- a/node_modules/react-native-unistyles/lib/module/web/registry.js

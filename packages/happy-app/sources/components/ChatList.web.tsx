@@ -637,6 +637,9 @@ const ChatListInternal = React.memo((props: {
     // oldest content readable beneath it.
     const headerInsetPx = headerHeight + safeArea.top + 32;
     const scrollerElRef = useRef<HTMLDivElement | null>(null);
+    // Cached `scroller.clientHeight` updated by ResizeObserver and mount so hot scroll/rAF paths
+    // never force a synchronous Safari style+layout flush by reading `scroller.clientHeight`.
+    const scrollerClientHeightRef = useRef(0);
     const sessionIdRef = useRef(props.sessionId);
     sessionIdRef.current = props.sessionId;
 
@@ -1271,12 +1274,12 @@ const ChatListInternal = React.memo((props: {
 
     // Real → overlay thumb: map content-space position onto a GPU `translate3d`
     // transform. Zero DOM `scrollTop` writes and zero layout invalidation.
-    const syncProxyFromReal = (revealThumb: boolean = false) => {
+    const syncProxyFromReal = (revealThumb: boolean = false, knownRawDistance?: number) => {
         const track = proxyElRef.current;
         const thumb = proxyThumbElRef.current;
         const scroller = scrollerElRef.current;
         if (!track || !thumb || !scroller) return;
-        const viewHeight = scroller.clientHeight;
+        const viewHeight = scrollerClientHeightRef.current || scroller.clientHeight;
         // Hidden (covered screen): box reads 0 — resynced on re-display.
         if (viewHeight === 0) return;
         const honestHeight = Math.max(0, Math.round(
@@ -1300,7 +1303,8 @@ const ChatListInternal = React.memo((props: {
             thumb.style.height = `${thumbHeight}px`;
         }
         const maxTop = Math.max(1, honestHeight - viewHeight);
-        const top = Math.max(0, Math.min(maxTop, maxTop - getRawDistance()));
+        const rawDist = knownRawDistance !== undefined ? knownRawDistance : getRawDistance();
+        const top = Math.max(0, Math.min(maxTop, maxTop - rawDist));
         const usableTrack = Math.max(1, trackHeight - thumbHeight);
         const thumbY = SCROLLBAR_TRACK_PAD_PX + (top / maxTop) * usableTrack;
         thumb.style.transform = `translate3d(0, ${thumbY.toFixed(1)}px, 0)`;
@@ -1321,7 +1325,9 @@ const ChatListInternal = React.memo((props: {
             proxySyncRafRef.current = null;
             const shouldReveal = proxySyncRevealPendingRef.current;
             proxySyncRevealPendingRef.current = false;
-            syncProxyFromRealRef.current(shouldReveal);
+            // Pass `lastVisibleRawRef.current` captured by `handleScroll` so rAF never reads
+            // `scroller.scrollTop` (which triggers synchronous layout/style recalc in Safari).
+            syncProxyFromRealRef.current(shouldReveal, lastVisibleRawRef.current);
         });
     };
     const scheduleProxySyncFromRealRef = useRef(scheduleProxySyncFromReal);
@@ -1866,7 +1872,8 @@ const ChatListInternal = React.memo((props: {
         // Covered screen (display:none): a zeroed offset is box destruction,
         // not scrolling — recording it would corrupt atBottom and the session
         // restore cache.
-        if (scroller.clientHeight === 0) {
+        const viewHeight = scrollerClientHeightRef.current || scroller.clientHeight;
+        if (viewHeight === 0) {
             scrollerWasHiddenRef.current = true;
             return;
         }
@@ -1887,7 +1894,7 @@ const ChatListInternal = React.memo((props: {
         atBottomRef.current = atBottom;
         visibilityControllerRef.current?.update(!atBottom);
         updateSessionRestoreScroll(props.sessionId, raw, atBottom);
-        updateViewportRef.current(Math.abs(scroller.scrollTop), scroller.clientHeight);
+        updateViewportRef.current(Math.abs(scroller.scrollTop), viewHeight);
         maybeLoadMoreRef.current();
         scheduleProxySyncFromRealRef.current(moved);
     };
@@ -1901,6 +1908,7 @@ const ChatListInternal = React.memo((props: {
         scrollerResizeObserverRef.current?.disconnect();
         scrollerResizeObserverRef.current = null;
         scrollerElRef.current = el;
+        scrollerClientHeightRef.current = el ? el.clientHeight : 0;
         if (el) {
             const onScroll = () => handleScrollRef.current();
             const onUserInput = () => {
@@ -1941,15 +1949,17 @@ const ChatListInternal = React.memo((props: {
                 el.removeEventListener('pointerdown', onPress);
             };
             if (typeof ResizeObserver !== 'undefined') {
-                const observer = new ResizeObserver(() => {
+                const observer = new ResizeObserver((entries) => {
                     // Covered by another screen (display:none): geometry reads
                     // 0/0 and writes are dropped — freeze until re-display.
-                    if (el.clientHeight === 0) {
+                    const nextHeight = entries[0]?.contentRect?.height ?? el.clientHeight;
+                    scrollerClientHeightRef.current = nextHeight;
+                    if (nextHeight === 0) {
                         scrollerWasHiddenRef.current = true;
                         return;
                     }
                     if (maybeHandleReshowRef.current()) return;
-                    updateViewportRef.current(Math.abs(el.scrollTop), el.clientHeight);
+                    updateViewportRef.current(Math.abs(el.scrollTop), nextHeight);
                     reassertPendingRestoreRef.current();
                     syncProxyFromRealRef.current();
                 });
@@ -1960,8 +1970,8 @@ const ChatListInternal = React.memo((props: {
             // callback can commit after paint, and a canvas filled to the 800px guess in a taller
             // scroller paints a short conversation bottom-packed, mid-screen, before it jumps up.
             // A ref callback runs in the commit, so this update lands before that paint.
-            if (el.clientHeight > 0) {
-                updateViewportRef.current(Math.abs(el.scrollTop), el.clientHeight);
+            if (scrollerClientHeightRef.current > 0) {
+                updateViewportRef.current(Math.abs(el.scrollTop), scrollerClientHeightRef.current);
             }
         }
         if (intersectionObserverRef.current) {

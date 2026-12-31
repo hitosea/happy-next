@@ -35,9 +35,10 @@ function ensureMinimapScrollerStyle() {
     style.textContent = [
         '[data-minimap-scroller="true"] { position: relative; z-index: 1; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; will-change: scroll-position; transform: translate3d(0, 0, 0); contain: layout style paint; scrollbar-width: none; -ms-overflow-style: none; }',
         '[data-minimap-scroller="true"]::-webkit-scrollbar { display: none; }',
-        // Collapse react-native-web's default `position: relative; z-index: 0` on every `div` inside
-        // the minimap scroller so WebKit allocates ZERO nested RenderLayers inside the list.
-        '[data-minimap-scroller="true"] div { position: static !important; z-index: auto !important; }',
+        // Collapse react-native-web's default `position: relative; z-index: 0` on every `div`,
+        // `span`, and `<button>` (Pressable) inside the minimap scroller so WebKit allocates
+        // ZERO nested RenderLayers inside the list.
+        '[data-minimap-scroller="true"] :is(div, span, button) { position: static !important; z-index: auto !important; }',
         '[data-minimap-row="true"] { border-radius: 8px; }',
         // DeepSeek-style show/hide transition:
         // - Card surface transitions background, border-color, and matching rgba box-shadow over 0.2s ease
@@ -61,9 +62,20 @@ function ensureMinimapScrollerStyle() {
         // never lag behind the 100ms text reveal, then fade out over 0.2s when collapsing.
         '[data-minimap-card="true"][data-minimap-expanded="true"][data-minimap-at-top="false"]::before { opacity: 1; transition: none; }',
         '[data-minimap-card="true"][data-minimap-expanded="true"][data-minimap-at-bottom="false"]::after { opacity: 1; transition: none; }',
-        '[data-minimap-row-content="true"], [data-minimap-load-more="true"] { opacity: 0; transition: opacity 0.1s ease; }',
+        // Keep collapsed row labels hidden with `visibility: hidden` (ZERO RenderLayers at rest
+        // across 50+ rows, vs `opacity: 0` which forced 50+ permanent RenderLayers in WebKit),
+        // and play a crisp 100ms fade-in when expanded.
+        '@keyframes happy-minimap-text-in { from { opacity: 0; } to { opacity: 1; } }',
+        '[data-minimap-card="true"]:not([data-minimap-expanded="true"]) [data-minimap-row-content="true"], [data-minimap-card="true"]:not([data-minimap-expanded="true"]) [data-minimap-load-more="true"] { visibility: hidden; }',
+        // Collapsed rows only draw their tick: drop the label/icon boxes entirely (the row-content
+        // View stays as the flex spacer that keeps the tick in place). Each single-line label is an
+        // `overflow: hidden` ellipsis box, i.e. a RenderLayer in WebKit even while invisible, so the
+        // collapsed minimap otherwise keeps ~100 layers that every compositing update and every
+        // wheel-event hit test walks while the chat scrolls.
+        '[data-minimap-card="true"]:not([data-minimap-expanded="true"]) [data-minimap-row-content="true"] > * { display: none !important; }',
         '[data-minimap-thumb="true"] { opacity: 0; transition: opacity 0.1s ease-out; }',
-        '[data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-row-content="true"], [data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-load-more="true"], [data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-thumb="true"] { opacity: 1; }',
+        '[data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-row-content="true"], [data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-load-more="true"] { visibility: visible; animation: happy-minimap-text-in 0.1s ease; }',
+        '[data-minimap-card="true"][data-minimap-expanded="true"] [data-minimap-thumb="true"] { opacity: 1; }',
         // Subtle text/tick brightening via native CSS `:hover` (zero DOM mutations during scroll);
         // the live row background highlight is rendered by a GPU-composited `translate3d` layer.
         '[data-minimap-card="true"][data-minimap-expanded="true"][data-minimap-theme="dark"] [data-minimap-row="true"]:not([data-minimap-active="true"]):hover [data-minimap-row-text="true"] { color: #fff !important; }',

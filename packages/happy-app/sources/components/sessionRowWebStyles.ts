@@ -55,12 +55,11 @@ export function ensureSessionListWebStyles(params: {
         // into view without a scroll event (leaving blank 64px gaps), and its implied `contain: paint`
         // forces a clipping RenderLayer per row.
         '[data-sessions-scroller="true"] { overscroll-behavior: contain; isolation: isolate; contain: layout style paint; -webkit-overflow-scrolling: touch; }',
-        // Collapse react-native-web's default `position: relative; z-index: 0` across ALL `div`s
-        // inside the sidebar scroller by default so WebKit does not allocate thousands of nested
-        // RenderLayers (which previously drove >50% of scroll CPU in computeCompositingRequirements,
-        // hitTestLayer, and recursiveUpdateLayerPositionsAfterScroll). Only elements that genuinely
-        // need positioning opt back in via explicit `data-sr-*` / `data-ph-*` attributes below.
-        '[data-sessions-scroller="true"] div { position: static !important; z-index: auto !important; }',
+        // Collapse react-native-web's default `position: relative; z-index: 0` across ALL
+        // divs, inline spans, links, and Pressable buttons inside the sidebar scroller so WebKit
+        // does not allocate unnecessary RenderLayers. Only elements that genuinely need
+        // positioning opt back in via explicit `data-sr-*` / `data-ph-*` attributes below.
+        '[data-sessions-scroller="true"] :is(div, span, a, button) { position: static !important; z-index: auto !important; }',
         '[data-sessions-scroller="true"] [data-sr-sticky="true"] { position: sticky !important; top: 0; z-index: 10 !important; }',
         '[data-sessions-scroller="true"] [data-sr-rel="true"] { position: relative !important; }',
         '[data-sessions-scroller="true"] [data-sr-abs="true"] { position: absolute !important; }',

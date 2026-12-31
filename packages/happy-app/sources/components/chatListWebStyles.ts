@@ -36,11 +36,13 @@ export function ensureChatListWebStyles() {
         `.${CHAT_SCROLLBAR_HIDE_CLASS}::-webkit-scrollbar { display: none; }`,
         // Isolate the chat scroll viewport from the sidebar and floating chrome.
         '[data-chat-scroller="true"] { overscroll-behavior: contain; isolation: isolate; contain: layout style paint; -webkit-overflow-scrolling: touch; }',
-        // Collapse react-native-web's default `position: relative; z-index: 0` on all `div`s inside
-        // chat rows to avoid hundreds of unnecessary WebKit RenderLayers + stacking contexts.
-        '[data-chat-row="true"] div { position: static !important; z-index: auto !important; }',
-        '[data-chat-row="true"] [data-chat-rel="true"] { position: relative !important; }',
-        '[data-chat-row="true"] [data-chat-abs="true"] { position: absolute !important; }',
+        // Collapse react-native-web's default `position: relative; z-index: 0` across divs,
+        // inline text spans, links, and Pressable buttons inside chat rows (`css-textHasAncestor`
+        // sets `position: relative` on every nested `<span>`/`<a>`, creating hundreds of
+        // RenderLayers per screenful of markdown messages).
+        '[data-chat-row="true"] :is(div, span, a, button) { position: static !important; z-index: auto !important; }',
+        '[data-chat-row="true"] [data-chat-rel="true"], [data-chat-row="true"] .happy-text-shimmer-inner { position: relative !important; }',
+        '[data-chat-row="true"] [data-chat-abs="true"], [data-chat-row="true"] .happy-text-shimmer-window { position: absolute !important; }',
         // Preserve `position: relative` on `expo-image`'s outer `[data-expoimage="true"]` host
         // (and any canvas host), keeping `AnimationManager`'s 0x0 inner wrapper `div` static so
         // the child `<img style="position: absolute; width: 100%; height: 100%">` sizes against
