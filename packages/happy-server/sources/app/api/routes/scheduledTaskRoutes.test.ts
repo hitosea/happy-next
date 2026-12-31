@@ -9,6 +9,7 @@ const {
     machineStore,
     sessionStore,
     dbMock,
+    dispatchState,
     resetState,
 } = vi.hoisted(() => {
     const taskStore: any[] = [];
@@ -123,6 +124,22 @@ const {
             }),
         },
         scheduledTaskRun: {
+            create: vi.fn(async (args: any) => {
+                const now = new Date('2026-12-01T00:00:00.000Z');
+                const created = {
+                    id: `run_${runStore.length + 1}`,
+                    sessionId: null,
+                    startedAt: null,
+                    finishedAt: null,
+                    errorCode: null,
+                    sealedResult: null,
+                    createdAt: now,
+                    updatedAt: now,
+                    ...args.data,
+                };
+                runStore.push(created);
+                return created;
+            }),
             findMany: vi.fn(async (args: any) => {
                 let list = runStore.filter((r) => !args?.where?.taskId || r.taskId === args.where.taskId);
                 list = sortRuns(list, args?.orderBy);
@@ -140,7 +157,11 @@ const {
         },
     };
 
+    // Not a vi.fn(): vitest would handle the rejections of the promises it returns
+    const dispatchState = { dispatch: async (): Promise<void> => {} };
+
     const resetState = () => {
+        dispatchState.dispatch = async () => {};
         taskStore.length = 0;
         runStore.length = 0;
         machineStore.length = 0;
@@ -151,10 +172,11 @@ const {
         dbMock.scheduledTask.update.mockClear();
         dbMock.scheduledTask.findFirst.mockClear();
         dbMock.scheduledTask.findMany.mockClear();
+        dbMock.scheduledTaskRun.create.mockClear();
         dbMock.scheduledTaskRun.findMany.mockClear();
     };
 
-    return { taskStore, runStore, machineStore, sessionStore, dbMock, resetState };
+    return { taskStore, runStore, machineStore, sessionStore, dbMock, dispatchState, resetState };
 });
 
 vi.mock('@/storage/db', () => ({ db: dbMock }));
@@ -162,7 +184,7 @@ vi.mock('@/app/api/socket/rpcRegistry', () => ({
     hasUserRpcMethod: vi.fn(() => true),
 }));
 vi.mock('@/app/scheduledTasks/scheduler', () => ({
-    dispatchScheduledTaskRun: vi.fn(),
+    dispatchScheduledTaskRun: () => dispatchState.dispatch(),
     sendScheduledTaskCancelRpc: vi.fn(),
 }));
 vi.mock('@/app/events/eventRouter', () => ({
@@ -181,6 +203,10 @@ vi.mock('@/app/scheduledTasks/notify', () => ({
     sendScheduledTaskErrorPush: vi.fn(),
 }));
 
+vi.mock('@/utils/log', () => ({ log: vi.fn(), warn: vi.fn() }));
+
+import { log } from '@/utils/log';
+import { collectUnhandledRejections } from '@/utils/testing/collectUnhandledRejections';
 import { scheduledTaskRoutes } from './scheduledTaskRoutes';
 
 function makeTask(id = 'task_1') {
@@ -723,5 +749,29 @@ describe('scheduledTaskRoutes runs pagination', () => {
         expect(pausedRes.statusCode).toBe(200);
         expect(pausedRes.json().tasks.map((t: any) => t.id)).toEqual(['t_once_paused_future', 't_recurring_paused']);
         expect(pausedRes.json().hasMore).toBe(false);
+    });
+
+    it('POST /v1/scheduled-tasks/:id/trigger logs a failed background dispatch instead of leaving the rejection unhandled', async () => {
+        taskStore.push(makeTask('task_1'));
+        dispatchState.dispatch = async () => {
+            throw new Error("Can't reach database server");
+        };
+        let statusCode: number | undefined;
+
+        const unhandled = await collectUnhandledRejections(async () => {
+            const res = await app.inject({
+                method: 'POST',
+                url: '/v1/scheduled-tasks/task_1/trigger',
+                payload: { manualTriggerSeal: 'e2e1:abc' },
+            });
+            statusCode = res.statusCode;
+        });
+
+        expect(statusCode).toBe(202);
+        expect(unhandled).toEqual([]);
+        expect(log).toHaveBeenCalledWith(
+            expect.objectContaining({ level: 'error', taskId: 'task_1', runId: 'run_1' }),
+            expect.stringContaining("Can't reach database server"),
+        );
     });
 });

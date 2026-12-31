@@ -3,6 +3,7 @@ import { clearSessionTurnState } from "@/app/presence/sessionTurnRuntime";
 import { ensureSessionAwake, hasActiveCliConnection } from "@/app/session/sessionWakeService";
 import { db } from "@/storage/db";
 import { allocateSessionSeqBatch } from "@/storage/seq";
+import { log } from "@/utils/log";
 import { randomKeyNaked } from "@/utils/randomKeyNaked";
 import type { MessageLandmark } from "happy-wire";
 
@@ -144,6 +145,11 @@ export async function dispatchSessionMessage(params: DispatchSessionMessageParam
                     payload: buildMessageDeliveryErrorEphemeral(params.sessionId, createdMessage.id, createdMessage.localId ?? null, 'no_cli_connection'),
                     recipientFilter: { type: 'all-interested-in-session', sessionId: params.sessionId },
                 });
+            }).catch((error) => {
+                // Not awaited: an unhandled rejection here would exit the whole process. The message
+                // stays `waiting` until the delivery timeout worker marks it as failed.
+                clearSessionTurnState(params.sessionId);
+                log({ module: 'session-message-dispatch', level: 'error', sessionId: params.sessionId }, `Error waking session for message: ${error}`);
             });
         } else if (params.trackCliDelivery) {
             await db.sessionMessageDeliveryIssue.upsert({
