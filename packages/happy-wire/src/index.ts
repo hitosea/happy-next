@@ -16,6 +16,7 @@ export * from './messageSearch';
 export * from './userPrompt';
 export * from './messageKind';
 export * from './messageLandmark';
+export * from './foldIndex';
 export * from './pendingSteer';
 export * from './scheduledTasks';
 export * from './subsessions';

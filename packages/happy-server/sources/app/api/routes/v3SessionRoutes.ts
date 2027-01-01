@@ -21,9 +21,21 @@ import {
 import { dispatchNextPendingIfPossible } from "@/app/session/pendingMessageAutoDispatch";
 import { steerPendingMessage } from "@/app/session/pendingMessageSteer";
 import { dispatchSessionMessage, sessionMessageKinds } from "@/app/session/sessionMessageDispatch";
+import {
+    SESSION_MESSAGE_SELECT,
+    fetchFoldedMessagesPage,
+    findSessionFoldById,
+    locateSessionFold,
+    upsertSessionFoldIndexes,
+} from "@/app/session/sessionFoldIndex";
 import { sessionResourceMarksAdd } from "@/app/session/sessionResourceMarksAdd";
 import { db } from "@/storage/db";
-import { messageLandmarks } from "happy-wire";
+import {
+    FOLD_INDEX_SCHEMA_VERSION,
+    MessageViewModeSchema,
+    PutFoldIndexBodySchema,
+    messageLandmarks,
+} from "happy-wire";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { type Fastify } from "../types";
@@ -37,6 +49,10 @@ const getMessagesQuerySchema = z.object({
     kind: z.enum(sessionMessageKinds).optional(),
     /** Only landmark rows, and those of this one kind; a reader tells filtering apart by the echo */
     landmark: z.union([z.literal("any"), z.enum(messageLandmarks)]).optional(),
+    /** "folded" skips hidden process rows covered by valid fold indexes and returns fold descriptors */
+    view: MessageViewModeSchema.optional(),
+    /** Expected fold index schema version; entries with a different version fall back to full rows */
+    fold_version: z.coerce.number().int().min(1).optional(),
 });
 
 const sendMessagesBodySchema = z.object({
@@ -235,10 +251,13 @@ export function v3SessionRoutes(app: Fastify) {
     }, async (request, reply) => {
         const userId = request.userId;
         const { sessionId } = request.params;
-        const { after_seq, before_seq, limit, kind, landmark } = request.query;
+        const { after_seq, before_seq, limit, kind, landmark, view, fold_version } = request.query;
 
         if (after_seq !== undefined && before_seq !== undefined) {
             return reply.code(400).send({ error: "Cannot specify both after_seq and before_seq" });
+        }
+        if (view === "folded" && after_seq !== undefined) {
+            return reply.code(400).send({ error: "Cannot use view=folded with after_seq" });
         }
 
         const session = await db.session.findFirst({
@@ -254,6 +273,23 @@ export function v3SessionRoutes(app: Fastify) {
 
         if (!session) {
             return reply.code(404).send({ error: "Session not found" });
+        }
+
+        if (view === "folded" && !kind && !landmark) {
+            const foldedPage = await fetchFoldedMessagesPage({
+                sessionId,
+                beforeSeq: before_seq,
+                limit,
+                schemaVersion: fold_version ?? FOLD_INDEX_SCHEMA_VERSION,
+            });
+            return reply.send({
+                messages: foldedPage.messages.map(toResponseMessage),
+                folds: foldedPage.folds,
+                hasMore: foldedPage.hasMore,
+                oldestSeq: foldedPage.oldestSeq,
+                nextBeforeSeq: foldedPage.nextBeforeSeq,
+                view: "folded",
+            });
         }
 
         const isForward = after_seq !== undefined;
@@ -274,23 +310,7 @@ export function v3SessionRoutes(app: Fastify) {
             },
             orderBy: { seq: orderBy },
             take: limit + 1,
-            select: {
-                id: true,
-                seq: true,
-                content: true,
-                localId: true,
-                sentBy: true,
-                sentByName: true,
-                landmark: true,
-                deliveryIssue: {
-                    select: {
-                        status: true,
-                        reason: true,
-                    },
-                },
-                createdAt: true,
-                updatedAt: true,
-            },
+            select: SESSION_MESSAGE_SELECT,
         });
         const oldestMessage = await db.sessionMessage.findFirst({
             where: { sessionId },
@@ -356,6 +376,123 @@ export function v3SessionRoutes(app: Fastify) {
             return reply.code(409).send({ error: "Range does not touch the marked range" });
         }
         return reply.send({ ok: true });
+    });
+
+    // Fetch all messages inside a single folded turn span (supports paging for very large turns).
+    app.get("/v3/sessions/:sessionId/folds/:foldId/messages", {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+                foldId: z.string().min(1),
+            }),
+            querystring: z.object({
+                after_seq: z.coerce.number().int().min(0).optional(),
+                limit: z.coerce.number().int().min(1).max(500).default(200),
+            }),
+        },
+    }, async (request, reply) => {
+        const { sessionId, foldId } = request.params;
+        const { after_seq, limit } = request.query;
+
+        if (!await canViewSession(request.userId, sessionId)) {
+            return reply.code(404).send({ error: "Session not found" });
+        }
+
+        const fold = await findSessionFoldById(sessionId, foldId);
+        if (!fold) {
+            return reply.code(404).send({ error: "Fold index not found" });
+        }
+
+        const minSeq = after_seq !== undefined ? Math.max(fold.fromSeq, after_seq + 1) : fold.fromSeq;
+        if (minSeq > fold.toSeq) {
+            return reply.send({
+                fold,
+                messages: [],
+                hasMore: false,
+            });
+        }
+
+        const rows = await db.sessionMessage.findMany({
+            where: {
+                sessionId,
+                seq: {
+                    gte: minSeq,
+                    lte: fold.toSeq,
+                },
+            },
+            orderBy: { seq: "asc" },
+            take: limit + 1,
+            select: SESSION_MESSAGE_SELECT,
+        });
+
+        const hasMore = rows.length > limit;
+        const page = hasMore ? rows.slice(0, limit) : rows;
+        return reply.send({
+            fold,
+            messages: page.map(toResponseMessage),
+            hasMore,
+        });
+    });
+
+    // Locate which fold (if any) contains a target message by seq or message_id.
+    app.get("/v3/sessions/:sessionId/folds/locate", {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+            }),
+            querystring: z.object({
+                seq: z.coerce.number().int().min(0).optional(),
+                message_id: z.string().min(1).optional(),
+                fold_version: z.coerce.number().int().min(1).optional(),
+            }),
+        },
+    }, async (request, reply) => {
+        const { sessionId } = request.params;
+        const { seq, message_id, fold_version } = request.query;
+
+        if (seq === undefined && !message_id) {
+            return reply.code(400).send({ error: "Must specify either seq or message_id" });
+        }
+
+        if (!await canViewSession(request.userId, sessionId)) {
+            return reply.code(404).send({ error: "Session not found" });
+        }
+
+        const located = await locateSessionFold({
+            sessionId,
+            seq,
+            messageId: message_id,
+            schemaVersion: fold_version ?? FOLD_INDEX_SCHEMA_VERSION,
+        });
+        return reply.send(located);
+    });
+
+    // Persist or backfill settled turn fold indexes. Only owner and admins may write the index.
+    app.put("/v3/sessions/:sessionId/fold-index", {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({
+                sessionId: z.string(),
+            }),
+            body: PutFoldIndexBodySchema,
+        },
+    }, async (request, reply) => {
+        const { sessionId } = request.params;
+        const access = await checkSessionAccess(request.userId, sessionId);
+        if (!access) {
+            return reply.code(404).send({ error: "Session not found" });
+        }
+        if (!requireAccessLevel(access, "admin")) {
+            return reply.code(403).send({ error: "Forbidden" });
+        }
+
+        const result = await upsertSessionFoldIndexes(sessionId, request.body.entries);
+        if (!result.ok) {
+            return reply.code(400).send({ error: result.error });
+        }
+        return reply.send({ ok: true, entries: result.entries });
     });
 
     app.post("/v3/sessions/:sessionId/messages", {
