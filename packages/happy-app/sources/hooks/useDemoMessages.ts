@@ -24,6 +24,7 @@ export function useDemoMessages(messages: Message[]) {
                 [DEMO_SESSION_ID]: {
                     messages: sortedMessages,
                     messagesMap: messagesMap,
+                    folds: {},
                     reducerState: createReducer(),
                     isLoaded: true,
                     oldestSeq: null,

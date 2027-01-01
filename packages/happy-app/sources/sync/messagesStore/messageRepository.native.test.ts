@@ -64,7 +64,7 @@ describe('SQLiteMessageRepository (native Android/iOS hardening)', () => {
         expect(db.withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
         expect(db.withTransactionAsync).not.toHaveBeenCalled();
         expect(txn.execAsync).toHaveBeenCalledWith('PRAGMA busy_timeout = 5000;');
-        expect(txn.runAsync).toHaveBeenCalledTimes(3);
+        expect(txn.runAsync).toHaveBeenCalledTimes(4);
     });
 
     it('unblocks writeQueue via timeout if a native write hangs, allowing subsequent writes to succeed', async () => {

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Animated, Easing, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
@@ -44,6 +44,10 @@ export type TurnFoldProps = {
      * is no snapshot: what the turn is doing right now outranks it.
      */
     delegated?: string | null;
+    /** True while a lazy-loaded fold placeholder is fetching its hidden process rows. */
+    loading?: boolean;
+    /** Optional short error hint when expanding a lazy fold failed (e.g. offline); tap retries. */
+    errorText?: string;
     onToggle: () => void;
 };
 
@@ -137,12 +141,13 @@ export const TurnHeader = React.memo((props: {
     // A fold is offered whatever the turn is doing. While it runs, the folded line is the only thing
     // showing — which is exactly when the reader is most likely to want it open.
     const foldable = fold !== undefined;
-    const onPress = foldable ? fold.onToggle : (running ? undefined : showDetail);
+    const isLoading = fold?.loading === true;
+    const onPress = foldable ? (isLoading ? undefined : fold.onToggle) : (running ? undefined : showDetail);
     const onLongPress = foldable ? showDetail : undefined;
     // Inert means there is nothing here to do, not that the turn is busy: react-native-web answers a
     // disabled Pressable with `pointer-events: none`, so a running turn's fold would be untappable.
     const inert = onPress === undefined;
-    const lit = foldable && hovered;
+    const lit = foldable && !isLoading && hovered;
 
     if (brief && !shownRef.current) return null;
 
@@ -155,18 +160,30 @@ export const TurnHeader = React.memo((props: {
             onHoverOut={fold !== undefined ? () => setHovered(false) : undefined}
             disabled={inert}
             accessibilityRole={foldable ? 'button' : undefined}
-            accessibilityState={foldable ? { expanded: !folded } : undefined}
+            accessibilityState={foldable ? { expanded: !folded, busy: isLoading } : undefined}
             accessibilityLabel={foldable
                 ? `${label}. ${folded ? t('message.expandProcess') : t('message.foldProcess')}`
                 : label}
         >
             {foldable && (
-                <Animated.View style={[styles.chevron, { transform: [{ rotate: rotation }] }]}>
-                    <Ionicons name="chevron-down" size={12} color={lit ? theme.colors.text : theme.colors.textSecondary} />
-                </Animated.View>
+                isLoading ? (
+                    <View style={styles.chevron}>
+                        <ActivityIndicator
+                            size={Platform.OS === 'ios' ? 'small' : 12}
+                            color={theme.colors.textSecondary}
+                            style={Platform.OS === 'ios' ? styles.iosSpinner : undefined}
+                        />
+                    </View>
+                ) : (
+                    <Animated.View style={[styles.chevron, { transform: [{ rotate: rotation }] }]}>
+                        <Ionicons name="chevron-down" size={12} color={lit ? theme.colors.text : theme.colors.textSecondary} />
+                    </Animated.View>
+                )
             )}
             <Text style={[styles.text, lit && styles.textLit]} numberOfLines={1}>{label}</Text>
-            {foldable && running && (fold.snapshot || fold.todoProgress) ? (
+            {foldable && fold.errorText ? (
+                <Text style={styles.errorText} numberOfLines={1}>{fold.errorText}</Text>
+            ) : foldable && running && (fold.snapshot || fold.todoProgress) ? (
                 <View style={styles.snapshotGroup}>
                     {fold.snapshot && (fold.snapshotTool || fold.snapshotThinking) ? (
                         <View style={styles.snapshotIcon}>
@@ -237,8 +254,16 @@ const styles = StyleSheet.create((theme) => ({
     chevron: {
         marginLeft: -2,
         width: 12,
+        height: 12,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    // On iOS `ActivityIndicator` ignores numeric sizes and renders 20pt for `small`;
+    // scaling by 0.6 matches the 12px chevron without overflowing or shifting row height.
+    iosSpinner: {
+        width: 12,
+        height: 12,
+        transform: [{ scale: 0.6 }],
     },
     text: {
         fontSize: 13,
@@ -266,6 +291,15 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 12,
         color: theme.colors.textSecondary,
         opacity: 0.7,
+    },
+    errorText: {
+        flexShrink: 1,
+        minWidth: 0,
+        marginLeft: 'auto',
+        paddingLeft: 12,
+        fontSize: 12,
+        color: theme.colors.textDestructive,
+        opacity: 0.9,
     },
     snapshotGroup: {
         flexDirection: 'row',

@@ -1,4 +1,4 @@
-import { getSendFileSharedFiles, isSendFileToolName, showsAsImage } from 'happy-wire';
+import { getSendFileSharedFiles, isSendFileToolName, showsAsImage, type FoldSummaryPayload } from 'happy-wire';
 import { AgentEvent, ImageContent } from "./typesRaw";
 import { MessageMeta } from "./typesMessageMeta";
 
@@ -68,12 +68,33 @@ export type ToolCallMessage = {
     localId: string | null;
     createdAt: number;
     seq?: number | null;
+    /** Server seq of the paired tool-result record, when merged from a separate message row. */
+    resultSeq?: number | null;
     tool: ToolCall;
     children: Message[];
     meta?: MessageMeta;
 }
 
 export type Message = UserTextMessage | AgentTextMessage | ToolCallMessage | ModeSwitchMessage;
+
+export type FoldLoadStatus = 'idle' | 'loading' | 'loaded' | 'error';
+
+/**
+ * Decrypted folded-turn descriptor stored in session state for lazy history loading.
+ * While `loadStatus !== 'loaded'`, the chat list renders an independent fold placeholder row
+ * using `summary` without downloading or decrypting the hidden process rows inside `[fromSeq, toSeq]`.
+ */
+export type DecryptedSessionFold = {
+    id: string;
+    fromSeq: number;
+    toSeq: number;
+    anchorSeq: number;
+    visibleSeqs: number[];
+    schemaVersion: number;
+    summary: FoldSummaryPayload;
+    loadStatus: FoldLoadStatus;
+    loadError?: string | null;
+};
 
 // ---------------------------------------------------------------------------
 // Minimap messages

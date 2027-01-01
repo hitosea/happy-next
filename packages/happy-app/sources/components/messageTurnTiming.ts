@@ -10,7 +10,7 @@ import { foldMustKeepMessage, isAgentEventRow } from './chatListVisibility';
  * so a single-block reply would otherwise measure as ~0s: everything that made
  * the user wait happened between the prompt and that first block.
  */
-type Turn = {
+export type Turn = {
     /** The prompt that opened the turn; null when it started above the loaded window. */
     prompt: UserTextMessage | null;
     startedAt: number;
@@ -158,7 +158,7 @@ export function turnHeaderProps(status: TurnHeaderStatus | undefined): {
  * one before it opens a turn of its own, with no prompt. Otherwise its work would
  * join the settled turn above, and that turn's fold would take its answer.
  */
-function collectTurns(visibleMessages: Message[], includeFold: boolean): Turn[] {
+export function collectTurns(visibleMessages: Message[], includeFold: boolean): Turn[] {
     const turns: Turn[] = [];
     let current: Turn | null = null;
     // The CLI's turn of the newest stamped row so far in `current`; rows without one (the

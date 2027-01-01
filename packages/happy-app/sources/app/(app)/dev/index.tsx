@@ -67,12 +67,16 @@ export default function DevScreen() {
     const handleClearCache = async () => {
         const confirmed = await Modal.confirm(
             'Clear Cache',
-            'Are you sure you want to clear all cached data?',
+            'Clear all locally cached messages and fold indexes? Your login and session list will be kept.',
             { confirmText: 'Clear', destructive: true }
         );
-        if (confirmed) {
-            console.log('Cache cleared');
-            hapticsLight(); showToast('Cache has been cleared');
+        if (!confirmed) return;
+        try {
+            await sync.clearAllMessageCaches();
+            hapticsLight();
+            showToast('Message cache has been cleared');
+        } catch (error) {
+            Modal.alert('Clear Cache Failed', error instanceof Error ? error.message : String(error));
         }
     };
 

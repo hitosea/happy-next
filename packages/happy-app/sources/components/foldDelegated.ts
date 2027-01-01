@@ -1,3 +1,4 @@
+import type { FoldDelegatedTask } from 'happy-wire';
 import type { Message } from '@/sync/typesMessage';
 import { extractOrchestratorSubmitRunId, extractOrchestratorSubmitTitle } from './tools/orchestratorRunId';
 import { extractSubsessionToolIds, extractSubsessionToolTitle } from './tools/happyCliToolAdapter';
@@ -9,6 +10,51 @@ export type FoldDelegated = {
     /** How many runs/subsessions are going. */
     count: number;
 };
+
+/**
+ * Extracts all delegated runs and first-class subsessions spawned by `rows` (in the order given,
+ * oldest first), preserving the newest non-null title for each id.
+ */
+export function collectFoldDelegatedTasks(rows: readonly (Message | undefined)[]): FoldDelegatedTask[] {
+    const byId = new Map<string, string | null>();
+    for (const row of rows) {
+        if (!row || row.kind !== 'tool-call') continue;
+        const subIds = extractSubsessionToolIds(row.tool);
+        if (subIds.length > 0) {
+            const title = extractSubsessionToolTitle(row.tool);
+            for (const id of subIds) {
+                byId.set(id, title ?? byId.get(id) ?? null);
+            }
+            continue;
+        }
+        const runId = extractOrchestratorSubmitRunId(row.tool);
+        if (runId !== null) {
+            const title = extractOrchestratorSubmitTitle(row.tool);
+            byId.set(runId, title ?? byId.get(runId) ?? null);
+        }
+    }
+    return Array.from(byId.entries()).map(([id, title]) => ({ id, title }));
+}
+
+/**
+ * Intersects a list of pre-extracted delegated tasks (from an encrypted fold summary) with
+ * currently active run/subsession IDs.
+ */
+export function foldHidesRunningDelegatedSummary(
+    tasks: readonly FoldDelegatedTask[] | undefined,
+    activeRunIds: readonly string[],
+): FoldDelegated | null {
+    if (!tasks || tasks.length === 0 || activeRunIds.length === 0) return null;
+    const activeSet = new Set(activeRunIds);
+    let count = 0;
+    let title: string | null = null;
+    for (const task of tasks) {
+        if (!activeSet.has(task.id)) continue;
+        count += 1;
+        if (task.title !== null) title = task.title;
+    }
+    return count === 0 ? null : { title, count };
+}
 
 /**
  * Which delegated tasks or first-class subsessions a folded line stands for are still running,
@@ -24,26 +70,9 @@ export function foldHidesRunningDelegatedTask(params: {
 }): FoldDelegated | null {
     const { hiddenIds, lineRow, messageById, activeRunIds } = params;
     if (activeRunIds.length === 0) return null;
-    const activeSet = new Set(activeRunIds);
-    const matchedIds = new Set<string>();
-    let title: string | null = null;
-    const visit = (row: Message | undefined) => {
-        if (!row || row.kind !== 'tool-call') return;
-        const subIds = extractSubsessionToolIds(row.tool).filter((id) => activeSet.has(id));
-        if (subIds.length > 0) {
-            for (const id of subIds) matchedIds.add(id);
-            title = extractSubsessionToolTitle(row.tool) ?? title;
-            return;
-        }
-        const runId = extractOrchestratorSubmitRunId(row.tool);
-        if (runId === null || !activeSet.has(runId)) return;
-        matchedIds.add(runId);
-        // The newest wins, but a call with no title does not blank one a later call lacks.
-        title = extractOrchestratorSubmitTitle(row.tool) ?? title;
-    };
-    visit(lineRow ?? undefined);
-    for (const id of hiddenIds) visit(messageById.get(id));
-    return matchedIds.size === 0 ? null : { title, count: matchedIds.size };
+    const rows: Array<Message | undefined> = [lineRow ?? undefined];
+    for (const id of hiddenIds) rows.push(messageById.get(id));
+    return foldHidesRunningDelegatedSummary(collectFoldDelegatedTasks(rows), activeRunIds);
 }
 
 /**

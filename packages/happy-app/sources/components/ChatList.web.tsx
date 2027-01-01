@@ -2,6 +2,8 @@ import { noteListScrolling } from '@/utils/listScrollActivity';
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSession, useSessionMessages, useProfile, useSetting, storage, useOrchestratorActiveRunIds } from "@/sync/storage";
+import { sync } from '@/sync/sync';
+import { hydrateCoveringFoldForJump, useSessionFoldPlaceholders } from '@/hooks/useSessionFoldPlaceholders';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -13,7 +15,9 @@ import { MessageView } from './MessageView';
 import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
-import { AskUserQuestionMessage, isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, SentFilesMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, toSentFilesMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
+import { AskUserQuestionMessage, DecryptedSessionFold, isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, SentFilesMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, toSentFilesMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
+import { FoldPlaceholderRow, resolvePlaceholderDelegatedLabel } from './FoldPlaceholderRow';
+import { foldPlaceholderKey, isFoldPlaceholderItem } from './chatListFoldEntries';
 import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessageInChatList, shouldHideMessageInMinimap, type LandmarkRow } from './chatListVisibility';
 import { foldedLineKeepsRow, type TurnFoldControl } from './turnFold';
@@ -675,6 +679,60 @@ const ChatListInternal = React.memo((props: {
         taskCompletedAt: props.taskCompleted,
     });
 
+    // Anchor captured at the moment the reader taps a remote fold placeholder, so when its hydrated
+    // rows replace the placeholder in one commit we pin the turn's new header to the exact viewport
+    // Y offset the reader tapped — matching local fold expansion stability even at the bottom.
+    const pendingRemoteExpandAnchorRef = useRef<{
+        placeholderKey: string;
+        fromSeq: number;
+        toSeq: number;
+        desiredTopInViewportPx: number;
+    } | null>(null);
+
+    const handleBeforeExpandRemoteFold = useCallback((fold: DecryptedSessionFold) => {
+        const placeholderKey = foldPlaceholderKey(fold.id);
+        const scroller = scrollerElRef.current;
+        const rowEl = rowElsByKeyRef.current.get(placeholderKey);
+        let desiredTopInViewportPx = CHAT_JUMP_TOP_MARGIN_PX;
+        if (scroller && rowEl) {
+            desiredTopInViewportPx = rowEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        } else if (scroller) {
+            const idx = layoutRef.current.indexByKey.get(placeholderKey);
+            if (idx != null) {
+                const topFromBottom = (layoutRef.current.bottomOffsetsPx[idx] ?? 0) + (layoutRef.current.heightsPx[idx] ?? 0);
+                const viewportTopFromBottom = toModelDistance(getRequestedRawDistance()) + scroller.clientHeight;
+                desiredTopInViewportPx = viewportTopFromBottom - topFromBottom;
+            }
+        }
+        pendingRemoteExpandAnchorRef.current = {
+            placeholderKey,
+            fromSeq: fold.fromSeq,
+            toSeq: fold.toSeq,
+            desiredTopInViewportPx,
+        };
+    }, []);
+
+    const handleExpandRemoteFoldFailed = useCallback((fold: DecryptedSessionFold) => {
+        if (pendingRemoteExpandAnchorRef.current?.placeholderKey === foldPlaceholderKey(fold.id)) {
+            pendingRemoteExpandAnchorRef.current = null;
+        }
+    }, []);
+
+    const {
+        displayEntries,
+        coveredByPlaceholderIds,
+        autoOpenHeaderIds,
+        handleExpandRemoteFold,
+    } = useSessionFoldPlaceholders({
+        sessionId: props.sessionId,
+        visibleMessages: listedMessages,
+        messageById,
+        foldById: turns.foldById,
+        foldTurnProcess,
+        onBeforeExpandRemoteFold: handleBeforeExpandRemoteFold,
+        onExpandRemoteFoldFailed: handleExpandRemoteFoldFailed,
+    });
+
     // Which turns are showing their process and which are showing one line.
     //
     // A folded row stays in the key set and takes no height there (see `collapsedKeys`), rather than
@@ -691,6 +749,7 @@ const ChatListInternal = React.memo((props: {
         // they can follow (see `autoFold`).
         keepsWatchedOpen: false,
         enabled: foldTurnProcess,
+        autoOpenHeaderIds,
     });
     // Runs and active first-class subsessions of this session, for folded lines that hide their spawn.
     const activeOrchestratorRunIds = useOrchestratorActiveRunIds(props.sessionId);
@@ -864,14 +923,14 @@ const ChatListInternal = React.memo((props: {
 
     // ---- Virtualizer model ----
 
-    // Chronological (oldest-first) entry keys for the layout model.
+    // Chronological (oldest-first) entry keys for the layout model (real messages + unloaded fold placeholders).
     const entryKeys = React.useMemo(() => {
-        const keys = new Array<string>(listedMessages.length);
-        for (let i = 0; i < listedMessages.length; i++) {
-            keys[listedMessages.length - 1 - i] = listedMessages[i].id;
+        const keys = new Array<string>(displayEntries.length);
+        for (let i = 0; i < displayEntries.length; i++) {
+            keys[displayEntries.length - 1 - i] = displayEntries[i].id;
         }
         return keys;
-    }, [listedMessages]);
+    }, [displayEntries]);
 
     // Session restore state, read once at mount (the component remounts per session).
     const [restored] = useState(() => sessionRestoreStates.get(props.sessionId));
@@ -1554,9 +1613,15 @@ const ChatListInternal = React.memo((props: {
                 collapseEmptyRows: true,
             });
             anchorIndex = anchorKey == null ? null : layoutNow.indexByKey.get(anchorKey) ?? null;
-            // Nothing measured on screen: fall back to the viewport's own edge. Content above the line
-            // can then slide rather than stay put, but the line is still ours and nothing accumulates.
-            if (anchorIndex != null) absorptionLinePx = layoutNow.bottomOffsetsPx[anchorIndex] ?? absorptionLinePx;
+            // Nothing measured on screen: fall back to the viewport's own edge. When a fold tap
+            // just mounted fresh unmeasured rows (e.g. first-time remote fold expand at the top of
+            // the viewport), anchor at the viewport's TOP edge so every new row's measurement delta
+            // is absorbed downward without drifting the tapped fold line.
+            if (anchorIndex != null) {
+                absorptionLinePx = layoutNow.bottomOffsetsPx[anchorIndex] ?? absorptionLinePx;
+            } else if (foldTapOwnsViewport(batch.keys())) {
+                absorptionLinePx = viewportNow.distanceFromBottomPx + viewportNow.viewportHeightPx;
+            }
         }
         // Whether the anchor's own top edge is on screen. A row taller than the viewport has two
         // edges and the line can only hold one of them: absorbing the row's own change holds its TOP,
@@ -2195,6 +2260,10 @@ const ChatListInternal = React.memo((props: {
         isJumpingRef.current = true;
         if (!silent) setIsLocating(true);
         try {
+            // Ask the server whether the target falls inside a folded turn so we can expand only
+            // that specific turn once pagination reaches it (instead of loading all intervening folds).
+            let locatedFold = await sync.locateMessageFold(sessionIdRef.current, target);
+
             // Page older messages until the (possibly retargeted) message enters the list, there's
             // nothing older left, or a load can't make progress.
             const MAX_PAGES = 200;
@@ -2202,9 +2271,18 @@ const ChatListInternal = React.memo((props: {
                 const current = activeJumpTargetRef.current;
                 if (!current) break;
                 const state = storage.getState().sessionMessages[sessionIdRef.current];
-                if (!state || !state.hasMore) break;
+                if (!state) break;
                 if (state.messages.some((m) => messageMatchesTarget(m, current))) break;
-                if (current.seq != null && state.oldestSeq != null && state.oldestSeq <= current.seq) break;
+
+                // If the target sits inside a known unloaded fold that has entered the loaded range,
+                // hydrate just that one fold and stop paging.
+                if (await hydrateCoveringFoldForJump(sessionIdRef.current, current, locatedFold)) break;
+
+                if (!state.hasMore) break;
+                if (current.seq != null && state.oldestSeq != null && state.oldestSeq <= current.seq) {
+                    await hydrateCoveringFoldForJump(sessionIdRef.current, current, locatedFold);
+                    break;
+                }
                 const beforeOldestSeq = state.oldestSeq;
                 await props.onLoadMore?.();
                 // Let the store subscription flush into listedMessagesRef before re-checking.
@@ -2212,9 +2290,15 @@ const ChatListInternal = React.memo((props: {
                 const loaded = storage.getState().sessionMessages[sessionIdRef.current];
                 if (!loaded) break;
                 const retargeted = activeJumpTargetRef.current ?? current;
+                if (retargeted !== current) {
+                    locatedFold = await sync.locateMessageFold(sessionIdRef.current, retargeted);
+                }
                 if (loaded.messages.some((m) => messageMatchesTarget(m, retargeted))) break;
-                // Safety: if we've paged at/past the target's seq without finding it, stop.
-                if (retargeted.seq != null && loaded.oldestSeq != null && loaded.oldestSeq <= retargeted.seq) break;
+                // Safety: if we've paged at/past the target's seq without finding it, hydrate covering fold if any and stop.
+                if (retargeted.seq != null && loaded.oldestSeq != null && loaded.oldestSeq <= retargeted.seq) {
+                    await hydrateCoveringFoldForJump(sessionIdRef.current, retargeted, locatedFold);
+                    break;
+                }
                 // No progress (e.g. encryption briefly unavailable, or oldestSeq null) — stop instead
                 // of spinning through all MAX_PAGES iterations.
                 if (loaded.oldestSeq === beforeOldestSeq) break;
@@ -2309,6 +2393,67 @@ const ChatListInternal = React.memo((props: {
         if (pendingOpsRef.current || pendingJumpRef.current || previous === next) return;
         const scroller = scrollerElRef.current;
         if (!scroller || pendingRestoreRef.current != null || isAnimatingScrollRef.current) return;
+
+        // First-time remote fold expansion: the placeholder was replaced by hydrated turn rows in
+        // this commit. Pin the turn's new header row to the exact viewport Y position the user
+        // tapped — overriding bottom-pinning and arming `lastFoldTapRef` so subsequent row
+        // measurement deltas for the newly mounted process rows are absorbed below the header.
+        const remoteAnchor = pendingRemoteExpandAnchorRef.current;
+        if (remoteAnchor && !next.indexByKey.has(remoteAnchor.placeholderKey)) {
+            let targetHeaderKey: string | null = null;
+            const turnKeys = new Set<string>();
+            for (const msg of listedMessagesRef.current) {
+                if (typeof msg.seq !== 'number' || msg.seq < remoteAnchor.fromSeq || msg.seq > remoteAnchor.toSeq) continue;
+                turnKeys.add(msg.id);
+                if (turns.foldById.has(msg.id)) {
+                    targetHeaderKey = msg.id;
+                }
+            }
+            if (!targetHeaderKey) {
+                // Fallback if the hydrated turn has no foldable steps: anchor to its oldest row.
+                let oldestSeq = Number.POSITIVE_INFINITY;
+                for (const msg of listedMessagesRef.current) {
+                    if (typeof msg.seq === 'number' && msg.seq >= remoteAnchor.fromSeq && msg.seq <= remoteAnchor.toSeq && msg.seq < oldestSeq) {
+                        oldestSeq = msg.seq;
+                        targetHeaderKey = msg.id;
+                    }
+                }
+            }
+            pendingRemoteExpandAnchorRef.current = null;
+            if (targetHeaderKey) {
+                const targetIdx = next.indexByKey.get(targetHeaderKey);
+                if (targetIdx != null) {
+                    stopBottomGlide();
+                    const headerTopFromBottom = (next.bottomOffsetsPx[targetIdx] ?? 0) + (next.heightsPx[targetIdx] ?? 0);
+                    const desiredModelPx = Math.max(0, headerTopFromBottom - scroller.clientHeight + remoteAnchor.desiredTopInViewportPx);
+                    const desiredRawPx = fromModelDistance(desiredModelPx);
+                    lastFoldTapRef.current = { at: performance.now(), keys: turnKeys };
+                    atBottomRef.current = false;
+                    setRawDistance(desiredRawPx);
+                    updateViewportRef.current(desiredRawPx, scroller.clientHeight);
+
+                    // Replay the same 200ms height slide animation used by local fold expansions.
+                    const hydratedProcess = turns.foldById.get(targetHeaderKey);
+                    const hydratedHeaderMsg = messageById.get(targetHeaderKey);
+                    if (hydratedProcess && hydratedHeaderMsg) {
+                        const headerKeepsRow = foldedLineKeepsRow({
+                            folded: true,
+                            answer: hydratedProcess.answerId === targetHeaderKey || hydratedProcess.headerConcludes,
+                            mustKeep: foldMustKeepMessage(hydratedHeaderMsg),
+                        });
+                        const rawAnimKeys = headerKeepsRow
+                            ? hydratedProcess.hiddenIds
+                            : [targetHeaderKey, ...hydratedProcess.hiddenIds];
+                        const animKeys = rawAnimKeys.filter((id) => !hiddenIdsRef.current.has(id));
+                        if (animKeys.length > 0) {
+                            foldLineRef.current = { key: targetHeaderKey, line: 'turn' };
+                            foldAnim.start({ keys: animKeys, direction: 'expanding' });
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         // The distance we last asked for — never the one the scroller reports. A fold takes the
         // height out from under the viewport in the same commit that re-renders the rows, so by the
         // time this effect runs the engine has already clamped the offset to the range that is left.
@@ -2890,9 +3035,28 @@ const ChatListInternal = React.memo((props: {
 
     const rows: React.ReactNode[] = [];
     for (let entryIndex = renderedRange.startIndex; entryIndex < renderedRange.endIndex; entryIndex++) {
-        const messageIndex = listedMessages.length - 1 - entryIndex;
-        const item = listedMessages[messageIndex];
-        if (!item) continue;
+        const displayIndex = displayEntries.length - 1 - entryIndex;
+        const entry = displayEntries[displayIndex];
+        if (!entry) continue;
+        if (isFoldPlaceholderItem(entry)) {
+            const placeholderDelegated = resolvePlaceholderDelegatedLabel(entry.fold, activeDelegatedIds);
+            rows.push(
+                <div
+                    key={entry.id}
+                    ref={getRowRefCallback(entry.id)}
+                    data-message-id={entry.id}
+                >
+                    <FoldPlaceholderRow
+                        fold={entry.fold}
+                        delegated={placeholderDelegated}
+                        onExpand={handleExpandRemoteFold}
+                    />
+                </div>
+            );
+            continue;
+        }
+        const item = entry;
+        const messageIndex = listedMessageIndexById.get(item.id) ?? -1;
         // A row mid-fold is still the row itself, at whatever height the animation has drawn: that
         // is what the reader is watching, and it is the same element either way.
         const foldAnimating = foldAnim.animatingIds.has(item.id) || autoFold?.keys.has(item.id) === true;
@@ -2908,7 +3072,9 @@ const ChatListInternal = React.memo((props: {
         // finished message. User messages always show it.
         const isTurnEnd = item.kind === 'agent-text' && turns.completedIds.has(item.id);
         const showActionBar = item.kind === 'agent-text' ? isTurnEnd : true;
-        const turnHeader = turnHeaderProps(turns.headerById.get(item.id));
+        const turnHeader = coveredByPlaceholderIds.has(item.id)
+            ? turnHeaderProps(undefined)
+            : turnHeaderProps(turns.headerById.get(item.id));
         // Present only on the row that opens a turn whose process is worth folding.
         const fold = folding.controlByHeaderId.get(item.id);
         const process = turns.foldById.get(item.id);
@@ -3013,9 +3179,11 @@ const ChatListInternal = React.memo((props: {
         // Stable per row, so handing it to a row cannot cost the row its memo.
         const foldAnimClipRef = foldAnimating ? foldAnim.clipRefFor(item.id) : undefined;
         // Never-measured rows mount height-constrained to the model estimate so
-        // mounting can't shift anything; the newest message (streams/grows) and
-        // the jump target (positioned from its real size) render natural.
-        const constrainedHeightPx = !isNewestMessage && pendingJump?.key !== item.id && measuredHeights[item.id] == null
+        // mounting can't shift anything; the newest message (streams/grows),
+        // rows actively driven by a fold animation (whose inline clip height
+        // must not be overwritten by React style reconciliation), and the jump
+        // target (positioned from its real size) render natural.
+        const constrainedHeightPx = !isNewestMessage && !foldAnimating && pendingJump?.key !== item.id && measuredHeights[item.id] == null
             ? layout.heightsPx[entryIndex]
             : undefined;
         rows.push(
@@ -3073,7 +3241,7 @@ const ChatListInternal = React.memo((props: {
 
     return (
         <View style={{ flex: 1 }}>
-            {listedMessages.length === 0 ? (
+            {displayEntries.length === 0 ? (
                 // No rows to render yet — show the caller's empty state (first-load spinner or the
                 // "no messages" placeholder), else the paging spinner, centered.
                 <View style={{ flex: 1 }}>
@@ -3121,7 +3289,7 @@ const ChatListInternal = React.memo((props: {
 
             {/* GPU overlay scrollbar: shows the honest loaded height via a single
                 `translate3d` thumb without writing `scrollTop` on a second DOM scroller. */}
-            {listedMessages.length > 0 && (
+            {displayEntries.length > 0 && (
                 <div ref={handleProxyEl} data-chat-scrollbar="true">
                     <div
                         ref={handleProxyThumbEl}

@@ -1637,7 +1637,7 @@ function SessionViewLoaded({ sessionId, session, headerInset, listUnderHeader, o
             setListRefreshTimedOut(false);
             setListRefreshAttemptKey((k) => k + 1);
             const gateTimer = setTimeout(() => setRefreshGateOpen(true), SILENT_REFRESH_INDICATOR_DELAY_MS);
-            void sync.refreshSessions().catch(() => {
+            void sync.refreshSessionsIfStale(15_000).catch(() => {
                 // Silent refresh indicator handles delayed feedback if status stays stale.
             });
             return () => {

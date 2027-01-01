@@ -1,6 +1,12 @@
+import type { SessionFoldIndexEntry } from 'happy-wire';
 import type { ApiMessage } from '../apiTypes';
 
 export type MessageCacheAccountKey = string;
+
+export interface HydratedFoldRange {
+    fromSeq: number;
+    toSeq: number;
+}
 
 export interface MessagePage {
     messages: ApiMessage[];
@@ -34,6 +40,10 @@ export interface SessionMessageCacheState {
     contiguousMinSeq: number | null;
     contiguousMaxSeq: number | null;
     remoteOldestSeq: number | null;
+    /** Oldest seq covered by collapsed-view (folded) history pagination. */
+    collapsedMinSeq?: number | null;
+    /** Inclusive seq ranges whose hidden fold rows have been fully hydrated into local cache. */
+    hydratedFoldRanges?: HydratedFoldRange[];
     invalidatedAt: number | null;
     updatedAt: number;
 }
@@ -45,6 +55,8 @@ export interface SessionMessageCacheStatePatch {
     contiguousMinSeq?: number | null;
     contiguousMaxSeq?: number | null;
     remoteOldestSeq?: number | null;
+    collapsedMinSeq?: number | null;
+    hydratedFoldRanges?: HydratedFoldRange[];
     invalidatedAt?: number | null;
 }
 
@@ -54,6 +66,9 @@ export interface MessageRepository {
     getLatestMessages(accountKey: MessageCacheAccountKey, sessionId: string, limit: number): Promise<MessagePage>;
     getMessagesAfter(accountKey: MessageCacheAccountKey, sessionId: string, afterSeq: number, limit: number): Promise<MessagePage>;
     getMessagesBefore(accountKey: MessageCacheAccountKey, sessionId: string, beforeSeq: number, limit: number): Promise<MessagePage>;
+    getMessagesInRange(accountKey: MessageCacheAccountKey, sessionId: string, fromSeq: number, toSeq: number): Promise<ApiMessage[]>;
+    upsertFoldIndexes(accountKey: MessageCacheAccountKey, sessionId: string, folds: SessionFoldIndexEntry[]): Promise<void>;
+    getFoldIndexes(accountKey: MessageCacheAccountKey, sessionId: string): Promise<SessionFoldIndexEntry[]>;
     // Index-only reads of the same pages: the ids and seqs without the ciphertext column, which is
     // the bulk of a cached row and is only needed for messages that have not been decrypted yet in
     // this app run. `getMessagesByIds` fetches those full rows, in the order the ids were given.

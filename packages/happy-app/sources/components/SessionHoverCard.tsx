@@ -62,6 +62,8 @@ const CARD_SAFE_HEIGHT_BOUND = 340;
 const GAP = 8;
 const BELOW_GAP = 4;
 const EDGE = 8;
+const HOVER_SCHEDULED_TASKS_DEBOUNCE_MS = 250;
+const HOVER_SCHEDULED_TASKS_STALE_MS = 60_000;
 const EMPTY_PENDING_MESSAGES: PendingMessage[] = [];
 
 // Pure CSS hover & pulse rules on web: zero per-row/badge React state, Pressable overhead, or JS
@@ -628,14 +630,23 @@ function SessionHoverCard({ session, anchor }: { session: Session; anchor: Hover
     const originScheduledTaskId = session.metadata?.scheduledTask?.taskId;
     React.useEffect(() => {
         if (!isOwner) return;
+        if (sync.isScheduledTasksForSessionFresh(session.id, originScheduledTaskId, HOVER_SCHEDULED_TASKS_STALE_MS)) {
+            setSessionScheduledLoadedId(session.id);
+            return;
+        }
         let cancelled = false;
-        void sync.refreshScheduledTasksForSession(session.id, originScheduledTaskId)
-            .catch(() => {})
-            .finally(() => {
-                if (!cancelled) setSessionScheduledLoadedId(session.id);
-            });
+        const timer = setTimeout(() => {
+            void sync.refreshScheduledTasksForSession(session.id, originScheduledTaskId, {
+                staleMs: HOVER_SCHEDULED_TASKS_STALE_MS,
+            })
+                .catch(() => {})
+                .finally(() => {
+                    if (!cancelled) setSessionScheduledLoadedId(session.id);
+                });
+        }, HOVER_SCHEDULED_TASKS_DEBOUNCE_MS);
         return () => {
             cancelled = true;
+            clearTimeout(timer);
         };
     }, [isOwner, session.id, originScheduledTaskId]);
 

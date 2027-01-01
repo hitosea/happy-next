@@ -1,5 +1,5 @@
 import type { ApiMessage } from '../apiTypes';
-import type { MessageIndexPage, MessageIndexRow, MessagePage, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
+import type { HydratedFoldRange, MessageIndexPage, MessageIndexRow, MessagePage, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
 
 export const MESSAGE_CACHE_INITIAL_STATE: SessionMessageCacheState = {
     forwardMaxSeq: 0,
@@ -8,9 +8,47 @@ export const MESSAGE_CACHE_INITIAL_STATE: SessionMessageCacheState = {
     contiguousMinSeq: null,
     contiguousMaxSeq: null,
     remoteOldestSeq: null,
+    collapsedMinSeq: null,
+    hydratedFoldRanges: [],
     invalidatedAt: null,
     updatedAt: 0,
 };
+
+export function mergeHydratedFoldRanges(
+    existing: readonly HydratedFoldRange[] | undefined,
+    added: readonly HydratedFoldRange[] | undefined,
+): HydratedFoldRange[] {
+    const combined = [...(existing ?? []), ...(added ?? [])]
+        .filter((r) => Number.isInteger(r.fromSeq) && Number.isInteger(r.toSeq) && r.fromSeq <= r.toSeq)
+        .sort((a, b) => a.fromSeq - b.fromSeq || a.toSeq - b.toSeq);
+    if (combined.length === 0) return [];
+    const merged: HydratedFoldRange[] = [{ ...combined[0] }];
+    for (let i = 1; i < combined.length; i++) {
+        const last = merged[merged.length - 1];
+        const curr = combined[i];
+        if (curr.fromSeq <= last.toSeq + 1) {
+            last.toSeq = Math.max(last.toSeq, curr.toSeq);
+        } else {
+            merged.push({ ...curr });
+        }
+    }
+    return merged;
+}
+
+export function isRangeHydratedInCache(
+    state: SessionMessageCacheState | null,
+    fromSeq: number,
+    toSeq: number,
+): boolean {
+    if (!state) return false;
+    const minSeq = getKnownContiguousMinSeq(state);
+    const maxSeq = getKnownContiguousMaxSeq(state);
+    if (minSeq !== null && maxSeq !== null && fromSeq >= minSeq && toSeq <= maxSeq) {
+        return true;
+    }
+    const ranges = state.hydratedFoldRanges ?? [];
+    return ranges.some((r) => fromSeq >= r.fromSeq && toSeq <= r.toSeq);
+}
 
 export type CoverageDirection = 'latest' | 'older' | 'newer';
 
@@ -81,6 +119,12 @@ export function mergeSessionState(
         remoteOldestSeq: Object.prototype.hasOwnProperty.call(patch, 'remoteOldestSeq')
             ? patch.remoteOldestSeq ?? null
             : existing?.remoteOldestSeq ?? MESSAGE_CACHE_INITIAL_STATE.remoteOldestSeq,
+        collapsedMinSeq: Object.prototype.hasOwnProperty.call(patch, 'collapsedMinSeq')
+            ? patch.collapsedMinSeq ?? null
+            : existing?.collapsedMinSeq ?? null,
+        hydratedFoldRanges: Object.prototype.hasOwnProperty.call(patch, 'hydratedFoldRanges')
+            ? mergeHydratedFoldRanges(existing?.hydratedFoldRanges, patch.hydratedFoldRanges)
+            : (existing?.hydratedFoldRanges ?? []),
         invalidatedAt: Object.prototype.hasOwnProperty.call(patch, 'invalidatedAt')
             ? patch.invalidatedAt ?? null
             : existing?.invalidatedAt ?? MESSAGE_CACHE_INITIAL_STATE.invalidatedAt,

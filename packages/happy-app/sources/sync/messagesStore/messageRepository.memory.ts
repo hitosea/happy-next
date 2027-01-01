@@ -1,3 +1,4 @@
+import type { SessionFoldIndexEntry } from 'happy-wire';
 import type { ApiMessage } from '../apiTypes';
 import { mergeSessionState, toMessageIndexPage, toMessagePage } from './common';
 import type { MessageIndexPage, MessagePage, MessageRepository, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
@@ -39,6 +40,7 @@ export class InMemoryMessageRepository implements MessageRepository {
     private messages = new Map<MessageKey, ApiMessage>();
     private states = new Map<StateKey, SessionMessageCacheState>();
     private pendingDeliveryIssues = new Map<PendingDeliveryIssueKey, PendingDeliveryIssue>();
+    private folds = new Map<StateKey, Map<string, SessionFoldIndexEntry>>();
 
     async upsertMessages(accountKey: string, sessionId: string, messages: ApiMessage[]): Promise<void> {
         for (const input of messages) {
@@ -78,6 +80,40 @@ export class InMemoryMessageRepository implements MessageRepository {
             .sort((a, b) => b.seq - a.seq);
         const page = sorted.slice(0, limit);
         return toMessagePage(page.map(cloneMessage), sorted.length > limit);
+    }
+
+    async getMessagesInRange(accountKey: string, sessionId: string, fromSeq: number, toSeq: number): Promise<ApiMessage[]> {
+        return this.getSessionMessages(accountKey, sessionId)
+            .filter((message) => message.seq >= fromSeq && message.seq <= toSeq)
+            .sort((a, b) => a.seq - b.seq)
+            .map(cloneMessage);
+    }
+
+    async upsertFoldIndexes(accountKey: string, sessionId: string, folds: SessionFoldIndexEntry[]): Promise<void> {
+        if (folds.length === 0) return;
+        const key = stateKey(accountKey, sessionId);
+        let map = this.folds.get(key);
+        if (!map) {
+            map = new Map();
+            this.folds.set(key, map);
+        }
+        for (const fold of folds) {
+            // Remove any overlapping existing fold entry.
+            for (const [existingId, existing] of map) {
+                if (existing.fromSeq <= fold.toSeq && existing.toSeq >= fold.fromSeq) {
+                    map.delete(existingId);
+                }
+            }
+            map.set(fold.id, { ...fold, visibleSeqs: [...fold.visibleSeqs] });
+        }
+    }
+
+    async getFoldIndexes(accountKey: string, sessionId: string): Promise<SessionFoldIndexEntry[]> {
+        const map = this.folds.get(stateKey(accountKey, sessionId));
+        if (!map) return [];
+        return Array.from(map.values())
+            .sort((a, b) => b.toSeq - a.toSeq)
+            .map((fold) => ({ ...fold, visibleSeqs: [...fold.visibleSeqs] }));
     }
 
     async getLatestMessageIndexes(accountKey: string, sessionId: string, limit: number): Promise<MessageIndexPage> {
@@ -127,6 +163,7 @@ export class InMemoryMessageRepository implements MessageRepository {
             }
         }
         this.states.delete(stateKey(accountKey, sessionId));
+        this.folds.delete(stateKey(accountKey, sessionId));
     }
 
     async deleteSessions(accountKey: string, sessionIds: string[]): Promise<void> {
@@ -170,12 +207,16 @@ export class InMemoryMessageRepository implements MessageRepository {
         for (const key of [...this.pendingDeliveryIssues.keys()]) {
             if (key.startsWith(`${accountKey}\u0000`)) this.pendingDeliveryIssues.delete(key);
         }
+        for (const key of [...this.folds.keys()]) {
+            if (key.startsWith(`${accountKey}\u0000`)) this.folds.delete(key);
+        }
     }
 
     async clearAll(): Promise<void> {
         this.messages.clear();
         this.states.clear();
         this.pendingDeliveryIssues.clear();
+        this.folds.clear();
     }
 
     private getSessionMessages(accountKey: string, sessionId: string): ApiMessage[] {

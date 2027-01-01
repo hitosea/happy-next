@@ -89,7 +89,7 @@ import { gitStatusSync } from './gitStatusSync';
 import { projectManager } from './projectManager';
 import { AsyncLock } from '@/utils/lock';
 import { voiceHooks } from '@/realtime/hooks/voiceHooks';
-import { Message, MinimapMessage } from './typesMessage';
+import { DecryptedSessionFold, Message, MessageJumpTarget, MinimapMessage } from './typesMessage';
 import {
     MINIMAP_LOAD_MORE_LOCAL_SCAN,
     MINIMAP_LOAD_MORE_REMOTE_SCAN,
@@ -130,7 +130,17 @@ import { fetchFeed, markAllNoticesRead as apiMarkAllNoticesRead } from './apiFee
 import { isUnreadNotice } from '@/utils/inboxFeed';
 import { FeedItem } from './feedTypes';
 import { UserProfile } from './friendTypes';
-import { getClaudeContextWindowOptions, isSessionNotificationsMuted, resolveModelSelectionForFlavor, type MessageAttachment } from 'happy-wire';
+import {
+    FOLD_INDEX_SCHEMA_VERSION,
+    FoldLocateResponse,
+    FoldSummaryPayloadSchema,
+    SessionFoldIndexEntry,
+    getClaudeContextWindowOptions,
+    isSessionNotificationsMuted,
+    resolveModelSelectionForFlavor,
+    type MessageAttachment,
+} from 'happy-wire';
+import { buildSettledFoldIndexCandidates, encryptFoldIndexCandidates } from './foldIndexBuilder';
 import { getOrchestratorActivity, getOrchestratorActivityBatch } from './apiOrchestrator';
 import { sessionUpdateMetadataFields } from './ops';
 import { shouldInvalidateGitStatusOnActivityTransition } from './gitStatusRefreshPolicy';
@@ -165,6 +175,7 @@ import {
     getKnownContiguousMaxSeq,
     getKnownContiguousMinSeq,
     isPageInsideKnownCoverage,
+    isRangeHydratedInCache,
     mergeOldestLoadedSeq,
     resolveNewerCoveragePatch,
 } from './messagesStore/common';
@@ -247,8 +258,11 @@ type PreparedOutgoingMessageFailure = {
 
 type SessionMessagesResponse = {
     messages?: ApiMessage[];
+    folds?: SessionFoldIndexEntry[];
     hasMore?: boolean;
     oldestSeq?: number | null;
+    nextBeforeSeq?: number | null;
+    view?: 'full' | 'folded';
     /** Said back by a server that filtered the page by it; absent one returned every record */
     landmark?: string;
 };
@@ -359,6 +373,13 @@ class Sync {
     // one (stop()/abort only cancel work still inside the network call).
     private messagesFetchGeneration = new Map<string, number>();
     private pendingMessagesSync = new Map<string, InvalidateSync>();
+    private pendingMessagesFetchedAt = new Map<string, number>();
+    private lastSessionsFetchedAt = 0;
+    private lastSessionModeConfigFetchedAt = 0;
+    private lastOrchestratorActivityBatchFetchedAt = 0;
+    private inFlightOrchestratorActivityBatch: Promise<void> | null = null;
+    private orchestratorActivityFetchedAt = new Map<string, number>();
+    private inFlightOrchestratorActivity = new Map<string, Promise<void>>();
     private sessionReceivedMessages = new Map<string, Set<string>>();
     private messageSyncTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
     /** Monotonic per-session counter guarding message-syncing -> message-synced handoff against overlapping sync waves. */
@@ -383,6 +404,12 @@ class Sync {
     /** Per-session minimap traversal state (seed + paginated older landmarks, cursors, tool results). */
     private minimapStates = new Map<string, MinimapSessionState>();
     private static readonly MINIMAP_STATE_CACHE_MAX = 20;
+    /** Deduplicates in-flight expandFold requests keyed by `${sessionId}:${foldId}`. */
+    private inFlightFoldExpands = new Map<string, Promise<boolean>>();
+    /** Tracks fold ids already uploaded or received from server so backfill stays idempotent. */
+    private knownRemoteFoldIds = new Map<string, Set<string>>();
+    /** Debounce timers for background fold index backfill per session. */
+    private foldIndexBackfillTimers = new Map<string, ReturnType<typeof setTimeout>>();
     /** One initial remote seed walk per session at a time; refocusing joins the one under way. */
     private minimapRemoteInFlight = new Map<string, Promise<MinimapMessagesResult>>();
     /** One explicit "load older" pagination walk per session at a time. */
@@ -863,6 +890,11 @@ class Sync {
         // Invalidate sync
         log.log('🔄 #init: Invalidating all syncs');
         this.lastSessionsCursorMs = 0;
+        this.lastSessionsFetchedAt = 0;
+        this.lastSessionModeConfigFetchedAt = 0;
+        this.lastOrchestratorActivityBatchFetchedAt = 0;
+        this.orchestratorActivityFetchedAt.clear();
+        this.pendingMessagesFetchedAt.clear();
         this.lastThinkingSignalAt.clear();
         this.messageSyncGeneration.clear();
         this.sessionsBootstrapMachine.reset();
@@ -955,6 +987,12 @@ class Sync {
         this.cancelRemoteMinimap(sessionId);
         this.minimapStates.delete(sessionId);
         this.cachedMessageSearchIndex.delete(sessionId);
+        this.knownRemoteFoldIds.delete(sessionId);
+        const backfillTimer = this.foldIndexBackfillTimers.get(sessionId);
+        if (backfillTimer) {
+            clearTimeout(backfillTimer);
+            this.foldIndexBackfillTimers.delete(sessionId);
+        }
         return next;
     }
 
@@ -979,6 +1017,39 @@ class Sync {
                 this.messageCacheResetPromises.delete(sessionId);
             }
         }
+    }
+
+    /**
+     * Clears all persisted and in-memory message caches (including fold indexes, decrypted caches,
+     * and pagination cursors) while preserving login credentials, encryption keys, and sessions list.
+     */
+    clearAllMessageCaches = async (): Promise<void> => {
+        const sessionIds = new Set<string>([
+            ...Object.keys(storage.getState().sessionMessages),
+            ...this.sessionLastSeq.keys(),
+            ...this.messagesSync.keys(),
+            ...this.minimapStates.keys(),
+            ...this.knownRemoteFoldIds.keys(),
+            ...this.foldIndexBackfillTimers.keys(),
+        ]);
+
+        for (const sessionId of sessionIds) {
+            this.resetMessagesSync(sessionId);
+            this.bumpMessageCacheGeneration(sessionId);
+            this.sessionLastSeq.delete(sessionId);
+            storage.getState().clearSessionMessages(sessionId);
+        }
+
+        this.encryptionCache.clearAll();
+        this.inFlightFoldExpands.clear();
+        this.sessionScheduledTasksFetchedAt.clear();
+        this.inFlightSessionScheduledTasks.clear();
+        this.lastSessionsFetchedAt = 0;
+        this.lastSessionModeConfigFetchedAt = 0;
+        this.lastOrchestratorActivityBatchFetchedAt = 0;
+        this.orchestratorActivityFetchedAt.clear();
+        this.pendingMessagesFetchedAt.clear();
+        await messageRepository.clearAll();
     }
 
 
@@ -1048,7 +1119,12 @@ class Sync {
 
     private invalidateVisibleSessionData = (sessionId: string, surfaceIndicator: boolean = false) => {
         this.kickMessagesSync(sessionId, surfaceIndicator);
-        this.invalidatePendingMessagesSync(sessionId);
+        const pendingFetchedAt = this.pendingMessagesFetchedAt.get(sessionId) ?? 0;
+        const pendingFresh = storage.getState().socketStatus === 'connected'
+            && Date.now() - pendingFetchedAt < 15_000;
+        if (!pendingFresh) {
+            this.invalidatePendingMessagesSync(sessionId);
+        }
     }
 
     private ensureSessionEncryptionReady = async (sessionId: string): Promise<boolean> => {
@@ -1122,8 +1198,13 @@ class Sync {
         // Invalidate git status only on user-initiated navigation (not on every
         // websocket message batch) to avoid flooding the shell with git commands.
         if (userInitiated) {
-            this.sessionModeConfigSync.invalidate();
-            this.fetchOrchestratorActivity(sessionId);
+            const modeConfigStale = this.pendingSessionModePatches.length > 0
+                || storage.getState().socketStatus !== 'connected'
+                || Date.now() - this.lastSessionModeConfigFetchedAt >= 60_000;
+            if (modeConfigStale) {
+                this.sessionModeConfigSync.invalidate();
+            }
+            this.fetchOrchestratorActivity(sessionId, { staleMs: 30_000 });
         }
 
         // Track which session user is viewing and trim oldest inactive sessions from RAM
@@ -1277,22 +1358,47 @@ class Sync {
         }
     };
 
-    private fetchOrchestratorActivity = (sessionId: string) => {
+    private fetchOrchestratorActivity = (sessionId: string, options?: { staleMs?: number }) => {
         if (!this.credentials) return;
-        getOrchestratorActivity(this.credentials, sessionId)
+        const staleMs = options?.staleMs ?? 0;
+        if (staleMs > 0 && storage.getState().socketStatus === 'connected') {
+            const fetchedAt = this.orchestratorActivityFetchedAt.get(sessionId) ?? 0;
+            if (Date.now() - fetchedAt < staleMs) return;
+        }
+        if (this.inFlightOrchestratorActivity.has(sessionId)) return;
+        const req = getOrchestratorActivity(this.credentials, sessionId)
             .then((data) => {
+                this.orchestratorActivityFetchedAt.set(sessionId, Date.now());
                 storage.getState().setOrchestratorActivity(sessionId, data.activity, data.totalRunCount);
             })
-            .catch(() => { /* ignore — badge is best-effort */ });
+            .catch(() => { /* ignore — badge is best-effort */ })
+            .finally(() => {
+                if (this.inFlightOrchestratorActivity.get(sessionId) === req) {
+                    this.inFlightOrchestratorActivity.delete(sessionId);
+                }
+            });
+        this.inFlightOrchestratorActivity.set(sessionId, req);
     }
 
-    private fetchOrchestratorActivityBatch = () => {
+    private fetchOrchestratorActivityBatch = (options?: { staleMs?: number }) => {
         if (!this.credentials) return;
-        getOrchestratorActivityBatch(this.credentials)
+        const staleMs = options?.staleMs ?? 0;
+        if (staleMs > 0 && storage.getState().socketStatus === 'connected') {
+            if (Date.now() - this.lastOrchestratorActivityBatchFetchedAt < staleMs) return;
+        }
+        if (this.inFlightOrchestratorActivityBatch) return;
+        const req = getOrchestratorActivityBatch(this.credentials)
             .then((data) => {
+                this.lastOrchestratorActivityBatchFetchedAt = Date.now();
                 storage.getState().setOrchestratorActivityBatch(data.activity, data.totalRunCounts);
             })
-            .catch(() => { /* ignore — badge is best-effort */ });
+            .catch(() => { /* ignore — badge is best-effort */ })
+            .finally(() => {
+                if (this.inFlightOrchestratorActivityBatch === req) {
+                    this.inFlightOrchestratorActivityBatch = null;
+                }
+            });
+        this.inFlightOrchestratorActivityBatch = req;
     }
 
     private invalidateMessagesSync = (sessionId: string) => {
@@ -1408,6 +1514,7 @@ class Sync {
         // throwing would make InvalidateSync's infinite backoff retry it forever.
         // Treat it as "no pending queue" — clear locally and settle the loop.
         if (response.status === 404) {
+            this.pendingMessagesFetchedAt.set(sessionId, Date.now());
             storage.getState().applyPendingMessages(sessionId, []);
             return;
         }
@@ -1418,6 +1525,7 @@ class Sync {
 
         const data = ApiPendingMessagesResponseSchema.parse(await response.json());
         const decrypted = await Promise.all(data.messages.map((pending) => this.decryptPendingMessage(sessionId, pending)));
+        this.pendingMessagesFetchedAt.set(sessionId, Date.now());
         storage.getState().applyPendingMessages(sessionId, decrypted.filter((item): item is PendingMessage => item !== null));
     }
 
@@ -2479,6 +2587,7 @@ class Sync {
         }>;
 
         if (sessions.length === 0) {
+            this.lastSessionsFetchedAt = Date.now();
             this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
             // Empty account — still keep orchestrator activity fresh.
             this.fetchOrchestratorActivityBatch();
@@ -2509,6 +2618,7 @@ class Sync {
             await this.backfillInitialSessionUpdatedAtWindow(decryptedSessions, initialLimit);
         }
 
+        this.lastSessionsFetchedAt = Date.now();
         this.fetchOrchestratorActivityBatch();
         log.log(`📥 bootstrapSessions completed - processed ${decryptedSessions.length} sessions, cursor=${maxUpdatedAt}`);
     }
@@ -2564,8 +2674,9 @@ class Sync {
             : [];
 
         if (sessions.length === 0 && deletedSessionIds.length === 0) {
+            this.lastSessionsFetchedAt = Date.now();
             this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
-            this.fetchOrchestratorActivityBatch();
+            this.fetchOrchestratorActivityBatch({ staleMs: 30_000 });
             log.log(`📥 fetchSessionsIncremental: no changes since cursor=${cursor}`);
             return;
         }
@@ -2590,9 +2701,10 @@ class Sync {
         } else {
             this.scheduleSessionsCacheSave();
         }
+        this.lastSessionsFetchedAt = Date.now();
         this.reconcileThinkingStates(data.thinkingSessionIds, requestStartedAt);
 
-        this.fetchOrchestratorActivityBatch();
+        this.fetchOrchestratorActivityBatch({ staleMs: 30_000 });
         log.log(`📥 fetchSessionsIncremental completed - processed ${decryptedSessions.length} sessions, deleted ${deletedSessionIds.length}, cursor=${maxUpdatedAt}`);
     }
 
@@ -2844,36 +2956,85 @@ class Sync {
         return page;
     }
 
+    private sessionScheduledTasksFetchedAt = new Map<string, number>();
+    private inFlightSessionScheduledTasks = new Map<string, Promise<DecryptedScheduledTask[]>>();
+
+    private sessionScheduledTasksCacheKey = (sessionId: string, originTaskId?: string | null): string =>
+        `${sessionId}:${originTaskId ?? ''}`;
+
+    public invalidateSessionScheduledTasksCache = (): void => {
+        this.sessionScheduledTasksFetchedAt.clear();
+    }
+
+    public isScheduledTasksForSessionFresh = (
+        sessionId: string,
+        originTaskId?: string | null,
+        staleMs = 60_000,
+    ): boolean => {
+        if (staleMs <= 0) return false;
+        const lastFetchedAt = this.sessionScheduledTasksFetchedAt.get(
+            this.sessionScheduledTasksCacheKey(sessionId, originTaskId),
+        );
+        return lastFetchedAt != null && Date.now() - lastFetchedAt < staleMs;
+    }
+
     public refreshScheduledTasksForSession = async (
         sessionId: string,
         originTaskId?: string | null,
+        options?: { staleMs?: number },
     ): Promise<DecryptedScheduledTask[]> => {
         if (!this.credentials || !this.encryption) return [];
-        try {
-            const boundTasks = await apiFetchScheduledTasks(this.credentials, this.encryption, {
-                reuseSessionId: sessionId,
-            });
-            if (boundTasks.length > 0) {
-                storage.getState().mergeScheduledTasksCache(boundTasks);
+        const cacheKey = this.sessionScheduledTasksCacheKey(sessionId, originTaskId);
+        const staleMs = options?.staleMs ?? 0;
+        if (staleMs > 0) {
+            const lastFetchedAt = this.sessionScheduledTasksFetchedAt.get(cacheKey);
+            if (lastFetchedAt != null && Date.now() - lastFetchedAt < staleMs) {
+                return storage.getState().scheduledTasks.filter(
+                    (t) => t.reuseSessionId === sessionId || (originTaskId != null && t.id === originTaskId),
+                );
             }
-            if (
-                originTaskId
-                && !boundTasks.some((t) => t.id === originTaskId)
-                && !storage.getState().scheduledTasks.some((t) => t.id === originTaskId)
-            ) {
-                try {
-                    const detail = await apiFetchScheduledTaskDetail(this.credentials, this.encryption, originTaskId, 1);
-                    storage.getState().mergeScheduledTasksCache([detail.task]);
-                    return [...boundTasks, detail.task];
-                } catch {
-                    // Origin task may have been deleted; ignore 404.
-                }
-            }
-            return boundTasks;
-        } catch (error) {
-            console.warn('[sync] Failed to fetch session scheduled tasks:', error);
-            return [];
         }
+        const existing = this.inFlightSessionScheduledTasks.get(cacheKey);
+        if (existing) {
+            return existing;
+        }
+        const task = (async (): Promise<DecryptedScheduledTask[]> => {
+            if (!this.credentials || !this.encryption) return [];
+            try {
+                const boundTasks = await apiFetchScheduledTasks(this.credentials, this.encryption, {
+                    reuseSessionId: sessionId,
+                });
+                if (boundTasks.length > 0) {
+                    storage.getState().mergeScheduledTasksCache(boundTasks);
+                }
+                let result = boundTasks;
+                if (
+                    originTaskId
+                    && !boundTasks.some((t) => t.id === originTaskId)
+                    && !storage.getState().scheduledTasks.some((t) => t.id === originTaskId)
+                ) {
+                    try {
+                        const detail = await apiFetchScheduledTaskDetail(this.credentials, this.encryption, originTaskId, 1);
+                        storage.getState().mergeScheduledTasksCache([detail.task]);
+                        result = [...boundTasks, detail.task];
+                    } catch {
+                        // Origin task may have been deleted; ignore 404.
+                    }
+                }
+                this.sessionScheduledTasksFetchedAt.set(cacheKey, Date.now());
+                return result;
+            } catch (error) {
+                console.warn('[sync] Failed to fetch session scheduled tasks:', error);
+                return [];
+            }
+        })();
+        this.inFlightSessionScheduledTasks.set(cacheKey, task);
+        void task.finally(() => {
+            if (this.inFlightSessionScheduledTasks.get(cacheKey) === task) {
+                this.inFlightSessionScheduledTasks.delete(cacheKey);
+            }
+        });
+        return task;
     }
 
     public refreshScheduledTasksForExternal = async (
@@ -2952,6 +3113,7 @@ class Sync {
     public createScheduledTask = async (input: ScheduledTaskInput): Promise<DecryptedScheduledTask> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const created = await apiCreateScheduledTask(this.credentials, this.encryption, input);
+        this.invalidateSessionScheduledTasksCache();
         storage.getState().upsertScheduledTask(created);
         void this.refreshScheduledTasksSummary();
         return created;
@@ -2963,6 +3125,7 @@ class Sync {
     ): Promise<DecryptedScheduledTask> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const updated = await apiUpdateScheduledTask(this.credentials, this.encryption, taskId, patch);
+        this.invalidateSessionScheduledTasksCache();
         storage.getState().upsertScheduledTask(updated);
         void this.refreshScheduledTasksSummary();
         return updated;
@@ -3059,6 +3222,7 @@ class Sync {
     public deleteScheduledTask = async (taskId: string): Promise<void> => {
         if (!this.credentials) throw new Error('Not authenticated');
         await apiDeleteScheduledTask(this.credentials, taskId);
+        this.invalidateSessionScheduledTasksCache();
         this.scheduledTaskViewedReportedRunAt.delete(taskId);
         storage.getState().removeScheduledTask(taskId);
         void this.refreshScheduledTasksSummary();
@@ -3067,6 +3231,7 @@ class Sync {
     public triggerScheduledTaskNow = async (taskId: string, machineId: string): Promise<DecryptedScheduledTaskRun> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const run = await apiTriggerScheduledTaskNow(this.credentials, this.encryption, taskId, machineId);
+        this.invalidateSessionScheduledTasksCache();
         storage.getState().prependScheduledTaskRun(taskId, run);
         void this.refreshScheduledTasks();
         return run;
@@ -3075,6 +3240,7 @@ class Sync {
     public cancelScheduledTaskRun = async (taskId: string, runId: string): Promise<DecryptedScheduledTaskRun> => {
         if (!this.credentials || !this.encryption) throw new Error('Not authenticated');
         const run = await apiCancelScheduledTaskRun(this.credentials, this.encryption, runId);
+        this.invalidateSessionScheduledTasksCache();
         const existingRuns = storage.getState().scheduledTaskRunsByTaskId[taskId] ?? [];
         storage.getState().setScheduledTaskRuns(taskId, existingRuns.map((r) => (r.id === run.id ? run : r)));
         void this.refreshScheduledTasks();
@@ -3206,6 +3372,17 @@ class Sync {
     }
 
     public refreshSessions = async () => {
+        await this.sessionsSync.invalidateAndAwait();
+    }
+
+    public refreshSessionsIfStale = async (staleMs: number) => {
+        if (
+            staleMs > 0
+            && storage.getState().socketStatus === 'connected'
+            && Date.now() - this.lastSessionsFetchedAt < staleMs
+        ) {
+            return;
+        }
         await this.sessionsSync.invalidateAndAwait();
     }
 
@@ -3656,10 +3833,12 @@ class Sync {
         }
 
         if (didWriteSuccessfully) {
+            this.lastSessionModeConfigFetchedAt = Date.now();
             return;
         }
 
         const latest = await kvGet(this.credentials, SESSION_MODE_CONFIG_KV_KEY);
+        this.lastSessionModeConfigFetchedAt = Date.now();
         if (!latest) {
             storage.getState().applySessionModeConfigFromCloud(createEmptySessionModeConfig(), -1);
             return;
@@ -5075,18 +5254,48 @@ class Sync {
 
             if (currentCursor === undefined) {
                 // Bootstrap with latest page only to avoid loading very large histories at once.
-                // v3 with no after_seq/before_seq returns latest messages in desc order.
-                // Remote data is persisted first, then read back from the local message cache for
-                // normalization so the durable cache remains the single source for history reads.
+                // For settled (non-busy) sessions when process folding is enabled, request the
+                // folded view directly so opening an indexed long session skips hidden process
+                // rows right from the initial viewport and hydrates any fold on demand.
                 const API_ENDPOINT = getServerUrl();
+                const sessionForBootstrap = storage.getState().sessions[sessionId] ?? storage.getState().sharedSessions[sessionId];
+                const useFoldedBootstrap = storage.getState().settings.foldTurnProcess !== false
+                    && !sessionForBootstrap?.thinking;
+                const bootstrapQuery = new URLSearchParams({
+                    limit: String(Sync.INITIAL_MESSAGES_LIMIT),
+                });
+                if (useFoldedBootstrap) {
+                    bootstrapQuery.set('view', 'folded');
+                    bootstrapQuery.set('fold_version', String(FOLD_INDEX_SCHEMA_VERSION));
+                }
+
                 const data = await this.fetchSessionMessages(
-                    `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?limit=${Sync.INITIAL_MESSAGES_LIMIT}`,
+                    `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?${bootstrapQuery.toString()}`,
                     controller,
                     'Failed to fetch initial messages',
                 );
                 if (!isCurrent()) return;
                 const apiMessages = (data.messages ?? []) as ApiMessage[];
+                const remoteFolds = (data.view === 'folded' && Array.isArray(data.folds)) ? data.folds : [];
                 const hasMoreOlder: boolean = data.hasMore ?? false;
+
+                // Folded bootstrap path: server returned visible trunk rows + encrypted fold summaries.
+                if (data.view === 'folded' && remoteFolds.length > 0) {
+                    await this.applyFoldedMessagesPage({
+                        sessionId,
+                        apiMessages,
+                        remoteFolds,
+                        remoteHasMore: hasMoreOlder,
+                        dataOldestSeq: data.oldestSeq,
+                        dataNextBeforeSeq: data.nextBeforeSeq,
+                        fallbackOldestSeq: null,
+                        encryption,
+                        cacheGeneration,
+                        isCurrent,
+                        mode: 'bootstrap',
+                    });
+                    return;
+                }
 
                 const bootstrapMaxSeq = apiMessages.length > 0
                     ? Math.max(...apiMessages.map((m) => m.seq))
@@ -5367,6 +5576,401 @@ class Sync {
     }
 
 
+    private decryptFoldEntries = async (
+        entries: readonly SessionFoldIndexEntry[],
+        encryption: SessionEncryption,
+    ): Promise<DecryptedSessionFold[]> => {
+        const decrypted: DecryptedSessionFold[] = [];
+        for (const entry of entries) {
+            if (entry.schemaVersion !== FOLD_INDEX_SCHEMA_VERSION) continue;
+            const raw = await encryption.decryptRaw(entry.summaryCiphertext);
+            const parsed = FoldSummaryPayloadSchema.safeParse(raw);
+            if (!parsed.success) continue;
+            decrypted.push({
+                id: entry.id,
+                fromSeq: entry.fromSeq,
+                toSeq: entry.toSeq,
+                anchorSeq: entry.anchorSeq,
+                visibleSeqs: [...entry.visibleSeqs],
+                schemaVersion: entry.schemaVersion,
+                summary: parsed.data,
+                loadStatus: 'idle',
+                loadError: null,
+            });
+        }
+        return decrypted;
+    }
+
+    private canWriteFoldIndex(sessionId: string): boolean {
+        const state = storage.getState();
+        if (state.sessions[sessionId]) return true;
+        const shared = state.sharedSessions[sessionId];
+        return shared?.accessLevel === 'admin';
+    }
+
+    private rememberKnownRemoteFolds(sessionId: string, foldIds: Iterable<string>) {
+        let set = this.knownRemoteFoldIds.get(sessionId);
+        if (!set) {
+            set = new Set<string>();
+            this.knownRemoteFoldIds.set(sessionId, set);
+        }
+        for (const id of foldIds) {
+            set.add(id);
+        }
+    }
+
+    /**
+     * Schedules a debounced, silent fold-index upload for settled turns inside full contiguous
+     * local coverage. Only owner and admin sessions upload; view-only sessions skip safely.
+     */
+    scheduleFoldIndexBackfill = (sessionId: string) => {
+        if (!this.canWriteFoldIndex(sessionId)) return;
+        const existingTimer = this.foldIndexBackfillTimers.get(sessionId);
+        if (existingTimer) {
+            clearTimeout(existingTimer);
+        }
+        const timer = setTimeout(() => {
+            this.foldIndexBackfillTimers.delete(sessionId);
+            void this.runFoldIndexBackfill(sessionId);
+        }, 1200);
+        this.foldIndexBackfillTimers.set(sessionId, timer);
+    }
+
+    private runFoldIndexBackfill = async (sessionId: string): Promise<void> => {
+        if (!this.canWriteFoldIndex(sessionId) || !this.credentials?.token) return;
+        const encryption = this.encryption.getSessionEncryption(sessionId);
+        const sessionMessages = storage.getState().sessionMessages[sessionId];
+        if (!encryption || !sessionMessages || sessionMessages.messages.length === 0) return;
+
+        const session = storage.getState().sessions[sessionId] ?? storage.getState().sharedSessions[sessionId];
+        const turnInFlight = Boolean(session?.thinking);
+
+        const cachedState = await this.getCachedMessageState(sessionId);
+        const fullCoverageMinSeq = getKnownContiguousMinSeq(cachedState);
+        const fullCoverageMaxSeq = getKnownContiguousMaxSeq(cachedState);
+        if (fullCoverageMinSeq === null || fullCoverageMaxSeq === null) return;
+
+        const existingFoldIds = new Set<string>(this.knownRemoteFoldIds.get(sessionId) ?? []);
+        for (const id of Object.keys(sessionMessages.folds ?? {})) {
+            existingFoldIds.add(id);
+        }
+
+        const candidates = buildSettledFoldIndexCandidates({
+            allMessages: sessionMessages.messages,
+            turnInFlight,
+            fullCoverageMinSeq,
+            fullCoverageMaxSeq,
+            remoteOldestSeq: cachedState?.remoteOldestSeq ?? null,
+            existingFoldIds,
+        });
+        if (candidates.length === 0) return;
+
+        try {
+            const encryptedEntries = await encryptFoldIndexCandidates(
+                candidates,
+                (summary) => encryption.encryptRaw(summary),
+            );
+            const API_ENDPOINT = getServerUrl();
+            const response = await fetch(
+                `${API_ENDPOINT}/v3/sessions/${sessionId}/fold-index`,
+                {
+                    method: 'PUT',
+                    headers: {
+                        'Authorization': `Bearer ${this.credentials.token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ entries: encryptedEntries }),
+                },
+            );
+            if (!response.ok) return;
+
+            const data = await response.json() as { entries?: SessionFoldIndexEntry[] };
+            const saved = data.entries ?? [];
+            this.rememberKnownRemoteFolds(sessionId, candidates.map((c) => c.id));
+
+            const accountKey = this.getMessageAccountKey();
+            if (accountKey && saved.length > 0) {
+                void messageRepository.upsertFoldIndexes(accountKey, sessionId, saved).catch(() => {});
+            }
+        } catch (error) {
+            log.log(`💬 foldIndex backfill skipped for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /**
+     * Locates which fold index (if any) contains `target` so jump-to-message can expand only
+     * the target turn without downloading intervening folded turns.
+     */
+    locateMessageFold = async (sessionId: string, target: MessageJumpTarget): Promise<FoldLocateResponse | null> => {
+        if (!this.credentials?.token) return null;
+        const params = new URLSearchParams();
+        if (typeof target.seq === 'number' && Number.isInteger(target.seq) && target.seq >= 0) {
+            params.set('seq', String(target.seq));
+        } else if (target.id) {
+            params.set('message_id', target.id);
+        } else {
+            return null;
+        }
+        params.set('fold_version', String(FOLD_INDEX_SCHEMA_VERSION));
+
+        try {
+            const API_ENDPOINT = getServerUrl();
+            const response = await fetch(
+                `${API_ENDPOINT}/v3/sessions/${sessionId}/folds/locate?${params.toString()}`,
+                {
+                    headers: {
+                        'Authorization': `Bearer ${this.credentials.token}`,
+                    },
+                },
+            );
+            if (!response.ok) return null;
+            return await response.json() as FoldLocateResponse;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Hydrates a single folded turn on demand: reads from local cache if already hydrated,
+     * otherwise fetches all messages in the fold span from the server, caches them, decrypts,
+     * merges into the reducer, and marks the fold `loaded`.
+     */
+    expandFold = async (sessionId: string, foldId: string): Promise<boolean> => {
+        const key = `${sessionId}:${foldId}`;
+        const existingPromise = this.inFlightFoldExpands.get(key);
+        if (existingPromise) {
+            return existingPromise;
+        }
+
+        const run = (async (): Promise<boolean> => {
+            const sessionState = storage.getState().sessionMessages[sessionId];
+            const fold = sessionState?.folds?.[foldId];
+            if (!fold) return false;
+            if (fold.loadStatus === 'loaded') return true;
+
+            const encryption = this.encryption.getSessionEncryption(sessionId);
+            if (!encryption) return false;
+
+            const cacheGeneration = this.getMessageCacheGeneration(sessionId);
+            const isCurrent = () => this.isMessageCacheGenerationCurrent(sessionId, cacheGeneration);
+
+            storage.getState().setSessionFoldLoadState(sessionId, foldId, 'loading', null);
+
+            try {
+                const accountKey = this.getMessageAccountKey();
+                const cachedState = await this.getCachedMessageState(sessionId);
+                if (!isCurrent()) return false;
+
+                let rangeMessages: ApiMessage[] | null = null;
+                if (accountKey && isRangeHydratedInCache(cachedState, fold.fromSeq, fold.toSeq)) {
+                    const localRows = await messageRepository.getMessagesInRange(accountKey, sessionId, fold.fromSeq, fold.toSeq);
+                    if (!isCurrent()) return false;
+                    if (localRows.length > 0) {
+                        rangeMessages = localRows;
+                    }
+                }
+
+                if (!rangeMessages) {
+                    const API_ENDPOINT = getServerUrl();
+                    const collected: ApiMessage[] = [];
+                    let afterSeq: number | undefined;
+                    let hasMore = true;
+                    const MAX_FOLD_PAGES = 20;
+
+                    for (let page = 0; page < MAX_FOLD_PAGES && hasMore; page++) {
+                        const params = new URLSearchParams({ limit: '200' });
+                        if (afterSeq !== undefined) {
+                            params.set('after_seq', String(afterSeq));
+                        }
+                        const response = await fetch(
+                            `${API_ENDPOINT}/v3/sessions/${sessionId}/folds/${encodeURIComponent(foldId)}/messages?${params.toString()}`,
+                            {
+                                headers: {
+                                    'Authorization': `Bearer ${this.credentials.token}`,
+                                },
+                            },
+                        );
+                        if (!response.ok) {
+                            throw new Error(`Failed to expand fold ${foldId}: ${response.status}`);
+                        }
+                        const data = await response.json() as { messages?: ApiMessage[]; hasMore?: boolean };
+                        const batch = data.messages ?? [];
+                        collected.push(...batch);
+                        hasMore = Boolean(data.hasMore) && batch.length > 0;
+                        if (batch.length > 0) {
+                            afterSeq = batch[batch.length - 1].seq;
+                        }
+                    }
+
+                    if (!isCurrent()) return false;
+                    rangeMessages = collected;
+
+                    // Persist hydrated range into local cache without corrupting contiguousMinSeq.
+                    await this.upsertMessagesInLocalCache(sessionId, rangeMessages, {
+                        cacheGeneration,
+                        isCurrent,
+                        statePatch: {
+                            hydratedFoldRanges: [{ fromSeq: fold.fromSeq, toSeq: fold.toSeq }],
+                        },
+                    });
+                    if (!isCurrent()) return false;
+                }
+
+                const normalizedMessages = await this.decryptAndNormalizeMessages(sessionId, rangeMessages, encryption);
+                if (!isCurrent()) return false;
+
+                await this.enqueueSessionMessageDispatch(sessionId, `expandFold:${foldId}`, async () => {
+                    if (!isCurrent()) return;
+                    if (normalizedMessages.length > 0) {
+                        this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
+                    }
+                    storage.getState().setSessionFoldLoadState(sessionId, foldId, 'loaded', null);
+                });
+                return true;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Failed to expand fold';
+                storage.getState().setSessionFoldLoadState(sessionId, foldId, 'error', message);
+                return false;
+            }
+        })().finally(() => {
+            if (this.inFlightFoldExpands.get(key) === run) {
+                this.inFlightFoldExpands.delete(key);
+            }
+        });
+
+        this.inFlightFoldExpands.set(key, run);
+        return run;
+    }
+
+    /**
+     * Hydrates all currently unloaded fold placeholders for a session (used when the user
+     * disables `foldTurnProcess` so hidden process rows appear seamlessly).
+     */
+    expandAllPendingFolds = async (sessionId: string): Promise<void> => {
+        const folds = storage.getState().sessionMessages[sessionId]?.folds;
+        if (!folds) return;
+        const pendingIds = Object.values(folds)
+            .filter((fold) => fold.loadStatus !== 'loaded')
+            .sort((a, b) => b.toSeq - a.toSeq)
+            .map((fold) => fold.id);
+        for (const foldId of pendingIds) {
+            await this.expandFold(sessionId, foldId);
+        }
+    }
+
+    /**
+     * Shared handler for persisting, decrypting, and dispatching a server `view=folded` page
+     * (used by both initial settled-session bootstrap and older history pagination).
+     * Stores sparse visible messages and fold indexes WITHOUT advancing `contiguousMinSeq`.
+     */
+    private applyFoldedMessagesPage = async (params: {
+        sessionId: string;
+        apiMessages: ApiMessage[];
+        remoteFolds: SessionFoldIndexEntry[];
+        remoteHasMore: boolean;
+        dataOldestSeq: number | null | undefined;
+        dataNextBeforeSeq: number | null | undefined;
+        fallbackOldestSeq: number | null;
+        encryption: SessionEncryption;
+        cacheGeneration: number;
+        isCurrent: () => boolean;
+        mode: 'bootstrap' | 'older';
+    }): Promise<void> => {
+        const {
+            sessionId,
+            apiMessages,
+            remoteFolds,
+            remoteHasMore,
+            dataOldestSeq,
+            dataNextBeforeSeq,
+            fallbackOldestSeq,
+            encryption,
+            cacheGeneration,
+            isCurrent,
+            mode,
+        } = params;
+
+        const decryptedFolds = await this.decryptFoldEntries(remoteFolds, encryption);
+        if (!isCurrent()) return;
+
+        this.rememberKnownRemoteFolds(sessionId, remoteFolds.map((f) => f.id));
+
+        const maxCandidates: number[] = [];
+        const minCandidates: number[] = [];
+        if (typeof dataNextBeforeSeq === 'number') minCandidates.push(dataNextBeforeSeq);
+        for (const m of apiMessages) {
+            maxCandidates.push(m.seq);
+            minCandidates.push(m.seq);
+        }
+        for (const f of remoteFolds) {
+            maxCandidates.push(f.toSeq);
+            minCandidates.push(f.fromSeq);
+        }
+        const pageMaxSeq = maxCandidates.length > 0 ? Math.max(...maxCandidates) : null;
+        const pageMinSeq = minCandidates.length > 0 ? Math.min(...minCandidates) : fallbackOldestSeq;
+
+        const existingCacheState = await this.getCachedMessageState(sessionId);
+        if (!isCurrent()) return;
+        const remoteOldestSeq = typeof dataOldestSeq === 'number'
+            ? dataOldestSeq
+            : (!remoteHasMore ? pageMinSeq : existingCacheState?.remoteOldestSeq ?? null);
+        const nextCollapsedMinSeq = pageMinSeq !== null
+            ? (mode === 'older' && existingCacheState?.collapsedMinSeq != null
+                ? Math.min(existingCacheState.collapsedMinSeq, pageMinSeq)
+                : pageMinSeq)
+            : (existingCacheState?.collapsedMinSeq ?? null);
+
+        const statePatch: SessionMessageCacheStatePatch = {
+            collapsedMinSeq: nextCollapsedMinSeq,
+            remoteOldestSeq,
+            hasMoreOlder: remoteHasMore,
+            ...(mode === 'bootstrap' ? { invalidatedAt: null } : {}),
+        };
+
+        if (apiMessages.length > 0) {
+            await this.upsertMessagesInLocalCache(sessionId, apiMessages, {
+                cacheGeneration,
+                isCurrent,
+                statePatch,
+            });
+        } else {
+            await this.updateCachedMessageState(sessionId, statePatch);
+        }
+
+        const accountKey = this.getMessageAccountKey();
+        if (accountKey) {
+            void messageRepository.upsertFoldIndexes(accountKey, sessionId, remoteFolds).catch(() => {});
+        }
+        if (!isCurrent()) return;
+
+        const normalizedMessages = apiMessages.length > 0
+            ? await this.decryptAndNormalizeMessages(sessionId, apiMessages, encryption)
+            : [];
+        if (!isCurrent()) return;
+
+        const reason = mode === 'bootstrap' ? 'fetchMessagesV3:bootstrap-folded' : 'fetchOlderMessages:folded';
+        await this.enqueueSessionMessageDispatch(sessionId, reason, async () => {
+            if (!isCurrent()) return;
+            if (normalizedMessages.length > 0) {
+                this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
+            }
+            if (decryptedFolds.length > 0) {
+                storage.getState().upsertSessionFolds(sessionId, decryptedFolds);
+            }
+            if (mode === 'bootstrap') {
+                if (pageMaxSeq !== null) {
+                    this.sessionLastSeq.set(sessionId, Math.max(this.sessionLastSeq.get(sessionId) ?? 0, pageMaxSeq));
+                } else if (!this.sessionLastSeq.has(sessionId)) {
+                    this.sessionLastSeq.set(sessionId, 0);
+                }
+                storage.getState().applyMessagesLoaded(sessionId);
+            }
+            storage.getState().setSessionPagination(sessionId, pageMinSeq, remoteHasMore);
+        });
+
+        log.log(`💬 ${reason} completed for session ${sessionId}, visible=${normalizedMessages.length}, folds=${decryptedFolds.length}, hasMore=${remoteHasMore}`);
+    }
+
     fetchOlderMessages = async (sessionId: string) => {
         const sessionState = storage.getState().sessionMessages[sessionId];
         if (!sessionState || !sessionState.hasMore || sessionState.oldestSeq === null) {
@@ -5382,6 +5986,7 @@ class Sync {
             const cacheGeneration = this.getMessageCacheGeneration(sessionId);
             const isCurrent = () => this.isMessageCacheGenerationCurrent(sessionId, cacheGeneration);
             const before = sessionState.oldestSeq;
+            const useFoldedView = storage.getState().settings.foldTurnProcess !== false;
             const cachedState = await this.getCachedMessageState(sessionId);
             if (!isCurrent()) return;
             const cachedOlder = await this.readCachedMessagesBefore(sessionId, before, Sync.INITIAL_MESSAGES_LIMIT);
@@ -5412,6 +6017,7 @@ class Sync {
                         hasMoreOlder: remoteMayHaveMore,
                     });
                 });
+                this.scheduleFoldIndexBackfill(sessionId);
                 log.log(`💬 fetchOlderMessages restored ${normalizedMessages.length} older local messages for session ${sessionId}, hasMore=${hasMore}`);
             };
 
@@ -5421,10 +6027,19 @@ class Sync {
             }
 
             const API_ENDPOINT = getServerUrl();
+            const query = new URLSearchParams({
+                before_seq: String(before),
+                limit: String(Sync.INITIAL_MESSAGES_LIMIT),
+            });
+            if (useFoldedView) {
+                query.set('view', 'folded');
+                query.set('fold_version', String(FOLD_INDEX_SCHEMA_VERSION));
+            }
+
             let data: SessionMessagesResponse;
             try {
                 const response = await fetch(
-                    `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?before_seq=${before}&limit=${Sync.INITIAL_MESSAGES_LIMIT}`,
+                    `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?${query.toString()}`,
                     {
                         headers: {
                             'Authorization': `Bearer ${this.credentials.token}`
@@ -5450,12 +6065,32 @@ class Sync {
 
             if (!isCurrent()) return;
             const apiMessages = (data.messages ?? []) as ApiMessage[];
+            const remoteFolds = (data.view === 'folded' && Array.isArray(data.folds)) ? data.folds : [];
             const remoteHasMore: boolean = data.hasMore ?? false;
             const remoteOldestSeq = typeof data.oldestSeq === 'number'
                 ? data.oldestSeq
                 : (!remoteHasMore && apiMessages.length > 0
                     ? Math.min(...apiMessages.map((message) => message.seq))
                     : cachedState?.remoteOldestSeq ?? null);
+
+            // Folded view path: server skipped hidden process rows using valid fold indexes.
+            if (data.view === 'folded' && remoteFolds.length > 0) {
+                await this.applyFoldedMessagesPage({
+                    sessionId,
+                    apiMessages,
+                    remoteFolds,
+                    remoteHasMore,
+                    dataOldestSeq: data.oldestSeq,
+                    dataNextBeforeSeq: data.nextBeforeSeq,
+                    fallbackOldestSeq: sessionState.oldestSeq,
+                    encryption,
+                    cacheGeneration,
+                    isCurrent,
+                    mode: 'older',
+                });
+                return;
+            }
+
             const coveragePatch = buildCoverageStatePatch(cachedState, {
                 direction: 'older',
                 messages: apiMessages,
@@ -5502,6 +6137,9 @@ class Sync {
                 }
                 storage.getState().setSessionPagination(sessionId, minSeq, hasMore);
             });
+
+            // Backfill settled turn fold indexes for legacy / newly loaded full history pages.
+            this.scheduleFoldIndexBackfill(sessionId);
 
             log.log(`💬 fetchOlderMessages completed for session ${sessionId} - loaded ${normalizedMessages.length} older messages, hasMore=${hasMore}`);
         } catch (error) {
@@ -5701,7 +6339,13 @@ class Sync {
                 clearTimeout(this.backgroundDesktopNotifTimer);
                 this.backgroundDesktopNotifTimer = null;
             }
+            this.lastSessionsFetchedAt = 0;
+            this.lastSessionModeConfigFetchedAt = 0;
+            this.lastOrchestratorActivityBatchFetchedAt = 0;
+            this.orchestratorActivityFetchedAt.clear();
+            this.pendingMessagesFetchedAt.clear();
             this.sessionsSync.invalidate();
+            this.sessionModeConfigSync.invalidate();
             this.machinesSync.invalidate();
             this.friendsSync.invalidate();
             this.friendRequestsSync.invalidate();
@@ -6932,6 +7576,7 @@ class Sync {
         }
 
         if (updateData.type === 'scheduled-task-updated') {
+            this.invalidateSessionScheduledTasksCache();
             if (updateData.action === 'deleted') {
                 this.scheduledTaskViewedReportedRunAt.delete(updateData.taskId);
                 storage.getState().removeScheduledTask(updateData.taskId);
@@ -6945,6 +7590,7 @@ class Sync {
         }
 
         if (updateData.type === 'scheduled-task-run-updated') {
+            this.invalidateSessionScheduledTasksCache();
             void this.refreshScheduledTasks();
             if (storage.getState().scheduledTaskRunsByTaskId[updateData.taskId] !== undefined) {
                 void this.refreshScheduledTaskDetail(updateData.taskId, { preserveOlderRuns: true }).catch(() => {});
@@ -6986,6 +7632,7 @@ class Sync {
             // Historical bootstrap / backfill must never fire voice `ready` announcements;
             // instead let voice relay seed the baseline (or fulfill an already-pending live ready).
             voiceHooks.onHistoryLoaded(sessionId);
+            this.scheduleFoldIndexBackfill(sessionId);
             return;
         }
         if (m.length > 0) {
@@ -6998,6 +7645,7 @@ class Sync {
         }
         if (result.hasReadyEvent) {
             voiceHooks.onReady(sessionId);
+            this.scheduleFoldIndexBackfill(sessionId);
         }
     }
 

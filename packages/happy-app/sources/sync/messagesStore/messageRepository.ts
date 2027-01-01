@@ -1,15 +1,18 @@
+import type { SessionFoldIndexEntry } from 'happy-wire';
 import type { ApiMessage } from '../apiTypes';
 import { mergeSessionState, toMessageIndexPage, toMessagePage } from './common';
-import type { MessageIndexPage, MessagePage, MessageRepository, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
+import type { HydratedFoldRange, MessageIndexPage, MessagePage, MessageRepository, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
 
 const DB_NAME = 'happy-message-cache-v1';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const MESSAGES_STORE = 'messages';
 const STATES_STORE = 'sessionStates';
 const PENDING_DELIVERY_ISSUES_STORE = 'pendingDeliveryIssues';
+const FOLD_INDEXES_STORE = 'foldIndexes';
 const INDEX_SESSION_SEQ = 'bySessionSeq';
 const INDEX_SESSION_LOCAL_ID = 'bySessionLocalId';
 const INDEX_PENDING_DELIVERY_SESSION = 'byPendingDeliverySession';
+const INDEX_FOLD_SESSION = 'byFoldSession';
 
 const MIN_SEQ_KEY = Number.MIN_SAFE_INTEGER;
 const MAX_SEQ_KEY = Number.MAX_SAFE_INTEGER;
@@ -39,8 +42,15 @@ type StoredState = {
     contiguousMinSeq?: number | null;
     contiguousMaxSeq?: number | null;
     remoteOldestSeq?: number | null;
+    collapsedMinSeq?: number | null;
+    hydratedFoldRanges?: HydratedFoldRange[];
     invalidatedAt: number | null;
     updatedAt: number;
+};
+
+type StoredFoldIndex = SessionFoldIndexEntry & {
+    accountKey: string;
+    sessionId: string;
 };
 
 type PendingDeliveryIssueIdentityType = 'messageId' | 'localId';
@@ -110,6 +120,8 @@ function storedStateToState(state: StoredState): SessionMessageCacheState {
         contiguousMinSeq: state.contiguousMinSeq ?? null,
         contiguousMaxSeq: state.contiguousMaxSeq ?? null,
         remoteOldestSeq: state.remoteOldestSeq ?? null,
+        collapsedMinSeq: state.collapsedMinSeq ?? null,
+        hydratedFoldRanges: state.hydratedFoldRanges ?? [],
         invalidatedAt: state.invalidatedAt,
         updatedAt: state.updatedAt,
     };
@@ -208,6 +220,17 @@ class IndexedDBMessageRepository implements MessageRepository {
                     if (pendingDeliveryIssuesStore && !pendingDeliveryIssuesStore.indexNames.contains(INDEX_PENDING_DELIVERY_SESSION)) {
                         pendingDeliveryIssuesStore.createIndex(INDEX_PENDING_DELIVERY_SESSION, ['accountKey', 'sessionId'], { unique: false });
                     }
+                    let foldStore: IDBObjectStore | null = null;
+                    if (!db.objectStoreNames.contains(FOLD_INDEXES_STORE)) {
+                        foldStore = db.createObjectStore(FOLD_INDEXES_STORE, {
+                            keyPath: ['accountKey', 'sessionId', 'id'],
+                        });
+                    } else {
+                        foldStore = request.transaction?.objectStore(FOLD_INDEXES_STORE) ?? null;
+                    }
+                    if (foldStore && !foldStore.indexNames.contains(INDEX_FOLD_SESSION)) {
+                        foldStore.createIndex(INDEX_FOLD_SESSION, ['accountKey', 'sessionId'], { unique: false });
+                    }
                 };
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
@@ -286,6 +309,55 @@ class IndexedDBMessageRepository implements MessageRepository {
         return toMessagePage(items.map(toApiMessage), hasMore);
     }
 
+    async getMessagesInRange(accountKey: string, sessionId: string, fromSeq: number, toSeq: number): Promise<ApiMessage[]> {
+        const db = await this.db();
+        const tx = db.transaction(MESSAGES_STORE, 'readonly');
+        const index = tx.objectStore(MESSAGES_STORE).index(INDEX_SESSION_SEQ);
+        const range = sessionSeqRange(accountKey, sessionId, fromSeq, toSeq, false, false);
+        const { items } = await collectCursor<StoredMessage>(index.openCursor(range, 'next'), Number.MAX_SAFE_INTEGER);
+        await transactionDone(tx);
+        return items.map(toApiMessage);
+    }
+
+    async upsertFoldIndexes(accountKey: string, sessionId: string, folds: SessionFoldIndexEntry[]): Promise<void> {
+        if (folds.length === 0) return;
+        await this.enqueueWrite(async () => {
+            const db = await this.db();
+            const tx = db.transaction(FOLD_INDEXES_STORE, 'readwrite');
+            const store = tx.objectStore(FOLD_INDEXES_STORE);
+            const bySession = store.index(INDEX_FOLD_SESSION);
+            const existing = await requestToPromise<StoredFoldIndex[]>(bySession.getAll([accountKey, sessionId]));
+            for (const fold of folds) {
+                for (const row of existing) {
+                    if (row.fromSeq <= fold.toSeq && row.toSeq >= fold.fromSeq && row.id !== fold.id) {
+                        store.delete([accountKey, sessionId, row.id]);
+                    }
+                }
+                store.put({
+                    ...fold,
+                    visibleSeqs: [...fold.visibleSeqs],
+                    accountKey,
+                    sessionId,
+                } satisfies StoredFoldIndex);
+            }
+            await transactionDone(tx);
+        });
+    }
+
+    async getFoldIndexes(accountKey: string, sessionId: string): Promise<SessionFoldIndexEntry[]> {
+        const db = await this.db();
+        const tx = db.transaction(FOLD_INDEXES_STORE, 'readonly');
+        const bySession = tx.objectStore(FOLD_INDEXES_STORE).index(INDEX_FOLD_SESSION);
+        const rows = await requestToPromise<StoredFoldIndex[]>(bySession.getAll([accountKey, sessionId]));
+        await transactionDone(tx);
+        return rows
+            .sort((a, b) => b.toSeq - a.toSeq)
+            .map(({ accountKey: _a, sessionId: _s, ...entry }) => ({
+                ...entry,
+                visibleSeqs: [...entry.visibleSeqs],
+            }));
+    }
+
     // IndexedDB has no column projection, so the index page still materializes the whole stored
     // record; these two exist to keep the repository interface uniform across platforms (the
     // ciphertext-skipping read only pays off against SQLite). The cursor order matches
@@ -358,16 +430,19 @@ class IndexedDBMessageRepository implements MessageRepository {
         if (sessionIds.length === 0) return;
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE], 'readwrite');
+            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE, FOLD_INDEXES_STORE], 'readwrite');
             const messages = tx.objectStore(MESSAGES_STORE);
             const states = tx.objectStore(STATES_STORE);
             const pendingDeliveryIssues = tx.objectStore(PENDING_DELIVERY_ISSUES_STORE);
+            const foldIndexes = tx.objectStore(FOLD_INDEXES_STORE);
             const bySeq = messages.index(INDEX_SESSION_SEQ);
             const pendingBySession = pendingDeliveryIssues.index(INDEX_PENDING_DELIVERY_SESSION);
+            const foldsBySession = foldIndexes.index(INDEX_FOLD_SESSION);
             for (const sessionId of sessionIds) {
                 await this.deleteMessagesForSession(bySeq, messages, accountKey, sessionId);
                 states.delete([accountKey, sessionId]);
-                await this.deletePendingDeliveryIssuesForSession(pendingBySession, pendingDeliveryIssues, accountKey, sessionId);
+                await this.deleteSessionIndexEntries(pendingBySession, pendingDeliveryIssues, accountKey, sessionId, 'pending delivery issues');
+                await this.deleteSessionIndexEntries(foldsBySession, foldIndexes, accountKey, sessionId, 'fold indexes');
             }
             await transactionDone(tx);
         });
@@ -425,10 +500,11 @@ class IndexedDBMessageRepository implements MessageRepository {
     async clearAccount(accountKey: string): Promise<void> {
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE], 'readwrite');
+            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE, FOLD_INDEXES_STORE], 'readwrite');
             await this.deleteByAccount(tx.objectStore(MESSAGES_STORE), accountKey);
             await this.deleteByAccount(tx.objectStore(STATES_STORE), accountKey);
             await this.deleteByAccount(tx.objectStore(PENDING_DELIVERY_ISSUES_STORE), accountKey);
+            await this.deleteByAccount(tx.objectStore(FOLD_INDEXES_STORE), accountKey);
             await transactionDone(tx);
         });
     }
@@ -436,10 +512,11 @@ class IndexedDBMessageRepository implements MessageRepository {
     async clearAll(): Promise<void> {
         await this.enqueueWrite(async () => {
             const db = await this.db();
-            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE], 'readwrite');
+            const tx = db.transaction([MESSAGES_STORE, STATES_STORE, PENDING_DELIVERY_ISSUES_STORE, FOLD_INDEXES_STORE], 'readwrite');
             tx.objectStore(MESSAGES_STORE).clear();
             tx.objectStore(STATES_STORE).clear();
             tx.objectStore(PENDING_DELIVERY_ISSUES_STORE).clear();
+            tx.objectStore(FOLD_INDEXES_STORE).clear();
             await transactionDone(tx);
         });
     }
@@ -507,11 +584,11 @@ class IndexedDBMessageRepository implements MessageRepository {
         });
     }
 
-    private async deletePendingDeliveryIssuesForSession(index: IDBIndex, store: IDBObjectStore, accountKey: string, sessionId: string): Promise<void> {
+    private async deleteSessionIndexEntries(index: IDBIndex, store: IDBObjectStore, accountKey: string, sessionId: string, label: string): Promise<void> {
         const range = IDBKeyRange.only([accountKey, sessionId]);
         await new Promise<void>((resolve, reject) => {
             const request = index.openCursor(range);
-            request.onerror = () => reject(request.error ?? new Error('Failed to delete pending delivery issues'));
+            request.onerror = () => reject(request.error ?? new Error(`Failed to delete ${label}`));
             request.onsuccess = () => {
                 const cursor = request.result;
                 if (!cursor) {

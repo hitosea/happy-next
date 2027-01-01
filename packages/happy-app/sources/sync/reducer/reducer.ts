@@ -125,6 +125,7 @@ type ReducerMessage = {
     localId?: string | null;
     createdAt: number;
     seq?: number | null;
+    resultSeq?: number | null;
     role: 'user' | 'agent';
     text: string | null;
     isThinking?: boolean;
@@ -857,6 +858,9 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                     message.tool.state = c.is_error ? 'error' : 'completed';
                     message.tool.result = c.content;
                     message.tool.completedAt = msg.createdAt;
+                    if (typeof msg.seq === 'number') {
+                        message.resultSeq = msg.seq;
+                    }
 
                     // Update permission data if provided by backend
                     if (c.permissions) {
@@ -1284,6 +1288,7 @@ function convertReducerMessageToMessage(reducerMsg: ReducerMessage, state: Reduc
             localId: reducerMsg.localId ?? null,
             createdAt: reducerMsg.createdAt,
             seq: reducerMsg.seq,
+            ...(reducerMsg.resultSeq != null ? { resultSeq: reducerMsg.resultSeq } : {}),
             kind: 'tool-call',
             tool: { ...reducerMsg.tool },
             children: childMessages,

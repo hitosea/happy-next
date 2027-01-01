@@ -1,12 +1,14 @@
 import * as SQLite from 'expo-sqlite';
+import type { SessionFoldIndexEntry } from 'happy-wire';
 import type { ApiMessage } from '../apiTypes';
 import { mergeSessionState, toMessageIndexPage, toMessagePage } from './common';
-import type { MessageIndexPage, MessageIndexRow, MessagePage, MessageRepository, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
+import type { HydratedFoldRange, MessageIndexPage, MessageIndexRow, MessagePage, MessageRepository, SessionMessageCacheState, SessionMessageCacheStatePatch } from './types';
 
 const DATABASE_NAME = 'happy-message-cache-v1.db';
 const MESSAGES_TABLE = 'message_cache_messages';
 const STATES_TABLE = 'message_cache_session_state';
 const PENDING_DELIVERY_ISSUES_TABLE = 'message_cache_pending_delivery_issues';
+const FOLD_INDEXES_TABLE = 'message_cache_fold_indexes';
 
 type SQLiteDB = SQLite.SQLiteDatabase;
 type SQLiteExecutor = Pick<SQLiteDB, 'execAsync' | 'runAsync' | 'getFirstAsync' | 'getAllAsync'>;
@@ -39,8 +41,22 @@ type StateRow = {
     contiguous_min_seq: number | null;
     contiguous_max_seq: number | null;
     remote_oldest_seq: number | null;
+    collapsed_min_seq: number | null;
+    hydrated_fold_ranges_json: string | null;
     invalidated_at: number | null;
     updated_at: number;
+};
+
+type FoldIndexRow = {
+    account_key: string;
+    session_id: string;
+    id: string;
+    from_seq: number;
+    to_seq: number;
+    anchor_seq: number;
+    visible_seqs_json: string;
+    schema_version: number;
+    summary_ciphertext: string;
 };
 
 type PendingDeliveryIssueIdentityType = 'messageId' | 'localId';
@@ -71,6 +87,17 @@ function rowToApiMessage(row: MessageRow): ApiMessage {
     };
 }
 
+function parseHydratedFoldRanges(raw: string | null | undefined): HydratedFoldRange[] {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((r: any) => r && Number.isInteger(r.fromSeq) && Number.isInteger(r.toSeq));
+    } catch {
+        return [];
+    }
+}
+
 function rowToState(row: StateRow): SessionMessageCacheState {
     return {
         forwardMaxSeq: row.forward_max_seq,
@@ -79,8 +106,31 @@ function rowToState(row: StateRow): SessionMessageCacheState {
         contiguousMinSeq: row.contiguous_min_seq ?? null,
         contiguousMaxSeq: row.contiguous_max_seq ?? null,
         remoteOldestSeq: row.remote_oldest_seq ?? null,
+        collapsedMinSeq: row.collapsed_min_seq ?? null,
+        hydratedFoldRanges: parseHydratedFoldRanges(row.hydrated_fold_ranges_json),
         invalidatedAt: row.invalidated_at,
         updatedAt: row.updated_at,
+    };
+}
+
+function rowToFoldIndex(row: FoldIndexRow): SessionFoldIndexEntry {
+    let visibleSeqs: number[] = [];
+    try {
+        const parsed = JSON.parse(row.visible_seqs_json);
+        if (Array.isArray(parsed)) {
+            visibleSeqs = parsed.filter((seq): seq is number => Number.isInteger(seq));
+        }
+    } catch {
+        visibleSeqs = [];
+    }
+    return {
+        id: row.id,
+        fromSeq: row.from_seq,
+        toSeq: row.to_seq,
+        anchorSeq: row.anchor_seq,
+        visibleSeqs,
+        schemaVersion: row.schema_version,
+        summaryCiphertext: row.summary_ciphertext,
     };
 }
 
@@ -163,10 +213,26 @@ class SQLiteMessageRepository implements MessageRepository {
                     );
                     CREATE INDEX IF NOT EXISTS idx_message_cache_pending_delivery_session
                         ON ${PENDING_DELIVERY_ISSUES_TABLE}(account_key, session_id);
+                    CREATE TABLE IF NOT EXISTS ${FOLD_INDEXES_TABLE} (
+                        account_key TEXT NOT NULL,
+                        session_id TEXT NOT NULL,
+                        id TEXT NOT NULL,
+                        from_seq INTEGER NOT NULL,
+                        to_seq INTEGER NOT NULL,
+                        anchor_seq INTEGER NOT NULL,
+                        visible_seqs_json TEXT NOT NULL,
+                        schema_version INTEGER NOT NULL,
+                        summary_ciphertext TEXT NOT NULL,
+                        PRIMARY KEY (account_key, session_id, id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_message_cache_fold_indexes_session
+                        ON ${FOLD_INDEXES_TABLE}(account_key, session_id, to_seq DESC);
                 `);
                 await this.ensureStateColumn(db, 'contiguous_min_seq', 'INTEGER');
                 await this.ensureStateColumn(db, 'contiguous_max_seq', 'INTEGER');
                 await this.ensureStateColumn(db, 'remote_oldest_seq', 'INTEGER');
+                await this.ensureStateColumn(db, 'collapsed_min_seq', 'INTEGER');
+                await this.ensureStateColumn(db, 'hydrated_fold_ranges_json', 'TEXT');
                 return db;
             }).catch((error) => {
                 // Clear failed init so subsequent calls can retry opening the DB instead of
@@ -291,6 +357,74 @@ class SQLiteMessageRepository implements MessageRepository {
         return toMessagePage(pageRows.map(rowToApiMessage), rows.length > limit);
     }
 
+    async getMessagesInRange(accountKey: string, sessionId: string, fromSeq: number, toSeq: number): Promise<ApiMessage[]> {
+        const db = await this.db();
+        const rows = await db.getAllAsync<MessageRow>(
+            `SELECT * FROM ${MESSAGES_TABLE}
+             WHERE account_key = ? AND session_id = ? AND seq >= ? AND seq <= ?
+             ORDER BY seq ASC`,
+            accountKey,
+            sessionId,
+            fromSeq,
+            toSeq,
+        );
+        return rows.map(rowToApiMessage);
+    }
+
+    async upsertFoldIndexes(accountKey: string, sessionId: string, folds: SessionFoldIndexEntry[]): Promise<void> {
+        if (folds.length === 0) return;
+        await this.enqueueWrite(async () => {
+            const db = await this.db();
+            await this.runExclusiveWriteTransaction(db, async (txn) => {
+                for (const fold of folds) {
+                    await txn.runAsync(
+                        `DELETE FROM ${FOLD_INDEXES_TABLE}
+                         WHERE account_key = ? AND session_id = ? AND from_seq <= ? AND to_seq >= ? AND id != ?`,
+                        accountKey,
+                        sessionId,
+                        fold.toSeq,
+                        fold.fromSeq,
+                        fold.id,
+                    );
+                    await txn.runAsync(
+                        `INSERT INTO ${FOLD_INDEXES_TABLE} (
+                            account_key, session_id, id, from_seq, to_seq, anchor_seq,
+                            visible_seqs_json, schema_version, summary_ciphertext
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(account_key, session_id, id) DO UPDATE SET
+                            from_seq = excluded.from_seq,
+                            to_seq = excluded.to_seq,
+                            anchor_seq = excluded.anchor_seq,
+                            visible_seqs_json = excluded.visible_seqs_json,
+                            schema_version = excluded.schema_version,
+                            summary_ciphertext = excluded.summary_ciphertext`,
+                        accountKey,
+                        sessionId,
+                        fold.id,
+                        fold.fromSeq,
+                        fold.toSeq,
+                        fold.anchorSeq,
+                        JSON.stringify(fold.visibleSeqs),
+                        fold.schemaVersion,
+                        fold.summaryCiphertext,
+                    );
+                }
+            });
+        });
+    }
+
+    async getFoldIndexes(accountKey: string, sessionId: string): Promise<SessionFoldIndexEntry[]> {
+        const db = await this.db();
+        const rows = await db.getAllAsync<FoldIndexRow>(
+            `SELECT * FROM ${FOLD_INDEXES_TABLE}
+             WHERE account_key = ? AND session_id = ?
+             ORDER BY to_seq DESC`,
+            accountKey,
+            sessionId,
+        );
+        return rows.map(rowToFoldIndex);
+    }
+
     async getLatestMessageIndexes(accountKey: string, sessionId: string, limit: number): Promise<MessageIndexPage> {
         const db = await this.db();
         const rows = await db.getAllAsync<MessageIndexRow>(
@@ -374,6 +508,7 @@ class SQLiteMessageRepository implements MessageRepository {
                 await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                 await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                 await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                await txn.runAsync(`DELETE FROM ${FOLD_INDEXES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
             });
         });
     }
@@ -387,6 +522,7 @@ class SQLiteMessageRepository implements MessageRepository {
                     await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                     await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                     await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
+                    await txn.runAsync(`DELETE FROM ${FOLD_INDEXES_TABLE} WHERE account_key = ? AND session_id = ?`, accountKey, sessionId);
                 }
             });
         });
@@ -485,6 +621,7 @@ class SQLiteMessageRepository implements MessageRepository {
                 await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE} WHERE account_key = ?`, accountKey);
                 await txn.runAsync(`DELETE FROM ${STATES_TABLE} WHERE account_key = ?`, accountKey);
                 await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE} WHERE account_key = ?`, accountKey);
+                await txn.runAsync(`DELETE FROM ${FOLD_INDEXES_TABLE} WHERE account_key = ?`, accountKey);
             });
         });
     }
@@ -496,6 +633,7 @@ class SQLiteMessageRepository implements MessageRepository {
                 await txn.runAsync(`DELETE FROM ${MESSAGES_TABLE}`);
                 await txn.runAsync(`DELETE FROM ${STATES_TABLE}`);
                 await txn.runAsync(`DELETE FROM ${PENDING_DELIVERY_ISSUES_TABLE}`);
+                await txn.runAsync(`DELETE FROM ${FOLD_INDEXES_TABLE}`);
             });
         });
     }
@@ -513,8 +651,9 @@ class SQLiteMessageRepository implements MessageRepository {
             `INSERT INTO ${STATES_TABLE} (
                 account_key, session_id, forward_max_seq, oldest_loaded_seq,
                 has_more_older, contiguous_min_seq, contiguous_max_seq, remote_oldest_seq,
+                collapsed_min_seq, hydrated_fold_ranges_json,
                 invalidated_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_key, session_id) DO UPDATE SET
                 forward_max_seq = excluded.forward_max_seq,
                 oldest_loaded_seq = excluded.oldest_loaded_seq,
@@ -522,6 +661,8 @@ class SQLiteMessageRepository implements MessageRepository {
                 contiguous_min_seq = excluded.contiguous_min_seq,
                 contiguous_max_seq = excluded.contiguous_max_seq,
                 remote_oldest_seq = excluded.remote_oldest_seq,
+                collapsed_min_seq = excluded.collapsed_min_seq,
+                hydrated_fold_ranges_json = excluded.hydrated_fold_ranges_json,
                 invalidated_at = excluded.invalidated_at,
                 updated_at = excluded.updated_at`,
             accountKey,
@@ -532,6 +673,8 @@ class SQLiteMessageRepository implements MessageRepository {
             state.contiguousMinSeq,
             state.contiguousMaxSeq,
             state.remoteOldestSeq,
+            state.collapsedMinSeq ?? null,
+            JSON.stringify(state.hydratedFoldRanges ?? []),
             state.invalidatedAt,
             state.updatedAt,
         );

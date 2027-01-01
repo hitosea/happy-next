@@ -7,6 +7,8 @@ const NO_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 export type TurnFolding = TurnFoldResolution & {
     /** Flip one turn's line, whatever the setting says. Stable, so list rows keep their props. */
     toggle: (headerId: string) => void;
+    /** Explicitly marks a turn as expanded (`override = false`). */
+    setTurnOpen: (headerId: string) => void;
     /** Flip one run's line. Stable, for the same reason. */
     toggleSegment: (startId: string) => void;
     /** Opens any folded turn and/or segment hiding `rowId`. Returns true when an override changed. */
@@ -47,24 +49,45 @@ export function useTurnFolding(params: {
     watchedHeaderIds: ReadonlySet<string>;
     /** Whether a watched turn stays open in runs once a newer turn begins below it. */
     keepsWatchedOpen: boolean;
+    /** Header rows whose remote fold placeholder was explicitly tapped open; opens in the same render frame. */
+    autoOpenHeaderIds?: ReadonlySet<string>;
 }): TurnFolding {
-    const { foldById, newestHeaderId, enabled, watchedHeaderIds, keepsWatchedOpen } = params;
+    const { foldById, newestHeaderId, enabled, watchedHeaderIds, keepsWatchedOpen, autoOpenHeaderIds } = params;
     const [turnOverrides, setTurnOverrides] = React.useState<ReadonlyMap<string, boolean>>(NO_OVERRIDES);
     const [segmentOverrides, setSegmentOverrides] = React.useState<ReadonlyMap<string, boolean>>(NO_OVERRIDES);
 
+    const effectiveTurnOverrides = React.useMemo(() => {
+        if (!autoOpenHeaderIds || autoOpenHeaderIds.size === 0) return turnOverrides;
+        let merged: Map<string, boolean> | null = null;
+        for (const headerId of autoOpenHeaderIds) {
+            if (!turnOverrides.has(headerId)) {
+                merged ??= new Map(turnOverrides);
+                merged.set(headerId, false);
+            }
+        }
+        return merged ?? turnOverrides;
+    }, [turnOverrides, autoOpenHeaderIds]);
+
     const resolution = React.useMemo(
-        () => resolveTurnFolding({ foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides, segmentOverrides }),
-        [foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides, segmentOverrides],
+        () => resolveTurnFolding({ foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides: effectiveTurnOverrides, segmentOverrides }),
+        [foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, effectiveTurnOverrides, segmentOverrides],
     );
 
     // Read through a ref so the callbacks never change identity: they are handed to every list row.
-    const latestRef = React.useRef({ foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides, segmentOverrides, resolution });
-    latestRef.current = { foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides, segmentOverrides, resolution };
+    const latestRef = React.useRef({ foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides: effectiveTurnOverrides, segmentOverrides, resolution });
+    latestRef.current = { foldById, newestHeaderId, watchedHeaderIds, keepsWatchedOpen, enabled, turnOverrides: effectiveTurnOverrides, segmentOverrides, resolution };
 
     const toggle = React.useCallback((headerId: string) => {
         const folded = latestRef.current.resolution.controlByHeaderId.get(headerId)?.folded;
         if (folded === undefined) return;
         setTurnOverrides((prev) => new Map(prev).set(headerId, !folded));
+    }, []);
+
+    const setTurnOpen = React.useCallback((headerId: string) => {
+        setTurnOverrides((prev) => {
+            if (prev.get(headerId) === false) return prev;
+            return new Map(prev).set(headerId, false);
+        });
     }, []);
 
     const toggleSegment = React.useCallback((startId: string) => {
@@ -122,5 +145,5 @@ export function useTurnFolding(params: {
         return changed;
     }, []);
 
-    return { ...resolution, toggle, toggleSegment, reveal, idsChangedBy };
+    return { ...resolution, toggle, setTurnOpen, toggleSegment, reveal, idsChangedBy };
 }

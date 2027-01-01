@@ -35,7 +35,7 @@ import {
 } from '@/utils/scheduledTaskList';
 import { AskUserQuestionDraftMap, writeAskUserQuestionDraft } from "./askUserQuestionDraft";
 import { createReducer, reducer, ReducerState } from "./reducer/reducer";
-import { Message } from "./typesMessage";
+import { DecryptedSessionFold, FoldLoadStatus, Message } from "./typesMessage";
 import { NormalizedMessage } from "./typesRaw";
 import { isMachineOnline } from '@/utils/machineUtils';
 import { sortMachines } from '@/utils/machineOrder';
@@ -152,6 +152,15 @@ function isSessionActive(session: { active: boolean; activeAt: number }): boolea
     return session.active;
 }
 
+export function supportsLivePermissionModeChange(flavor: string | null | undefined): boolean {
+    return flavor === 'claude'
+        || flavor === 'codex'
+        || flavor === 'gemini'
+        || flavor === 'qoder'
+        || flavor === 'antigravity'
+        || flavor === 'deepseek';
+}
+
 function resolveSessionModeAgentType(metadata: Metadata | null | undefined): SessionModeAgentType {
     const flavor = metadata?.flavor;
     if (flavor === 'codex' || flavor === 'gemini' || flavor === 'qoder' || flavor === 'antigravity' || flavor === 'deepseek') {
@@ -163,6 +172,7 @@ function resolveSessionModeAgentType(metadata: Metadata | null | undefined): Ses
 interface SessionMessages {
     messages: Message[];
     messagesMap: Record<string, Message>;
+    folds: Record<string, DecryptedSessionFold>;
     reducerState: ReducerState;
     isLoaded: boolean;
     oldestSeq: number | null;
@@ -288,6 +298,8 @@ interface StorageState {
     replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => void;
     applyMessagesLoaded: (sessionId: string) => void;
     setSessionPagination: (sessionId: string, oldestSeq: number | null, hasMore: boolean) => void;
+    upsertSessionFolds: (sessionId: string, folds: DecryptedSessionFold[]) => void;
+    setSessionFoldLoadState: (sessionId: string, foldId: string, status: FoldLoadStatus, error?: string | null) => void;
     clearSessionMessages: (sessionId: string) => void;
     evictInactiveSessionMessages: (keepSessionIds: ReadonlyArray<string>, maxEntries?: number) => string[];
     setSessionMessageSyncing: (sessionId: string, syncing: boolean) => void;
@@ -955,6 +967,7 @@ export const storage = create<StorageState>()((set, get) => {
                         updatedSessionMessages[session.id] = {
                             messages: messagesArray,
                             messagesMap: mergedMessagesMap,
+                            folds: existingSessionMessages.folds ?? {},
                             reducerState: existingSessionMessages.reducerState, // The reducer modifies state in-place, so this has the updates
                             isLoaded: existingSessionMessages.isLoaded,
                             oldestSeq: existingSessionMessages.oldestSeq,
@@ -1047,6 +1060,7 @@ export const storage = create<StorageState>()((set, get) => {
                 const existingSession = state.sessionMessages[sessionId] || {
                     messages: [],
                     messagesMap: {},
+                    folds: {},
                     reducerState: createReducer(),
                     isLoaded: false,
                     oldestSeq: null,
@@ -1196,6 +1210,7 @@ export const storage = create<StorageState>()((set, get) => {
                             reducerState,
                             messages,
                             messagesMap,
+                            folds: {},
                             isLoaded: true,
                             oldestSeq: null,
                             hasMore: false,
@@ -1239,6 +1254,58 @@ export const storage = create<StorageState>()((set, get) => {
                 sessionMessages: {
                     ...state.sessionMessages,
                     [sessionId]: { ...existing, oldestSeq: finalOldestSeq, hasMore: finalHasMore },
+                },
+            };
+        }),
+        upsertSessionFolds: (sessionId: string, folds: DecryptedSessionFold[]) => set((state) => {
+            if (folds.length === 0) return state;
+            const existing = state.sessionMessages[sessionId];
+            if (!existing) return state;
+            const nextFolds: Record<string, DecryptedSessionFold> = { ...(existing.folds ?? {}) };
+            for (const fold of folds) {
+                const prev = nextFolds[fold.id];
+                // Preserve already-loaded status so re-receiving the same fold index never collapses an expanded turn.
+                if (prev?.loadStatus === 'loaded') {
+                    nextFolds[fold.id] = {
+                        ...fold,
+                        loadStatus: 'loaded',
+                        loadError: null,
+                    };
+                } else {
+                    nextFolds[fold.id] = fold;
+                }
+            }
+            return {
+                ...state,
+                sessionMessages: {
+                    ...state.sessionMessages,
+                    [sessionId]: {
+                        ...existing,
+                        folds: nextFolds,
+                    },
+                },
+            };
+        }),
+        setSessionFoldLoadState: (sessionId: string, foldId: string, status: FoldLoadStatus, error?: string | null) => set((state) => {
+            const existing = state.sessionMessages[sessionId];
+            const prev = existing?.folds?.[foldId];
+            if (!existing || !prev) return state;
+            if (prev.loadStatus === status && (prev.loadError ?? null) === (error ?? null)) return state;
+            return {
+                ...state,
+                sessionMessages: {
+                    ...state.sessionMessages,
+                    [sessionId]: {
+                        ...existing,
+                        folds: {
+                            ...existing.folds,
+                            [foldId]: {
+                                ...prev,
+                                loadStatus: status,
+                                loadError: error ?? null,
+                            },
+                        },
+                    },
                 },
             };
         }),
@@ -1329,6 +1396,7 @@ export const storage = create<StorageState>()((set, get) => {
                         reducerState: replaced.reducerState,
                         messages: replaced.messages,
                         messagesMap: replaced.messagesMap,
+                        folds: {},
                         isLoaded: replaced.isLoaded,
                         oldestSeq: replaced.oldestSeq,
                         hasMore: replaced.hasMore,
@@ -2196,7 +2264,7 @@ export const storage = create<StorageState>()((set, get) => {
             if (!session) return;
             const flavor = session.metadata?.flavor;
             const agentType = resolveSessionModeAgentType(session.metadata);
-            if (!session.hibernated && (flavor === 'claude' || flavor === 'gemini' || flavor === 'qoder' || flavor === 'antigravity' || flavor === 'deepseek')) {
+            if (!session.hibernated && supportsLivePermissionModeChange(flavor)) {
                 const previousMode = session.permissionMode || 'default';
                 void sync.changePermissionMode(sessionId, mode).then((result) => {
                     // The CLI refused a mode it cannot run: go back to the one it keeps running,
@@ -3123,6 +3191,11 @@ export function getSession(id: string): Session | undefined {
 
 const emptyArray: unknown[] = [];
 const emptyPendingQueue: PendingMessage[] = [];
+const emptyFoldsMap: Record<string, DecryptedSessionFold> = {};
+
+export function useSessionFolds(sessionId: string): Record<string, DecryptedSessionFold> {
+    return storage((state) => state.sessionMessages[sessionId]?.folds ?? emptyFoldsMap);
+}
 
 export function useSessionMessages(sessionId: string): { messages: Message[], isLoaded: boolean, hasMore: boolean, fetchVersion: number, windowGeneration: number } {
     return storage(useShallow((state) => {
