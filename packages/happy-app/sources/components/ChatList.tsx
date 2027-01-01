@@ -57,12 +57,12 @@ export interface ForkMessageRequest {
 }
 
 export const ChatList = React.memo((props: { session: Session; onFillInput?: (text: string, allOptions?: string[]) => void; onLoadMore?: () => void | Promise<void>; onForkMessage?: (request: ForkMessageRequest) => void; forkingMessageId?: string | null; minimapCachedUserMessages?: MinimapMessage[]; onMinimapItemsChange?: (items: ConversationMinimapItem[]) => void; onActiveMessageIdChange?: (id: string | null) => void; onRegisterMinimapJump?: (jump: ((target: MessageJumpTarget) => void) | null) => void; onRegisterFindController?: (controller: SessionFindListController | null) => void; headerOverlayInset: number; keyboardChatScroll?: boolean; composerInset?: SharedValue<number>; emptyComponent?: React.ReactElement | null }) => {
-    const { messages, hasMore } = useSessionMessages(props.session.id);
+    const { messages, hasMore, windowGeneration } = useSessionMessages(props.session.id);
     const profile = useProfile();
     const isSharedSession = !!(props.session.isShared || props.session.accessLevel);
     return (
         <ChatListInternal
-            key={props.session.id}
+            key={`${props.session.id}:${windowGeneration}`}
             metadata={props.session.metadata}
             sessionId={props.session.id}
             messages={messages}

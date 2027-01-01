@@ -295,7 +295,7 @@ interface StorageState {
     applyLoaded: () => void;
     applyReady: () => void;
     applyMessages: (sessionId: string, messages: NormalizedMessage[]) => { changed: string[], hasReadyEvent: boolean };
-    replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => void;
+    replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean; folds?: DecryptedSessionFold[] }) => void;
     applyMessagesLoaded: (sessionId: string) => void;
     setSessionPagination: (sessionId: string, oldestSeq: number | null, hasMore: boolean) => void;
     upsertSessionFolds: (sessionId: string, folds: DecryptedSessionFold[]) => void;
@@ -1361,7 +1361,7 @@ export const storage = create<StorageState>()((set, get) => {
             });
             return evictedIds;
         },
-        replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean }) => set((state) => {
+        replaceSessionMessages: (sessionId: string, messages: NormalizedMessage[], pagination: { oldestSeq: number | null; hasMore: boolean; folds?: DecryptedSessionFold[] }) => set((state) => {
             touchSessionMessagesAccess(sessionId);
             const existingSession = state.sessionMessages[sessionId];
             const session = state.sessions[sessionId];
@@ -1387,6 +1387,13 @@ export const storage = create<StorageState>()((set, get) => {
                 };
             }
 
+            const foldsMap: Record<string, DecryptedSessionFold> = {};
+            if (pagination.folds) {
+                for (const fold of pagination.folds) {
+                    foldsMap[fold.id] = fold;
+                }
+            }
+
             return {
                 ...state,
                 sessions: updatedSessions,
@@ -1396,7 +1403,7 @@ export const storage = create<StorageState>()((set, get) => {
                         reducerState: replaced.reducerState,
                         messages: replaced.messages,
                         messagesMap: replaced.messagesMap,
-                        folds: {},
+                        folds: foldsMap,
                         isLoaded: replaced.isLoaded,
                         oldestSeq: replaced.oldestSeq,
                         hasMore: replaced.hasMore,

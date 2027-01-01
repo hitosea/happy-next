@@ -3,10 +3,14 @@ import { buildCoverageStatePatch } from './messagesStore/common';
 import type { ApiMessage } from './apiTypes';
 import {
     buildReplacedSessionMessagesState,
+    classifyLiveWebSocketMessage,
     fetchIncrementalMessagesBounded,
     INCREMENTAL_CATCH_UP_PAGE_LIMIT,
     MAX_INCREMENTAL_CATCH_UP_PAGES,
+    mergeUniqueApiMessagesById,
     resolveTailJumpCursor,
+    shouldDeferLocalBootstrap,
+    STALE_CACHE_TOLERANCE_MS,
 } from './messageSyncCatchUp';
 import type { NormalizedMessage } from './typesRaw';
 
@@ -312,5 +316,99 @@ describe('tail-jump SQLite coverage lifecycle', () => {
             contiguousMaxSeq: 3101,
             forwardMaxSeq: 3101,
         });
+    });
+});
+
+describe('shouldDeferLocalBootstrap', () => {
+    it('renders immediately from cache when session is idle and lastMessageAt matches cache within tolerance', () => {
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: false,
+            sessionLastMessageAt: 1_700_000_000_005,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'connected',
+        })).toBe(false);
+
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: false,
+            sessionLastMessageAt: 1_700_000_000_000 + STALE_CACHE_TOLERANCE_MS,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'connected',
+        })).toBe(false);
+    });
+
+    it('defers stale local cache when newer messages arrived while away', () => {
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: false,
+            sessionLastMessageAt: 1_700_000_000_000 + STALE_CACHE_TOLERANCE_MS + 1,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'connected',
+        })).toBe(true);
+    });
+
+    it('defers local cache when the session is actively thinking', () => {
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: true,
+            sessionLastMessageAt: 1_700_000_000_000,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'connected',
+        })).toBe(true);
+    });
+
+    it('never defers when offline (disconnected or error) so local history renders immediately', () => {
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: true,
+            sessionLastMessageAt: 1_700_000_100_000,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'disconnected',
+        })).toBe(false);
+
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: false,
+            sessionLastMessageAt: 1_700_000_100_000,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'error',
+        })).toBe(false);
+    });
+
+    it('renders immediately when lastMessageAt is unknown', () => {
+        expect(shouldDeferLocalBootstrap({
+            sessionThinking: false,
+            sessionLastMessageAt: null,
+            cachedMaxCreatedAt: 1_700_000_000_000,
+            socketStatus: 'connected',
+        })).toBe(false);
+    });
+});
+
+describe('mergeUniqueApiMessagesById', () => {
+    it('merges cached base and newer incremental messages in ascending seq order with newer winning on id', () => {
+        const base = [
+            { id: 'm1', seq: 1, label: 'old-1' },
+            { id: 'm2', seq: 2, label: 'old-2' },
+        ];
+        const newer = [
+            { id: 'm2', seq: 2, label: 'new-2' },
+            { id: 'm3', seq: 3, label: 'new-3' },
+        ];
+        expect(mergeUniqueApiMessagesById(base, newer)).toEqual([
+            { id: 'm1', seq: 1, label: 'old-1' },
+            { id: 'm2', seq: 2, label: 'new-2' },
+            { id: 'm3', seq: 3, label: 'new-3' },
+        ]);
+    });
+});
+
+describe('classifyLiveWebSocketMessage', () => {
+    it('defers pre-bootstrap messages when cursor is unset', () => {
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: undefined, incomingSeq: 1 })).toBe('defer-to-fetch');
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: undefined })).toBe('defer-to-fetch');
+    });
+
+    it('applies contiguous and duplicate messages directly, and defers seq gaps to fetch', () => {
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: 10 })).toBe('apply-dedup');
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: 8 })).toBe('apply-dedup');
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: 11 })).toBe('apply-contiguous');
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: 12 })).toBe('defer-to-fetch');
+        expect(classifyLiveWebSocketMessage({ currentLastSeq: 10, incomingSeq: 50 })).toBe('defer-to-fetch');
     });
 });

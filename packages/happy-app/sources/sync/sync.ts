@@ -181,10 +181,13 @@ import {
     resolveNewerCoveragePatch,
 } from './messagesStore/common';
 import {
+    classifyLiveWebSocketMessage,
     fetchIncrementalMessagesBounded,
     INCREMENTAL_CATCH_UP_PAGE_LIMIT,
     MAX_INCREMENTAL_CATCH_UP_PAGES,
+    mergeUniqueApiMessagesById,
     resolveTailJumpCursor,
+    shouldDeferLocalBootstrap,
 } from './messageSyncCatchUp';
 import type { MessageIndexPage, MessagePage, SessionMessageCacheState, SessionMessageCacheStatePatch } from './messagesStore/types';
 import {
@@ -349,6 +352,7 @@ class Sync {
     private static readonly MESSAGE_LIST_DISPATCH_INTERVAL_MS = 400;
     // First load for a session should stay bounded; older history is loaded on demand.
     private static readonly INITIAL_MESSAGES_LIMIT = 100;
+    private static readonly DEFERRED_LOCAL_BOOTSTRAP_FALLBACK_MS = 1500;
     // Per-request timeout for message fetches. Without it a hung request (socket that never
     // settles) would stall the session's InvalidateSync forever — and invalidate() on a running
     // sync is a no-op, so reopen/retry could never recover it. With it, a stall throws → backoff
@@ -5211,6 +5215,66 @@ class Sync {
         });
     }
 
+    private flushPendingSendCallbacks = (messages: readonly NormalizedMessage[]): void => {
+        for (const msg of messages) {
+            if (msg.localId) {
+                const pending = this.pendingSendCallbacks.get(msg.localId);
+                if (pending) {
+                    this.pendingSendCallbacks.delete(msg.localId);
+                    pending();
+                }
+            }
+        }
+    }
+
+    private commitTailJumpWindow = (params: {
+        sessionId: string;
+        normalizedMessages: NormalizedMessage[];
+        collectedDecryptedIds: Set<string>;
+        oldestSeq: number | null;
+        maxSeq: number | null;
+        hasMore: boolean;
+        folds?: DecryptedSessionFold[];
+    }): void => {
+        const { sessionId, normalizedMessages, collectedDecryptedIds, oldestSeq, maxSeq, hasMore, folds } = params;
+        this.flushPendingSendCallbacks(normalizedMessages);
+        this.sessionReceivedMessages.set(sessionId, collectedDecryptedIds);
+        storage.getState().replaceSessionMessages(sessionId, normalizedMessages, {
+            oldestSeq,
+            hasMore,
+            ...(folds ? { folds } : {}),
+        });
+        voiceHooks.onHistoryLoaded(sessionId);
+
+        const { nextCursor, needsFollowUpSync } = resolveTailJumpCursor(
+            this.sessionLastSeq.get(sessionId),
+            maxSeq,
+        );
+        this.sessionLastSeq.set(sessionId, nextCursor);
+        if (needsFollowUpSync) {
+            this.invalidateMessagesSync(sessionId);
+        }
+    }
+
+    /**
+     * Builds the latest-page query string for initial bootstrap and tail-jump fetches.
+     * Settled sessions with turn-process folding enabled request `view=folded` so hidden
+     * process rows stay unloaded until expanded on demand.
+     */
+    private buildLatestMessagesQuery = (sessionId: string): URLSearchParams => {
+        const session = storage.getState().sessions[sessionId] ?? storage.getState().sharedSessions[sessionId];
+        const useFoldedView = storage.getState().settings.foldTurnProcess !== false
+            && !session?.thinking;
+        const query = new URLSearchParams({
+            limit: String(Sync.INITIAL_MESSAGES_LIMIT),
+        });
+        if (useFoldedView) {
+            query.set('view', 'folded');
+            query.set('fold_version', String(FOLD_INDEX_SCHEMA_VERSION));
+        }
+        return query;
+    }
+
     private fetchMessagesV3 = async (sessionId: string) => {
         if (!this.credentials) return;
 
@@ -5246,6 +5310,14 @@ class Sync {
             this.messagesFetchAbort.set(sessionId, controller);
             const cacheGeneration = this.getMessageCacheGeneration(sessionId);
             let currentCursor = this.sessionLastSeq.get(sessionId);
+            let deferredLocalBootstrap: {
+                cachedPage: MessagePage;
+                cachedState: SessionMessageCacheState;
+                knownMinSeq: number | null;
+                knownMaxSeq: number | null;
+                cachedForwardSeq: number;
+                hasMoreOlder: boolean;
+            } | null = null;
 
             if (currentCursor === undefined) {
                 const cachedPage = await this.readCachedLatestMessages(sessionId, Sync.INITIAL_MESSAGES_LIMIT);
@@ -5257,34 +5329,61 @@ class Sync {
                     if (!cachedState || !isPageInsideKnownCoverage(cachedState, cachedPage)) {
                         log.log(`💬 fetchMessagesV3 found local messages without verified coverage for ${sessionId}; refreshing from server`);
                     } else {
-                        const normalizedMessages = await this.decryptAndNormalizeMessages(sessionId, cachedPage.messages, encryption);
-                        if (!isCurrent()) return;
-
                         const knownMinSeq = getKnownContiguousMinSeq(cachedState);
                         const knownMaxSeq = getKnownContiguousMaxSeq(cachedState);
                         const cachedForwardSeq = clampForwardMaxSeq(knownMaxSeq, cachedPage.maxSeq);
                         const hasMoreOlder = cachedPage.hasMoreLocal || cachedState.hasMoreOlder;
-
-                        await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:local-bootstrap', async () => {
-                            if (!isCurrent()) return;
-                            if (normalizedMessages.length > 0) {
-                                this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
-                            }
-                            this.sessionLastSeq.set(sessionId, cachedForwardSeq);
-                            storage.getState().applyMessagesLoaded(sessionId);
-                            storage.getState().setSessionPagination(sessionId, cachedPage.minSeq, hasMoreOlder);
-                            await this.updateCachedMessageState(sessionId, {
-                                forwardMaxSeq: cachedForwardSeq,
-                                oldestLoadedSeq: knownMinSeq,
-                                contiguousMinSeq: knownMinSeq,
-                                contiguousMaxSeq: knownMaxSeq,
-                                remoteOldestSeq: cachedState.remoteOldestSeq,
-                                hasMoreOlder: cachedState.hasMoreOlder,
-                            });
+                        const cachedMaxCreatedAt = cachedPage.messages.reduce<number | null>(
+                            (max, msg) => (max === null || msg.createdAt > max ? msg.createdAt : max),
+                            null,
+                        );
+                        const sessionForCacheCheck = storage.getState().sessions[sessionId] ?? storage.getState().sharedSessions[sessionId];
+                        const deferLocalRender = shouldDeferLocalBootstrap({
+                            sessionThinking: Boolean(sessionForCacheCheck?.thinking),
+                            sessionLastMessageAt: sessionForCacheCheck?.lastMessageAt ?? null,
+                            cachedMaxCreatedAt,
+                            socketStatus: storage.getState().socketStatus,
                         });
 
-                        currentCursor = cachedForwardSeq;
-                        log.log(`💬 fetchMessagesV3 restored session ${sessionId} from local cache, lastSeq=${currentCursor}`);
+                        if (deferLocalRender) {
+                            // Local cache is known stale (new messages arrived while away or turn is active):
+                            // hold off painting the stale snapshot until catch-up / tail-jump settles so the
+                            // list renders once instead of flashing stale rows and then appending/replacing them.
+                            deferredLocalBootstrap = {
+                                cachedPage,
+                                cachedState,
+                                knownMinSeq,
+                                knownMaxSeq,
+                                cachedForwardSeq,
+                                hasMoreOlder,
+                            };
+                            currentCursor = cachedForwardSeq;
+                            log.log(`💬 fetchMessagesV3 deferred stale local cache for ${sessionId}, catching up from seq=${currentCursor}`);
+                        } else {
+                            const normalizedMessages = await this.decryptAndNormalizeMessages(sessionId, cachedPage.messages, encryption);
+                            if (!isCurrent()) return;
+
+                            await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:local-bootstrap', async () => {
+                                if (!isCurrent()) return;
+                                if (normalizedMessages.length > 0) {
+                                    this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
+                                }
+                                this.sessionLastSeq.set(sessionId, cachedForwardSeq);
+                                storage.getState().applyMessagesLoaded(sessionId);
+                                storage.getState().setSessionPagination(sessionId, cachedPage.minSeq, hasMoreOlder);
+                                await this.updateCachedMessageState(sessionId, {
+                                    forwardMaxSeq: cachedForwardSeq,
+                                    oldestLoadedSeq: knownMinSeq,
+                                    contiguousMinSeq: knownMinSeq,
+                                    contiguousMaxSeq: knownMaxSeq,
+                                    remoteOldestSeq: cachedState.remoteOldestSeq,
+                                    hasMoreOlder: cachedState.hasMoreOlder,
+                                });
+                            });
+
+                            currentCursor = cachedForwardSeq;
+                            log.log(`💬 fetchMessagesV3 restored session ${sessionId} from local cache, lastSeq=${currentCursor}`);
+                        }
                     }
                 }
             }
@@ -5295,16 +5394,7 @@ class Sync {
                 // folded view directly so opening an indexed long session skips hidden process
                 // rows right from the initial viewport and hydrates any fold on demand.
                 const API_ENDPOINT = getServerUrl();
-                const sessionForBootstrap = storage.getState().sessions[sessionId] ?? storage.getState().sharedSessions[sessionId];
-                const useFoldedBootstrap = storage.getState().settings.foldTurnProcess !== false
-                    && !sessionForBootstrap?.thinking;
-                const bootstrapQuery = new URLSearchParams({
-                    limit: String(Sync.INITIAL_MESSAGES_LIMIT),
-                });
-                if (useFoldedBootstrap) {
-                    bootstrapQuery.set('view', 'folded');
-                    bootstrapQuery.set('fold_version', String(FOLD_INDEX_SCHEMA_VERSION));
-                }
+                const bootstrapQuery = this.buildLatestMessagesQuery(sessionId);
 
                 const data = await this.fetchSessionMessages(
                     `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?${bootstrapQuery.toString()}`,
@@ -5404,100 +5494,197 @@ class Sync {
                 return;
             }
 
-            const catchUp = await fetchIncrementalMessagesBounded<ApiMessage>({
-                afterSeq: currentCursor,
-                maxPages: MAX_INCREMENTAL_CATCH_UP_PAGES,
-                pageLimit: INCREMENTAL_CATCH_UP_PAGE_LIMIT,
-                isCurrent,
-                fetchPage: (cursor, limit) => {
-                    const API_ENDPOINT = getServerUrl();
-                    return this.fetchSessionMessages(
-                        `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?after_seq=${cursor}&limit=${limit}`,
-                        controller!,
-                        'Failed to fetch v3 messages',
-                    );
-                },
-            });
-            if (catchUp.kind === 'aborted' || !isCurrent()) return;
+            let networkCatchUpFinished = false;
+            let deferredFallbackStarted = false;
+            let deferredFallbackDispatched = false;
+            let skipFallbackOnError = false;
+            let deferredFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
-            if (catchUp.kind === 'tail-jump') {
-                log.log(`💬 fetchMessagesV3 exceeded ${catchUp.pagesFetched} incremental pages from seq=${currentCursor} for ${sessionId}; jumping to latest page`);
-                await this.fetchAndApplyTailJumpMessages(sessionId, encryption, controller, isCurrent);
-                return;
-            }
+            const cancelDeferredFallback = () => {
+                networkCatchUpFinished = true;
+                if (deferredFallbackTimer !== null) {
+                    clearTimeout(deferredFallbackTimer);
+                    deferredFallbackTimer = null;
+                }
+            };
 
-            const pendingApiMessages = catchUp.messages;
-            const nextLastSeq = catchUp.nextLastSeq;
-
-            if (!isCurrent()) return;
-            const existingCacheState = await this.getCachedMessageState(sessionId);
-            if (!isCurrent()) return;
-            // cursorSeq proves the pages are the next existing rows above the cursor — seq
-            // holes (deleted messages) are not gaps.
-            const coverageResolution = resolveNewerCoveragePatch(existingCacheState, pendingApiMessages, currentCursor);
-            if (coverageResolution.action === 'reset-stale-coverage') {
-                // The persisted coverage no longer connects to the cursor (e.g. the cursor
-                // advanced past a lost cache write). Self-invalidating here would re-run
-                // immediately with the same cursor and the same state and refuse the same
-                // page forever — a zero-delay same-after_seq request loop. Heal like the
-                // bootstrap path instead: drop the stale cache and throw, so the backoff-paced
-                // retry re-initializes coverage cleanly from this cursor.
-                console.warn(`💬 fetchMessagesV3 refused to cache non-contiguous incremental page for ${sessionId}; clearing stale message cache`);
-                await this.clearSessionMessageCache(sessionId);
-                throw new Error(`Non-contiguous incremental message page for ${sessionId}`);
-            }
-            const coveragePatch = coverageResolution.action === 'apply' ? coverageResolution.patch : null;
-            const cacheWriteOk = await this.upsertMessagesInLocalCache(
-                sessionId,
-                pendingApiMessages,
-                { cacheGeneration, isCurrent, ...(coveragePatch ? { statePatch: coveragePatch } : {}) },
-            );
-            if (!isCurrent()) return;
-            const cachedPage = cacheWriteOk && pendingApiMessages.length > 0
-                ? await this.readCachedMessagesAfterCursor(sessionId, currentCursor, Math.max(pendingApiMessages.length, 1000))
-                : null;
-            if (!isCurrent()) return;
-            const sourceMessages = cachedPage && cachedPage.messages.length > 0
-                ? cachedPage.messages
-                : pendingApiMessages;
-            const pendingNormalizedMessages = sourceMessages.length > 0
-                ? await this.decryptAndNormalizeMessages(sessionId, sourceMessages, encryption)
-                : [];
-
-            if (!isCurrent()) return;
-            await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:incremental', async () => {
-                // The dispatch runs later (queue + pacing); a reset may have superseded us in the
-                // meantime, so re-check before applying stale results.
-                if (!isCurrent()) return;
-                for (const msg of pendingNormalizedMessages) {
-                    if (msg.localId) {
-                        const pending = this.pendingSendCallbacks.get(msg.localId);
-                        if (pending) {
-                            this.pendingSendCallbacks.delete(msg.localId);
-                            pending();
-                        }
+            const commitDeferredLocalFallback = async (force: boolean) => {
+                if (!deferredLocalBootstrap || deferredFallbackDispatched || !isCurrent()) return;
+                if (!force && (networkCatchUpFinished || deferredFallbackStarted)) return;
+                deferredFallbackStarted = true;
+                const deferred = deferredLocalBootstrap;
+                // Decrypt with skipDedupe so a cancelled fallback (when network catch-up lands
+                // during decryption) never pollutes sessionReceivedMessages and drops cached rows
+                // from the subsequent single-pass incremental commit.
+                const collectedFallbackIds = new Set<string>();
+                const normalizedCached = await this.decryptAndNormalizeMessages(
+                    sessionId,
+                    deferred.cachedPage.messages,
+                    encryption,
+                    { skipDedupe: true, collectedDecryptedIds: collectedFallbackIds },
+                );
+                if ((!force && networkCatchUpFinished) || !isCurrent()) return;
+                await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:local-bootstrap-fallback', async () => {
+                    if ((!force && networkCatchUpFinished) || deferredFallbackDispatched || !isCurrent()) return;
+                    deferredFallbackDispatched = true;
+                    let received = this.sessionReceivedMessages.get(sessionId);
+                    if (!received) {
+                        received = new Set<string>();
+                        this.sessionReceivedMessages.set(sessionId, received);
                     }
+                    for (const id of collectedFallbackIds) {
+                        received.add(id);
+                    }
+                    if (normalizedCached.length > 0) {
+                        this.applyMessages(sessionId, normalizedCached, { isHistory: true });
+                    }
+                    this.sessionLastSeq.set(sessionId, deferred.cachedForwardSeq);
+                    storage.getState().applyMessagesLoaded(sessionId);
+                    storage.getState().setSessionPagination(sessionId, deferred.cachedPage.minSeq, deferred.hasMoreOlder);
+                });
+            };
+
+            if (deferredLocalBootstrap) {
+                // On a slow/half-open connection, fall back to showing the cached history after a
+                // short grace window instead of holding a spinner for the full 60s fetch timeout.
+                deferredFallbackTimer = setTimeout(() => {
+                    deferredFallbackTimer = null;
+                    void commitDeferredLocalFallback(false).catch(() => {});
+                }, Sync.DEFERRED_LOCAL_BOOTSTRAP_FALLBACK_MS);
+            }
+
+            try {
+                const catchUp = await fetchIncrementalMessagesBounded<ApiMessage>({
+                    afterSeq: currentCursor,
+                    maxPages: MAX_INCREMENTAL_CATCH_UP_PAGES,
+                    pageLimit: INCREMENTAL_CATCH_UP_PAGE_LIMIT,
+                    isCurrent,
+                    fetchPage: (cursor, limit) => {
+                        const API_ENDPOINT = getServerUrl();
+                        return this.fetchSessionMessages(
+                            `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?after_seq=${cursor}&limit=${limit}`,
+                            controller!,
+                            'Failed to fetch v3 messages',
+                        );
+                    },
+                });
+                if (catchUp.kind === 'aborted' || !isCurrent()) return;
+
+                if (catchUp.kind === 'tail-jump') {
+                    log.log(`💬 fetchMessagesV3 exceeded ${catchUp.pagesFetched} incremental pages from seq=${currentCursor} for ${sessionId}; jumping to latest page`);
+                    await this.fetchAndApplyTailJumpMessages(sessionId, encryption, controller, isCurrent, cancelDeferredFallback);
+                    return;
                 }
 
-                if (pendingNormalizedMessages.length > 0) {
-                    this.applyMessages(sessionId, pendingNormalizedMessages, { isHistory: true });
+                const pendingApiMessages = catchUp.messages;
+                const nextLastSeq = catchUp.nextLastSeq;
+
+                if (!isCurrent()) return;
+                const existingCacheState = await this.getCachedMessageState(sessionId);
+                if (!isCurrent()) return;
+                // cursorSeq proves the pages are the next existing rows above the cursor — seq
+                // holes (deleted messages) are not gaps.
+                const coverageResolution = resolveNewerCoveragePatch(existingCacheState, pendingApiMessages, currentCursor);
+                if (coverageResolution.action === 'reset-stale-coverage') {
+                    // The persisted coverage no longer connects to the cursor (e.g. the cursor
+                    // advanced past a lost cache write). Self-invalidating here would re-run
+                    // immediately with the same cursor and the same state and refuse the same
+                    // page forever — a zero-delay same-after_seq request loop. Heal like the
+                    // bootstrap path instead: drop the stale cache and throw, so the backoff-paced
+                    // retry re-initializes coverage cleanly from this cursor.
+                    skipFallbackOnError = true;
+                    cancelDeferredFallback();
+                    console.warn(`💬 fetchMessagesV3 refused to cache non-contiguous incremental page for ${sessionId}; clearing stale message cache`);
+                    await this.clearSessionMessageCache(sessionId);
+                    throw new Error(`Non-contiguous incremental message page for ${sessionId}`);
                 }
-                // Commit the cursor atomically with the apply, under the same generation guard.
-                const committedSeq = Math.max(this.sessionLastSeq.get(sessionId) ?? 0, nextLastSeq);
-                this.sessionLastSeq.set(sessionId, committedSeq);
+                const coveragePatch = coverageResolution.action === 'apply' ? coverageResolution.patch : null;
+                const cacheWriteOk = await this.upsertMessagesInLocalCache(
+                    sessionId,
+                    pendingApiMessages,
+                    { cacheGeneration, isCurrent, ...(coveragePatch ? { statePatch: coveragePatch } : {}) },
+                );
+                if (!isCurrent()) return;
+                const cachedPage = cacheWriteOk && pendingApiMessages.length > 0
+                    ? await this.readCachedMessagesAfterCursor(sessionId, currentCursor, Math.max(pendingApiMessages.length, 1000))
+                    : null;
+                if (!isCurrent()) return;
+                const incrementalSourceMessages = cachedPage && cachedPage.messages.length > 0
+                    ? cachedPage.messages
+                    : pendingApiMessages;
 
-                storage.getState().applyMessagesLoaded(sessionId);
+                // Stop any pending slow-network fallback before choosing whether to commit a
+                // combined single-pass snapshot (cached + incremental) or incremental-only delta.
+                cancelDeferredFallback();
+                const includeDeferredCacheInDispatch = Boolean(deferredLocalBootstrap && !deferredFallbackDispatched);
+                const sourceMessages = includeDeferredCacheInDispatch
+                    ? mergeUniqueApiMessagesById(deferredLocalBootstrap!.cachedPage.messages, incrementalSourceMessages)
+                    : incrementalSourceMessages;
+                const pendingNormalizedMessages = sourceMessages.length > 0
+                    ? await this.decryptAndNormalizeMessages(sessionId, sourceMessages, encryption)
+                    : [];
 
-                // If we got here, cursor-based incremental sync is active and older pagination
-                // state should already be established by the initial bootstrap load.
-                const sessionState = storage.getState().sessionMessages[sessionId];
-                if (sessionState && sessionState.oldestSeq === null) {
-                    storage.getState().setSessionPagination(sessionId, 1, false);
-                    await this.updateCachedMessageState(sessionId, { oldestLoadedSeq: 1, hasMoreOlder: false });
+                if (!isCurrent()) return;
+                await this.enqueueSessionMessageDispatch(
+                    sessionId,
+                    includeDeferredCacheInDispatch ? 'fetchMessagesV3:incremental-hydrated' : 'fetchMessagesV3:incremental',
+                    async () => {
+                        // The dispatch runs later (queue + pacing); a reset may have superseded us in the
+                        // meantime, so re-check before applying stale results.
+                        if (!isCurrent()) return;
+                        this.flushPendingSendCallbacks(pendingNormalizedMessages);
+
+                        if (pendingNormalizedMessages.length > 0) {
+                            this.applyMessages(sessionId, pendingNormalizedMessages, { isHistory: true });
+                        }
+                        // Commit the cursor atomically with the apply, under the same generation guard.
+                        const committedSeq = Math.max(
+                            this.sessionLastSeq.get(sessionId) ?? 0,
+                            nextLastSeq,
+                            includeDeferredCacheInDispatch ? deferredLocalBootstrap!.cachedForwardSeq : 0,
+                        );
+                        this.sessionLastSeq.set(sessionId, committedSeq);
+
+                        storage.getState().applyMessagesLoaded(sessionId);
+
+                        if (includeDeferredCacheInDispatch && deferredLocalBootstrap) {
+                            storage.getState().setSessionPagination(
+                                sessionId,
+                                deferredLocalBootstrap.cachedPage.minSeq,
+                                deferredLocalBootstrap.hasMoreOlder,
+                            );
+                            if (pendingApiMessages.length === 0) {
+                                await this.updateCachedMessageState(sessionId, {
+                                    forwardMaxSeq: deferredLocalBootstrap.cachedForwardSeq,
+                                    oldestLoadedSeq: deferredLocalBootstrap.knownMinSeq,
+                                    contiguousMinSeq: deferredLocalBootstrap.knownMinSeq,
+                                    contiguousMaxSeq: deferredLocalBootstrap.knownMaxSeq,
+                                    remoteOldestSeq: deferredLocalBootstrap.cachedState.remoteOldestSeq,
+                                    hasMoreOlder: deferredLocalBootstrap.cachedState.hasMoreOlder,
+                                });
+                            }
+                        } else {
+                            // If we got here, cursor-based incremental sync is active and older pagination
+                            // state should already be established by the initial bootstrap load.
+                            const sessionState = storage.getState().sessionMessages[sessionId];
+                            if (sessionState && sessionState.oldestSeq === null) {
+                                storage.getState().setSessionPagination(sessionId, 1, false);
+                                await this.updateCachedMessageState(sessionId, { oldestLoadedSeq: 1, hasMoreOlder: false });
+                            }
+                        }
+                    },
+                );
+
+                log.log(`💬 fetchMessagesV3 completed for session ${sessionId}, lastSeq=${this.sessionLastSeq.get(sessionId) ?? 0}`);
+            } catch (error) {
+                cancelDeferredFallback();
+                if (deferredLocalBootstrap && !deferredFallbackDispatched && !skipFallbackOnError && isCurrent()) {
+                    await commitDeferredLocalFallback(true).catch(() => {});
                 }
-            });
-
-            log.log(`💬 fetchMessagesV3 completed for session ${sessionId}, lastSeq=${this.sessionLastSeq.get(sessionId) ?? 0}`);
+                throw error;
+            } finally {
+                cancelDeferredFallback();
+            }
         }).finally(() => {
             // Drop the in-flight aborter only if it's still ours (a concurrent reset may have
             // swapped in a new one).
@@ -5516,19 +5703,43 @@ class Sync {
      */
     private fetchAndApplyTailJumpMessages = async (
         sessionId: string,
-        encryption: { decryptMessages: (messages: ApiMessage[]) => Promise<any[]> },
+        encryption: SessionEncryption,
         controller: AbortController,
         isCurrent: () => boolean,
+        onBeforeCommit?: () => void,
     ): Promise<void> => {
         const API_ENDPOINT = getServerUrl();
+        const latestQuery = this.buildLatestMessagesQuery(sessionId);
         const data = await this.fetchSessionMessages(
-            `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?limit=${Sync.INITIAL_MESSAGES_LIMIT}`,
+            `${API_ENDPOINT}/v3/sessions/${sessionId}/messages?${latestQuery.toString()}`,
             controller,
             'Failed to fetch latest messages for tail-jump',
         );
         if (!isCurrent()) return;
         const apiMessages = (data.messages ?? []) as ApiMessage[];
+        const remoteFolds = (data.view === 'folded' && Array.isArray(data.folds)) ? data.folds : [];
         const hasMoreOlder: boolean = data.hasMore ?? false;
+
+        if (data.view === 'folded' && remoteFolds.length > 0) {
+            onBeforeCommit?.();
+            await this.clearSessionMessageCache(sessionId);
+            if (!isCurrent()) return;
+            const cacheGeneration = this.getMessageCacheGeneration(sessionId);
+            await this.applyFoldedMessagesPage({
+                sessionId,
+                apiMessages,
+                remoteFolds,
+                remoteHasMore: hasMoreOlder,
+                dataOldestSeq: data.oldestSeq,
+                dataNextBeforeSeq: data.nextBeforeSeq,
+                fallbackOldestSeq: null,
+                encryption,
+                cacheGeneration,
+                isCurrent,
+                mode: 'tail-jump',
+            });
+            return;
+        }
 
         const bootstrapMaxSeq = apiMessages.length > 0
             ? Math.max(...apiMessages.map((m) => m.seq))
@@ -5547,6 +5758,7 @@ class Sync {
             remoteOldestSeq,
         });
 
+        onBeforeCommit?.();
         await this.clearSessionMessageCache(sessionId);
         if (!isCurrent()) return;
         const cacheGeneration = this.getMessageCacheGeneration(sessionId);
@@ -5582,31 +5794,14 @@ class Sync {
 
         await this.enqueueSessionMessageDispatch(sessionId, 'fetchMessagesV3:tail-jump', async () => {
             if (!isCurrent()) return;
-            for (const msg of normalizedMessages) {
-                if (msg.localId) {
-                    const pending = this.pendingSendCallbacks.get(msg.localId);
-                    if (pending) {
-                        this.pendingSendCallbacks.delete(msg.localId);
-                        pending();
-                    }
-                }
-            }
-
-            this.sessionReceivedMessages.set(sessionId, collectedDecryptedIds);
-            storage.getState().replaceSessionMessages(sessionId, normalizedMessages, {
+            this.commitTailJumpWindow({
+                sessionId,
+                normalizedMessages,
+                collectedDecryptedIds,
                 oldestSeq: finalMinSeq,
+                maxSeq: finalMaxSeq,
                 hasMore: finalHasMoreOlder,
             });
-            voiceHooks.onHistoryLoaded(sessionId);
-
-            const { nextCursor, needsFollowUpSync } = resolveTailJumpCursor(
-                this.sessionLastSeq.get(sessionId),
-                finalMaxSeq,
-            );
-            this.sessionLastSeq.set(sessionId, nextCursor);
-            if (needsFollowUpSync) {
-                this.invalidateMessagesSync(sessionId);
-            }
         });
 
         log.log(`💬 fetchMessagesV3 tail-jump completed for session ${sessionId}, lastSeq=${this.sessionLastSeq.get(sessionId) ?? 0}, oldestSeq=${finalMinSeq}, hasMore=${finalHasMoreOlder}`);
@@ -5897,7 +6092,7 @@ class Sync {
 
     /**
      * Shared handler for persisting, decrypting, and dispatching a server `view=folded` page
-     * (used by both initial settled-session bootstrap and older history pagination).
+     * (used by initial settled-session bootstrap, tail-jump replacement, and older pagination).
      * Stores sparse visible messages and fold indexes WITHOUT advancing `contiguousMinSeq`.
      */
     private applyFoldedMessagesPage = async (params: {
@@ -5911,7 +6106,7 @@ class Sync {
         encryption: SessionEncryption;
         cacheGeneration: number;
         isCurrent: () => boolean;
-        mode: 'bootstrap' | 'older';
+        mode: 'bootstrap' | 'older' | 'tail-jump';
     }): Promise<void> => {
         const {
             sessionId,
@@ -5946,7 +6141,7 @@ class Sync {
         const pageMaxSeq = maxCandidates.length > 0 ? Math.max(...maxCandidates) : null;
         const pageMinSeq = minCandidates.length > 0 ? Math.min(...minCandidates) : fallbackOldestSeq;
 
-        const existingCacheState = await this.getCachedMessageState(sessionId);
+        const existingCacheState = mode === 'tail-jump' ? null : await this.getCachedMessageState(sessionId);
         if (!isCurrent()) return;
         const remoteOldestSeq = typeof dataOldestSeq === 'number'
             ? dataOldestSeq
@@ -5961,7 +6156,7 @@ class Sync {
             collapsedMinSeq: nextCollapsedMinSeq,
             remoteOldestSeq,
             hasMoreOlder: remoteHasMore,
-            ...(mode === 'bootstrap' ? { invalidatedAt: null } : {}),
+            ...(mode === 'bootstrap' || mode === 'tail-jump' ? { invalidatedAt: null } : {}),
         };
 
         if (apiMessages.length > 0) {
@@ -5980,14 +6175,36 @@ class Sync {
         }
         if (!isCurrent()) return;
 
+        const collectedDecryptedIds = mode === 'tail-jump' ? new Set<string>() : undefined;
         const normalizedMessages = apiMessages.length > 0
-            ? await this.decryptAndNormalizeMessages(sessionId, apiMessages, encryption)
+            ? await this.decryptAndNormalizeMessages(
+                sessionId,
+                apiMessages,
+                encryption,
+                mode === 'tail-jump' ? { skipDedupe: true, collectedDecryptedIds } : undefined,
+            )
             : [];
         if (!isCurrent()) return;
 
-        const reason = mode === 'bootstrap' ? 'fetchMessagesV3:bootstrap-folded' : 'fetchOlderMessages:folded';
+        const reason = mode === 'bootstrap'
+            ? 'fetchMessagesV3:bootstrap-folded'
+            : mode === 'tail-jump'
+                ? 'fetchMessagesV3:tail-jump-folded'
+                : 'fetchOlderMessages:folded';
         await this.enqueueSessionMessageDispatch(sessionId, reason, async () => {
             if (!isCurrent()) return;
+            if (mode === 'tail-jump') {
+                this.commitTailJumpWindow({
+                    sessionId,
+                    normalizedMessages,
+                    collectedDecryptedIds: collectedDecryptedIds ?? new Set<string>(),
+                    oldestSeq: pageMinSeq,
+                    maxSeq: pageMaxSeq,
+                    hasMore: remoteHasMore,
+                    folds: decryptedFolds,
+                });
+                return;
+            }
             if (normalizedMessages.length > 0) {
                 this.applyMessages(sessionId, normalizedMessages, { isHistory: true });
             }
@@ -6480,49 +6697,48 @@ class Sync {
 
             const currentLastSeq = this.sessionLastSeq.get(sid);
             const cacheGeneration = this.getMessageCacheGeneration(sid);
+            const liveAction = classifyLiveWebSocketMessage({ currentLastSeq, incomingSeq });
 
-            if (currentLastSeq !== undefined && incomingSeq !== undefined) {
-                if (incomingSeq <= currentLastSeq) {
-                    await this.upsertMessagesInLocalCache(sid, [updateData.body.message], { cacheGeneration });
-                    if (!this.isMessageCacheGenerationCurrent(sid, cacheGeneration)) {
-                        return;
-                    }
-                    // Already seen this seq (e.g. echo of our own send), just apply for dedup
-                    this.enqueueSessionMessageUpdate(updateData);
-                } else if (incomingSeq === currentLastSeq + 1) {
-                    const cachedState = await this.getCachedMessageState(sid);
-                    const coveragePatch = buildCoverageStatePatch(cachedState, {
-                        direction: 'newer',
-                        messages: [updateData.body.message],
-                    });
-                    const wrote = coveragePatch
-                        ? await this.upsertMessagesInLocalCache(sid, [updateData.body.message], { cacheGeneration, statePatch: coveragePatch })
-                        : false;
-                    if (coveragePatch && !this.isMessageCacheGenerationCurrent(sid, cacheGeneration)) {
-                        return;
-                    }
-                    if (wrote) {
-                        // Fast path: seq is contiguous, apply directly and bump seq
-                        this.sessionLastSeq.set(sid, incomingSeq);
-                    } else {
-                        // Coverage refused the page, or persistence failed. Bumping the cursor
-                        // anyway would let it outrun the persisted coverage max — the stale
-                        // state the incremental coverage check then refuses. Keep the cursor
-                        // and let the paced fetch deliver and persist this message instead.
-                        this.invalidateMessagesSync(sid);
-                    }
-                    this.enqueueSessionMessageUpdate(updateData);
+            if (liveAction === 'apply-dedup') {
+                await this.upsertMessagesInLocalCache(sid, [updateData.body.message], { cacheGeneration });
+                if (!this.isMessageCacheGenerationCurrent(sid, cacheGeneration)) {
+                    return;
+                }
+                // Already seen this seq (e.g. echo of our own send), just apply for dedup
+                this.enqueueSessionMessageUpdate(updateData);
+            } else if (liveAction === 'apply-contiguous') {
+                const cachedState = await this.getCachedMessageState(sid);
+                const coveragePatch = buildCoverageStatePatch(cachedState, {
+                    direction: 'newer',
+                    messages: [updateData.body.message],
+                });
+                const wrote = coveragePatch
+                    ? await this.upsertMessagesInLocalCache(sid, [updateData.body.message], { cacheGeneration, statePatch: coveragePatch })
+                    : false;
+                if (coveragePatch && !this.isMessageCacheGenerationCurrent(sid, cacheGeneration)) {
+                    return;
+                }
+                if (wrote) {
+                    // Fast path: seq is contiguous, apply directly and bump seq
+                    this.sessionLastSeq.set(sid, incomingSeq!);
                 } else {
-                    // Gap detected: do NOT bump sessionLastSeq — keep the old
-                    // cursor so fetchMessagesV3 starts from the last known seq
-                    // and fills the gap (current+1..incoming-1).
-                    this.enqueueSessionMessageUpdate(updateData);
+                    // Coverage refused the page, or persistence failed. Bumping the cursor
+                    // anyway would let it outrun the persisted coverage max — the stale
+                    // state the incremental coverage check then refuses. Keep the cursor
+                    // and let the paced fetch deliver and persist this message instead.
                     this.invalidateMessagesSync(sid);
                 }
-            } else {
-                // First message or no seq tracking yet — keep cursor unset so
-                // fetchMessagesV3 can run bounded bootstrap (latest page only).
                 this.enqueueSessionMessageUpdate(updateData);
+            } else {
+                // Pre-bootstrap (no cursor yet) or seq gap detected: do NOT render an orphan
+                // out-of-order message before fetchMessagesV3 delivers the contiguous window.
+                if (incomingLocalId) {
+                    const pending = this.pendingSendCallbacks.get(incomingLocalId);
+                    if (pending) {
+                        this.pendingSendCallbacks.delete(incomingLocalId);
+                        pending();
+                    }
+                }
                 this.invalidateMessagesSync(sid);
             }
 
