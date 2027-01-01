@@ -141,6 +141,56 @@ export async function computeSubsessionBatchProgress(
     return result;
 }
 
+/**
+ * Returns true if `sessionId` (or any offline predecessor it continues) currently owns
+ * in-flight child subsessions, unacked child subsession callbacks, in-flight async
+ * orchestrator runs, or unacked orchestrator run callbacks.
+ *
+ * When a subsession finishes a turn while any of these are still pending, its turn end
+ * is merely an async wait point — not final task completion — so `completed` callbacks
+ * to its parent are automatically deferred until all child work settles.
+ */
+async function hasPendingChildWork(userId: string, sessionId: string): Promise<boolean> {
+    const scope = await resolveSubsessionCallbackScope(userId, sessionId);
+    const [activeChild, pendingChildCallback, activeRun, pendingRunCallback] = await Promise.all([
+        db.session.findFirst({
+            where: {
+                accountId: userId,
+                parentSessionId: { in: scope },
+                active: true,
+                OR: [
+                    { subsessionStatus: null },
+                    { subsessionStatus: { in: ['running', 'awaiting_approval'] } },
+                ],
+            },
+            select: { id: true },
+        }),
+        db.subsessionCallback.findFirst({
+            where: {
+                accountId: userId,
+                parentSessionId: { in: scope },
+            },
+            select: { subsessionId: true },
+        }),
+        db.orchestratorRun.findFirst({
+            where: {
+                accountId: userId,
+                controllerSessionId: { in: scope },
+                status: { in: ['queued', 'running'] },
+            },
+            select: { id: true },
+        }),
+        db.orchestratorRunCallback.findFirst({
+            where: {
+                sessionId: { in: scope },
+            },
+            select: { runId: true },
+        }),
+    ]);
+
+    return Boolean(activeChild || pendingChildCallback || activeRun || pendingRunCallback);
+}
+
 export async function reportSubsessionOutcome(params: {
     userId: string;
     subsessionId: string;
@@ -151,7 +201,8 @@ export async function reportSubsessionOutcome(params: {
     subsessionId: string;
     parentSessionId: string;
     batchId: string | null;
-    status: SubsessionCallbackStatus;
+    status: SubsessionCallbackStatus | 'running';
+    deferred?: boolean;
     endedAt: string;
     batchProgress: SubsessionBatchProgress | null;
 } | null> {
@@ -173,6 +224,21 @@ export async function reportSubsessionOutcome(params: {
 
     const parentSessionId = session.parentSessionId;
     const batchId = session.subsessionBatchId ?? null;
+
+    if (status === 'completed' && await hasPendingChildWork(userId, session.id)) {
+        const batchProgressMap = batchId
+            ? await computeSubsessionBatchProgress(userId, [batchId])
+            : new Map<string, SubsessionBatchProgress>();
+        return {
+            subsessionId: session.id,
+            parentSessionId,
+            batchId,
+            status: 'running',
+            deferred: true,
+            endedAt: endedAt.toISOString(),
+            batchProgress: batchId ? (batchProgressMap.get(batchId) ?? null) : null,
+        };
+    }
 
     await db.session.update({
         where: { id: session.id },

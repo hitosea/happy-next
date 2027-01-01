@@ -3798,11 +3798,20 @@ export class ApiSessionClient extends EventEmitter {
             pendingApproval?: SubsessionPendingApprovalPayload | null;
             endedAt: Date;
             onlyIfRequestStillPending?: string;
+            onDelivered?: (deferred: boolean) => void;
         },
     ): void {
         this.subsessionReportQueue = this.subsessionReportQueue.then(async () => {
             if (opts.onlyIfRequestStillPending && !this.agentState?.requests?.[opts.onlyIfRequestStillPending]) {
                 return;
+            }
+            if (status === 'completed') {
+                // Ensure any pending acks of this subsession's own child/orchestrator callbacks
+                // have landed on the server before it checks for pending child work.
+                await Promise.all([
+                    this.subsessionCallbackSync.catch(() => {}),
+                    this.callbackSync.catch(() => {}),
+                ]);
             }
             try {
                 const accountKey = await this.loadOrchestratorKey();
@@ -3822,6 +3831,7 @@ export class ApiSessionClient extends EventEmitter {
                     qoderBuild: this.metadata?.qoderBuild ?? null,
                 }, accountKey);
 
+                let deferred = false;
                 await reportWithRetry(`subsession outcome (${status}) for ${this.sessionId}`, () => axios.post(
                     `${configuration.serverUrl}/v1/subsessions/${encodeURIComponent(this.sessionId)}/report`,
                     {
@@ -3836,7 +3846,13 @@ export class ApiSessionClient extends EventEmitter {
                         },
                         timeout: 30_000,
                     },
-                ).then(() => undefined), Date.now() + 2 * 60_000);
+                ).then((res) => {
+                    deferred = res?.data?.data?.deferred === true;
+                }), Date.now() + 2 * 60_000);
+                if (deferred) {
+                    logger.debug(`[SUBSESSION] Deferred completed outcome for ${this.sessionId} while child work is still pending`);
+                }
+                opts.onDelivered?.(deferred);
             } catch (error) {
                 logger.debug(`[SUBSESSION] Failed to report outcome (${status}) for ${this.sessionId}:`, error);
             }
@@ -3878,21 +3894,33 @@ export class ApiSessionClient extends EventEmitter {
         const summary = this.subsessionLastText.trim() || null;
         const endedAt = this.nextSubsessionReportDate();
 
-        // Persist latest status into encrypted session metadata for App display
-        this.updateMetadata((meta) => ({
-            ...meta,
-            subsession: {
-                ...(meta.subsession ?? subMeta),
-                status,
-                lastEndedAt: endedAt.getTime(),
-                ...(errorText ? { lastError: errorText.slice(0, 1000) } : {}),
-            },
-        }));
+        const persistOutcomeMetadata = () => {
+            this.updateMetadata((meta) => ({
+                ...meta,
+                subsession: {
+                    ...(meta.subsession ?? subMeta),
+                    status,
+                    lastEndedAt: endedAt.getTime(),
+                    ...(errorText ? { lastError: errorText.slice(0, 1000) } : {}),
+                },
+            }));
+        };
+
+        if (status !== 'completed') {
+            persistOutcomeMetadata();
+        }
 
         this.enqueueSubsessionReport(status, {
             summary,
             errorText,
             endedAt,
+            onDelivered: status === 'completed'
+                ? (deferred) => {
+                    if (!deferred) {
+                        persistOutcomeMetadata();
+                    }
+                }
+                : undefined,
         });
     }
 

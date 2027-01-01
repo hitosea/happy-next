@@ -3563,4 +3563,91 @@ describe('ApiSessionClient subsession approval callbacks', () => {
         expect(modeCalls).toEqual([{ mode: 'full-auto' }]);
         expect((child as any).lastObservedPermissionMode).toBe('full-auto');
     });
+
+    it('keeps metadata subsession status as running when server defers completed outcome while child work is pending', async () => {
+        const accountKey = new Uint8Array(32).fill(15);
+        let metadataVersion = 0;
+        let reportCount = 0;
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            on: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            emitWithAck: vi.fn(async (event: string, payload: any) => {
+                if (event === 'update-metadata') {
+                    metadataVersion += 1;
+                    return { result: 'success', version: metadataVersion, metadata: payload.metadata };
+                }
+                return { result: 'success' };
+            }),
+        });
+
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
+            if (url.includes('/v1/subsessions/') && url.endsWith('/report')) {
+                reportCount += 1;
+                if (reportCount === 1) {
+                    return { data: { ok: true, data: { status: 'running', deferred: true } } } as any;
+                }
+                return { data: { ok: true, data: { status: 'completed' } } } as any;
+            }
+            return { data: { ok: true, data: { callbacks: [] } } } as any;
+        });
+
+        const subsession = {
+            id: 'sub-defer-1',
+            seq: 0,
+            metadata: {
+                path: '/tmp',
+                host: 'localhost',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+                flavor: 'codex',
+                name: 'Middle Orchestrator',
+                subsession: {
+                    parentSessionId: 'parent-1',
+                    depth: 1,
+                    autoCallback: true,
+                    status: 'running',
+                },
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: new Uint8Array(32).fill(5),
+            encryptionVariant: 'legacy' as const,
+        };
+
+        const client = new ApiSessionClient('fake-token', subsession as any, async () => accountKey);
+        vi.spyOn((client as any).sendSync, 'invalidateAndAwait').mockResolvedValue(undefined);
+        vi.spyOn(client as any, 'pushOutbox').mockImplementation(() => {});
+
+        // Turn 1: deferred by server -> metadata stays running
+        client.keepAlive(true, 'remote');
+        client.sendAgentMessage('codex', { type: 'message', message: 'Waiting for grandchild.' });
+        client.keepAlive(false, 'remote');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        await (client as any).subsessionReportQueue;
+        await (client as any).metadataLock.inLock(async () => {});
+
+        expect(reportCount).toBe(1);
+        expect(client.getMetadataSnapshot()?.subsession?.status).toBe('running');
+
+        // Turn 2: not deferred -> metadata transitions to completed
+        client.keepAlive(true, 'remote');
+        client.sendAgentMessage('codex', { type: 'message', message: 'Final summary.' });
+        client.keepAlive(false, 'remote');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        await (client as any).subsessionReportQueue;
+        await (client as any).metadataLock.inLock(async () => {});
+
+        expect(reportCount).toBe(2);
+        expect(client.getMetadataSnapshot()?.subsession?.status).toBe('completed');
+    });
 });

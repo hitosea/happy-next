@@ -40,6 +40,8 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
     const state = {
         sessions: [] as MockSession[],
         callbacks: [] as MockCallback[],
+        orchestratorRuns: [] as Array<{ id: string; accountId: string; controllerSessionId: string | null; status: string }>,
+        orchestratorRunCallbacks: [] as Array<{ runId: string; sessionId: string }>,
         onlineSessionIds: new Set<string>(),
         emittedEphemerals: [] as Array<{ userId: string; payload: any; recipientFilter: any }>,
         nextSessionSeq: 1,
@@ -48,6 +50,8 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
     const resetState = () => {
         state.sessions = [];
         state.callbacks = [];
+        state.orchestratorRuns = [];
+        state.orchestratorRunCallbacks = [];
         state.onlineSessionIds.clear();
         state.emittedEphemerals = [];
         state.nextSessionSeq = 1;
@@ -75,6 +79,14 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
         if (where.subsessionBatchId !== undefined) {
             if (typeof where.subsessionBatchId === 'string' && row.subsessionBatchId !== where.subsessionBatchId) return false;
             if (where.subsessionBatchId?.in && !where.subsessionBatchId.in.includes(row.subsessionBatchId)) return false;
+        }
+        if (where.subsessionStatus !== undefined) {
+            if (where.subsessionStatus === null && row.subsessionStatus !== null) return false;
+            if (typeof where.subsessionStatus === 'string' && row.subsessionStatus !== where.subsessionStatus) return false;
+            if (where.subsessionStatus?.in && !where.subsessionStatus.in.includes(row.subsessionStatus)) return false;
+        }
+        if (Array.isArray(where.OR)) {
+            if (!where.OR.some((clause: any) => matchesSessionWhere(row, clause))) return false;
         }
         return true;
     };
@@ -170,6 +182,7 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
                 const rows = state.callbacks.filter((c) => {
                     if (args?.where?.accountId && c.accountId !== args.where.accountId) return false;
                     if (args?.where?.subsessionId && c.subsessionId !== args.where.subsessionId) return false;
+                    if (args?.where?.parentSessionId?.in && !args.where.parentSessionId.in.includes(c.parentSessionId)) return false;
                     return true;
                 });
                 const desc = args?.orderBy?.endedAt === 'desc';
@@ -193,6 +206,26 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
         },
         sessionDeletion: {
             findMany: vi.fn(async () => []),
+        },
+        orchestratorRun: {
+            findFirst: vi.fn(async (args: any) => {
+                const found = state.orchestratorRuns.find((r) => {
+                    if (args?.where?.accountId && r.accountId !== args.where.accountId) return false;
+                    if (args?.where?.controllerSessionId?.in && !args.where.controllerSessionId.in.includes(r.controllerSessionId)) return false;
+                    if (args?.where?.status?.in && !args.where.status.in.includes(r.status)) return false;
+                    return true;
+                });
+                return found ? { ...found } : null;
+            }),
+        },
+        orchestratorRunCallback: {
+            findFirst: vi.fn(async (args: any) => {
+                const found = state.orchestratorRunCallbacks.find((cb) => {
+                    if (args?.where?.sessionId?.in && !args.where.sessionId.in.includes(cb.sessionId)) return false;
+                    return true;
+                });
+                return found ? { ...found } : null;
+            }),
         },
     };
 
@@ -817,5 +850,103 @@ describe('first-class subsessions server routes', () => {
             }),
         ]);
         expect(c2.id).toBeTruthy();
+    });
+
+    it('automatically defers completed callbacks while child subsessions or async runs/callbacks are pending, but delivers immediately once settled or on non-completed status', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root-defer', metadata: '{}' },
+        })).json().session;
+        const child = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'child-defer', metadata: '{}', parentSessionId: root.id },
+        })).json().session;
+        const grandchild = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'grandchild-defer', metadata: '{}', parentSessionId: child.id },
+        })).json().session;
+
+        state.onlineSessionIds.add(root.id);
+        state.onlineSessionIds.add(child.id);
+        state.emittedEphemerals = [];
+
+        // 1. Grandchild is running -> child reporting completed is deferred!
+        const deferred1 = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'wait-turn-1' },
+        });
+        expect(deferred1.statusCode).toBe(200);
+        expect(deferred1.json().data).toMatchObject({
+            subsessionId: child.id,
+            status: 'running',
+            deferred: true,
+        });
+        expect(state.callbacks.filter((c) => c.parentSessionId === root.id)).toHaveLength(0);
+        expect(state.emittedEphemerals).toHaveLength(0);
+
+        // 2. Non-completed statuses (e.g. awaiting_approval / failed) are NEVER deferred even while grandchild runs
+        const approvalWhileChildRuns = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'awaiting_approval', sealedSummary: 'child-needs-approval' },
+        });
+        expect(approvalWhileChildRuns.statusCode).toBe(200);
+        expect(approvalWhileChildRuns.json().data.status).toBe('awaiting_approval');
+        expect(approvalWhileChildRuns.json().data.deferred).toBeUndefined();
+        expect(state.callbacks.filter((c) => c.parentSessionId === root.id)).toHaveLength(1);
+        state.callbacks = state.callbacks.filter((c) => c.parentSessionId !== root.id);
+
+        // 3. Grandchild finishes, leaving an unacked callback owed to child -> child reporting completed is STILL deferred!
+        const gcDoneAt = '2026-12-12T10:05:00.000Z';
+        const gcReport = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${grandchild.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'gc-done', endedAt: gcDoneAt },
+        });
+        expect(gcReport.statusCode).toBe(200);
+
+        const deferred2 = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'wait-turn-2' },
+        });
+        expect(deferred2.statusCode).toBe(200);
+        expect(deferred2.json().data).toMatchObject({ status: 'running', deferred: true });
+        expect(state.callbacks.filter((c) => c.parentSessionId === root.id)).toHaveLength(0);
+
+        // 4. Child acks grandchild callback, but still has an active orchestrator run -> STILL deferred!
+        await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${child.id}/subsession-callbacks/ack`,
+            payload: { callbacks: [{ subsessionId: grandchild.id, knownAt: gcDoneAt }] },
+        });
+        state.orchestratorRuns.push({
+            id: 'run-1',
+            accountId: 'user-1',
+            controllerSessionId: child.id,
+            status: 'running',
+        });
+        const deferred3 = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'wait-run' },
+        });
+        expect(deferred3.json().data).toMatchObject({ status: 'running', deferred: true });
+
+        // 5. Run finishes and callback is acked -> child's final completed report delivers cleanly to root!
+        state.orchestratorRuns[0].status = 'completed';
+        const finalReport = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${child.id}/report`,
+            payload: { status: 'completed', sealedSummary: 'final-summary' },
+        });
+        expect(finalReport.statusCode).toBe(200);
+        expect(finalReport.json().data.status).toBe('completed');
+        expect(finalReport.json().data.deferred).toBeUndefined();
+        expect(state.callbacks.filter((c) => c.parentSessionId === root.id)).toHaveLength(1);
     });
 });
