@@ -1581,6 +1581,7 @@ export class AcpBackend implements AgentBackend {
 
       this.sessionRestored = false;
       this.capturingRestoreBaseline = false;
+      this.emit({ type: 'event', name: 'prompt_dispatched', payload: {} });
       logger.debug(`[AcpBackend] Prompt request:`, JSON.stringify(promptRequest, null, 2).substring(0, 1000));
       await this.connection.prompt(promptRequest);
       logger.debug('[AcpBackend] Prompt request sent to ACP connection');

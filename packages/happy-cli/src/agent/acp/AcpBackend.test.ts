@@ -151,7 +151,11 @@ describe('AcpBackend first-prompt MCP discovery readiness and resume fallback', 
       mcpDiscoveryDelayMs: 180,
     });
     const received: Array<{ text: string; receivedAt: number }> = [];
+    const promptDispatchedAt: number[] = [];
     backend.onMessage((msg) => {
+      if (msg.type === 'event' && msg.name === 'prompt_dispatched') {
+        promptDispatchedAt.push(Date.now());
+      }
       if (msg.type === 'model-output' && msg.textDelta) {
         received.push(JSON.parse(msg.textDelta));
       }
@@ -167,6 +171,9 @@ describe('AcpBackend first-prompt MCP discovery readiness and resume fallback', 
       const afterSecond = Date.now();
 
       expect(received.map((r) => r.text)).toEqual(['first-turn', 'second-turn']);
+      expect(promptDispatchedAt).toHaveLength(2);
+      expect(promptDispatchedAt[0] - readyAt).toBeGreaterThanOrEqual(150);
+      expect(promptDispatchedAt[0]).toBeLessThanOrEqual(received[0].receivedAt);
       expect(received[0].receivedAt - readyAt).toBeGreaterThanOrEqual(150);
       expect(afterSecond - afterFirst).toBeLessThan(120);
     } finally {

@@ -189,6 +189,64 @@ describe('AntigravityContextUsageTracker', () => {
       { used: 70000, size: 1000000 },
       { used: 70000, size: 1000000 },
     ]);
+
+    // Case C: allowReemit === false forces reset even if a reading was promoted earlier
+    sent.length = 0;
+    tracker.beginTurn();
+    tracker.handleUsageUpdate({ used: 145000, size: 1000000 }, true);
+    tracker.handleUsageUpdate({ used: 135893, size: 1000000 }, true);
+    expect(sent).toEqual([{ used: 135893, size: 1000000 }]);
+    expect(tracker.afterCompactionCompleted({ allowReemit: false })).toBe(false);
+    expect(tracker.contextUsage).toBeNull();
+    expect(sent).toEqual([{ used: 135893, size: 1000000 }]);
+  });
+
+  it('does not re-emit pre-compaction usage after standalone /compact with model switch on wake', () => {
+    const sent: Array<{ used: number; size: number }> = [];
+    const tracker = new AntigravityContextUsageTracker((usage) => sent.push(usage));
+
+    // Standalone /compact starts on a hibernated non-default-model session
+    tracker.beginTurn({ allowPostCompactionInTurn: false });
+    // startBackend() resets tracker state mid-turn without clearing allowPostCompactionInTurn
+    tracker.reset();
+
+    // 1. Pre-prompt usage_update triggered by setSessionConfigOption('model', ...) during MCP wait
+    expect(tracker.handleUsageUpdate({ used: 131824, size: 1000000 }, true, { promptDispatched: false })).toBe(false);
+    // 2. In-prompt pre-compaction summarization usage_update after /compact finishes
+    expect(tracker.handleUsageUpdate({ used: 135893, size: 1000000 }, true, { promptDispatched: true })).toBe(false);
+    // Even a hypothetical lower pre-compaction reading in standalone /compact must stay suppressed
+    expect(tracker.handleUsageUpdate({ used: 120000, size: 1000000 }, true, { promptDispatched: true })).toBe(false);
+    expect(sent).toEqual([]);
+
+    // Compaction completed settles -> must stay reset and never emit stale usage
+    expect(tracker.afterCompactionCompleted({ allowReemit: false })).toBe(false);
+    expect(tracker.contextUsage).toBeNull();
+    expect(tracker.sendIfChanged()).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('ignores pre-prompt and non-dropping model-switch usage_updates during /compact <follow-up>', () => {
+    const sent: Array<{ used: number; size: number }> = [];
+    const tracker = new AntigravityContextUsageTracker((usage) => sent.push(usage));
+
+    // Subcase 1: pre-prompt model-switch usage_update before prompt_dispatched
+    tracker.beginTurn({ allowPostCompactionInTurn: true });
+    expect(tracker.handleUsageUpdate({ used: 131824, size: 1000000 }, true, { promptDispatched: false })).toBe(false);
+    // Actual compaction summarization usage_update after prompt_dispatched -> still suppressed
+    expect(tracker.handleUsageUpdate({ used: 135893, size: 1000000 }, true, { promptDispatched: true })).toBe(false);
+    // Genuine post-compaction follow-up usage_update -> streams live
+    expect(tracker.handleUsageUpdate({ used: 18000, size: 1000000 }, true, { promptDispatched: true })).toBe(true);
+    expect(sent).toEqual([{ used: 18000, size: 1000000 }]);
+
+    // Subcase 2: warm session (0ms MCP wait) where model-switch usage_update arrives after prompt_dispatched
+    sent.length = 0;
+    tracker.beginTurn({ allowPostCompactionInTurn: true });
+    expect(tracker.handleUsageUpdate({ used: 131824, size: 1000000 }, true, { promptDispatched: true })).toBe(false);
+    // Summarization usage_update is >= model-switch usage -> still suppressed
+    expect(tracker.handleUsageUpdate({ used: 135893, size: 1000000 }, true, { promptDispatched: true })).toBe(false);
+    // Post-compaction follow-up step drops below summarization total -> streams live
+    expect(tracker.handleUsageUpdate({ used: 22000, size: 1000000 }, true, { promptDispatched: true })).toBe(true);
+    expect(sent).toEqual([{ used: 22000, size: 1000000 }]);
   });
 
   it('detects usage drops for mid-turn automatic compaction', () => {
@@ -214,7 +272,8 @@ describe('AntigravityCompactionCoordinator', () => {
       onCompactSummary: (s) => events.push(`summary:${s}`),
       flushSession: async () => { events.push('flush'); },
       onCompactionCompleted: () => events.push('completed'),
-      onMidTurnCompactionSettled: () => events.push('settled'),
+      onMidTurnCompactionSettled: ({ hasPlannerResponseAfterLastCheckpoint }) =>
+        events.push(`settled:${hasPlannerResponseAfterLastCheckpoint}`),
       retryDelayMs: 5,
     });
 
@@ -227,7 +286,7 @@ describe('AntigravityCompactionCoordinator', () => {
       'summary:Compacted summary body',
       'flush',
       'completed',
-      'settled',
+      'settled:false',
     ]);
 
     // Follow-up planner steps execute and turn finishes -> must not duplicate summary or completed
@@ -245,7 +304,7 @@ describe('AntigravityCompactionCoordinator', () => {
       'summary:Compacted summary body',
       'flush',
       'completed',
-      'settled',
+      'settled:false',
     ]);
   });
 
@@ -396,6 +455,32 @@ describe('AntigravityCompactionCoordinator', () => {
       'flush',
       'completed',
       'settled',
+    ]);
+  });
+
+  it('reports hasPlannerResponseAfterLastCheckpoint=true when follow-up response already landed before mid-turn scan', async () => {
+    const settledDetails: Array<{
+      isCompactCommand: boolean;
+      hasPlannerResponseAfterLastCheckpoint: boolean;
+    }> = [];
+    const coordinator = new AntigravityCompactionCoordinator({
+      readTranscript: async () => [
+        { step_index: 20, type: 'CHECKPOINT', content: 'Compacted summary' },
+        { step_index: 21, type: 'PLANNER_RESPONSE', content: 'Follow-up output' },
+      ],
+      readSummary: async (_sid, _idx, fallback) => fallback ?? null,
+      onAutoCompactionStarted: () => {},
+      onCompactSummary: () => {},
+      flushSession: async () => {},
+      onCompactionCompleted: () => {},
+      onMidTurnCompactionSettled: (details) => settledDetails.push(details),
+    });
+
+    coordinator.resetSession(19);
+    coordinator.beginTurn(true);
+    await coordinator.scheduleMidTurnCheck('sess-1');
+    expect(settledDetails).toEqual([
+      { isCompactCommand: true, hasPlannerResponseAfterLastCheckpoint: true },
     ]);
   });
 });
