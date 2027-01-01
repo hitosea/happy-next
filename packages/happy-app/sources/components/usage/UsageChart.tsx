@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, ScrollView, Pressable, LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import type { UsageGroupBy } from 'happy-wire';
 import { Text } from '@/components/StyledText';
 import { StyleSheet } from 'react-native-unistyles';
 import { UsageDataPoint } from '@/sync/apiUsage';
@@ -9,11 +10,12 @@ import {
     COMPACT_BAR_WIDTH,
     computeUsageChartLayout,
 } from './usageChartLayout';
+import { parseUsageDayTimestamp, parseUsageMonthTimestamp } from './usageDateUtils';
 
 interface UsageChartProps {
     data: UsageDataPoint[];
     height?: number;
-    groupBy?: 'hour' | 'day';
+    groupBy?: UsageGroupBy;
     onBarPress?: (dataPoint: UsageDataPoint, index: number) => void;
 }
 
@@ -156,12 +158,8 @@ export const UsageChart: React.FC<UsageChartProps> = ({
         }
     };
 
-    // Limit bars to show (for better visibility)
-    const maxBarsToShow = 30;
-    const displayData = useMemo(
-        () => (data && data.length > maxBarsToShow ? data.slice(-maxBarsToShow) : data || []),
-        [data],
-    );
+    // Render all points for the selected period (up to 24 hours, 31 days, or 12 months)
+    const displayData = useMemo(() => data || [], [data]);
 
     const innerWidth = Math.max(0, containerWidth - HORIZONTAL_PADDING * 2);
     const layout = useMemo(
@@ -186,13 +184,16 @@ export const UsageChart: React.FC<UsageChartProps> = ({
 
     // Format date label
     const formatLabel = (timestamp: number): string => {
-        const date = new Date(timestamp * 1000);
         if (groupBy === 'hour') {
-            return date.toLocaleTimeString('en-US', { hour: 'numeric' });
+            return new Date(timestamp * 1000).toLocaleTimeString('en-US', { hour: 'numeric' });
+        }
+        if (groupBy === 'month') {
+            return parseUsageMonthTimestamp(timestamp).toLocaleDateString('en-US', { month: 'short' });
         }
         if (groupBy === 'day') {
-            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+            return parseUsageDayTimestamp(timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         }
+        const date = new Date(timestamp * 1000);
         const now = new Date();
         const isToday = date.toDateString() === now.toDateString();
         if (isToday) {

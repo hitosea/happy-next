@@ -2767,6 +2767,14 @@ export const zhHant: TranslationStructure = {
         providerNoData: '該服務暫無資料',
         nonCacheTokens: '非快取 Token',
         cacheHitRate: '快取命中率',
+        short7Days: '7 天',
+        short30Days: '30 天',
+        byMonth: '按月',
+        byYear: '按年',
+        thisMonth: '本月',
+        lastMonth: '上月',
+        thisYear: '今年',
+        lastYear: '去年',
     },
 
     accountQuota: {

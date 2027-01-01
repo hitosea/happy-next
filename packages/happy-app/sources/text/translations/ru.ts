@@ -2776,6 +2776,14 @@ export const ru: TranslationStructure = {
         providerNoData: 'Данные для этого провайдера пока недоступны',
         nonCacheTokens: 'Токены без кэша',
         cacheHitRate: 'Попадание в кэш',
+        short7Days: '7Д',
+        short30Days: '30Д',
+        byMonth: 'Месяц',
+        byYear: 'Год',
+        thisMonth: 'Этот месяц',
+        lastMonth: 'Прошлый месяц',
+        thisYear: 'Этот год',
+        lastYear: 'Прошлый год',
     },
 
     accountQuota: {

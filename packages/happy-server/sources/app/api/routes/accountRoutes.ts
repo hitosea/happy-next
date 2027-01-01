@@ -12,7 +12,7 @@ import {
     UsageQueryRequestSchema,
     UsageSyncRequestSchema,
 } from "happy-wire";
-import { aggregateUsageBucketRows } from "./usageAggregation";
+import { aggregateUsageBucketRows, computeLocalBucketTimestampSeconds } from "./usageAggregation";
 
 export function accountRoutes(app: Fastify) {
     app.get('/v1/account/profile', {
@@ -315,7 +315,7 @@ export function accountRoutes(app: Fastify) {
                     })) !== null;
 
                 if (hasAnyBuckets) {
-                    const result = aggregateUsageBucketRows(
+                    const aggregated = aggregateUsageBucketRows(
                         bucketRows.map((row) => ({
                             bucketStart: row.bucketStart,
                             data: row.data as PrismaJson.UsageReportData,
@@ -323,6 +323,14 @@ export function accountRoutes(app: Fastify) {
                         actualGroupBy,
                         tzOffset,
                     );
+                    const minLocalBucketTs =
+                        startTime && actualGroupBy !== 'hour'
+                            ? computeLocalBucketTimestampSeconds(startTime * 1000, actualGroupBy, tzOffset)
+                            : null;
+                    const result =
+                        minLocalBucketTs !== null
+                            ? aggregated.filter((point) => point.timestamp >= minLocalBucketTs)
+                            : aggregated;
                     return reply.send({
                         usage: result,
                         groupBy: actualGroupBy,

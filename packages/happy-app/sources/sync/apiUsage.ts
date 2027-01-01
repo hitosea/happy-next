@@ -1,4 +1,4 @@
-import type { UsageProvider } from 'happy-wire';
+import type { UsageGroupBy, UsageProvider } from 'happy-wire';
 import { AuthCredentials } from '@/auth/tokenStorage';
 import { computeUsagePeriodRange, type UsageTimePeriod } from '@/components/usage/usageDateUtils';
 import { backoff } from '@/utils/time';
@@ -15,7 +15,7 @@ export interface UsageQueryParams {
     sessionId?: string;
     startTime?: number; // Unix timestamp in seconds
     endTime?: number;   // Unix timestamp in seconds
-    groupBy?: 'hour' | 'day';
+    groupBy?: UsageGroupBy;
     keys?: string[];
     providers?: UsageProvider[];
     machineIds?: string[];
@@ -25,7 +25,7 @@ export interface UsageQueryParams {
 
 export interface UsageResponse {
     usage: UsageDataPoint[];
-    groupBy?: 'hour' | 'day';
+    groupBy?: UsageGroupBy;
     totalReports?: number;
     source?: 'buckets' | 'legacy';
 }

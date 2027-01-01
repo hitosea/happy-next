@@ -2768,6 +2768,14 @@ export const it: TranslationStructure = {
         providerNoData: 'Nessun dato disponibile per questo provider',
         nonCacheTokens: 'Token non in cache',
         cacheHitRate: 'Percentuale cache hit',
+        short7Days: '7G',
+        short30Days: '30G',
+        byMonth: 'Mese',
+        byYear: 'Anno',
+        thisMonth: 'Questo mese',
+        lastMonth: 'Mese scorso',
+        thisYear: 'Quest\'anno',
+        lastYear: 'Anno scorso',
     },
 
     accountQuota: {

@@ -2769,6 +2769,14 @@ export const ca: TranslationStructure = {
         providerNoData: 'Encara no hi ha dades per a aquest proveïdor',
         nonCacheTokens: 'Tokens sense memòria cau',
         cacheHitRate: 'Taxa d\'encerts de cau',
+        short7Days: '7D',
+        short30Days: '30D',
+        byMonth: 'Mes',
+        byYear: 'Any',
+        thisMonth: 'Aquest mes',
+        lastMonth: 'Mes passat',
+        thisYear: 'Aquest any',
+        lastYear: 'Any passat',
     },
 
     accountQuota: {

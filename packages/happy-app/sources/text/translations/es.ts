@@ -2769,6 +2769,14 @@ export const es: TranslationStructure = {
         providerNoData: 'Aún no hay datos para este proveedor',
         nonCacheTokens: 'Tokens sin caché',
         cacheHitRate: 'Tasa de aciertos de caché',
+        short7Days: '7D',
+        short30Days: '30D',
+        byMonth: 'Mes',
+        byYear: 'Año',
+        thisMonth: 'Este mes',
+        lastMonth: 'Mes pasado',
+        thisYear: 'Este año',
+        lastYear: 'Año pasado',
     },
 
     accountQuota: {

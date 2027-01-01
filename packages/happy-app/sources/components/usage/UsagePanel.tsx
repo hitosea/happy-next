@@ -7,8 +7,17 @@ import { useAuth } from '@/auth/AuthContext';
 import { ItemGroup } from '@/components/ItemGroup';
 import { UsageChart } from './UsageChart';
 import { UsageBar } from './UsageBar';
-import { UsageDayNavigator } from './UsageDayNavigator';
-import { clampUsageDay, startOfLocalDay, type UsageTimePeriod } from './usageDateUtils';
+import { UsagePeriodNavigator } from './UsagePeriodNavigator';
+import {
+    clampUsageDay,
+    clampUsageMonth,
+    parseUsageDayTimestamp,
+    parseUsageMonthTimestamp,
+    startOfLocalDay,
+    startOfLocalMonth,
+    startOfLocalYear,
+    type UsageTimePeriod,
+} from './usageDateUtils';
 import {
     buildUsageCacheKey,
     getCachedUsage,
@@ -45,21 +54,22 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         paddingHorizontal: 16,
         paddingTop: 16,
-        gap: 8,
+        gap: 6,
     },
     periodButton: {
         flex: 1,
         paddingVertical: 8,
-        paddingHorizontal: 12,
+        paddingHorizontal: 6,
         borderRadius: 8,
         backgroundColor: theme.colors.surface,
         alignItems: 'center',
+        justifyContent: 'center',
     },
     periodButtonActive: {
         backgroundColor: '#007AFF',
     },
     periodText: {
-        fontSize: 14,
+        fontSize: 13,
         color: theme.colors.text,
         fontWeight: '500',
     },
@@ -186,16 +196,25 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     const auth = useAuth();
     const [period, setPeriod] = useState<TimePeriod>('7days');
     const [selectedDate, setSelectedDate] = useState<Date>(() => startOfLocalDay(new Date()));
+    const [selectedMonth, setSelectedMonth] = useState<Date>(() => startOfLocalMonth(new Date()));
+    const [selectedYear, setSelectedYear] = useState<Date>(() => startOfLocalYear(new Date()));
     const [provider, setProvider] = useState<ProviderFilter>('all');
     const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
 
-    const activeDayTimestamp = period === 'today' ? selectedDate.getTime() : 0;
+    const activePeriodTimestamp =
+        period === 'today'
+            ? selectedDate.getTime()
+            : period === 'month'
+              ? selectedMonth.getTime()
+              : period === 'year'
+                ? selectedYear.getTime()
+                : 0;
     const ownerToken = auth.credentials?.token;
     const cacheKey = buildUsageCacheKey({
         sessionId,
         provider,
         period,
-        activeDayTimestamp,
+        activePeriodTimestamp,
     });
 
     const [loadedResult, setLoadedResult] = useState<{
@@ -222,7 +241,10 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
 
         try {
             const providers: UsageProvider[] | undefined = provider === 'all' ? undefined : [provider];
-            const queryDate = period === 'today' ? new Date(activeDayTimestamp) : undefined;
+            const queryDate =
+                period === 'today' || period === 'month' || period === 'year'
+                    ? new Date(activePeriodTimestamp)
+                    : undefined;
             const response = await getUsageForPeriod(auth.credentials, period, sessionId, providers, queryDate);
             const points = response.usage || [];
             const computedTotals = calculateTotals(points);
@@ -241,7 +263,7 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                 setErrorState({ key: cacheKey, message });
             }
         }
-    }, [auth.credentials, cacheKey, period, activeDayTimestamp, provider, sessionId]);
+    }, [auth.credentials, cacheKey, period, activePeriodTimestamp, provider, sessionId]);
 
     const fetchUsageRef = useRef(fetchUsage);
     fetchUsageRef.current = fetchUsage;
@@ -312,9 +334,11 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     };
 
     const periodLabels: Record<TimePeriod, string> = {
-        'today': t('usage.today'),
-        '7days': t('usage.last7Days'),
-        '30days': t('usage.last30Days')
+        today: t('usage.today'),
+        '7days': t('usage.short7Days'),
+        '30days': t('usage.short30Days'),
+        month: t('usage.byMonth'),
+        year: t('usage.byYear'),
     };
 
     const TOKEN_TYPE_LABELS: Record<string, string> = {
@@ -354,16 +378,28 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
     const totalInputSide = uncachedInput + cacheCreation + cacheRead;
     const cacheHitPercent = totalInputSide > 0 ? Math.round((cacheRead / totalInputSide) * 100) : null;
 
-    const handleSelectPeriod = useCallback((nextPeriod: TimePeriod) => {
-        if (nextPeriod === 'today') {
-            setSelectedDate(startOfLocalDay(new Date()));
-        }
-        setPeriod(nextPeriod);
-    }, []);
+    const handleSelectPeriod = useCallback(
+        (nextPeriod: TimePeriod) => {
+            if (nextPeriod === 'today') {
+                setSelectedDate(startOfLocalDay(new Date()));
+            } else if (nextPeriod === 'month' && period === 'month') {
+                setSelectedMonth(startOfLocalMonth(new Date()));
+            } else if (nextPeriod === 'year' && period === 'year') {
+                setSelectedYear(startOfLocalYear(new Date()));
+            }
+            setPeriod(nextPeriod);
+        },
+        [period],
+    );
 
     const handleDayBarPress = useCallback((point: UsageDataPoint) => {
-        setSelectedDate(clampUsageDay(new Date(point.timestamp * 1000)));
+        setSelectedDate(clampUsageDay(parseUsageDayTimestamp(point.timestamp)));
         setPeriod('today');
+    }, []);
+
+    const handleMonthBarPress = useCallback((point: UsageDataPoint) => {
+        setSelectedMonth(clampUsageMonth(parseUsageMonthTimestamp(point.timestamp)));
+        setPeriod('month');
     }, []);
 
     const activeError = errorState && errorState.key === cacheKey ? errorState.message : null;
@@ -374,13 +410,16 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
         <View style={styles.container}>
             {/* Period Selector - always visible */}
             <View style={styles.periodSelector}>
-                {(['today', '7days', '30days'] as TimePeriod[]).map((p) => (
+                {(['today', '7days', '30days', 'month', 'year'] as TimePeriod[]).map((p) => (
                     <Pressable
                         key={p}
                         style={[styles.periodButton, period === p && styles.periodButtonActive]}
                         onPress={() => handleSelectPeriod(p)}
                     >
-                        <Text style={[styles.periodText, period === p && styles.periodTextActive]}>
+                        <Text
+                            style={[styles.periodText, period === p && styles.periodTextActive]}
+                            numberOfLines={1}
+                        >
                             {periodLabels[p]}
                         </Text>
                     </Pressable>
@@ -408,11 +447,26 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                 ))}
             </ScrollView>
 
-            {/* Day Navigator - always visible in single-day view so empty days stay navigable */}
+            {/* Period Navigator - always visible in day/month/year views so empty periods stay navigable */}
             {period === 'today' && (
-                <UsageDayNavigator
+                <UsagePeriodNavigator
+                    mode="day"
                     date={selectedDate}
                     onChange={setSelectedDate}
+                />
+            )}
+            {period === 'month' && (
+                <UsagePeriodNavigator
+                    mode="month"
+                    date={selectedMonth}
+                    onChange={setSelectedMonth}
+                />
+            )}
+            {period === 'year' && (
+                <UsagePeriodNavigator
+                    mode="year"
+                    date={selectedYear}
+                    onChange={setSelectedYear}
                 />
             )}
 
@@ -465,8 +519,14 @@ export const UsagePanel: React.FC<UsagePanelProps> = ({
                     <UsageChart
                         data={usageData}
                         height={180}
-                        groupBy={period === 'today' ? 'hour' : 'day'}
-                        onBarPress={period === 'today' ? undefined : handleDayBarPress}
+                        groupBy={period === 'today' ? 'hour' : period === 'year' ? 'month' : 'day'}
+                        onBarPress={
+                            period === 'today'
+                                ? undefined
+                                : period === 'year'
+                                  ? handleMonthBarPress
+                                  : handleDayBarPress
+                        }
                     />
                 </View>
             )}

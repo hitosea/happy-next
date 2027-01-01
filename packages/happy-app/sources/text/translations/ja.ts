@@ -2768,6 +2768,14 @@ export const ja: TranslationStructure = {
         providerNoData: 'このプロバイダーのデータはまだありません',
         nonCacheTokens: '非キャッシュトークン',
         cacheHitRate: 'キャッシュヒット率',
+        short7Days: '7日',
+        short30Days: '30日',
+        byMonth: '月別',
+        byYear: '年別',
+        thisMonth: '今月',
+        lastMonth: '先月',
+        thisYear: '今年',
+        lastYear: '昨年',
     },
 
     accountQuota: {

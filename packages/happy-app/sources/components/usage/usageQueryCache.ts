@@ -15,7 +15,7 @@ export interface UsageCacheKeyParams {
     sessionId?: string;
     provider: string;
     period: UsageTimePeriod;
-    activeDayTimestamp: number;
+    activePeriodTimestamp: number;
     now?: Date;
 }
 
@@ -28,11 +28,14 @@ export function buildUsageCacheKey({
     sessionId,
     provider,
     period,
-    activeDayTimestamp,
+    activePeriodTimestamp,
     now = new Date(),
 }: UsageCacheKeyParams): string {
     const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-    const rangeKey = period === 'today' ? String(activeDayTimestamp) : todayKey;
+    const rangeKey =
+        period === 'today' || period === 'month' || period === 'year'
+            ? String(activePeriodTimestamp)
+            : todayKey;
     return `${sessionId ?? ''}|${provider}|${period}|${rangeKey}`;
 }
 

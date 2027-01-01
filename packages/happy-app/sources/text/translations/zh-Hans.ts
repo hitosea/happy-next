@@ -2768,6 +2768,14 @@ export const zhHans: TranslationStructure = {
         providerNoData: '该服务暂无数据',
         nonCacheTokens: '非缓存 Token',
         cacheHitRate: '缓存命中率',
+        short7Days: '7 天',
+        short30Days: '30 天',
+        byMonth: '按月',
+        byYear: '按年',
+        thisMonth: '本月',
+        lastMonth: '上月',
+        thisYear: '今年',
+        lastYear: '去年',
     },
 
     accountQuota: {

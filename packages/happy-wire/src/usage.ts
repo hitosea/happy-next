@@ -64,11 +64,15 @@ export const UsageSyncResponseSchema = z.object({
 });
 export type UsageSyncResponse = z.infer<typeof UsageSyncResponseSchema>;
 
+export const USAGE_GROUP_BY = ['hour', 'day', 'month'] as const;
+export const UsageGroupBySchema = z.enum(USAGE_GROUP_BY);
+export type UsageGroupBy = z.infer<typeof UsageGroupBySchema>;
+
 export const UsageQueryRequestSchema = z.object({
     sessionId: z.string().nullish(),
     startTime: z.number().int().positive().nullish(),
     endTime: z.number().int().positive().nullish(),
-    groupBy: z.enum(['hour', 'day']).nullish(),
+    groupBy: UsageGroupBySchema.nullish(),
     keys: z.array(z.string()).nullish(),
     providers: z.array(UsageProviderSchema).nullish(),
     machineIds: z.array(z.string().min(1)).nullish(),

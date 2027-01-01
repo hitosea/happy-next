@@ -1,3 +1,5 @@
+import type { UsageGroupBy } from 'happy-wire';
+
 export interface UsageBucketRow {
     bucketStart: Date;
     data: PrismaJson.UsageReportData;
@@ -14,16 +16,30 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 /**
- * Computes the Unix timestamp (seconds) of the start of the local hour or local day containing
- * `bucketStartMs`, given an east-positive `timezoneOffsetMinutes` (e.g. UTC+8 = 480, UTC-5 = -300).
+ * Computes the Unix timestamp (seconds) of the start of the local hour, local day, or local
+ * calendar month containing `bucketStartMs`, given an east-positive `timezoneOffsetMinutes`
+ * (e.g. UTC+8 = 480, UTC-5 = -300).
  */
 export function computeLocalBucketTimestampSeconds(
     bucketStartMs: number,
-    groupBy: 'hour' | 'day',
+    groupBy: UsageGroupBy,
     timezoneOffsetMinutes: number = 0,
 ): number {
     const offsetMs = timezoneOffsetMinutes * 60_000;
     const localMs = bucketStartMs + offsetMs;
+    if (groupBy === 'month') {
+        const localDate = new Date(localMs);
+        const alignedLocalMs = Date.UTC(
+            localDate.getUTCFullYear(),
+            localDate.getUTCMonth(),
+            1,
+            0,
+            0,
+            0,
+            0,
+        );
+        return Math.floor((alignedLocalMs - offsetMs) / 1000);
+    }
     const unitMs = groupBy === 'hour' ? HOUR_MS : DAY_MS;
     const alignedLocalMs = Math.floor(localMs / unitMs) * unitMs;
     return Math.floor((alignedLocalMs - offsetMs) / 1000);
@@ -31,11 +47,11 @@ export function computeLocalBucketTimestampSeconds(
 
 /**
  * Aggregates hourly `UsageBucket` rows (across all machines and selected providers) into sorted
- * local-day or local-hour time-series points.
+ * local-month, local-day, or local-hour time-series points.
  */
 export function aggregateUsageBucketRows(
     rows: readonly UsageBucketRow[],
-    groupBy: 'hour' | 'day',
+    groupBy: UsageGroupBy,
     timezoneOffsetMinutes: number = 0,
 ): AggregatedUsagePoint[] {
     const aggregated = new Map<number, AggregatedUsagePoint>();
