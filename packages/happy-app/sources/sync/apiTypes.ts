@@ -78,6 +78,7 @@ export const ApiSendOrQueueResponseSchema = z.discriminatedUnion('mode', [
     z.object({
         mode: z.literal('queued'),
         pending: ApiPendingMessageSchema,
+        dispatched: z.boolean().optional(),
     }),
     z.object({
         mode: z.literal('scheduled'),

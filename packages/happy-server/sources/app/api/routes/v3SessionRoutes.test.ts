@@ -1489,6 +1489,7 @@ describe("v3SessionRoutes", () => {
             const resumeResponse = await resumeRequest;
 
             expect(resumeResponse.statusCode).toBe(200);
+            expect(resumeResponse.json().dispatched).toBe(true);
             expect(state.pendingMessages).toHaveLength(0);
             expect(state.messages).toHaveLength(1);
             expect(state.messages[0].localId).toBe("paused-a");

@@ -735,7 +735,7 @@ export function v3SessionRoutes(app: Fastify) {
                 await emitPendingUpsert(ownerId, sessionId, pendingMessage);
             }
 
-            await dispatchNextPendingIfPossible({
+            const dispatchResult = await dispatchNextPendingIfPossible({
                 ownerId,
                 sessionId,
                 delayMs: 0,
@@ -743,6 +743,7 @@ export function v3SessionRoutes(app: Fastify) {
 
             return reply.send({
                 mode,
+                dispatched: dispatchResult.pendingId === pendingMessage.id,
                 pending: toPendingResponseMessage(pendingMessage),
             });
         }
@@ -867,15 +868,18 @@ export function v3SessionRoutes(app: Fastify) {
         // Dispatch is otherwise only triggered by turn end or a new send. If the
         // session is already idle when a message is resumed, nothing would ever
         // pick it up, so kick the dispatcher here (no-op while the session is busy).
+        let dispatched = false;
         if (!pending.pausedAt) {
-            await dispatchNextPendingIfPossible({
+            const dispatchResult = await dispatchNextPendingIfPossible({
                 ownerId,
                 sessionId,
                 delayMs: 0,
             });
+            dispatched = dispatchResult.pendingId === pending.id;
         }
 
         return reply.send({
+            dispatched,
             message: toPendingResponseMessage(pending),
         });
     });

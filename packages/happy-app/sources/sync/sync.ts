@@ -128,6 +128,7 @@ import type { SessionEncryption } from './encryption/sessionEncryption';
 import { getFriendsList, getUserProfile } from './apiFriends';
 import { fetchFeed, markAllNoticesRead as apiMarkAllNoticesRead } from './apiFeed';
 import { isUnreadNotice } from '@/utils/inboxFeed';
+import { PendingDeletionTracker } from './pendingQueue';
 import { FeedItem } from './feedTypes';
 import { UserProfile } from './friendTypes';
 import {
@@ -374,6 +375,7 @@ class Sync {
     private messagesFetchGeneration = new Map<string, number>();
     private pendingMessagesSync = new Map<string, InvalidateSync>();
     private pendingMessagesFetchedAt = new Map<string, number>();
+    private pendingDeletionTracker = new PendingDeletionTracker();
     private lastSessionsFetchedAt = 0;
     private lastSessionModeConfigFetchedAt = 0;
     private lastOrchestratorActivityBatchFetchedAt = 0;
@@ -895,6 +897,7 @@ class Sync {
         this.lastOrchestratorActivityBatchFetchedAt = 0;
         this.orchestratorActivityFetchedAt.clear();
         this.pendingMessagesFetchedAt.clear();
+        this.pendingDeletionTracker.clear();
         this.lastThinkingSignalAt.clear();
         this.messageSyncGeneration.clear();
         this.sessionsBootstrapMachine.reset();
@@ -1049,6 +1052,7 @@ class Sync {
         this.lastOrchestratorActivityBatchFetchedAt = 0;
         this.orchestratorActivityFetchedAt.clear();
         this.pendingMessagesFetchedAt.clear();
+        this.pendingDeletionTracker.clear();
         await messageRepository.clearAll();
     }
 
@@ -1490,6 +1494,18 @@ class Sync {
         };
     }
 
+    private removePendingMessageFromStore(sessionId: string, pendingId: string): void {
+        this.pendingDeletionTracker.markDeleted(sessionId, pendingId);
+        storage.getState().removePendingMessage(sessionId, pendingId);
+    }
+
+    private upsertPendingMessageIfNotDeleted(sessionId: string, pending: PendingMessage, deleteSeqBefore: number): void {
+        if (this.pendingDeletionTracker.wasDeletedSince(sessionId, pending.id, deleteSeqBefore)) {
+            return;
+        }
+        storage.getState().upsertPendingMessage(sessionId, pending);
+    }
+
     fetchPendingMessages = async (sessionId: string) => {
         if (!this.credentials) {
             return;
@@ -1499,6 +1515,7 @@ class Sync {
             throw new Error(`Session encryption not ready for ${sessionId}`);
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         const API_ENDPOINT = getServerUrl();
         const response = await fetch(
             `${API_ENDPOINT}/v3/sessions/${sessionId}/pending-messages`,
@@ -1526,7 +1543,11 @@ class Sync {
         const data = ApiPendingMessagesResponseSchema.parse(await response.json());
         const decrypted = await Promise.all(data.messages.map((pending) => this.decryptPendingMessage(sessionId, pending)));
         this.pendingMessagesFetchedAt.set(sessionId, Date.now());
-        storage.getState().applyPendingMessages(sessionId, decrypted.filter((item): item is PendingMessage => item !== null));
+        const visible = decrypted.filter(
+            (item): item is PendingMessage =>
+                item !== null && !this.pendingDeletionTracker.wasDeletedSince(sessionId, item.id, deleteSeqBefore),
+        );
+        storage.getState().applyPendingMessages(sessionId, visible);
     }
 
     private fetchScheduledSessions = async () => {
@@ -1556,6 +1577,7 @@ class Sync {
             return false;
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             const response = await fetch(
@@ -1571,7 +1593,7 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                     return true;
                 }
                 return false;
@@ -1585,7 +1607,7 @@ class Sync {
 
             const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
             if (decrypted) {
-                storage.getState().upsertPendingMessage(sessionId, decrypted);
+                this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
             }
             return true;
         } catch (error) {
@@ -1600,6 +1622,7 @@ class Sync {
             return false;
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             const response = await fetch(
@@ -1615,13 +1638,17 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                     return true;
                 }
                 return false;
             }
 
             const body = await response.json();
+            if (body?.dispatched === true) {
+                this.removePendingMessageFromStore(sessionId, pendingId);
+                return true;
+            }
             const pending = ApiPendingMessageSchema.safeParse(body?.message);
             if (!pending.success) {
                 return false;
@@ -1629,7 +1656,7 @@ class Sync {
 
             const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
             if (decrypted) {
-                storage.getState().upsertPendingMessage(sessionId, decrypted);
+                this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
             }
             return true;
         } catch (error) {
@@ -1670,6 +1697,7 @@ class Sync {
                 : raw.meta,
         };
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const encryptedRawRecord = await encryption.encryptRawRecord(nextContent);
             const API_ENDPOINT = getServerUrl();
@@ -1687,7 +1715,7 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                 }
                 return false;
             }
@@ -1700,7 +1728,7 @@ class Sync {
 
             const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
             if (decrypted) {
-                storage.getState().upsertPendingMessage(sessionId, decrypted);
+                this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
             }
             return true;
         } catch (error) {
@@ -1716,6 +1744,7 @@ class Sync {
             return { success: false, dispatched: false };
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             const response = await fetch(
@@ -1731,14 +1760,14 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                 }
                 return { success: false, dispatched: false };
             }
 
             const body = await response.json();
             if (body?.dispatched === true) {
-                storage.getState().removePendingMessage(sessionId, pendingId);
+                this.removePendingMessageFromStore(sessionId, pendingId);
                 return { success: true, dispatched: true };
             }
 
@@ -1746,7 +1775,7 @@ class Sync {
             if (pending.success) {
                 const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
                 if (decrypted) {
-                    storage.getState().upsertPendingMessage(sessionId, decrypted);
+                    this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
                 }
             }
             return { success: true, dispatched: false };
@@ -1761,6 +1790,7 @@ class Sync {
             return false;
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             const response = await fetch(
@@ -1777,7 +1807,7 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                 }
                 return false;
             }
@@ -1790,7 +1820,7 @@ class Sync {
 
             const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
             if (decrypted) {
-                storage.getState().upsertPendingMessage(sessionId, decrypted);
+                this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
             }
             return true;
         } catch (error) {
@@ -1805,6 +1835,7 @@ class Sync {
             return false;
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             const response = await fetch(
@@ -1819,7 +1850,7 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                 }
                 return false;
             }
@@ -1829,7 +1860,7 @@ class Sync {
             if (pending.success) {
                 const decrypted = await this.decryptPendingMessage(sessionId, pending.data);
                 if (decrypted) {
-                    storage.getState().upsertPendingMessage(sessionId, decrypted);
+                    this.upsertPendingMessageIfNotDeleted(sessionId, decrypted, deleteSeqBefore);
                 }
             }
             return true;
@@ -1858,13 +1889,13 @@ class Sync {
 
             if (!response.ok) {
                 if (response.status === 404) {
-                    storage.getState().removePendingMessage(sessionId, pendingId);
+                    this.removePendingMessageFromStore(sessionId, pendingId);
                     return true;
                 }
                 return false;
             }
 
-            storage.getState().removePendingMessage(sessionId, pendingId);
+            this.removePendingMessageFromStore(sessionId, pendingId);
             return true;
         } catch (error) {
             return false;
@@ -2157,6 +2188,7 @@ class Sync {
             this.pendingSendCallbacks.set(localId, onBeforeApply);
         }
 
+        const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
         try {
             const API_ENDPOINT = getServerUrl();
             let response: Response;
@@ -2214,9 +2246,14 @@ class Sync {
                     pending();
                 }
 
+                if (responseData.mode === 'queued' && responseData.dispatched === true) {
+                    this.removePendingMessageFromStore(sessionId, responseData.pending.id);
+                    return { success: true, mode: 'queued', localId, pendingId: responseData.pending.id };
+                }
+
                 const decryptedPending = await this.decryptPendingMessage(sessionId, responseData.pending);
                 if (decryptedPending) {
-                    storage.getState().upsertPendingMessage(sessionId, decryptedPending);
+                    this.upsertPendingMessageIfNotDeleted(sessionId, decryptedPending, deleteSeqBefore);
                 }
                 if (responseData.mode === 'scheduled') {
                     return {
@@ -7526,10 +7563,11 @@ class Sync {
         }
 
         if (updateData.type === 'pending-message-upsert') {
+            const deleteSeqBefore = this.pendingDeletionTracker.currentSeq();
             void (async () => {
                 const pending = await this.decryptPendingMessage(updateData.sid, updateData.pending);
                 if (pending) {
-                    storage.getState().upsertPendingMessage(updateData.sid, pending);
+                    this.upsertPendingMessageIfNotDeleted(updateData.sid, pending, deleteSeqBefore);
                 } else {
                     this.invalidatePendingMessagesSync(updateData.sid);
                 }
@@ -7537,7 +7575,7 @@ class Sync {
         }
 
         if (updateData.type === 'pending-message-delete') {
-            storage.getState().removePendingMessage(updateData.sid, updateData.pendingId);
+            this.removePendingMessageFromStore(updateData.sid, updateData.pendingId);
         }
 
         // Any queue change can add or clear a schedule; the summary is one cheap query.

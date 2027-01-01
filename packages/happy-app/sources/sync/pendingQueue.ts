@@ -48,3 +48,44 @@ export function upsertPendingMessageInQueue(queue: PendingMessage[], pending: Pe
 export function removePendingMessageFromQueue(queue: PendingMessage[], pendingId: string): PendingMessage[] {
     return queue.filter((item) => item.id !== pendingId);
 }
+
+/**
+ * Tracks monotonic deletion sequence numbers per `(sessionId, pendingId)` so stale async upserts
+ * (from an in-flight HTTP response like `/pause` or an async-decrypted `pending-message-upsert`
+ * socket event) cannot resurrect a pending message that was already deleted by a
+ * `pending-message-delete` event or explicit removal.
+ */
+export class PendingDeletionTracker {
+    private static readonly MAX_ENTRIES = 256;
+    private seq = 0;
+    private deletedSeqByKey = new Map<string, number>();
+
+    private static key(sessionId: string, pendingId: string): string {
+        return `${sessionId}:${pendingId}`;
+    }
+
+    currentSeq(): number {
+        return this.seq;
+    }
+
+    markDeleted(sessionId: string, pendingId: string): void {
+        const key = PendingDeletionTracker.key(sessionId, pendingId);
+        this.deletedSeqByKey.delete(key);
+        this.deletedSeqByKey.set(key, ++this.seq);
+        if (this.deletedSeqByKey.size > PendingDeletionTracker.MAX_ENTRIES) {
+            const oldestKey = this.deletedSeqByKey.keys().next().value;
+            if (oldestKey !== undefined) {
+                this.deletedSeqByKey.delete(oldestKey);
+            }
+        }
+    }
+
+    wasDeletedSince(sessionId: string, pendingId: string, watermarkSeq: number): boolean {
+        const deletedSeq = this.deletedSeqByKey.get(PendingDeletionTracker.key(sessionId, pendingId));
+        return deletedSeq !== undefined && deletedSeq > watermarkSeq;
+    }
+
+    clear(): void {
+        this.deletedSeqByKey.clear();
+    }
+}

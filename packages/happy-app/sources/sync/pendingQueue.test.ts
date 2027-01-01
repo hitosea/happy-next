@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PendingMessage } from './storageTypes';
 import {
+  PendingDeletionTracker,
   removePendingMessageFromQueue,
   sortPendingQueue,
   upsertPendingMessageInQueue,
@@ -99,5 +100,27 @@ describe('pendingQueue', () => {
     ]);
 
     expect(queue.map((item) => item.id)).toEqual(['ready', 'soon', 'later', 'draft', 'pausedScheduled']);
+  });
+
+  it('PendingDeletionTracker blocks stale async upserts after a concurrent delete', () => {
+    const tracker = new PendingDeletionTracker();
+    const seqBeforePause = tracker.currentSeq();
+    const seqBeforeSocketUpsert = tracker.currentSeq();
+
+    // Server dispatches immediately and emits pending-message-delete before HTTP/decrypt completes.
+    tracker.markDeleted('s1', 'p1');
+
+    expect(tracker.wasDeletedSince('s1', 'p1', seqBeforePause)).toBe(true);
+    expect(tracker.wasDeletedSince('s1', 'p1', seqBeforeSocketUpsert)).toBe(true);
+    // Unrelated pending message or session is unaffected.
+    expect(tracker.wasDeletedSince('s1', 'p2', seqBeforePause)).toBe(false);
+    expect(tracker.wasDeletedSince('s2', 'p1', seqBeforePause)).toBe(false);
+
+    // An operation started strictly after the deletion is not marked stale.
+    const seqAfterDelete = tracker.currentSeq();
+    expect(tracker.wasDeletedSince('s1', 'p1', seqAfterDelete)).toBe(false);
+
+    tracker.clear();
+    expect(tracker.wasDeletedSince('s1', 'p1', seqBeforePause)).toBe(false);
   });
 });
