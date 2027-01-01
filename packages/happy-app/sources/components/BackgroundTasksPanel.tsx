@@ -4,6 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as React from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
+    cancelAnimation,
     Easing,
     interpolate,
     useAnimatedStyle,
@@ -50,7 +51,7 @@ export type BackgroundTasksDropdownProps = {
     onCancelTask?: (runId: string) => Promise<void> | void;
 };
 
-const RADIUS = 16;
+const RADIUS = 20;
 const ANIM_MS = 200;
 
 function formatElapsed(ms: number): string {
@@ -70,11 +71,13 @@ const PulsingIndicator: React.FC<{ color: string }> = React.memo(({ color }) => 
     const pulse = useSharedValue(0);
 
     React.useEffect(() => {
+        pulse.value = 0;
         pulse.value = withRepeat(
             withTiming(1, { duration: 1600, easing: Easing.out(Easing.cubic) }),
             -1,
             false,
         );
+        return () => cancelAnimation(pulse);
     }, [pulse]);
 
     const ringStyle = useAnimatedStyle(() => ({
@@ -264,6 +267,8 @@ export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = R
     const [detailRunId, setDetailRunId] = React.useState<string | null>(null);
 
     const open = visible && tasks.length > 0;
+    const useLiquidGlass = glass && liquidGlassAvailable;
+    const useGlass = useLiquidGlass || (glass && Platform.OS === 'web');
 
     React.useEffect(() => {
         if (!open && !detailRunId) return;
@@ -278,6 +283,7 @@ export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = R
         }
     }, [open]);
 
+    const listMaxHeight = Math.min(300, screenHeight * 0.4);
     const progress = useSharedValue(0);
     React.useEffect(() => {
         progress.value = withTiming(open ? 1 : 0, {
@@ -311,8 +317,78 @@ export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = R
     }
 
     const surfaceColor = theme.colors.surfaceHigh ?? theme.colors.input.background;
-    const useGlass = glass && (liquidGlassAvailable || Platform.OS === 'web');
-    const glassTint = theme.dark ? 'rgba(28, 28, 32, 0.72)' : 'rgba(255, 255, 255, 0.78)';
+    const taskRows = open ? tasks.map((task, index) => {
+        const isConfirming = confirmCancelId === task.runId;
+        const isCancelling = cancellingId === task.runId;
+        const multiMachine = task.machines.length > 1;
+        const doneCount = task.machines.filter((m) => m.status === 'completed').length;
+        const machineNames = task.machines
+            .map((m) => (m.status === 'completed' ? `✓ ${m.name}` : m.name))
+            .join(' · ');
+
+        return (
+            <View key={task.runId} style={[styles.row, index > 0 && styles.rowDivider]}>
+                <View style={styles.kindIcon}>
+                    <Ionicons
+                        name={task.kind === 'transfer' ? 'swap-horizontal-outline' : 'terminal-outline'}
+                        size={15}
+                        color={theme.colors.textSecondary}
+                    />
+                </View>
+                <Pressable
+                    style={styles.rowBody}
+                    onPress={() => {
+                        hapticsLight();
+                        setDetailRunId(task.runId);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('backgroundTasks.viewDetail', { title: task.title })}
+                >
+                    <View style={styles.rowTitleLine}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>{task.title}</Text>
+                        {multiMachine ? (
+                            <View style={styles.progressTag}>
+                                <Text style={styles.progressTagText}>
+                                    {t('backgroundTasks.machinesProgress', { done: doneCount, total: task.machines.length })}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </View>
+                    <Text style={styles.rowSubtitle} numberOfLines={1}>
+                        {machineNames} · {formatElapsed(now - task.startedAt)}
+                    </Text>
+                </Pressable>
+                {onCancelTask ? (
+                    <Pressable
+                        style={[
+                            styles.cancelBtn,
+                            isConfirming && styles.cancelBtnConfirm,
+                            isCancelling && styles.disabledBtn,
+                        ]}
+                        disabled={isCancelling}
+                        onPress={() => {
+                            hapticsLight();
+                            if (isConfirming) {
+                                void handleCancel(task.runId);
+                            } else {
+                                setConfirmCancelId(task.runId);
+                            }
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={isConfirming ? t('backgroundTasks.confirmCancel') : t('backgroundTasks.cancelTask')}
+                    >
+                        {isCancelling ? (
+                            <ActivityIndicator size="small" color={isConfirming ? '#FFFFFF' : theme.colors.warningCritical} />
+                        ) : (
+                            <Text style={[styles.cancelBtnText, isConfirming && styles.cancelBtnTextConfirm]}>
+                                {isConfirming ? t('backgroundTasks.confirmCancel') : t('common.cancel')}
+                            </Text>
+                        )}
+                    </Pressable>
+                ) : null}
+            </View>
+        );
+    }) : null;
 
     return (
         <>
@@ -336,124 +412,53 @@ export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = R
                             },
                         ]}
                     >
-                        <View style={styles.innerContainer}>
-                            <Animated.View
-                                style={[
-                                    styles.cardShell,
-                                    Platform.OS === 'web' && styles.cardWebShadow,
-                                    !useGlass && styles.cardSolidBorder,
-                                    cardAnimatedStyle,
-                                ]}
-                            >
+                        <View pointerEvents="box-none" style={styles.innerContainer}>
+                            <Animated.View style={cardAnimatedStyle}>
                                 <GlassSurface
                                     glass={useGlass}
                                     color={surfaceColor}
-                                    tint={glassTint}
-                                    pointerEvents="none"
-                                    style={styles.cardSurface}
-                                />
-                                <Animated.View style={contentOpacityStyle}>
-
-                                <Pressable
-                                    style={styles.cardHeader}
-                                    onPress={() => {
-                                        hapticsLight();
-                                        onClose();
-                                    }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('backgroundTasks.collapse')}
+                                    style={[
+                                        styles.cardShell,
+                                        useLiquidGlass && styles.cardGlass,
+                                        Platform.OS === 'web' && styles.cardWeb,
+                                        !useGlass && styles.cardSolid,
+                                    ]}
                                 >
-                                    <PulsingIndicator color={theme.colors.success} />
-                                    <View style={styles.cardHeaderText}>
-                                        <Text style={styles.cardTitle}>
-                                            {tasks.length === 1
-                                                ? t('backgroundTasks.runningSingle')
-                                                : t('backgroundTasks.runningMultiple', { count: tasks.length })}
-                                        </Text>
-                                    </View>
-                                    <Ionicons name="chevron-up" size={16} color={theme.colors.textSecondary} />
-                                </Pressable>
-
-                                <ScrollView
-                                    style={{ maxHeight: Math.min(300, screenHeight * 0.4) }}
-                                    contentContainerStyle={styles.listContent}
-                                    keyboardShouldPersistTaps="handled"
-                                    showsVerticalScrollIndicator
-                                >
-                                    {tasks.map((task, index) => {
-                                        const isConfirming = confirmCancelId === task.runId;
-                                        const isCancelling = cancellingId === task.runId;
-                                        const multiMachine = task.machines.length > 1;
-                                        const doneCount = task.machines.filter((m) => m.status === 'completed').length;
-                                        const machineNames = task.machines
-                                            .map((m) => (m.status === 'completed' ? `✓ ${m.name}` : m.name))
-                                            .join(' · ');
-
-                                        return (
-                                            <View key={task.runId} style={[styles.row, index > 0 && styles.rowDivider]}>
-                                                <View style={styles.kindIcon}>
-                                                    <Ionicons
-                                                        name={task.kind === 'transfer' ? 'swap-horizontal-outline' : 'terminal-outline'}
-                                                        size={15}
-                                                        color={theme.colors.textSecondary}
-                                                    />
-                                                </View>
-                                                <Pressable
-                                                    style={styles.rowBody}
-                                                    onPress={() => {
-                                                        hapticsLight();
-                                                        setDetailRunId(task.runId);
-                                                    }}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={t('backgroundTasks.viewDetail', { title: task.title })}
-                                                >
-                                                    <View style={styles.rowTitleLine}>
-                                                        <Text style={styles.rowTitle} numberOfLines={1}>{task.title}</Text>
-                                                        {multiMachine ? (
-                                                            <View style={styles.progressTag}>
-                                                                <Text style={styles.progressTagText}>
-                                                                    {t('backgroundTasks.machinesProgress', { done: doneCount, total: task.machines.length })}
-                                                                </Text>
-                                                            </View>
-                                                        ) : null}
-                                                    </View>
-                                                    <Text style={styles.rowSubtitle} numberOfLines={1}>
-                                                        {machineNames} · {formatElapsed(now - task.startedAt)}
-                                                    </Text>
-                                                </Pressable>
-                                                {onCancelTask ? (
-                                                    <Pressable
-                                                        style={[
-                                                            styles.cancelBtn,
-                                                            isConfirming && styles.cancelBtnConfirm,
-                                                            isCancelling && styles.disabledBtn,
-                                                        ]}
-                                                        disabled={isCancelling}
-                                                        onPress={() => {
-                                                            hapticsLight();
-                                                            if (isConfirming) {
-                                                                void handleCancel(task.runId);
-                                                            } else {
-                                                                setConfirmCancelId(task.runId);
-                                                            }
-                                                        }}
-                                                        accessibilityRole="button"
-                                                        accessibilityLabel={isConfirming ? t('backgroundTasks.confirmCancel') : t('backgroundTasks.cancelTask')}
-                                                    >
-                                                        {isCancelling ? (
-                                                            <ActivityIndicator size="small" color={isConfirming ? '#FFFFFF' : theme.colors.warningCritical} />
-                                                        ) : (
-                                                            <Text style={[styles.cancelBtnText, isConfirming && styles.cancelBtnTextConfirm]}>
-                                                                {isConfirming ? t('backgroundTasks.confirmCancel') : t('common.cancel')}
-                                                            </Text>
-                                                        )}
-                                                    </Pressable>
-                                                ) : null}
+                                    <Animated.View style={contentOpacityStyle}>
+                                        <Pressable
+                                            style={styles.cardHeader}
+                                            onPress={() => {
+                                                hapticsLight();
+                                                onClose();
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={t('backgroundTasks.collapse')}
+                                        >
+                                            <PulsingIndicator color={theme.colors.success} />
+                                            <View style={styles.cardHeaderText}>
+                                                <Text style={styles.cardTitle}>
+                                                    {tasks.length === 1
+                                                        ? t('backgroundTasks.runningSingle')
+                                                        : t('backgroundTasks.runningMultiple', { count: tasks.length })}
+                                                </Text>
                                             </View>
-                                        );
-                                    })}
-                                </ScrollView>
-                                </Animated.View>
+                                            <Ionicons name="chevron-up" size={16} color={theme.colors.textSecondary} />
+                                        </Pressable>
+
+                                        {tasks.length <= 4 ? (
+                                            <View style={styles.listContent}>{taskRows}</View>
+                                        ) : (
+                                            <ScrollView
+                                                style={{ maxHeight: listMaxHeight }}
+                                                contentContainerStyle={styles.listContent}
+                                                keyboardShouldPersistTaps="handled"
+                                                showsVerticalScrollIndicator
+                                            >
+                                                {taskRows}
+                                            </ScrollView>
+                                        )}
+                                    </Animated.View>
+                                </GlassSurface>
                             </Animated.View>
                         </View>
                     </View>
@@ -495,28 +500,24 @@ const styles = StyleSheet.create((theme) => ({
     },
     cardShell: {
         borderRadius: RADIUS,
-        overflow: 'hidden',
         paddingBottom: 6,
+    },
+    cardGlass: {
+        backgroundColor: 'transparent',
+        overflow: 'visible',
+    },
+    cardWeb: {
+        overflow: 'hidden',
+    },
+    cardSolid: {
+        overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.colors.divider,
         shadowColor: theme.colors.shadow.color,
         shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.16,
         shadowRadius: 16,
         elevation: 8,
-    },
-    cardWebShadow: {
-        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.14)',
-    },
-    cardSolidBorder: {
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: theme.colors.divider,
-    },
-    cardSurface: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        borderRadius: RADIUS,
     },
     pulseWrap: {
         width: 18,
