@@ -99,6 +99,31 @@ describe('resolveUserMessageDisplay', () => {
                 batchTotal: null,
             },
         });
+
+        const awaitingStructured = resolveUserMessageDisplay(
+            '<subsession-callback subsession_id="sub-3" status="awaiting_approval">\n...\n</subsession-callback>',
+            'Awaiting approval for Bash: rm -rf /tmp/test',
+            {
+                sentFrom: 'cli',
+                displayText: 'Awaiting approval for Bash: rm -rf /tmp/test',
+                subsessionCallback: {
+                    subsessionId: 'sub-3',
+                    subsessionTitle: 'Cleanup job',
+                    status: 'awaiting_approval',
+                },
+            },
+        );
+        expect(awaitingStructured).toEqual({
+            text: 'Awaiting approval for Bash: rm -rf /tmp/test',
+            peerSource: null,
+            subsessionCallback: {
+                subsessionId: 'sub-3',
+                subsessionTitle: 'Cleanup job',
+                status: 'awaiting_approval',
+                batchCompleted: null,
+                batchTotal: null,
+            },
+        });
     });
 
     it('leaves regular user messages untouched', () => {

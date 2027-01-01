@@ -3172,6 +3172,7 @@ export const pl: TranslationStructure = {
         archivedToggle: ({ count }: { count: number }) => `Zarchiwizowane (${count})`,
         archivedHiddenHint: ({ count }: { count: number }) =>
             count === 1 ? 'Ukryto 1 zarchiwizowaną podsesję' : `Ukryto ${count} zarchiwizowanych podsesji`,
+        callbackAwaitingApproval: ({ name }: { name: string }) => `Podsesja oczekuje na zatwierdzenie: ${name}`,
         callbackCompleted: ({ name }: { name: string }) => `Podsesja zakończona: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Błąd podsesji: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Podsesja zatrzymana: ${name}`,

@@ -3158,6 +3158,7 @@ export const ja: TranslationStructure = {
         archivedLabel: 'アーカイブ済み',
         archivedToggle: ({ count }: { count: number }) => `アーカイブ（${count}）`,
         archivedHiddenHint: ({ count }: { count: number }) => `${count} 件のアーカイブ済みサブセッションを非表示中`,
+        callbackAwaitingApproval: ({ name }: { name: string }) => `サブセッション承認待ち：${name}`,
         callbackCompleted: ({ name }: { name: string }) => `サブセッション完了：${name}`,
         callbackFailed: ({ name }: { name: string }) => `サブセッション失敗：${name}`,
         callbackStopped: ({ name }: { name: string }) => `サブセッション停止：${name}`,

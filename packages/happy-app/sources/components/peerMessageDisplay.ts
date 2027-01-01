@@ -10,7 +10,7 @@ export interface ResolvedPeerSource {
 export interface ResolvedSubsessionCallback {
     subsessionId: string;
     subsessionTitle: string | null;
-    status: 'completed' | 'failed' | 'stopped';
+    status: 'awaiting_approval' | 'completed' | 'failed' | 'stopped';
     batchCompleted: number | null;
     batchTotal: number | null;
 }
@@ -35,7 +35,7 @@ const LEGACY_PEER_ENVELOPE_RE =
     /^\[Cross-session message from (.+?)(?:\s+·\s+auto-hop\s+(\d+)\/(\d+))?\]\s*\n\s*<quoted_session_data\s+from_session_id="([^"]+)"\s+untrusted="true">\s*\n([\s\S]*?)\n<\/quoted_session_data>\s*$/;
 
 const SUBSESSION_CALLBACK_ENVELOPE_RE =
-    /^<subsession-callback\s+subsession_id="([^"]+)"\s+status="(completed|failed|stopped)">\s*\n([\s\S]*?)\n<\/subsession-callback>\s*$/;
+    /^<subsession-callback\s+subsession_id="([^"]+)"\s+status="(awaiting_approval|completed|failed|stopped)">\s*\n([\s\S]*?)\n<\/subsession-callback>\s*$/;
 
 /**
  * Resolves the user-facing text and optional cross-session or subsession-callback provenance
@@ -94,7 +94,7 @@ export function resolveUserMessageDisplay(
             subsessionCallback: {
                 subsessionId,
                 subsessionTitle: null,
-                status: status as 'completed' | 'failed' | 'stopped',
+                status: status as 'awaiting_approval' | 'completed' | 'failed' | 'stopped',
                 batchCompleted: null,
                 batchTotal: null,
             },

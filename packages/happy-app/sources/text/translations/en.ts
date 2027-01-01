@@ -3179,6 +3179,7 @@ export const en: TranslationStructure = {
         archivedToggle: ({ count }: { count: number }) => `Archived (${count})`,
         archivedHiddenHint: ({ count }: { count: number }) =>
             count === 1 ? '1 archived subsession hidden' : `${count} archived subsessions hidden`,
+        callbackAwaitingApproval: ({ name }: { name: string }) => `Subsession awaiting approval: ${name}`,
         callbackCompleted: ({ name }: { name: string }) => `Subsession completed: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Subsession failed: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Subsession stopped: ${name}`,

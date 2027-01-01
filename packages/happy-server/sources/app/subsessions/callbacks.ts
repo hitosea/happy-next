@@ -121,6 +121,7 @@ export async function computeSubsessionBatchProgress(
             case 'archived':
                 entry.stopped += 1;
                 break;
+            case 'awaiting_approval':
             default:
                 if (sibling.active) {
                     entry.running += 1;
@@ -291,7 +292,9 @@ export async function pullSubsessionCallbacks(params: {
     // Deduplicate by subsessionId in case callbacks were somehow queued across predecessors
     const deduped = new Map<string, SubsessionCallbackItem>();
     for (const row of rows) {
-        const status: SubsessionCallbackStatus = row.status === 'failed' || row.status === 'stopped'
+        const status: SubsessionCallbackStatus = row.status === 'awaiting_approval'
+            || row.status === 'failed'
+            || row.status === 'stopped'
             ? row.status
             : 'completed';
         deduped.set(row.subsessionId, {

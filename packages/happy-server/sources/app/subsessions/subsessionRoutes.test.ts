@@ -85,6 +85,10 @@ const { state, dbMock, eventRouterMock, resetState } = vi.hoisted(() => {
                 const found = state.sessions.find((s) => matchesSessionWhere(s, args?.where));
                 return found ? { ...found, _count: { shares: 0 }, publicShare: null } : null;
             }),
+            findUnique: vi.fn(async (args: any) => {
+                const found = state.sessions.find((s) => matchesSessionWhere(s, args?.where));
+                return found ? { ...found, hibernatedMachineId: null } : null;
+            }),
             findMany: vi.fn(async (args: any) => {
                 let rows = state.sessions.filter((s) => matchesSessionWhere(s, args?.where));
                 if (args?.take) rows = rows.slice(0, args.take);
@@ -706,5 +710,112 @@ describe('first-class subsessions server routes', () => {
             },
         });
         expect(oversizedRes.statusCode).toBe(400);
+    });
+
+    it('reports, pulls, and acks awaiting_approval callbacks while keeping batch progress running until completed', async () => {
+        const root = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'root-approval', metadata: '{}' },
+        })).json().session;
+        const c1 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c1-approval', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-approval' },
+        })).json().session;
+        const c2 = (await app.inject({
+            method: 'POST',
+            url: '/v1/sessions',
+            payload: { tag: 'c2-approval', metadata: '{}', parentSessionId: root.id, subsessionBatchId: 'batch-approval' },
+        })).json().session;
+
+        const approvalAt = '2026-12-12T10:00:00.000Z';
+        const approvalReport = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${c1.id}/report`,
+            payload: {
+                status: 'awaiting_approval',
+                sealedSummary: 'sealed-approval-1',
+                endedAt: approvalAt,
+            },
+        });
+        expect(approvalReport.statusCode).toBe(200);
+        expect(approvalReport.json().data).toMatchObject({
+            subsessionId: c1.id,
+            status: 'awaiting_approval',
+            batchProgress: {
+                batchId: 'batch-approval',
+                total: 2,
+                completed: 0,
+                failed: 0,
+                stopped: 0,
+                running: 2,
+            },
+        });
+
+        const pulled = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks`,
+            payload: {},
+        });
+        expect(pulled.statusCode).toBe(200);
+        expect(pulled.json().data.callbacks).toEqual([
+            expect.objectContaining({
+                subsessionId: c1.id,
+                parentSessionId: root.id,
+                status: 'awaiting_approval',
+                sealedSummary: 'sealed-approval-1',
+                endedAt: approvalAt,
+                batchProgress: {
+                    batchId: 'batch-approval',
+                    total: 2,
+                    completed: 0,
+                    failed: 0,
+                    stopped: 0,
+                    running: 2,
+                },
+            }),
+        ]);
+
+        await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks/ack`,
+            payload: { callbacks: [{ subsessionId: c1.id, knownAt: approvalAt }] },
+        });
+
+        const completedAt = '2026-12-12T10:01:00.000Z';
+        const doneReport = await app.inject({
+            method: 'POST',
+            url: `/v1/subsessions/${c1.id}/report`,
+            payload: {
+                status: 'completed',
+                sealedSummary: 'sealed-done-1',
+                endedAt: completedAt,
+            },
+        });
+        expect(doneReport.statusCode).toBe(200);
+        expect(doneReport.json().data.batchProgress).toEqual({
+            batchId: 'batch-approval',
+            total: 2,
+            completed: 1,
+            failed: 0,
+            stopped: 0,
+            running: 1,
+        });
+
+        const pulledAfterDone = await app.inject({
+            method: 'POST',
+            url: `/v1/sessions/${root.id}/subsession-callbacks`,
+            payload: {},
+        });
+        expect(pulledAfterDone.json().data.callbacks).toEqual([
+            expect.objectContaining({
+                subsessionId: c1.id,
+                status: 'completed',
+                sealedSummary: 'sealed-done-1',
+                endedAt: completedAt,
+            }),
+        ]);
+        expect(c2.id).toBeTruthy();
     });
 });

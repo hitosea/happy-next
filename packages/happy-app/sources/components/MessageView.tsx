@@ -596,6 +596,9 @@ function UserTextBlock(props: {
     const name = subsessionCallbackSession
       ? getSessionName(subsessionCallbackSession)
       : (subsessionCallback.subsessionTitle || subsessionCallback.subsessionId.slice(0, 8));
+    if (subsessionCallback.status === 'awaiting_approval') {
+      return t('subsession.callbackAwaitingApproval', { name });
+    }
     if (subsessionCallback.status === 'failed') {
       return t('subsession.callbackFailed', { name });
     }
@@ -642,19 +645,23 @@ function UserTextBlock(props: {
         >
           <Ionicons
             name={
-              subsessionCallback.status === 'failed'
-                ? 'alert-circle-outline'
-                : subsessionCallback.status === 'stopped'
-                  ? 'stop-circle-outline'
-                  : 'checkmark-circle-outline'
+              subsessionCallback.status === 'awaiting_approval'
+                ? 'hand-left-outline'
+                : subsessionCallback.status === 'failed'
+                  ? 'alert-circle-outline'
+                  : subsessionCallback.status === 'stopped'
+                    ? 'stop-circle-outline'
+                    : 'checkmark-circle-outline'
             }
             size={13}
             color={
-              subsessionCallback.status === 'failed'
-                ? '#FF3B30'
-                : subsessionCallback.status === 'stopped'
-                  ? theme.colors.textSecondary
-                  : '#34C759'
+              subsessionCallback.status === 'awaiting_approval'
+                ? '#FF9500'
+                : subsessionCallback.status === 'failed'
+                  ? '#FF3B30'
+                  : subsessionCallback.status === 'stopped'
+                    ? theme.colors.textSecondary
+                    : '#34C759'
             }
           />
           <Text style={styles.peerSourceChipText} numberOfLines={1} ellipsizeMode="tail">

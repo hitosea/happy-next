@@ -61,5 +61,31 @@ describe('subsessions wire schemas', () => {
       },
     });
     expect(meta.subsessionCallback?.subsessionId).toBe('child-1');
+
+    const awaitingMeta = MessageMetaSchema.parse({
+      subsessionCallback: {
+        subsessionId: 'child-1',
+        subsessionTitle: 'Inspect auth module',
+        status: 'awaiting_approval',
+      },
+    });
+    expect(awaitingMeta.subsessionCallback?.status).toBe('awaiting_approval');
+  });
+
+  it('validates awaiting_approval status in metadata and callback items', () => {
+    const meta = SessionSubsessionMetadataSchema.parse({
+      parentSessionId: 'parent-1',
+      status: 'awaiting_approval',
+    });
+    expect(meta.status).toBe('awaiting_approval');
+
+    const item = SubsessionCallbackItemSchema.parse({
+      subsessionId: 'child-1',
+      parentSessionId: 'parent-1',
+      status: 'awaiting_approval',
+      sealedSummary: 'enc:approval',
+      endedAt: '2026-12-12T10:01:00.000Z',
+    });
+    expect(item.status).toBe('awaiting_approval');
   });
 });

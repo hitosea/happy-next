@@ -3166,6 +3166,7 @@ export const ru: TranslationStructure = {
         archivedLabel: 'В архиве',
         archivedToggle: ({ count }: { count: number }) => `Архив (${count})`,
         archivedHiddenHint: ({ count }: { count: number }) => `Скрыто архивных подсессий: ${count}`,
+        callbackAwaitingApproval: ({ name }: { name: string }) => `Подсессия ожидает подтверждения: ${name}`,
         callbackCompleted: ({ name }: { name: string }) => `Подсессия завершена: ${name}`,
         callbackFailed: ({ name }: { name: string }) => `Ошибка подсессии: ${name}`,
         callbackStopped: ({ name }: { name: string }) => `Подсессия остановлена: ${name}`,

@@ -3156,6 +3156,7 @@ export const zhHans: TranslationStructure = {
         archivedLabel: '已归档',
         archivedToggle: ({ count }: { count: number }) => `已归档（${count}）`,
         archivedHiddenHint: ({ count }: { count: number }) => `${count} 个已归档子会话已隐藏`,
+        callbackAwaitingApproval: ({ name }: { name: string }) => `子会话等待审批：${name}`,
         callbackCompleted: ({ name }: { name: string }) => `子会话已完成：${name}`,
         callbackFailed: ({ name }: { name: string }) => `子会话失败：${name}`,
         callbackStopped: ({ name }: { name: string }) => `子会话已中止：${name}`,
