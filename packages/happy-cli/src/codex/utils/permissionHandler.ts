@@ -13,6 +13,7 @@ import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/agent/mcp/happyToolsAppro
 import { isAutoApprovedHappyCliToolCall } from '@/cli/happyCliPermissions';
 import {
     BasePermissionHandler,
+    NON_AUTO_APPROVABLE_PERMISSION_TOOLS,
     PermissionResult,
     PendingRequest
 } from '@/utils/BasePermissionHandler';
@@ -41,11 +42,14 @@ export class CodexPermissionHandler extends BasePermissionHandler {
     setPermissionMode(mode: PermissionMode): void {
         this.currentPermissionMode = mode;
         logger.debug(`${this.getLogPrefix()} Permission mode set to: ${mode}`);
+        if (mode === 'full-auto') {
+            this.approvePendingRequests('full-auto', 'approved_for_session');
+        }
     }
 
     private shouldAutoApprove(toolName: string, toolCallId: string): boolean {
-        // User-input requests always need an explicit answer, even in full-auto mode.
-        if (toolName === 'AskUserQuestion') {
+        // User-input / plan-review requests always need an explicit answer, even in full-auto mode.
+        if (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName)) {
             return false;
         }
 

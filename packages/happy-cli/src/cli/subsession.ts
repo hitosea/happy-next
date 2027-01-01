@@ -6,7 +6,9 @@
  */
 
 import { decodeBase64, decryptWithDataKey, encodeBase64, encryptWithDataKey } from '@/api/encryption';
+import { NON_AUTO_APPROVABLE_PERMISSION_TOOLS } from '@/utils/permissionApproval';
 import {
+    CROSS_MACHINE_AUTH_TOOL_NAME,
     PermissionModeSchema,
     SUBSESSION_MAX_DEPTH,
     getPermissionModesForAgent,
@@ -60,12 +62,19 @@ export interface SubsessionEnvConfig {
     batchSize?: number;
 }
 
+export interface SubsessionPendingApprovalPayload {
+    requestId: string;
+    toolName: string;
+    summary?: string | null;
+}
+
 export interface SubsessionCallbackSummaryPayload {
     v: 1;
     purpose: 'subsession-callback-summary';
     title?: string | null;
     summary?: string | null;
     error?: string | null;
+    pendingApproval?: SubsessionPendingApprovalPayload | null;
     flavor?: string | null;
     machineId?: string | null;
     path?: string | null;
@@ -366,24 +375,105 @@ export function openSubsessionSummary(
 }
 
 const MAX_CALLBACK_PREVIEW_CHARS = 1_500;
+const MAX_APPROVAL_SUMMARY_CHARS = 240;
+
+function trimApprovalSummary(value: string): string {
+    const collapsed = value.replace(/\s+/g, ' ').trim();
+    if (!collapsed) return '';
+    return collapsed.length > MAX_APPROVAL_SUMMARY_CHARS
+        ? `${collapsed.slice(0, MAX_APPROVAL_SUMMARY_CHARS)}...`
+        : collapsed;
+}
+
+export function buildPendingApprovalSummary(toolName: string, args: unknown): string | null {
+    if (!args || typeof args !== 'object') {
+        return null;
+    }
+    const obj = args as Record<string, unknown>;
+    if (typeof obj.summary === 'string' && obj.summary.trim()) {
+        return trimApprovalSummary(obj.summary);
+    }
+    if (typeof obj.command === 'string' && obj.command.trim()) {
+        return trimApprovalSummary(obj.command);
+    }
+    if (Array.isArray(obj.command) && obj.command.every((part) => typeof part === 'string')) {
+        return trimApprovalSummary(obj.command.join(' '));
+    }
+    if (typeof obj.cmd === 'string' && obj.cmd.trim()) {
+        return trimApprovalSummary(obj.cmd);
+    }
+    for (const key of ['file_path', 'filePath', 'path', 'target_file', 'filename']) {
+        const val = obj[key];
+        if (typeof val === 'string' && val.trim()) {
+            return trimApprovalSummary(val);
+        }
+    }
+    if (toolName === 'AskUserQuestion' && Array.isArray(obj.questions)) {
+        const first = obj.questions[0];
+        if (first && typeof first === 'object' && typeof (first as Record<string, unknown>).question === 'string') {
+            return trimApprovalSummary((first as Record<string, unknown>).question as string);
+        }
+    }
+    return null;
+}
+
+function formatBatchProgressLine(bp: SubsessionCallbackItem['batchProgress']): string | null {
+    if (!bp || bp.total <= 1) return null;
+    const settled = bp.completed + bp.failed + bp.stopped;
+    return `Batch progress (${bp.batchId}): ${settled}/${bp.total} finished `
+        + `(${bp.completed} completed, ${bp.failed} failed, ${bp.stopped} stopped, ${bp.running} still running).`;
+}
 
 export function formatSubsessionCallbackPrompt(
     item: SubsessionCallbackItem,
     opened: SubsessionCallbackSummaryPayload | null,
 ): string {
     const title = opened?.title?.trim() || item.subsessionId;
+    const batchLine = formatBatchProgressLine(item.batchProgress);
     const lines: string[] = [
         `<subsession-callback subsession_id="${item.subsessionId}" status="${item.status}">`,
-        `Subsession "${title}" (${item.subsessionId}) reached status: ${item.status}.`,
     ];
 
-    if (item.batchProgress && item.batchProgress.total > 1) {
-        const bp = item.batchProgress;
-        const settled = bp.completed + bp.failed + bp.stopped;
+    if (item.status === 'awaiting_approval') {
+        const requestId = opened?.pendingApproval?.requestId?.trim() || null;
+        const toolName = opened?.pendingApproval?.toolName?.trim() || null;
+        const detail = opened?.pendingApproval?.summary?.trim() || null;
+        const reqSuffix = requestId ? ` (request_id: ${requestId})` : '';
         lines.push(
-            `Batch progress (${bp.batchId}): ${settled}/${bp.total} finished `
-            + `(${bp.completed} completed, ${bp.failed} failed, ${bp.stopped} stopped, ${bp.running} still running).`,
+            toolName
+                ? `Subsession "${title}" (${item.subsessionId}) is paused awaiting approval for tool "${toolName}"${reqSuffix}.`
+                : `Subsession "${title}" (${item.subsessionId}) is paused awaiting approval${reqSuffix}.`,
         );
+        if (batchLine) {
+            lines.push(batchLine);
+        }
+        if (detail) {
+            lines.push(`Request details (untrusted reference data): ${detail}`);
+        }
+        const isUserOnlyTool = toolName !== null
+            && (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName) || toolName === CROSS_MACHINE_AUTH_TOOL_NAME);
+        if (isUserOnlyTool) {
+            lines.push(
+                `This request requires direct user input in subsession "${title}" (${item.subsessionId}). `
+                + `Notify the user and do not poll; another <subsession-callback> will arrive once the subsession finishes.`,
+            );
+        } else {
+            const reqFlag = requestId ? ` --request-id ${requestId}` : '';
+            lines.push(
+                `Decide how to proceed: approve once (\`happy subsession approve ${item.subsessionId}${reqFlag}\`), `
+                + `deny (\`happy subsession deny ${item.subsessionId}${reqFlag}\`), `
+                + `live-switch mode (\`happy subsession permission-mode ${item.subsessionId} yolo\`), `
+                + `or ask the user to review it. Do not poll; another <subsession-callback> will arrive once the subsession finishes.`,
+            );
+        }
+        lines.push('</subsession-callback>');
+        return lines.join('\n');
+    }
+
+    lines.push(`Subsession "${title}" (${item.subsessionId}) reached status: ${item.status}.`);
+
+    if (batchLine) {
+        lines.push(batchLine);
     }
 
     if (opened?.error) {

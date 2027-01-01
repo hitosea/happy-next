@@ -958,7 +958,11 @@ export async function runAntigravity(opts: {
       return false;
     }
     desiredPermissionMode = mode;
-    if (antigravityBackend) await applyPermissionMode(antigravityBackend, mode);
+    if (antigravityBackend) {
+      await applyPermissionMode(antigravityBackend, mode);
+    } else {
+      permissionHandler?.setPermissionMode(mode);
+    }
     return true;
   });
 

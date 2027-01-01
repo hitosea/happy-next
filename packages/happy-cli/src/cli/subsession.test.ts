@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getRandomBytes } from '@/api/encryption';
 import {
+    buildPendingApprovalSummary,
     buildSubsessionEnvVars,
     formatSubsessionCallbackPrompt,
     INITIAL_MODEL_MODE_ENV,
@@ -220,5 +221,68 @@ describe('subsession helpers', () => {
         expect(text).toContain('2 still running');
         expect(text).toContain('Updated 3 files and all 12 tests passed.');
         expect(text).toContain('happy subsession read sub-1');
+    });
+
+    it('builds concise pending approval summaries and formats awaiting_approval callbacks', () => {
+        expect(buildPendingApprovalSummary('Bash', { command: 'rm -rf /tmp/demo' })).toBe('rm -rf /tmp/demo');
+        expect(buildPendingApprovalSummary('Write', { file_path: '/tmp/out.txt' })).toBe('/tmp/out.txt');
+        expect(buildPendingApprovalSummary('AskUserQuestion', {
+            questions: [{ question: 'Proceed with migration?' }],
+        })).toBe('Proceed with migration?');
+
+        const key = new Uint8Array(32).fill(9);
+        const sealed = sealSubsessionSummary({
+            title: 'Apply DB patch',
+            pendingApproval: {
+                requestId: 'req-42',
+                toolName: 'Bash',
+                summary: 'yarn prisma migrate deploy',
+            },
+            flavor: 'codex',
+        }, key);
+
+        const opened = openSubsessionSummary(sealed, key);
+        expect(opened?.pendingApproval).toEqual({
+            requestId: 'req-42',
+            toolName: 'Bash',
+            summary: 'yarn prisma migrate deploy',
+        });
+
+        const prompt = formatSubsessionCallbackPrompt({
+            subsessionId: 'sub-9',
+            parentSessionId: 'parent-1',
+            batchId: null,
+            status: 'awaiting_approval',
+            sealedSummary: sealed,
+            endedAt: '2026-12-12T12:00:00.000Z',
+        }, opened);
+
+        expect(prompt).toContain('<subsession-callback subsession_id="sub-9" status="awaiting_approval">');
+        expect(prompt).toContain('paused awaiting approval for tool "Bash" (request_id: req-42)');
+        expect(prompt).toContain('yarn prisma migrate deploy');
+        expect(prompt).toContain('happy subsession approve sub-9 --request-id req-42');
+        expect(prompt).toContain('happy subsession deny sub-9 --request-id req-42');
+        expect(prompt).toContain('happy subsession permission-mode sub-9 yolo');
+        expect(prompt).toContain('Do not poll');
+
+        const sealedAsk = sealSubsessionSummary({
+            title: 'Plan review',
+            pendingApproval: {
+                requestId: 'req-ask-1',
+                toolName: 'AskUserQuestion',
+                summary: 'Which database?',
+            },
+            flavor: 'claude',
+        }, key);
+        const askPrompt = formatSubsessionCallbackPrompt({
+            subsessionId: 'sub-10',
+            parentSessionId: 'parent-1',
+            batchId: null,
+            status: 'awaiting_approval',
+            sealedSummary: sealedAsk,
+            endedAt: '2026-12-12T12:01:00.000Z',
+        }, openSubsessionSummary(sealedAsk, key));
+        expect(askPrompt).toContain('requires direct user input');
+        expect(askPrompt).not.toContain('happy subsession approve');
     });
 });

@@ -58,6 +58,7 @@ import {
     type PeerSessionInfo,
 } from '@/cli/sessionPeer';
 import { isDebug } from '@/utils/env';
+import { NON_AUTO_APPROVABLE_PERMISSION_TOOLS } from '@/utils/permissionApproval';
 import { MessageArchiveWriter } from '../modules/common/messageArchive';
 import {
     buildModelMode,
@@ -98,6 +99,7 @@ import {
     type SubsessionCallbackStatus,
 } from 'happy-wire';
 import {
+    buildPendingApprovalSummary,
     formatSubsessionCallbackPrompt,
     openSubsessionSummary,
     parseSubsessionPermissionModeOption,
@@ -111,6 +113,7 @@ import {
     SESSION_PEER_CONTROL_RPC,
     toInitialSubsessionMetadata,
     validatePermissionModeForAgent,
+    type SubsessionPendingApprovalPayload,
 } from '@/cli/subsession';
 import { openOrchestratorResponse, openOrchestratorTitle, sealOrchestrator, sealTitle, type OrchestratorResumeEnvelope, type OrchestratorTaskEnvelope } from '@/orchestrator/seal';
 import {
@@ -459,6 +462,9 @@ export class ApiSessionClient extends EventEmitter {
     /** Tracks whether a subsession turn is in progress and has not yet reported its outcome to the parent. */
     private subsessionTurnActive = false;
     private subsessionLastText = '';
+    private notifiedSubsessionApprovalRequestIds = new Set<string>();
+    private subsessionReportQueue: Promise<void> = Promise.resolve();
+    private lastSubsessionReportMs = 0;
     private handedSubsessionCallbacks = new Map<string, string>();
     private subsessionCallbackSync: Promise<void> = Promise.resolve();
     private lastUserContextWindow: number | null = null;
@@ -3125,6 +3131,7 @@ export class ApiSessionClient extends EventEmitter {
         this.agentStateLock.inLock(async () => {
             let shouldDismissThisUpdate = false;
             await backoff(async () => {
+                const prevRequestIds = new Set(Object.keys(this.agentState?.requests ?? {}));
                 let updated = handler(this.agentState || {});
                 const prevTaskCompleted = this.agentState?.taskCompleted ?? 0;
                 const nextTaskCompleted = typeof updated?.taskCompleted === 'number' ? updated.taskCompleted : 0;
@@ -3153,6 +3160,7 @@ export class ApiSessionClient extends EventEmitter {
                     this.agentState = answer.agentState ? decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.agentState)) : null;
                     this.agentStateVersion = answer.version;
                     logger.debug('Agent state updated', this.agentState);
+                    this.handleSubsessionApprovalStateTransition(prevRequestIds, this.agentState?.requests ?? {});
                 } else if (answer.result === 'version-mismatch') {
                     if (answer.version > this.agentStateVersion) {
                         this.agentStateVersion = answer.version;
@@ -3727,37 +3735,82 @@ export class ApiSessionClient extends EventEmitter {
         return Boolean(asParent);
     }
 
-    private reportSubsessionOutcome(status: SubsessionCallbackStatus, errorText?: string): void {
+    private nextSubsessionReportDate(): Date {
+        const nextMs = Math.max(Date.now(), this.lastSubsessionReportMs + 1);
+        this.lastSubsessionReportMs = nextMs;
+        return new Date(nextMs);
+    }
+
+    private handleSubsessionApprovalStateTransition(
+        prevRequestIds: ReadonlySet<string>,
+        nextRequests: NonNullable<AgentState['requests']>,
+    ): void {
         const subMeta = this.getSubsessionMetadata();
         if (!subMeta || subMeta.autoCallback === false) {
-            this.subsessionTurnActive = false;
             return;
         }
-        if (status === 'completed' && !this.subsessionTurnActive) {
+        const nextRequestIds = Object.keys(nextRequests);
+        const newlyAdded = nextRequestIds.filter(
+            (requestId) => !prevRequestIds.has(requestId) && !this.notifiedSubsessionApprovalRequestIds.has(requestId),
+        );
+        if (newlyAdded.length > 0) {
+            if (this.notifiedSubsessionApprovalRequestIds.size > 500) {
+                this.notifiedSubsessionApprovalRequestIds.clear();
+            }
+            for (const requestId of newlyAdded) {
+                this.notifiedSubsessionApprovalRequestIds.add(requestId);
+            }
+            const latestId = newlyAdded[newlyAdded.length - 1];
+            const latestReq = nextRequests[latestId];
+            if (latestReq) {
+                this.reportSubsessionAwaitingApproval({
+                    requestId: latestId,
+                    toolName: latestReq.tool,
+                    summary: buildPendingApprovalSummary(latestReq.tool, latestReq.arguments),
+                });
+            }
             return;
         }
-        this.subsessionTurnActive = false;
-        const summary = this.subsessionLastText.trim() || null;
-        const endedAt = new Date();
+        if (
+            prevRequestIds.size > 0
+            && nextRequestIds.length === 0
+            && this.metadata?.subsession?.status === 'awaiting_approval'
+        ) {
+            this.updateMetadata((meta) => (
+                meta.subsession?.status === 'awaiting_approval'
+                    ? {
+                        ...meta,
+                        subsession: {
+                            ...(meta.subsession ?? subMeta),
+                            status: 'running',
+                        },
+                    }
+                    : meta
+            ));
+        }
+    }
 
-        // Persist latest status into encrypted session metadata for App display
-        this.updateMetadata((meta) => ({
-            ...meta,
-            subsession: {
-                ...(meta.subsession ?? subMeta),
-                status,
-                lastEndedAt: endedAt.getTime(),
-                ...(errorText ? { lastError: errorText.slice(0, 1000) } : {}),
-            },
-        }));
-
-        void (async () => {
+    private enqueueSubsessionReport(
+        status: SubsessionCallbackStatus,
+        opts: {
+            summary?: string | null;
+            errorText?: string;
+            pendingApproval?: SubsessionPendingApprovalPayload | null;
+            endedAt: Date;
+            onlyIfRequestStillPending?: string;
+        },
+    ): void {
+        this.subsessionReportQueue = this.subsessionReportQueue.then(async () => {
+            if (opts.onlyIfRequestStillPending && !this.agentState?.requests?.[opts.onlyIfRequestStillPending]) {
+                return;
+            }
             try {
                 const accountKey = await this.loadOrchestratorKey();
                 const sealedSummary = sealSubsessionSummary({
                     title: this.metadata?.summary?.text ?? this.metadata?.name ?? null,
-                    summary,
-                    error: errorText ?? null,
+                    summary: opts.summary ?? null,
+                    error: opts.errorText ?? null,
+                    pendingApproval: opts.pendingApproval ?? null,
                     flavor: this.metadata?.flavor ?? null,
                     machineId: this.metadata?.machineId ?? null,
                     path: this.metadata?.path ?? null,
@@ -3774,7 +3827,7 @@ export class ApiSessionClient extends EventEmitter {
                     {
                         status,
                         sealedSummary,
-                        endedAt: endedAt.toISOString(),
+                        endedAt: opts.endedAt.toISOString(),
                     },
                     {
                         headers: {
@@ -3787,7 +3840,60 @@ export class ApiSessionClient extends EventEmitter {
             } catch (error) {
                 logger.debug(`[SUBSESSION] Failed to report outcome (${status}) for ${this.sessionId}:`, error);
             }
-        })();
+        });
+    }
+
+    private reportSubsessionAwaitingApproval(pendingApproval: SubsessionPendingApprovalPayload): void {
+        const subMeta = this.getSubsessionMetadata();
+        if (!subMeta || subMeta.autoCallback === false) {
+            return;
+        }
+        const endedAt = this.nextSubsessionReportDate();
+
+        this.updateMetadata((meta) => ({
+            ...meta,
+            subsession: {
+                ...(meta.subsession ?? subMeta),
+                status: 'awaiting_approval',
+            },
+        }));
+
+        this.enqueueSubsessionReport('awaiting_approval', {
+            pendingApproval,
+            endedAt,
+            onlyIfRequestStillPending: pendingApproval.requestId,
+        });
+    }
+
+    private reportSubsessionOutcome(status: SubsessionCallbackStatus, errorText?: string): void {
+        const subMeta = this.getSubsessionMetadata();
+        if (!subMeta || subMeta.autoCallback === false) {
+            this.subsessionTurnActive = false;
+            return;
+        }
+        if (status === 'completed' && !this.subsessionTurnActive) {
+            return;
+        }
+        this.subsessionTurnActive = false;
+        const summary = this.subsessionLastText.trim() || null;
+        const endedAt = this.nextSubsessionReportDate();
+
+        // Persist latest status into encrypted session metadata for App display
+        this.updateMetadata((meta) => ({
+            ...meta,
+            subsession: {
+                ...(meta.subsession ?? subMeta),
+                status,
+                lastEndedAt: endedAt.getTime(),
+                ...(errorText ? { lastError: errorText.slice(0, 1000) } : {}),
+            },
+        }));
+
+        this.enqueueSubsessionReport(status, {
+            summary,
+            errorText,
+            endedAt,
+        });
     }
 
     private pullSubsessionCallbacks(): void {
@@ -3835,9 +3941,13 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 const text = formatSubsessionCallbackPrompt(cb, opened);
                 const subsessionTitle = opened?.title?.trim() || null;
-                const displaySummary = opened?.error
-                    ? `Error: ${opened.error}`
-                    : opened?.summary || `Subsession "${subsessionTitle ?? cb.subsessionId}" ${cb.status}.`;
+                const displaySummary = cb.status === 'awaiting_approval'
+                    ? (opened?.pendingApproval?.toolName
+                        ? `Awaiting approval for ${opened.pendingApproval.toolName}${opened.pendingApproval.summary ? `: ${opened.pendingApproval.summary}` : ''}`
+                        : `Subsession "${subsessionTitle ?? cb.subsessionId}" is awaiting user approval.`)
+                    : opened?.error
+                        ? `Error: ${opened.error}`
+                        : opened?.summary || `Subsession "${subsessionTitle ?? cb.subsessionId}" ${cb.status}.`;
                 const bp = cb.batchProgress;
                 const message: UserMessage = {
                     role: 'user',
@@ -3915,14 +4025,34 @@ export class ApiSessionClient extends EventEmitter {
         const req = openPeerPayload<{
             fromSessionId: string;
             asParent?: boolean;
-            action: 'stop' | 'archive' | 'mute' | 'mark-read';
+            predecessorSessionId?: string;
+            action: 'stop' | 'archive' | 'mute' | 'mark-read' | 'permission-decision' | 'permission-mode';
             muted?: boolean;
             unread?: boolean;
             scope?: 'subsession' | 'session';
+            decision?: 'approved' | 'denied';
+            requestId?: string;
+            reason?: string;
+            mode?: string;
         }>(rawParams, accountKey, {
             purpose: 'session-peer-control',
             targetSessionId: this.sessionId,
         });
+
+        const replyOk = (fields: Record<string, unknown>) => sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-response',
+            ok: true,
+            sessionId: this.sessionId,
+            ...fields,
+        }, accountKey);
+        const replyError = (code: string, error: string) => sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-response',
+            ok: false,
+            code,
+            error,
+        }, accountKey);
 
         const isParent = this.isParentCaller(req.fromSessionId, req.asParent);
 
@@ -3997,6 +4127,107 @@ export class ApiSessionClient extends EventEmitter {
                 code: 'session_private',
                 error: 'Target session is marked private and cannot be controlled by other sessions.',
             }, accountKey);
+        }
+
+        const isDirectParent = Boolean(
+            subMeta && (
+                subMeta.parentSessionId === req.fromSessionId
+                || (typeof req.predecessorSessionId === 'string' && req.predecessorSessionId.trim() === subMeta.parentSessionId)
+            ),
+        );
+
+        if (req.action === 'permission-decision') {
+            if (!isDirectParent) {
+                return replyError('forbidden', 'Only the direct parent session can approve or deny subsession permission requests.');
+            }
+            if (req.decision !== 'approved' && req.decision !== 'denied') {
+                return replyError('invalid_arguments', 'Expected decision to be "approved" or "denied".');
+            }
+            const requests = this.agentState?.requests ?? {};
+            const pendingEntries = Object.entries(requests);
+            let targetRequestId: string | undefined;
+            let targetRequest: { tool: string; arguments: any; createdAt?: number } | undefined;
+
+            if (typeof req.requestId === 'string' && req.requestId.trim()) {
+                const requestedId = req.requestId.trim();
+                if (!requests[requestedId]) {
+                    return replyError('request_not_found', `Pending permission request "${requestedId}" was not found (it may already be resolved).`);
+                }
+                targetRequestId = requestedId;
+                targetRequest = requests[requestedId];
+            } else if (pendingEntries.length === 0) {
+                return replyError('no_pending_request', 'Subsession has no pending permission requests.');
+            } else if (pendingEntries.length > 1) {
+                const summaryList = pendingEntries.map(([id, item]) => `${id} (${item.tool})`).join(', ');
+                return replyError('ambiguous_pending_requests', `Subsession has multiple pending permission requests (${summaryList}); specify --request-id.`);
+            } else {
+                [targetRequestId, targetRequest] = pendingEntries[0];
+            }
+
+            if (targetRequest.tool === CROSS_MACHINE_AUTH_TOOL_NAME) {
+                return replyError('forbidden_cross_machine_approval', 'Cross-machine authorization requests must be approved directly by the user.');
+            }
+            if (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(targetRequest.tool)) {
+                return replyError(
+                    'interactive_request_requires_user',
+                    `Interactive tool "${targetRequest.tool}" requires direct user input and cannot be approved via parent control.`,
+                );
+            }
+            if (!this.rpcHandlerManager.hasHandler('permission')) {
+                return replyError('permission_handler_unavailable', 'Subsession does not have an active permission RPC handler.');
+            }
+
+            const approved = req.decision === 'approved';
+            await this.rpcHandlerManager.invokeLocal('permission', {
+                id: targetRequestId,
+                approved,
+                decision: approved ? 'approved' : 'denied',
+                ...(typeof req.reason === 'string' && req.reason.trim() ? { reason: req.reason.trim() } : {}),
+            });
+
+            return replyOk({
+                action: 'permission-decision',
+                requestId: targetRequestId,
+                tool: targetRequest.tool,
+                decision: req.decision,
+            });
+        }
+
+        if (req.action === 'permission-mode') {
+            if (!isDirectParent) {
+                return replyError('forbidden', 'Only the direct parent session can change a subsession permission mode.');
+            }
+            let parsedTier: 'default' | 'yolo' | undefined;
+            try {
+                parsedTier = parseSubsessionPermissionModeOption(req.mode);
+            } catch (error: any) {
+                return replyError('invalid_permission_mode', error instanceof Error ? error.message : 'Invalid subsession permission mode.');
+            }
+            if (!parsedTier) {
+                return replyError('invalid_permission_mode', 'Missing permission mode; expected "default" or "yolo".');
+            }
+            if (!this.rpcHandlerManager.hasHandler('permission-mode-changed')) {
+                return replyError('permission_mode_unsupported', 'Subsession does not support live permission mode switching.');
+            }
+
+            const resolvedMode = resolveSubsessionPermissionModeForAgent(
+                parsedTier,
+                this.metadata?.flavor ?? 'claude',
+            );
+            const accepted = await this.rpcHandlerManager.invokeLocal('permission-mode-changed', { mode: resolvedMode });
+            if (accepted === false) {
+                return replyError('permission_mode_refused', `Subsession refused permission mode "${resolvedMode}".`);
+            }
+            this.lastObservedPermissionMode = resolvedMode;
+            this.updateMetadata((meta) => ({
+                ...meta,
+                permissionMode: resolvedMode,
+            }));
+
+            return replyOk({
+                action: 'permission-mode',
+                permissionMode: resolvedMode,
+            });
         }
 
         if (req.action === 'stop') {
@@ -5579,6 +5810,7 @@ export class ApiSessionClient extends EventEmitter {
         for (const sub of filteredSubsessions) {
             switch (sub.status) {
                 case 'running':
+                case 'awaiting_approval':
                     summary.running += 1;
                     break;
                 case 'completed':
@@ -6473,6 +6705,114 @@ export class ApiSessionClient extends EventEmitter {
             (err as any).code = 'session_offline';
             throw err;
         }
+    }
+
+    private async callSubsessionPeerControl<TResult extends Record<string, unknown>>(
+        subsessionId: string,
+        payload: Record<string, unknown>,
+        opts: {
+            defaultErrorCode: string;
+            defaultErrorMessage: string;
+            offlineMessage: string;
+        },
+    ): Promise<TResult> {
+        const accountKey = await this.loadOrchestratorKey();
+        const predecessorSessionId = process.env.HAPPY_FORKED_FROM_SESSION_ID?.trim() || undefined;
+        const sealedReq = sealPeerPayload({
+            v: 1,
+            purpose: 'session-peer-control',
+            fromSessionId: this.sessionId,
+            ...(predecessorSessionId ? { predecessorSessionId } : {}),
+            targetSessionId: subsessionId,
+            issuedAt: Date.now(),
+            ...payload,
+        }, accountKey);
+
+        try {
+            const sealedRes = await this.callMachineRpc(`${subsessionId}:${SESSION_PEER_CONTROL_RPC}`, sealedReq, 15_000);
+            if (sealedRes && typeof sealedRes === 'object' && 'error' in (sealedRes as any) && !('sealed' in (sealedRes as any))) {
+                const err = new Error(String((sealedRes as any).error || opts.defaultErrorMessage));
+                (err as any).code = opts.defaultErrorCode;
+                throw err;
+            }
+            const opened = openPeerPayload<
+                | ({ ok: true; v?: number; purpose?: string } & TResult)
+                | { ok: false; code?: string; error?: string }
+            >(sealedRes, accountKey, { purpose: 'session-peer-response' });
+            if (!opened.ok) {
+                const err = new Error(opened.error || opts.defaultErrorMessage);
+                (err as any).code = opened.code || opts.defaultErrorCode;
+                throw err;
+            }
+            const { ok: _ok, v: _v, purpose: _purpose, ...result } = opened;
+            return result as unknown as TResult;
+        } catch (error: any) {
+            const message = typeof error?.message === 'string' ? error.message : '';
+            if (message.includes('RPC method not available')) {
+                const err = new Error(opts.offlineMessage);
+                (err as any).code = 'session_offline';
+                throw err;
+            }
+            throw error;
+        }
+    }
+
+    async subsessionDecidePermission(
+        subsessionId: string,
+        opts: {
+            decision: 'approved' | 'denied';
+            requestId?: string;
+            reason?: string;
+        },
+    ): Promise<{
+        sessionId: string;
+        action: 'permission-decision';
+        requestId: string;
+        tool: string;
+        decision: 'approved' | 'denied';
+    }> {
+        return this.callSubsessionPeerControl(
+            subsessionId,
+            {
+                action: 'permission-decision',
+                decision: opts.decision,
+                ...(opts.requestId?.trim() ? { requestId: opts.requestId.trim() } : {}),
+                ...(opts.reason?.trim() ? { reason: opts.reason.trim() } : {}),
+            },
+            {
+                defaultErrorCode: 'subsession_permission_failed',
+                defaultErrorMessage: `Failed to ${opts.decision} permission on subsession ${subsessionId}`,
+                offlineMessage: `Subsession "${subsessionId}" is offline and has no live permission request to resolve.`,
+            },
+        );
+    }
+
+    async subsessionSetPermissionMode(
+        subsessionId: string,
+        mode: string,
+    ): Promise<{
+        sessionId: string;
+        action: 'permission-mode';
+        permissionMode: PermissionMode;
+    }> {
+        const parsedTier = parseSubsessionPermissionModeOption(mode);
+        if (!parsedTier) {
+            const err = new Error('Missing permission mode; pass "default" or "yolo".');
+            (err as any).code = 'invalid_permission_mode';
+            throw err;
+        }
+        return this.callSubsessionPeerControl(
+            subsessionId,
+            {
+                action: 'permission-mode',
+                mode: parsedTier,
+            },
+            {
+                defaultErrorCode: 'subsession_permission_mode_failed',
+                defaultErrorMessage: `Failed to update permission mode on subsession ${subsessionId}`,
+                offlineMessage: `Subsession "${subsessionId}" is offline; use \`happy subsession send ${subsessionId} --permission-mode ${parsedTier} --message "..."\` to resume it in that mode.`,
+            },
+        );
     }
 
     async subsessionControl(subsessionId: string, action: 'stop' | 'archive'): Promise<{

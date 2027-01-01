@@ -10,7 +10,7 @@
 
 import { logger } from '@/ui/logger';
 import type { PermissionMode } from '@/api/types';
-import { BasePermissionHandler, type PermissionResult } from '@/utils/BasePermissionHandler';
+import { BasePermissionHandler, NON_AUTO_APPROVABLE_PERMISSION_TOOLS, type PermissionResult } from '@/utils/BasePermissionHandler';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from '@/agent/mcp/happyToolsApproved';
 
 // Named as AntigravityTransport identifies them.
@@ -31,14 +31,21 @@ export class AntigravityPermissionHandler extends BasePermissionHandler {
 
     setPermissionMode(mode: PermissionMode): void {
         this.permissionMode = mode;
+        if (mode === 'yolo') {
+            this.approvePendingRequests('yolo', 'approved');
+        }
     }
 
     async handleToolCall(toolCallId: string, toolName: string, toolInput: Record<string, unknown>): Promise<PermissionResult> {
+        const isInteractive = NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName);
         if (
-            this.permissionMode === 'yolo'
-            || HAPPY_TOOLS_APPROVED_WITHOUT_ASKING.includes(toolName)
-            || this.toolsApprovedForSession.has(toolName)
-            || this.isShellCommandAllowed(toolName, toolInput)
+            !isInteractive
+            && (
+                this.permissionMode === 'yolo'
+                || HAPPY_TOOLS_APPROVED_WITHOUT_ASKING.includes(toolName)
+                || this.toolsApprovedForSession.has(toolName)
+                || this.isShellCommandAllowed(toolName, toolInput)
+            )
         ) {
             logger.debug(`${this.getLogPrefix()} Auto-approving ${toolName} (${toolCallId}) in ${this.permissionMode} mode`);
             return { decision: 'approved' };

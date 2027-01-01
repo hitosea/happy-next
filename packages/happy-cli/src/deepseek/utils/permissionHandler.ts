@@ -10,13 +10,11 @@
 
 import { logger } from '@/ui/logger';
 import type { PermissionMode } from '@/api/types';
-import { BasePermissionHandler, type PermissionResult } from '@/utils/BasePermissionHandler';
+import { BasePermissionHandler, NON_AUTO_APPROVABLE_PERMISSION_TOOLS, type PermissionResult } from '@/utils/BasePermissionHandler';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from '@/agent/mcp/happyToolsApproved';
 import { isAutoApprovedHappyCliToolCall } from '@/cli/happyCliPermissions';
 
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING = HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED;
-
-const ALWAYS_INTERACTIVE_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', 'exit_plan_mode']);
 
 export class DeepSeekPermissionHandler extends BasePermissionHandler {
     private permissionMode: PermissionMode = 'default';
@@ -37,6 +35,9 @@ export class DeepSeekPermissionHandler extends BasePermissionHandler {
 
     setPermissionMode(mode: PermissionMode): void {
         this.permissionMode = mode;
+        if (mode === 'yolo') {
+            this.approvePendingRequests('yolo', 'approved');
+        }
     }
 
     getPermissionMode(): PermissionMode {
@@ -52,7 +53,7 @@ export class DeepSeekPermissionHandler extends BasePermissionHandler {
     }
 
     async handleToolCall(toolCallId: string, toolName: string, toolInput: Record<string, unknown>): Promise<PermissionResult> {
-        const isInteractive = ALWAYS_INTERACTIVE_TOOLS.has(toolName);
+        const isInteractive = NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName);
 
         if (!isInteractive) {
             const requestedSandbox = typeof toolInput?.sandbox_permissions === 'string' ? toolInput.sandbox_permissions : undefined;

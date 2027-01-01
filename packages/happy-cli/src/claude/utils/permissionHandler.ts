@@ -21,6 +21,10 @@ import { persistAllowRules } from "@/utils/allowRulesSettings";
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from "@/agent/mcp/happyToolsApproved";
 import { isAutoApprovedHappyCliToolCall } from "@/cli/happyCliPermissions";
 import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
+import {
+    NON_AUTO_APPROVABLE_PERMISSION_TOOLS,
+    markRequestsApprovedInAgentState,
+} from "@/utils/permissionApproval";
 
 interface PermissionResponse {
     id: string;
@@ -100,6 +104,52 @@ export class PermissionHandler {
         if (mode !== 'plan') {
             this.lastNonPlanPermissionMode = mode;
         }
+        if (mode === 'bypassPermissions') {
+            this.approvePendingRequests('bypassPermissions');
+        }
+    }
+
+    /**
+     * Auto-approve all currently pending non-interactive tool requests when switching
+     * into bypassPermissions. Interactive tools (AskUserQuestion, ExitPlanMode) remain
+     * pending for explicit user input.
+     */
+    approvePendingRequests(mode: NonNullable<PermissionResponse['mode']> = 'bypassPermissions'): number {
+        const toApprove: Array<[string, PendingRequest]> = [];
+        for (const [id, pending] of this.pendingRequests.entries()) {
+            if (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(pending.toolName)) {
+                continue;
+            }
+            toApprove.push([id, pending]);
+        }
+
+        if (toApprove.length === 0) {
+            return 0;
+        }
+
+        const now = Date.now();
+        const approvedIds: string[] = [];
+
+        for (const [id, pending] of toApprove) {
+            if (!this.pendingRequests.delete(id)) {
+                continue;
+            }
+            approvedIds.push(id);
+            this.responses.set(id, { id, approved: true, mode, receivedAt: now });
+            const updatedInput = (pending.input as Record<string, unknown>) || {};
+            pending.resolve({ behavior: 'allow', updatedInput });
+            logger.debug(`Auto-approved pending Claude tool call ${id} (${pending.toolName}) after mode switch to ${mode}`);
+        }
+
+        if (approvedIds.length === 0) {
+            return 0;
+        }
+
+        this.session.client.updateAgentState((currentState) =>
+            markRequestsApprovedInAgentState(currentState, approvedIds, now, { mode })
+        );
+
+        return approvedIds.length;
     }
 
     private getResumeModeAfterPlan(responseMode?: PermissionResponse['mode']): Exclude<PermissionMode, 'plan'> {
@@ -134,6 +184,9 @@ export class PermissionHandler {
             this.permissionMode = response.mode;
             if (response.mode !== 'plan') {
                 this.lastNonPlanPermissionMode = response.mode;
+            }
+            if (response.approved && response.mode === 'bypassPermissions') {
+                this.approvePendingRequests('bypassPermissions');
             }
         }
 

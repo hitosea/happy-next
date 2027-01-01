@@ -215,11 +215,11 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 logger.debug('[remote]: permission mode via rpc refused', { mode: requested });
                 return false;
             }
+            // Send set_permission_mode to the subprocess before resolving any pending tool calls
+            // so the CLI updates its mode first, then immediately resumes pending requests.
+            if (currentQuery) void applyLiveControl(currentQuery.setPermissionMode(requested), 'set_permission_mode');
             permissionHandler.handleModeChange(requested);
             logger.debug(`[remote]: permission mode updated via rpc to ${requested}`);
-            // Apply it to the running turn too. If the subprocess refuses, the next message
-            // still carries this mode and its hot-swap falls back to a restart.
-            if (currentQuery) void applyLiveControl(currentQuery.setPermissionMode(requested), 'set_permission_mode');
             return true;
         }
     );

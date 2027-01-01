@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { ApiSessionClient } from './apiSession';
+import { openSubsessionSummary } from '@/cli/subsession';
 import type { MessageQueueItemHooks } from '@/utils/MessageQueue2';
 import * as trimToolUseResultModule from './trimToolUseResult';
 import * as toolOutputStoreModule from '../modules/common/toolOutputStore';
@@ -3269,5 +3270,297 @@ describe('ApiSessionClient inbox notice message anchoring', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
 
         expect(patchSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('ApiSessionClient subsession approval callbacks', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('reports awaiting_approval once per pending request and still reports completed when the turn finishes', async () => {
+        const accountKey = new Uint8Array(32).fill(7);
+        const reports: Array<{ status: string; sealedSummary?: string; endedAt: string }> = [];
+        let stateVersion = 0;
+        let metadataVersion = 0;
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            on: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            emitWithAck: vi.fn(async (event: string, payload: any) => {
+                if (event === 'update-state') {
+                    stateVersion += 1;
+                    return { result: 'success', version: stateVersion, agentState: payload.agentState };
+                }
+                if (event === 'update-metadata') {
+                    metadataVersion += 1;
+                    return { result: 'success', version: metadataVersion, metadata: payload.metadata };
+                }
+                return { result: 'success' };
+            }),
+        });
+
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            if (url.includes('/v1/subsessions/') && url.endsWith('/report')) {
+                reports.push({
+                    status: body.status,
+                    sealedSummary: body.sealedSummary,
+                    endedAt: body.endedAt,
+                });
+                return { data: { ok: true } } as any;
+            }
+            return { data: { ok: true, data: { callbacks: [] } } } as any;
+        });
+
+        const subsession = {
+            id: 'sub-approval-1',
+            seq: 0,
+            metadata: {
+                path: '/tmp',
+                host: 'localhost',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+                flavor: 'codex',
+                name: 'Permission Test Subsession',
+                subsession: {
+                    parentSessionId: 'parent-1',
+                    depth: 1,
+                    autoCallback: true,
+                    status: 'running',
+                },
+            },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: new Uint8Array(32).fill(3),
+            encryptionVariant: 'legacy' as const,
+        };
+
+        const client = new ApiSessionClient('fake-token', subsession as any, async () => accountKey);
+        vi.spyOn((client as any).sendSync, 'invalidateAndAwait').mockResolvedValue(undefined);
+        vi.spyOn(client as any, 'pushOutbox').mockImplementation(() => {});
+
+        client.keepAlive(true, 'remote');
+        client.updateAgentState((current) => ({
+            ...current,
+            requests: {
+                'req-1': {
+                    tool: 'Bash',
+                    arguments: { command: 'touch /tmp/hello.txt' },
+                    createdAt: Date.now(),
+                },
+            },
+        }));
+        // Unrelated agentState update while req-1 is still pending must not duplicate awaiting_approval
+        client.updateAgentState((current) => ({
+            ...current,
+            controlledByUser: false,
+        }));
+
+        await (client as any).agentStateLock.inLock(async () => {});
+        await (client as any).subsessionReportQueue;
+
+        expect(reports).toHaveLength(1);
+        expect(reports[0].status).toBe('awaiting_approval');
+        const openedApproval = openSubsessionSummary(reports[0].sealedSummary, accountKey);
+        expect(openedApproval?.pendingApproval).toEqual({
+            requestId: 'req-1',
+            toolName: 'Bash',
+            summary: 'touch /tmp/hello.txt',
+        });
+
+        // Approve request -> clear requests -> finish turn
+        client.updateAgentState((current) => ({
+            ...current,
+            requests: {},
+            completedRequests: {
+                'req-1': {
+                    tool: 'Bash',
+                    status: 'approved',
+                    createdAt: Date.now(),
+                    completedAt: Date.now(),
+                },
+            },
+        }));
+        await (client as any).agentStateLock.inLock(async () => {});
+        client.sendAgentMessage('codex', { type: 'message', message: 'All done.' });
+        client.keepAlive(false, 'remote');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        await (client as any).subsessionReportQueue;
+
+        expect(reports).toHaveLength(2);
+        expect(reports[1].status).toBe('completed');
+        expect(Date.parse(reports[1].endedAt)).toBeGreaterThan(Date.parse(reports[0].endedAt));
+    });
+
+    it('handles parent-only permission-decision and permission-mode peer control while rejecting interactive/cross-machine/non-parent requests', async () => {
+        const accountKey = new Uint8Array(32).fill(11);
+        let stateVersion = 0;
+        let metadataVersion = 0;
+        const permissionCalls: any[] = [];
+        const modeCalls: any[] = [];
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            on: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            emitWithAck: vi.fn(async (event: string, payload: any) => {
+                if (event === 'update-state') {
+                    stateVersion += 1;
+                    return { result: 'success', version: stateVersion, agentState: payload.agentState };
+                }
+                if (event === 'update-metadata') {
+                    metadataVersion += 1;
+                    return { result: 'success', version: metadataVersion, metadata: payload.metadata };
+                }
+                return { result: 'success' };
+            }),
+        });
+
+        vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true, data: { callbacks: [] } } } as any);
+
+        const subsession = {
+            id: 'sub-ctrl-1',
+            seq: 0,
+            metadata: {
+                path: '/tmp',
+                host: 'localhost',
+                homeDir: '/home/user',
+                happyHomeDir: '/home/user/.happy-next',
+                happyLibDir: '/home/user/.happy/lib',
+                happyToolsDir: '/home/user/.happy/tools',
+                flavor: 'codex',
+                name: 'Control Target',
+                subsession: {
+                    parentSessionId: 'parent-1',
+                    depth: 1,
+                    autoCallback: true,
+                    status: 'running',
+                },
+            },
+            metadataVersion: 0,
+            agentState: {
+                requests: {
+                    'req-bash': { tool: 'Bash', arguments: { command: 'echo ok' }, createdAt: 1000 },
+                },
+            },
+            agentStateVersion: 1,
+            encryptionKey: new Uint8Array(32).fill(4),
+            encryptionVariant: 'legacy' as const,
+        };
+
+        const child = new ApiSessionClient('fake-token', subsession as any, async () => accountKey);
+        child.rpcHandlerManager.registerHandler('permission', async (params: any) => {
+            permissionCalls.push(params);
+        });
+        child.rpcHandlerManager.registerHandler('permission-mode-changed', async (params: any) => {
+            modeCalls.push(params);
+            return true;
+        });
+
+        const { openPeerPayload, sealPeerPayload } = await import('@/cli/sessionPeer');
+        const callControl = async (payload: Record<string, unknown>) => {
+            const sealed = sealPeerPayload({
+                v: 1,
+                purpose: 'session-peer-control',
+                targetSessionId: 'sub-ctrl-1',
+                issuedAt: Date.now(),
+                ...payload,
+            }, accountKey);
+            const rawRes = await child.rpcHandlerManager.invokeLocal('session-peer-control', sealed);
+            return openPeerPayload<any>(rawRes, accountKey, { purpose: 'session-peer-response' });
+        };
+
+        // 1. Non-parent session is forbidden (even if it claims asParent: true)
+        const nonParentRes = await callControl({
+            fromSessionId: 'stranger-session',
+            asParent: true,
+            action: 'permission-decision',
+            decision: 'approved',
+        });
+        expect(nonParentRes).toMatchObject({ ok: false, code: 'forbidden' });
+        expect(permissionCalls).toHaveLength(0);
+
+        // 1b. Restarted parent successor with matching predecessorSessionId is accepted
+        const successorModeRes = await callControl({
+            fromSessionId: 'parent-1-restarted',
+            predecessorSessionId: 'parent-1',
+            action: 'permission-mode',
+            mode: 'default',
+        });
+        expect(successorModeRes).toMatchObject({ ok: true, permissionMode: 'default' });
+        modeCalls.length = 0;
+
+        // 2. Direct parent single-approves pending Bash request (auto-resolving unique pending requestId)
+        const approveRes = await callControl({
+            fromSessionId: 'parent-1',
+            action: 'permission-decision',
+            decision: 'approved',
+        });
+        expect(approveRes).toMatchObject({
+            ok: true,
+            sessionId: 'sub-ctrl-1',
+            requestId: 'req-bash',
+            tool: 'Bash',
+            decision: 'approved',
+        });
+        expect(permissionCalls).toEqual([{ id: 'req-bash', approved: true, decision: 'approved' }]);
+
+        // 3. Interactive AskUserQuestion and CrossMachineApproval are hard-rejected even for parent
+        (child as any).agentState = {
+            requests: {
+                'req-ask': { tool: 'AskUserQuestion', arguments: { questions: [] }, createdAt: 1001 },
+                'req-xmachine': { tool: 'CrossMachineAuth', arguments: { summary: 'exec' }, createdAt: 1002 },
+            },
+        };
+        const askRes = await callControl({
+            fromSessionId: 'parent-1',
+            action: 'permission-decision',
+            decision: 'approved',
+            requestId: 'req-ask',
+        });
+        expect(askRes).toMatchObject({ ok: false, code: 'interactive_request_requires_user' });
+
+        const { CROSS_MACHINE_AUTH_TOOL_NAME } = await import('happy-wire');
+        (child as any).agentState = {
+            requests: {
+                'req-xm': { tool: CROSS_MACHINE_AUTH_TOOL_NAME, arguments: { summary: 'exec' }, createdAt: 1003 },
+            },
+        };
+        const xmRes = await callControl({
+            fromSessionId: 'parent-1',
+            action: 'permission-decision',
+            decision: 'approved',
+            requestId: 'req-xm',
+        });
+        expect(xmRes).toMatchObject({ ok: false, code: 'forbidden_cross_machine_approval' });
+
+        // 4. Parent live-switches permission mode ('yolo' maps to Codex 'full-auto')
+        const modeRes = await callControl({
+            fromSessionId: 'parent-1',
+            action: 'permission-mode',
+            mode: 'yolo',
+        });
+        expect(modeRes).toMatchObject({
+            ok: true,
+            sessionId: 'sub-ctrl-1',
+            action: 'permission-mode',
+            permissionMode: 'full-auto',
+        });
+        expect(modeCalls).toEqual([{ mode: 'full-auto' }]);
+        expect((child as any).lastObservedPermissionMode).toBe('full-auto');
     });
 });

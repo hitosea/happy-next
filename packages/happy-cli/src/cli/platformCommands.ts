@@ -184,14 +184,17 @@ Subsessions appear in a tree under this session in the App and automatically del
 <subsession-callback> when each turn finishes, fails, or is stopped — do not poll.
 
 Subcommands:
-  create     Spawn one or more parallel first-class subsessions (alias: spawn)
-  list       List subsessions owned by this session and their live/unread status
-  read       Read recent messages from a subsession (alias: show)
-  send       Send a follow-up task to an idle subsession (auto-callbacks when done)
-  mute       Enable or disable push notification Do Not Disturb on subsessions (alias: unmute)
-  mark-read  Dismiss unread completion dots on one, several, a batch, or all subsessions
-  stop       Abort a running subsession turn (alias: cancel)
-  archive    Stop and archive a subsession
+  create           Spawn one or more parallel first-class subsessions (alias: spawn)
+  list             List subsessions owned by this session and their live/unread status
+  read             Read recent messages from a subsession (alias: show)
+  send             Send a follow-up task to an idle subsession (auto-callbacks when done)
+  approve          Approve a single pending tool permission request in a subsession
+  deny             Deny a single pending tool permission request in a subsession
+  permission-mode  Live-switch a running subsession's permission mode (default | yolo)
+  mute             Enable or disable push notification Do Not Disturb on subsessions (alias: unmute)
+  mark-read        Dismiss unread completion dots on one, several, a batch, or all subsessions
+  stop             Abort a running subsession turn (alias: cancel)
+  archive          Stop and archive a subsession
 
 Run \`happy subsession <subcommand> --help\` for detailed flags and JSON examples.`;
 
@@ -252,6 +255,34 @@ Abort the currently running turn in one, several, or a batch of subsessions (kee
    or: happy subsession archive --batch <batchId> [--pretty]
 
 Stop (if running) and archive one, several, or a batch of subsessions.`,
+    approve: `Usage: happy subsession approve <subsessionId...> [--request-id <id>] [--pretty]
+   or: happy subsession approve --batch <batchId> [--pretty]
+
+Approve a single pending tool permission request in one, several, or a batch of awaiting subsessions without changing their permission mode.
+Cross-machine authorization requests and interactive user-input tools (AskUserQuestion / ExitPlanMode) cannot be approved remotely and remain for the user.
+Options:
+  --subsession-id <id>         Target subsession ID (repeatable, or pass positional IDs; aliases: --session-id, --id)
+  --request-id <id>            Specific pending request ID (required only when a subsession has multiple pending requests)
+  --batch <batchId>            Approve all subsessions currently awaiting approval in a batch`,
+    deny: `Usage: happy subsession deny <subsessionId...> [--request-id <id>] [--reason <text>] [--pretty]
+   or: happy subsession deny --batch <batchId> [--reason <text>] [--pretty]
+
+Deny a single pending tool permission request in one, several, or a batch of awaiting subsessions.
+Options:
+  --subsession-id <id>         Target subsession ID (repeatable, or pass positional IDs; aliases: --session-id, --id)
+  --request-id <id>            Specific pending request ID (required only when a subsession has multiple pending requests)
+  --reason <text>              Optional explanation passed back to the subsession agent
+  --batch <batchId>            Deny all subsessions currently awaiting approval in a batch`,
+    'permission-mode': `Usage: happy subsession permission-mode <subsessionId...> <default|yolo> [--pretty]
+   or: happy subsession permission-mode <subsessionId...> --mode <default|yolo> [--pretty]
+   or: happy subsession permission-mode --batch <batchId> <default|yolo> [--pretty]
+
+Live-switch the permission mode of one, several, or a batch of running subsessions.
+Switching to "yolo" auto-maps to the target agent's highest mode (claude: bypassPermissions, codex: full-auto, others: yolo) and immediately approves any currently pending non-interactive tool requests.
+Options:
+  --mode <default|yolo>        Target permission mode tier (alias: --permission-mode; or pass as final positional argument)
+  --subsession-id <id>         Target subsession ID (repeatable, or pass positional IDs; aliases: --session-id, --id)
+  --batch <batchId>            Apply to all active subsessions in a batch`,
     mute: `Usage: happy subsession mute <subsessionId...> [--on | --off] [--pretty]
    or: happy subsession mute --batch <batchId> [--on | --off] [--pretty]
    or: happy subsession unmute <subsessionId...> [--pretty]
@@ -1335,6 +1366,59 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                     }),
                 };
                 const data = await invokeSessionBridgeAction(actionName, args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'approve':
+            case 'deny': {
+                const actionName = subcommand === 'approve' ? 'subsession.approve' : 'subsession.deny';
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const flagIds = getStringListFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? [];
+                const combinedIds = [...new Set([...flagIds, ...parsed.positionals])];
+                const batchId = getStringFlag(parsed.flags, 'batch', 'batch-id');
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        batchId,
+                        requestId: getStringFlag(parsed.flags, 'request-id', 'req-id'),
+                        reason: getStringFlag(parsed.flags, 'reason'),
+                        ...(combinedIds.length === 1 && !batchId
+                            ? { subsessionId: combinedIds[0] }
+                            : combinedIds.length > 0
+                                ? { subsessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction(actionName, args, { timeoutMs: 30_000 });
+                writeCliJsonSuccess(data, { pretty });
+                return 0;
+            }
+            case 'permission-mode': {
+                const jsonInput = await readStructuredJsonInput(parsed.flags);
+                const flagIds = getStringListFlag(parsed.flags, 'subsession-id', 'session-id', 'id') ?? [];
+                const batchId = getStringFlag(parsed.flags, 'batch', 'batch-id');
+                let mode = getStringFlag(parsed.flags, 'mode', 'permission-mode');
+                const positionals = [...parsed.positionals];
+                if (!mode && positionals.length > 0) {
+                    const last = positionals[positionals.length - 1];
+                    if (last === 'default' || last === 'yolo' || (batchId && positionals.length === 1)) {
+                        mode = positionals.pop();
+                    }
+                }
+                const combinedIds = [...new Set([...flagIds, ...positionals])];
+                const args = {
+                    ...(jsonInput ?? {}),
+                    ...pickDefined({
+                        batchId,
+                        mode,
+                        ...(combinedIds.length === 1 && !batchId
+                            ? { subsessionId: combinedIds[0] }
+                            : combinedIds.length > 0
+                                ? { subsessionIds: combinedIds }
+                                : {}),
+                    }),
+                };
+                const data = await invokeSessionBridgeAction('subsession.permission-mode', args, { timeoutMs: 30_000 });
                 writeCliJsonSuccess(data, { pretty });
                 return 0;
             }

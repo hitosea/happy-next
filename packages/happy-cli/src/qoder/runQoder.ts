@@ -303,6 +303,7 @@ export async function runQoder(opts: {
     }
   };
   permissionHandler = new QoderPermissionHandler(session, api.push(), withPlan);
+  permissionHandler.setPermissionMode(desiredPermissionMode);
 
   // AskUserQuestion: the questions of each call in flight, taken from its tool call, and the
   // answers given, which its result carries to the app's question card (keyed by question text).
@@ -632,6 +633,7 @@ export async function runQoder(opts: {
   };
 
   const applyPermissionMode = async (backend: AcpBackend, mode: PermissionMode) => {
+    permissionHandler?.setPermissionMode(mode);
     if (appliedMode === mode) return;
     const applied = await backend.setSessionConfigOption('mode', mode);
     logger.debug(`[Qoder] Set mode ${mode}: ${applied}`);
@@ -716,6 +718,7 @@ export async function runQoder(opts: {
       return false;
     }
     desiredPermissionMode = mode;
+    permissionHandler?.setPermissionMode(mode);
     if (qoderBackend) await applyPermissionMode(qoderBackend, mode);
     return true;
   });

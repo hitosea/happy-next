@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { logger } from '@/ui/logger';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { PushNotificationClient } from '@/api/pushNotifications';
-import { BasePermissionHandler, type PermissionResult } from '@/utils/BasePermissionHandler';
+import type { PermissionMode } from '@/api/types';
+import { BasePermissionHandler, NON_AUTO_APPROVABLE_PERMISSION_TOOLS, type PermissionResult } from '@/utils/BasePermissionHandler';
 import { persistAllowRules } from '@/utils/allowRulesSettings';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from '@/agent/mcp/happyToolsApproved';
 
@@ -20,6 +21,8 @@ import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED } from '@/agent/mcp/happyT
 export const HAPPY_TOOLS_APPROVED_WITHOUT_ASKING = HAPPY_TOOLS_APPROVED_WITHOUT_ASKING_PREFIXED;
 
 export class QoderPermissionHandler extends BasePermissionHandler {
+    private permissionMode: PermissionMode = 'default';
+
     /** `shownInput` gives the input the app shows for a request (ExitPlanMode's gets its plan). */
     constructor(
         session: ApiSessionClient,
@@ -37,14 +40,30 @@ export class QoderPermissionHandler extends BasePermissionHandler {
         return 'Qoder';
     }
 
+    setPermissionMode(mode: PermissionMode): void {
+        this.permissionMode = mode;
+        logger.debug(`${this.getLogPrefix()} Permission mode set to: ${mode}`);
+        if (mode === 'yolo') {
+            this.approvePendingRequests('yolo', 'approved');
+        }
+    }
+
     /** qodercli reads Claude-format rules from the project's .qoder/settings.local.json when it starts (it runs in the CLI's cwd). */
     protected persistShellRules(rules: string[]): void {
         void persistAllowRules(join(process.cwd(), '.qoder', 'settings.local.json'), rules);
     }
 
     async handleToolCall(toolCallId: string, toolName: string, toolInput: Record<string, unknown>): Promise<PermissionResult> {
-        if (HAPPY_TOOLS_APPROVED_WITHOUT_ASKING.includes(toolName) || this.isShellCommandAllowed(toolName, toolInput)) {
-            logger.debug(`${this.getLogPrefix()} Auto-approving ${toolName} (${toolCallId})`);
+        const isInteractive = NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName);
+        if (
+            !isInteractive
+            && (
+                this.permissionMode === 'yolo'
+                || HAPPY_TOOLS_APPROVED_WITHOUT_ASKING.includes(toolName)
+                || this.isShellCommandAllowed(toolName, toolInput)
+            )
+        ) {
+            logger.debug(`${this.getLogPrefix()} Auto-approving ${toolName} (${toolCallId}) in ${this.permissionMode} mode`);
             return { decision: 'approved' };
         }
 

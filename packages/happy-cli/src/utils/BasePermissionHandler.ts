@@ -14,6 +14,12 @@ import { PushNotificationClient } from "@/api/pushNotifications";
 import { INPUT_TRIMMABLE_TOOLS, trimToolUseInput } from "@/api/trimToolUseResult";
 import { SHELL_TOOLS, addBashRules, isBashCommandAllowed, shellCommandOf } from "happy-wire";
 import { isAutoApprovedHappyCliToolCall } from "@/cli/happyCliPermissions";
+import {
+    NON_AUTO_APPROVABLE_PERMISSION_TOOLS,
+    markRequestsApprovedInAgentState,
+} from "@/utils/permissionApproval";
+
+export { NON_AUTO_APPROVABLE_PERMISSION_TOOLS };
 
 /**
  * Permission response from the mobile app.
@@ -207,6 +213,61 @@ export abstract class BasePermissionHandler {
                 }
             }
         }));
+    }
+
+    /**
+     * Auto-approve all currently pending non-interactive tool requests (e.g. when the user
+     * switches a running session to full-auto / yolo mode). Interactive requests such as
+     * AskUserQuestion and ExitPlanMode remain pending for explicit user input.
+     */
+    protected approvePendingRequests(
+        mode?: PermissionMode,
+        decision: 'approved' | 'approved_for_session' = 'approved_for_session',
+    ): number {
+        const toApprove: Array<[string, PendingRequest]> = [];
+        for (const [id, pending] of this.pendingRequests.entries()) {
+            if (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(pending.toolName)) {
+                continue;
+            }
+            toApprove.push([id, pending]);
+        }
+
+        if (toApprove.length === 0) {
+            return 0;
+        }
+
+        const approvedIds: string[] = [];
+        const result: PermissionResult = {
+            decision,
+            ...(mode ? { mode } : {}),
+        };
+
+        for (const [id, pending] of toApprove) {
+            if (!this.pendingRequests.delete(id)) {
+                continue;
+            }
+            approvedIds.push(id);
+            try {
+                pending.resolve(result);
+            } catch (err) {
+                logger.debug(`${this.getLogPrefix()} Error auto-approving pending request ${id}:`, err);
+            }
+            logger.debug(`${this.getLogPrefix()} Auto-approved pending request ${id} (${pending.toolName}) after mode switch to ${mode ?? 'allow-all'}`);
+        }
+
+        if (approvedIds.length === 0) {
+            return 0;
+        }
+
+        const completedAt = Date.now();
+        this.session.updateAgentState((currentState) =>
+            markRequestsApprovedInAgentState(currentState, approvedIds, completedAt, {
+                decision,
+                mode,
+            })
+        );
+
+        return approvedIds.length;
     }
 
     /**

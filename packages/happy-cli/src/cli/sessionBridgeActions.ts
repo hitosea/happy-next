@@ -1158,6 +1158,142 @@ export function registerPlatformSessionBridgeActions(
     actions.set('subsession.stop', handleSubsessionControl('stop'));
     actions.set('subsession.archive', handleSubsessionControl('archive'));
 
+    const runSubsessionTargetFanOut = async <TItem>(opts: {
+        client: ApiSessionClient;
+        subsessionId?: string;
+        subsessionIds?: string[];
+        batchId?: string;
+        batchFilter?: (sub: { sessionId: string; status: string }) => boolean;
+        envelope: Record<string, unknown>;
+        errorCode: string;
+        errorMessage: string;
+        runOne: (id: string) => Promise<TItem>;
+        projectBatchItem?: (item: TItem) => Record<string, unknown>;
+    }): Promise<unknown> => {
+        const explicitIds = [...new Set([
+            ...(opts.subsessionId ? [opts.subsessionId] : []),
+            ...(opts.subsessionIds ?? []),
+        ])];
+        if (explicitIds.length === 0 && !opts.batchId) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Pass subsessionId, subsessionIds, or batchId.',
+                { statusCode: 400 },
+            );
+        }
+        try {
+            if (!opts.batchId && explicitIds.length === 1) {
+                return await opts.runOne(explicitIds[0]);
+            }
+            let targetIds = explicitIds;
+            if (opts.batchId) {
+                const listed = await opts.client.subsessionList({
+                    batchId: opts.batchId,
+                    activeOnly: true,
+                    limit: 200,
+                });
+                const matched = opts.batchFilter
+                    ? listed.subsessions.filter(opts.batchFilter)
+                    : listed.subsessions;
+                targetIds = [...new Set([...targetIds, ...matched.map((s) => s.sessionId)])];
+            }
+            if (targetIds.length === 0) {
+                return {
+                    ...opts.envelope,
+                    ...(opts.batchId ? { batchId: opts.batchId } : {}),
+                    results: [],
+                };
+            }
+            const settled = await Promise.allSettled(targetIds.map((id) => opts.runOne(id)));
+            const results: unknown[] = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            settled.forEach((entry, idx) => {
+                const id = targetIds[idx];
+                if (entry.status === 'fulfilled') {
+                    results.push(opts.projectBatchItem ? opts.projectBatchItem(entry.value) : entry.value);
+                } else {
+                    const reason = entry.reason;
+                    failed.push({
+                        sessionId: id,
+                        error: reason instanceof Error ? reason.message : String(reason),
+                        ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                    });
+                }
+            });
+            return {
+                ...opts.envelope,
+                ...(opts.batchId ? { batchId: opts.batchId } : {}),
+                results,
+                ...(failed.length > 0 ? { failed } : {}),
+            };
+        } catch (error) {
+            wrapActionError(opts.errorCode, opts.errorMessage, error);
+        }
+    };
+
+    const handleSubsessionPermissionDecision = (decision: 'approved' | 'denied'): SessionBridgeActionHandler => async (rawArgs, { client }) => {
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1).optional(),
+            subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
+            batchId: z.string().min(1).optional(),
+            requestId: z.string().min(1).optional(),
+            reason: z.string().max(1000).optional(),
+        }, rawArgs);
+        return runSubsessionTargetFanOut({
+            client,
+            subsessionId: args.subsessionId,
+            subsessionIds: args.subsessionIds,
+            batchId: args.batchId,
+            batchFilter: (s) => s.status === 'awaiting_approval',
+            envelope: { action: 'permission-decision', decision },
+            errorCode: decision === 'approved' ? 'subsession_approve_failed' : 'subsession_deny_failed',
+            errorMessage: `Failed to ${decision === 'approved' ? 'approve' : 'deny'} subsession permission request`,
+            runOne: (id) => client.subsessionDecidePermission(id, {
+                decision,
+                requestId: args.requestId,
+                reason: args.reason,
+            }),
+            projectBatchItem: (item) => ({
+                sessionId: item.sessionId,
+                requestId: item.requestId,
+                tool: item.tool,
+                decision: item.decision,
+            }),
+        });
+    };
+
+    actions.set('subsession.approve', handleSubsessionPermissionDecision('approved'));
+    actions.set('subsession.deny', handleSubsessionPermissionDecision('denied'));
+
+    actions.set('subsession.permission-mode', async (rawArgs, { client }) => {
+        const normalizedRaw: Record<string, unknown> = {
+            ...rawArgs,
+            ...(rawArgs.mode === undefined && typeof rawArgs.permissionMode === 'string'
+                ? { mode: rawArgs.permissionMode }
+                : {}),
+        };
+        const args = parseActionArgs({
+            subsessionId: z.string().min(1).optional(),
+            subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
+            batchId: z.string().min(1).optional(),
+            mode: z.string().min(1),
+        }, normalizedRaw);
+        return runSubsessionTargetFanOut({
+            client,
+            subsessionId: args.subsessionId,
+            subsessionIds: args.subsessionIds,
+            batchId: args.batchId,
+            envelope: { action: 'permission-mode', mode: args.mode },
+            errorCode: 'subsession_permission_mode_failed',
+            errorMessage: 'Failed to update subsession permission mode',
+            runOne: (id) => client.subsessionSetPermissionMode(id, args.mode),
+            projectBatchItem: (item) => ({
+                sessionId: item.sessionId,
+                permissionMode: item.permissionMode,
+            }),
+        });
+    });
+
     actions.set('subsession.mute', async (rawArgs, { client }) => {
         const normalizedRaw: Record<string, unknown> = {
             ...rawArgs,

@@ -12,6 +12,7 @@ import type { PermissionMode } from '@/api/types';
 import { HAPPY_TOOLS_APPROVED_WITHOUT_ASKING } from '@/agent/mcp/happyToolsApproved';
 import {
     BasePermissionHandler,
+    NON_AUTO_APPROVABLE_PERMISSION_TOOLS,
     PermissionResult,
     PendingRequest
 } from '@/utils/BasePermissionHandler';
@@ -51,12 +52,18 @@ export class GeminiPermissionHandler extends BasePermissionHandler {
     setPermissionMode(mode: PermissionMode): void {
         this.currentPermissionMode = mode;
         logger.debug(`${this.getLogPrefix()} Permission mode set to: ${mode}`);
+        if (mode === 'yolo') {
+            this.approvePendingRequests('yolo', 'approved_for_session');
+        }
     }
 
     /**
      * Check if a tool should be auto-approved based on permission mode
      */
     private shouldAutoApprove(toolName: string, toolCallId: string, input: unknown): boolean {
+        if (NON_AUTO_APPROVABLE_PERMISSION_TOOLS.has(toolName)) {
+            return false;
+        }
         // Always auto-approve these tools regardless of permission mode:
         // - change_title: Changing chat title is safe and should be automatic
         // - GeminiReasoning: Reasoning is just display of thinking process, not an action
