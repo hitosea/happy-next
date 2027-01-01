@@ -1,6 +1,6 @@
-import type { FoldDelegatedTask } from 'happy-wire';
+import type { FoldDelegatedTask, FoldDelegatedTaskKind } from 'happy-wire';
 import type { Message } from '@/sync/typesMessage';
-import { extractOrchestratorSubmitRunId, extractOrchestratorSubmitTitle } from './tools/orchestratorRunId';
+import { extractOrchestratorSubmitKind, extractOrchestratorSubmitRunId, extractOrchestratorSubmitTitle } from './tools/orchestratorRunId';
 import { extractSubsessionToolIds, extractSubsessionToolTitle } from './tools/happyCliToolAdapter';
 
 /** The delegated tasks a folded line hides that are still running. */
@@ -9,31 +9,42 @@ export type FoldDelegated = {
     title: string | null;
     /** How many runs/subsessions are going. */
     count: number;
+    /** Tool kind of the newest active delegated task, for matching its row icon. */
+    kind?: FoldDelegatedTaskKind;
 };
 
 /**
  * Extracts all delegated runs and first-class subsessions spawned by `rows` (in the order given,
- * oldest first), preserving the newest non-null title for each id.
+ * oldest first), preserving the newest non-null title and tool kind for each id.
  */
 export function collectFoldDelegatedTasks(rows: readonly (Message | undefined)[]): FoldDelegatedTask[] {
-    const byId = new Map<string, string | null>();
+    const byId = new Map<string, { title: string | null; kind?: FoldDelegatedTaskKind }>();
     for (const row of rows) {
         if (!row || row.kind !== 'tool-call') continue;
         const subIds = extractSubsessionToolIds(row.tool);
         if (subIds.length > 0) {
             const title = extractSubsessionToolTitle(row.tool);
             for (const id of subIds) {
-                byId.set(id, title ?? byId.get(id) ?? null);
+                const prev = byId.get(id);
+                byId.set(id, { title: title ?? prev?.title ?? null, kind: 'subsession' });
             }
             continue;
         }
         const runId = extractOrchestratorSubmitRunId(row.tool);
         if (runId !== null) {
             const title = extractOrchestratorSubmitTitle(row.tool);
-            byId.set(runId, title ?? byId.get(runId) ?? null);
+            const prev = byId.get(runId);
+            byId.set(runId, {
+                title: title ?? prev?.title ?? null,
+                kind: extractOrchestratorSubmitKind(row.tool) ?? prev?.kind,
+            });
         }
     }
-    return Array.from(byId.entries()).map(([id, title]) => ({ id, title }));
+    return Array.from(byId.entries()).map(([id, entry]) => (
+        entry.kind !== undefined
+            ? { id, title: entry.title, kind: entry.kind }
+            : { id, title: entry.title }
+    ));
 }
 
 /**
@@ -48,12 +59,15 @@ export function foldHidesRunningDelegatedSummary(
     const activeSet = new Set(activeRunIds);
     let count = 0;
     let title: string | null = null;
+    let kind: FoldDelegatedTaskKind | undefined;
     for (const task of tasks) {
         if (!activeSet.has(task.id)) continue;
         count += 1;
         if (task.title !== null) title = task.title;
+        if (task.kind !== undefined) kind = task.kind;
     }
-    return count === 0 ? null : { title, count };
+    if (count === 0) return null;
+    return kind !== undefined ? { title, count, kind } : { title, count };
 }
 
 /**

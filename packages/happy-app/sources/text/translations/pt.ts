@@ -3572,6 +3572,7 @@ export const pt: TranslationStructure = {
         machines: 'Máquinas',
         latestOutput: 'Última saída',
         remoteMachine: 'Máquina remota',
+        viewDetails: 'Ver detalhes',
         gotIt: 'Entendi',
     },
 

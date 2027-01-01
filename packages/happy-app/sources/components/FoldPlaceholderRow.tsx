@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Platform, View } from 'react-native';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
 import { StyleSheet } from 'react-native-unistyles';
 import type { DecryptedSessionFold } from '@/sync/typesMessage';
 import { layout } from './layout';
@@ -7,18 +8,27 @@ import { TurnHeader } from './TurnHeader';
 import { delegatedLabel, foldHidesRunningDelegatedSummary } from './foldDelegated';
 import { t } from '@/text';
 
+export type PlaceholderDelegatedInfo = {
+    label: string | null | undefined;
+    kind?: FoldDelegatedTaskKind;
+};
+
 /**
- * Computes the active delegated task label for a lazy fold placeholder by intersecting
- * the encrypted summary's `delegatedTasks` with currently active run/subsession IDs.
+ * Computes the active delegated task label and tool kind for a lazy fold placeholder by
+ * intersecting the encrypted summary's `delegatedTasks` with currently active run/subsession IDs.
  */
-export function resolvePlaceholderDelegatedLabel(
+export function resolvePlaceholderDelegated(
     fold: DecryptedSessionFold,
     activeRunIds: readonly string[],
-): string | null | undefined {
-    return delegatedLabel(
-        foldHidesRunningDelegatedSummary(fold.summary.delegatedTasks, activeRunIds),
-        (name, total) => t('message.delegatedMore', { title: name, count: total }),
-    );
+): PlaceholderDelegatedInfo {
+    const match = foldHidesRunningDelegatedSummary(fold.summary.delegatedTasks, activeRunIds);
+    return {
+        label: delegatedLabel(
+            match,
+            (name, total) => t('message.delegatedMore', { title: name, count: total }),
+        ),
+        kind: match?.kind,
+    };
 }
 
 /**
@@ -28,9 +38,10 @@ export function resolvePlaceholderDelegatedLabel(
 export const FoldPlaceholderRow = React.memo((props: {
     fold: DecryptedSessionFold;
     delegated?: string | null;
+    delegatedKind?: FoldDelegatedTaskKind;
     onExpand: (fold: DecryptedSessionFold) => void;
 }) => {
-    const { fold, delegated, onExpand } = props;
+    const { fold, delegated, delegatedKind, onExpand } = props;
     const handleToggle = React.useCallback(() => {
         onExpand(fold);
     }, [onExpand, fold]);
@@ -39,10 +50,11 @@ export const FoldPlaceholderRow = React.memo((props: {
         folded: true,
         steps: fold.summary.steps,
         delegated,
+        delegatedKind,
         loading: fold.loadStatus === 'loading',
         errorText: fold.loadStatus === 'error' ? t('common.retry') : undefined,
         onToggle: handleToggle,
-    }), [fold.summary.steps, delegated, fold.loadStatus, handleToggle]);
+    }), [fold.summary.steps, delegated, delegatedKind, fold.loadStatus, handleToggle]);
 
     return (
         <View style={styles.messageContainer}>

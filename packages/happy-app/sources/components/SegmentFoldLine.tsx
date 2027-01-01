@@ -5,7 +5,8 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
 import { TextShimmer } from './TextShimmer';
-import { FoldDelegatedMark } from './FoldDelegatedMark';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
+import { FoldDelegatedMark, renderDelegatedTaskIcon } from './FoldDelegatedMark';
 import { ToolCall } from '@/sync/typesMessage';
 import { toolIcon } from './tools/toolIcon';
 
@@ -39,12 +40,14 @@ export const SegmentFoldLine = React.memo((props: {
      * there is nothing to say of it. Undefined when none is. Shown only when there is no snapshot.
      */
     delegated?: string | null;
+    /** Tool kind of the active delegated task, matching its row icon. */
+    delegatedKind?: FoldDelegatedTaskKind;
     running: boolean;
     onToggle: () => void;
 }) => {
     const { theme } = useUnistyles();
     const isTouchDevice = useIsTouchDevice();
-    const { folded, steps, tool, thinking, snapshot, todoProgress, delegated, running, onToggle } = props;
+    const { folded, steps, tool, thinking, snapshot, todoProgress, delegated, delegatedKind, running, onToggle } = props;
 
     const [hovered, setHovered] = React.useState(false);
 
@@ -83,7 +86,7 @@ export const SegmentFoldLine = React.memo((props: {
         >
             <View style={styles.icon}>
                 {showingDelegated
-                    ? <Ionicons name="layers-outline" size={12} color={glyphColor} />
+                    ? renderDelegatedTaskIcon(delegatedKind, 12, glyphColor)
                     : thinking
                         ? <Ionicons name="bulb-outline" size={12} color={glyphColor} />
                         : tool

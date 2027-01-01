@@ -16,7 +16,8 @@ import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
 import { AskUserQuestionMessage, DecryptedSessionFold, isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, SentFilesMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, toSentFilesMessage, ToolCall, UserTextMessage } from '@/sync/typesMessage';
-import { FoldPlaceholderRow, resolvePlaceholderDelegatedLabel } from './FoldPlaceholderRow';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
+import { FoldPlaceholderRow, resolvePlaceholderDelegated } from './FoldPlaceholderRow';
 import { foldPlaceholderKey, isFoldPlaceholderItem } from './chatListFoldEntries';
 import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, foldMustKeepMessage, railLandmarkRows, shouldHideMessageInChatList, shouldHideMessageInMinimap, type LandmarkRow } from './chatListVisibility';
@@ -455,6 +456,7 @@ const ChatRow = React.memo((props: {
     foldSnapshotThinking: boolean,
     foldTodoProgress: string | undefined,
     foldDelegated: string | null | undefined,
+    foldDelegatedKind: FoldDelegatedTaskKind | undefined,
     onToggleFold: ((headerId: string) => void) | undefined,
     constrainedHeightPx: number | undefined,
     // Set only while this row's height belongs to a fold animation: the animation writes the height
@@ -474,6 +476,7 @@ const ChatRow = React.memo((props: {
     segmentSnapshot: string | undefined,
     segmentTodoProgress: string | undefined,
     segmentDelegated: string | null | undefined,
+    segmentDelegatedKind: FoldDelegatedTaskKind | undefined,
     segmentRunning: boolean,
     onToggleSegment: ((startId: string) => void) | undefined,
     segmentBodyRef: ((el: HTMLElement | null) => void) | undefined,
@@ -527,6 +530,7 @@ const ChatRow = React.memo((props: {
                     foldSnapshotThinking={props.foldSnapshotThinking}
                     foldTodoProgress={props.foldTodoProgress}
                     foldDelegated={props.foldDelegated}
+                    foldDelegatedKind={props.foldDelegatedKind}
                     onToggleFold={props.onToggleFold}
                     foldBodyRef={props.foldBodyRef}
                     segmentFolded={props.segmentFolded}
@@ -537,6 +541,7 @@ const ChatRow = React.memo((props: {
                     segmentSnapshot={props.segmentSnapshot}
                     segmentTodoProgress={props.segmentTodoProgress}
                     segmentDelegated={props.segmentDelegated}
+                    segmentDelegatedKind={props.segmentDelegatedKind}
                     segmentRunning={props.segmentRunning}
                     onToggleSegment={props.onToggleSegment}
                     segmentBodyRef={props.segmentBodyRef}
@@ -3039,7 +3044,7 @@ const ChatListInternal = React.memo((props: {
         const entry = displayEntries[displayIndex];
         if (!entry) continue;
         if (isFoldPlaceholderItem(entry)) {
-            const placeholderDelegated = resolvePlaceholderDelegatedLabel(entry.fold, activeDelegatedIds);
+            const placeholderDelegated = resolvePlaceholderDelegated(entry.fold, activeDelegatedIds);
             rows.push(
                 <div
                     key={entry.id}
@@ -3048,7 +3053,8 @@ const ChatListInternal = React.memo((props: {
                 >
                     <FoldPlaceholderRow
                         fold={entry.fold}
-                        delegated={placeholderDelegated}
+                        delegated={placeholderDelegated.label}
+                        delegatedKind={placeholderDelegated.kind}
                         onExpand={handleExpandRemoteFold}
                     />
                 </div>
@@ -3121,14 +3127,16 @@ const ChatListInternal = React.memo((props: {
         // folded line has no snapshot it says that one is still running. Only a folded line: an open
         // one shows the rows, and each draws its own spinner. A turn the agent's words split shows it
         // on its runs' lines while open (see `segmentDelegated`), never on its own.
-        const foldDelegated = fold?.folded === true && foldSnapshot === undefined
-            ? delegatedLabel(foldHidesRunningDelegatedTask({
+        const foldDelegatedMatch = fold?.folded === true && foldSnapshot === undefined
+            ? foldHidesRunningDelegatedTask({
                 hiddenIds: process?.hiddenIds ?? [],
                 lineRow: foldKeepsRow ? null : item,
                 messageById,
                 activeRunIds: activeDelegatedIds,
-            }), delegatedMore)
-            : undefined;
+            })
+            : null;
+        const foldDelegated = delegatedLabel(foldDelegatedMatch, delegatedMore);
+        const foldDelegatedKind = foldDelegatedMatch?.kind;
         // Present only on the row that opens a run of steps inside a turn the agent's words split. A
         // turn folded as a whole draws no lines for its runs — its own line stands for all of them —
         // except while it slides, when the runs are still on screen and must look as they did.
@@ -3160,14 +3168,16 @@ const ChatListInternal = React.memo((props: {
         const segmentIcon = segment
             ? newestFoldStepIcon({ hiddenIds: segment.hiddenIds, lineRow: item, messageById })
             : { tool: undefined, thinking: false };
-        const segmentDelegated = segmentShown && segment.folded && segmentSnapshot === undefined
-            ? delegatedLabel(foldHidesRunningDelegatedTask({
+        const segmentDelegatedMatch = segmentShown && segment.folded && segmentSnapshot === undefined
+            ? foldHidesRunningDelegatedTask({
                 hiddenIds: segment.hiddenIds,
                 lineRow: item,
                 messageById,
                 activeRunIds: activeDelegatedIds,
-            }), delegatedMore)
-            : undefined;
+            })
+            : null;
+        const segmentDelegated = delegatedLabel(segmentDelegatedMatch, delegatedMore);
+        const segmentDelegatedKind = segmentDelegatedMatch?.kind;
         // The line divides the turn from its answer, so a folded turn with no answer to show — one
         // still running, or one that ended without a word — has nothing under the line to divide.
         const foldDivides = !(fold?.folded === true && process?.answerId == null);
@@ -3210,6 +3220,7 @@ const ChatListInternal = React.memo((props: {
                 foldSnapshotThinking={foldSnapshotThinking}
                 foldTodoProgress={foldTodoProgress}
                 foldDelegated={foldDelegated}
+                foldDelegatedKind={foldDelegatedKind}
                 onToggleFold={handleToggleFold}
                 {...turnHeader}
                 constrainedHeightPx={constrainedHeightPx}
@@ -3226,6 +3237,7 @@ const ChatListInternal = React.memo((props: {
                 segmentSnapshot={segmentSnapshot}
                 segmentTodoProgress={segmentTodoProgress}
                 segmentDelegated={segmentDelegated}
+                segmentDelegatedKind={segmentDelegatedKind}
                 segmentRunning={segment?.running === true}
                 onToggleSegment={handleToggleSegment}
                 segmentBodyRef={foldAnimating && foldLine === 'segment' ? foldAnimClipRef : undefined}

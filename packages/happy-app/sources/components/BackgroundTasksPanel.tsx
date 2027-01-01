@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomSheetModal, BottomSheetScrollView, BottomSheetView } from '@gorhom/bottom-sheet';
 import * as Clipboard from 'expo-clipboard';
+import { useRouter } from 'expo-router';
 import * as React from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
@@ -20,6 +21,9 @@ import { sheetSafeAreaBottom } from './glassSheet';
 import { hapticsLight } from './haptics';
 import { layout } from './layout';
 import { showCopiedToast } from './Toast';
+import { findBackgroundTaskMessageTarget } from '@/hooks/backgroundTasksUtils';
+import { storage } from '@/sync/storage';
+import { sync } from '@/sync/sync';
 import { t } from '@/text';
 
 export type BackgroundTaskKind = 'exec' | 'transfer';
@@ -43,6 +47,7 @@ export type BackgroundTaskItem = {
 };
 
 export type BackgroundTasksDropdownProps = {
+    sessionId: string;
     visible: boolean;
     topOffset: number;
     tasks: BackgroundTaskItem[];
@@ -94,19 +99,36 @@ const PulsingIndicator: React.FC<{ color: string }> = React.memo(({ color }) => 
 });
 
 type DetailSheetProps = {
+    sessionId: string;
     task: BackgroundTaskItem;
     now: number;
     cancelling: boolean;
     onCancel?: (runId: string) => void;
+    onCloseDropdown: () => void;
     onClosed: () => void;
 };
 
-const BackgroundTaskDetailSheet: React.FC<DetailSheetProps> = React.memo(({ task, now, cancelling, onCancel, onClosed }) => {
+const BackgroundTaskDetailSheet: React.FC<DetailSheetProps> = React.memo(({ sessionId, task, now, cancelling, onCancel, onCloseDropdown, onClosed }) => {
     const { theme } = useUnistyles();
+    const router = useRouter();
     const insets = useSafeAreaInsets();
     const { height: screenHeight } = useWindowDimensions();
     const sheetRef = React.useRef<BottomSheetModal>(null);
     const [confirmCancel, setConfirmCancel] = React.useState(false);
+    const [openingDetail, setOpeningDetail] = React.useState(false);
+    const mountedRef = React.useRef(true);
+
+    React.useEffect(() => () => {
+        mountedRef.current = false;
+    }, []);
+
+    const targetKey = storage((state) => {
+        const sessionMessages = state.sessionMessages[sessionId];
+        if (!sessionMessages) return null;
+        const target = findBackgroundTaskMessageTarget(sessionMessages.messages, sessionMessages.folds, task.runId);
+        if (!target) return null;
+        return target.kind === 'message' ? `message:${target.messageId}` : `fold:${target.foldId}`;
+    });
 
     React.useEffect(() => {
         sheetRef.current?.present();
@@ -128,6 +150,45 @@ const BackgroundTaskDetailSheet: React.FC<DetailSheetProps> = React.memo(({ task
         onCancel(task.runId);
         sheetRef.current?.dismiss();
     }, [confirmCancel, onCancel, task.runId]);
+
+    const handlePrimaryPress = React.useCallback(async () => {
+        if (openingDetail) return;
+        hapticsLight();
+        if (!targetKey) {
+            sheetRef.current?.dismiss();
+            return;
+        }
+
+        let messageId: string | null = null;
+        if (targetKey.startsWith('message:')) {
+            messageId = targetKey.slice('message:'.length);
+        } else if (targetKey.startsWith('fold:')) {
+            const foldId = targetKey.slice('fold:'.length);
+            setOpeningDetail(true);
+            try {
+                await sync.expandFold(sessionId, foldId);
+                if (!mountedRef.current) return;
+                const latest = storage.getState().sessionMessages[sessionId];
+                const resolved = latest
+                    ? findBackgroundTaskMessageTarget(latest.messages, latest.folds, task.runId)
+                    : null;
+                if (resolved?.kind === 'message') {
+                    messageId = resolved.messageId;
+                }
+            } finally {
+                if (mountedRef.current) {
+                    setOpeningDetail(false);
+                }
+            }
+        }
+
+        if (!mountedRef.current) return;
+        sheetRef.current?.dismiss();
+        if (messageId) {
+            onCloseDropdown();
+            router.push(`/session/${sessionId}/message/${messageId}`);
+        }
+    }, [onCloseDropdown, openingDetail, router, sessionId, targetKey, task.runId]);
 
     const body = (
         <View style={styles.sheetInner}>
@@ -225,8 +286,18 @@ const BackgroundTaskDetailSheet: React.FC<DetailSheetProps> = React.memo(({ task
                         )}
                     </Pressable>
                 ) : null}
-                <Pressable style={styles.sheetDoneAction} onPress={() => sheetRef.current?.dismiss()}>
-                    <Text style={styles.sheetDoneActionText}>{t('backgroundTasks.gotIt')}</Text>
+                <Pressable
+                    style={[styles.sheetDoneAction, openingDetail && styles.disabledBtn]}
+                    disabled={openingDetail}
+                    onPress={() => void handlePrimaryPress()}
+                >
+                    {openingDetail ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                        <Text style={styles.sheetDoneActionText}>
+                            {targetKey ? t('backgroundTasks.viewDetails') : t('backgroundTasks.gotIt')}
+                        </Text>
+                    )}
                 </Pressable>
             </View>
         </View>
@@ -258,7 +329,7 @@ const BackgroundTaskDetailSheet: React.FC<DetailSheetProps> = React.memo(({ task
 });
 
 export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = React.memo((props) => {
-    const { visible, topOffset, tasks, glass, onClose, onCancelTask } = props;
+    const { sessionId, visible, topOffset, tasks, glass, onClose, onCancelTask } = props;
     const { theme } = useUnistyles();
     const { width: screenWidth, height: screenHeight } = useWindowDimensions();
     const [now, setNow] = React.useState(() => Date.now());
@@ -468,10 +539,12 @@ export const BackgroundTasksDropdown: React.FC<BackgroundTasksDropdownProps> = R
             {detailTask ? (
                 <BackgroundTaskDetailSheet
                     key={detailTask.runId}
+                    sessionId={sessionId}
                     task={detailTask}
                     now={now}
                     cancelling={cancellingId === detailTask.runId}
                     onCancel={onCancelTask ? (runId) => void handleCancel(runId) : undefined}
+                    onCloseDropdown={onClose}
                     onClosed={() => setDetailRunId(null)}
                 />
             ) : null}

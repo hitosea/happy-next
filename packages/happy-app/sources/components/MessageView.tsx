@@ -17,7 +17,7 @@ import { Metadata } from "@/sync/storageTypes";
 import { layout } from "./layout";
 import { ToolView } from "./tools/ToolView";
 import { SharedFileList } from "./sharedFiles/SharedFiles";
-import { getSendFileSharedFiles, isSendFileToolName } from "happy-wire";
+import { getSendFileSharedFiles, isSendFileToolName, type FoldDelegatedTaskKind } from "happy-wire";
 import { AgentEvent } from "@/sync/typesRaw";
 import { limitNoticeTimeStart, requestScheduleAtLimit } from "@/sync/usageLimitNotice";
 import { Typography } from '@/constants/Typography';
@@ -94,6 +94,8 @@ export const MessageView = (props: {
   foldTodoProgress?: string;
   /** A delegated task the turn's folded line hides is still running: what it was asked to do, or null. */
   foldDelegated?: string | null;
+  /** Tool kind of the active delegated task in the turn's folded line. */
+  foldDelegatedKind?: FoldDelegatedTaskKind;
   /** Flip the fold on the turn this row opens. Stable, so list rows keep their props. */
   onToggleFold?: (headerId: string) => void;
   /**
@@ -128,6 +130,8 @@ export const MessageView = (props: {
   segmentTodoProgress?: string;
   /** The same, for the run's folded line. */
   segmentDelegated?: string | null;
+  /** Tool kind of the active delegated task in the run's folded line. */
+  segmentDelegatedKind?: FoldDelegatedTaskKind;
   /** The turn has got no further than this run. */
   segmentRunning?: boolean;
   /** Flip the fold on the run this row opens. Stable, so list rows keep their props. */
@@ -135,7 +139,7 @@ export const MessageView = (props: {
   /** The same as `foldBodyRef`, for a run's line: it clips the row's content under that line. */
   segmentBodyRef?: (el: HTMLElement | null) => void;
 }) => {
-  const { message, foldFolded, foldSnapshot, foldSnapshotTool, foldSnapshotThinking, foldTodoProgress, foldDelegated, onToggleFold, segmentFolded, onToggleSegment } = props;
+  const { message, foldFolded, foldSnapshot, foldSnapshotTool, foldSnapshotThinking, foldTodoProgress, foldDelegated, foldDelegatedKind, onToggleFold, segmentFolded, onToggleSegment } = props;
   const foldSteps = props.foldSteps ?? 0;
   // The folded line takes the place of the row it sits on — unless the fold kept this row: a settled
   // turn's answer, or a landmark, either of which can be the row the line itself sits on.
@@ -147,8 +151,8 @@ export const MessageView = (props: {
   const fold = React.useMemo(
     () => foldFolded === undefined
       ? undefined
-      : { folded: foldFolded, steps: foldSteps, snapshot: foldSnapshot, snapshotTool: foldSnapshotTool, snapshotThinking: foldSnapshotThinking, todoProgress: foldTodoProgress, delegated: foldDelegated, onToggle: handleToggleFold },
-    [foldFolded, foldSteps, foldSnapshot, foldSnapshotTool, foldSnapshotThinking, foldTodoProgress, foldDelegated, handleToggleFold],
+      : { folded: foldFolded, steps: foldSteps, snapshot: foldSnapshot, snapshotTool: foldSnapshotTool, snapshotThinking: foldSnapshotThinking, todoProgress: foldTodoProgress, delegated: foldDelegated, delegatedKind: foldDelegatedKind, onToggle: handleToggleFold },
+    [foldFolded, foldSteps, foldSnapshot, foldSnapshotTool, foldSnapshotThinking, foldTodoProgress, foldDelegated, foldDelegatedKind, handleToggleFold],
   );
 
   // A folded turn is its header and nothing else: the folded line is the whole row, and the answer
@@ -204,6 +208,7 @@ export const MessageView = (props: {
         snapshot={props.segmentSnapshot}
         todoProgress={props.segmentTodoProgress}
         delegated={props.segmentDelegated}
+        delegatedKind={props.segmentDelegatedKind}
         running={props.segmentRunning === true}
         onToggle={handleToggleSegment}
       />

@@ -1,26 +1,47 @@
 import * as React from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { TextShimmer } from './TextShimmer';
 
 /**
- * What a folded line says at its far end when a delegated task it hides is still running: the icon
- * the chat header wears once a conversation has delegations, and what the task was asked to do, the
- * title carrying the same band of light the line's snapshot has, or a spinner in its place when the
- * call carried no title. Only ever drawn where there is no snapshot.
- *
- * The icon is what keeps this from reading as the turn still going. The line's duration has stopped
- * with the turn and the task runs on without it, so the far end has to say it is a different thing.
+ * Renders the exact tool icon matching `formatMCPIcon` for the active delegated task kind,
+ * falling back to `layers-outline` only for older fold summaries that predate `kind`.
  */
-export const FoldDelegatedMark = React.memo((props: { label: string | null; showIcon?: boolean }) => {
+export function renderDelegatedTaskIcon(
+    kind: FoldDelegatedTaskKind | undefined,
+    size: number,
+    color: string,
+): React.ReactElement {
+    switch (kind) {
+        case 'exec':
+            return <Ionicons name="terminal-outline" size={size} color={color} />;
+        case 'transfer':
+            return <Ionicons name="swap-horizontal-outline" size={size} color={color} />;
+        case 'subsession':
+            return <Ionicons name="git-branch-outline" size={size} color={color} />;
+        case 'orchestrator':
+            return <MaterialCommunityIcons name="robot-outline" size={size} color={color} />;
+        default:
+            return <Ionicons name="layers-outline" size={size} color={color} />;
+    }
+}
+
+/**
+ * What a folded line says at its far end when a delegated task it hides is still running: the
+ * matching tool icon for that delegated task, and what the task was asked to do, the title carrying
+ * the same band of light the line's snapshot has, or a spinner in its place when the call carried
+ * no title. Only ever drawn where there is no snapshot.
+ */
+export const FoldDelegatedMark = React.memo((props: { label: string | null; kind?: FoldDelegatedTaskKind; showIcon?: boolean }) => {
     const { theme } = useUnistyles();
     const showIcon = props.showIcon ?? true;
     return (
         <View style={styles.row}>
             {showIcon && (
                 <View style={styles.icon}>
-                    <Ionicons name="layers-outline" size={12} color={theme.colors.textSecondary} />
+                    {renderDelegatedTaskIcon(props.kind, 12, theme.colors.textSecondary)}
                 </View>
             )}
             {props.label ? (

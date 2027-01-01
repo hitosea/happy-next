@@ -1,5 +1,7 @@
-import type { OrchestratorTaskStatus } from '@/sync/apiOrchestrator';
+import type { OrchestratorRunDetail, OrchestratorTaskStatus } from '@/sync/apiOrchestrator';
 import { parseMcpResult } from './parseMcpResult';
+
+const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 /** One machine's part of an `orchestrator_exec` result. */
 export type OrchestratorExecTaskResult = {
@@ -57,5 +59,38 @@ export function parseOrchestratorExecResult(result: unknown): OrchestratorExecRe
                 errorMessage: asString(record.errorMessage),
             }];
         }),
+    };
+}
+
+/**
+ * Overlays a live `OrchestratorRunDetail` onto an initial `orchestrator_exec` tool-call snapshot
+ * so the detail page reflects real-time status (`running` / `completed` / `cancelled`) and output
+ * instead of staying frozen on the initial `queued` response from `--wait-ms 0`.
+ */
+export function mergeOrchestratorRunDetailIntoExecResult(
+    initial: OrchestratorExecResult,
+    detail: OrchestratorRunDetail,
+): OrchestratorExecResult {
+    const initialByTaskId = new Map(initial.tasks.map((task) => [task.taskId, task]));
+    const detailTasks = detail.tasks ?? [];
+    const tasks: OrchestratorExecTaskResult[] = detailTasks.length > 0
+        ? detailTasks.map((task) => {
+            const latestExec = task.executions?.[task.executions.length - 1];
+            const prev = initialByTaskId.get(task.taskId);
+            return {
+                taskId: task.taskId,
+                machineId: latestExec?.machineId ?? prev?.machineId ?? task.taskId,
+                status: (latestExec?.status ?? task.status ?? prev?.status ?? 'running') as OrchestratorTaskStatus,
+                stdout: asString(latestExec?.outputText) ?? asString(task.outputText) ?? prev?.stdout ?? null,
+                stderr: asString(latestExec?.stderrText) ?? asString(task.stderrText) ?? prev?.stderr ?? null,
+                errorMessage: asString(latestExec?.errorMessage) ?? asString(task.errorMessage) ?? prev?.errorMessage ?? null,
+            };
+        })
+        : initial.tasks;
+
+    return {
+        runId: initial.runId,
+        terminal: TERMINAL_RUN_STATUSES.has(detail.status),
+        tasks,
     };
 }

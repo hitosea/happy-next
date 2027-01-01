@@ -3572,6 +3572,7 @@ export const ru: TranslationStructure = {
         machines: 'Машины',
         latestOutput: 'Последний вывод',
         remoteMachine: 'Удалённая машина',
+        viewDetails: 'Подробнее',
         gotIt: 'Понятно',
     },
 

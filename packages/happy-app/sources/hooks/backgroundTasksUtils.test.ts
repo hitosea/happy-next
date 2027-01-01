@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { OrchestratorRunDetail } from '@/sync/apiOrchestrator';
-import { buildActivitySignature, mapOrchestratorRunToBackgroundTask } from './backgroundTasksUtils';
+import type { DecryptedSessionFold, Message, ToolCall } from '@/sync/typesMessage';
+import {
+    buildActivitySignature,
+    findBackgroundTaskMessageTarget,
+    mapOrchestratorRunToBackgroundTask,
+} from './backgroundTasksUtils';
 
 function makeRun(overrides: Partial<OrchestratorRunDetail> = {}): OrchestratorRunDetail {
     return {
@@ -116,5 +121,72 @@ describe('backgroundTasksUtils', () => {
         const sigB = buildActivitySignature({ r1: ['t3'], r2: ['t1', 't2'] });
         expect(sigA).toBe(sigB);
         expect(buildActivitySignature({})).toBe('');
+    });
+
+    it('finds the launching tool-call message for a background task runId', () => {
+        const tool: ToolCall = {
+            name: 'Bash',
+            state: 'completed',
+            input: { command: 'happy exec --machine m-1 --command "sleep 60" --wait-ms 0' },
+            createdAt: 1000,
+            startedAt: 1000,
+            completedAt: 1001,
+            description: null,
+            result: { stdout: JSON.stringify({ ok: true, data: { runId: 'run-bg-1', terminal: false } }), stderr: '' },
+        };
+        const messages: Message[] = [
+            { kind: 'tool-call', id: 'msg-exec-1', localId: null, createdAt: 1000, tool, children: [] },
+        ];
+        expect(findBackgroundTaskMessageTarget(messages, undefined, 'run-bg-1')).toEqual({
+            kind: 'message',
+            messageId: 'msg-exec-1',
+        });
+    });
+
+    it('falls back to chained shell commands and collapsed folds when locating a runId', () => {
+        const chainedTool: ToolCall = {
+            name: 'Bash',
+            state: 'completed',
+            input: { command: 'cd /srv/app && happy exec --machine m-1 --command "sleep 60" --wait-ms 0' },
+            createdAt: 1000,
+            startedAt: 1000,
+            completedAt: 1001,
+            description: null,
+            result: { stdout: '{"ok":true,"data":{"runId":"run-chained-1"}}', stderr: '' },
+        };
+        const messages: Message[] = [
+            { kind: 'tool-call', id: 'msg-chained-1', localId: null, createdAt: 1000, tool: chainedTool, children: [] },
+        ];
+        expect(findBackgroundTaskMessageTarget(messages, undefined, 'run-chained-1')).toEqual({
+            kind: 'message',
+            messageId: 'msg-chained-1',
+        });
+
+        const folds: Record<string, DecryptedSessionFold> = {
+            'fold-1': {
+                id: 'fold-1',
+                fromSeq: 10,
+                toSeq: 20,
+                anchorSeq: 10,
+                visibleSeqs: [20],
+                schemaVersion: 1,
+                loadStatus: 'idle',
+                summary: {
+                    v: 1,
+                    steps: 2,
+                    startedAt: 1000,
+                    completedAt: 2000,
+                    anchorCreatedAt: 1000,
+                    hasAnswer: true,
+                    hasVisibleRows: false,
+                    delegatedTasks: [{ id: 'run-folded-1', title: 'Folded build' }],
+                },
+            },
+        };
+        expect(findBackgroundTaskMessageTarget([], folds, 'run-folded-1')).toEqual({
+            kind: 'fold',
+            foldId: 'fold-1',
+        });
+        expect(findBackgroundTaskMessageTarget([], folds, 'run-missing')).toBeNull();
     });
 });

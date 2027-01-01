@@ -3595,6 +3595,7 @@ export const en = {
         machines: 'Machines',
         latestOutput: 'Latest output',
         remoteMachine: 'Remote machine',
+        viewDetails: 'View details',
         gotIt: 'Got it',
     },
 

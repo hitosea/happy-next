@@ -24,7 +24,8 @@ import { ConversationMinimapItem } from './ConversationMinimap';
 import { Metadata, Session } from '@/sync/storageTypes';
 import { ChatFooter } from './ChatFooter';
 import { AskUserQuestionMessage, DecryptedSessionFold, isAskUserQuestionToolCall, isPreviewHtmlToolCall, isSentFilesToolCall, Message, MessageJumpTarget, MinimapMessage, PreviewHtmlMessage, SentFilesMessage, toAskUserQuestionMessage, toPreviewHtmlMessage, toSentFilesMessage, UserTextMessage } from '@/sync/typesMessage';
-import { FoldPlaceholderRow, resolvePlaceholderDelegatedLabel } from './FoldPlaceholderRow';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
+import { FoldPlaceholderRow, resolvePlaceholderDelegated } from './FoldPlaceholderRow';
 import { foldPlaceholderKey, isFoldPlaceholderItem } from './chatListFoldEntries';
 import { findMatchingMessage, findNearestMessageBySeq, messageMatchesTarget } from '@/sync/sessionMessageJump';
 import { currentLandmark, shouldHideMessageInChatList, shouldHideMessageInMinimap } from './chatListVisibility';
@@ -172,6 +173,7 @@ type NativeFoldPlaceholderRow = {
     key: string;
     fold: DecryptedSessionFold;
     delegated?: string | null;
+    delegatedKind?: FoldDelegatedTaskKind;
 };
 
 type NativeChatListRow = ChatRowModel | NativeFoldPlaceholderRow;
@@ -188,7 +190,8 @@ function nativeChatRowsAreEqual(a: NativeChatListRow, b: NativeChatListRow): boo
         if (!aIsFold || !bIsFold) return false;
         return a.key === b.key
             && a.fold === b.fold
-            && a.delegated === b.delegated;
+            && a.delegated === b.delegated
+            && a.delegatedKind === b.delegatedKind;
     }
     return chatRowModelsAreEqual(a, b);
 }
@@ -246,6 +249,7 @@ const ChatRow = React.memo((props: { env: ChatRowEnv; model: ChatRowModel }) => 
             foldSnapshotThinking={fold?.foldSnapshotThinking}
             foldTodoProgress={fold?.foldTodoProgress}
             foldDelegated={fold?.foldDelegated}
+            foldDelegatedKind={fold?.foldDelegatedKind}
             onToggleFold={env.onToggleFold}
             segmentFolded={fold?.segmentFolded}
             segmentSteps={fold?.segmentSteps}
@@ -254,6 +258,7 @@ const ChatRow = React.memo((props: { env: ChatRowEnv; model: ChatRowModel }) => 
             segmentSnapshot={fold?.segmentSnapshot}
             segmentTodoProgress={fold?.segmentTodoProgress}
             segmentDelegated={fold?.segmentDelegated}
+            segmentDelegatedKind={fold?.segmentDelegatedKind}
             segmentRunning={fold?.segmentRunning}
             onToggleSegment={env.onToggleSegment}
         />
@@ -522,11 +527,13 @@ const ChatListInternal = React.memo((props: {
         const combinedNewestFirst: NativeChatListRow[] = [];
         for (const entry of displayEntries) {
             if (isFoldPlaceholderItem(entry)) {
+                const placeholderDelegated = resolvePlaceholderDelegated(entry.fold, activeDelegatedIds);
                 combinedNewestFirst.push({
                     rowType: 'fold-placeholder',
                     key: entry.id,
                     fold: entry.fold,
-                    delegated: resolvePlaceholderDelegatedLabel(entry.fold, activeDelegatedIds),
+                    delegated: placeholderDelegated.label,
+                    delegatedKind: placeholderDelegated.kind,
                 });
             } else {
                 const row = rowById.get(entry.id);
@@ -592,7 +599,7 @@ const ChatListInternal = React.memo((props: {
     const itemsAreEqual = useCallback((previous: NativeChatListRow, next: NativeChatListRow) => nativeChatRowsAreEqual(previous, next), []);
     const renderItem = useCallback(({ item }: LegendListRenderItemProps<NativeChatListRow>) => (
         isNativeFoldPlaceholderRow(item)
-            ? <FoldPlaceholderRow fold={item.fold} delegated={item.delegated} onExpand={rowEnv.onExpandRemoteFold} />
+            ? <FoldPlaceholderRow fold={item.fold} delegated={item.delegated} delegatedKind={item.delegatedKind} onExpand={rowEnv.onExpandRemoteFold} />
             : <ChatRow env={rowEnv} model={item} />
     ), [rowEnv]);
 

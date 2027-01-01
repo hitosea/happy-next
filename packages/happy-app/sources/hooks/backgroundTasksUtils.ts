@@ -4,7 +4,9 @@ import type {
     BackgroundTaskMachine,
     BackgroundTaskMachineStatus,
 } from '@/components/BackgroundTasksPanel';
+import { extractOrchestratorSubmitRunId } from '@/components/tools/orchestratorRunId';
 import type { OrchestratorRunDetail, OrchestratorTaskRecord } from '@/sync/apiOrchestrator';
+import type { DecryptedSessionFold, Message } from '@/sync/typesMessage';
 
 function getShortMachineName(machineId: string, machineNameMap: ReadonlyMap<string, string>): string {
     return machineNameMap.get(machineId)?.trim() || machineId;
@@ -174,4 +176,71 @@ export function buildActivitySignature(activity: Record<string, string[]> | unde
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([runId, taskIds]) => `${runId}:${[...taskIds].sort().join(',')}`)
         .join('|');
+}
+
+export type BackgroundTaskMessageTarget =
+    | { kind: 'message'; messageId: string }
+    | { kind: 'fold'; foldId: string };
+
+function toolResultContainsRunId(result: unknown, runId: string): boolean {
+    if (typeof result === 'string') {
+        return result.includes(runId);
+    }
+    if (!result || typeof result !== 'object') {
+        return false;
+    }
+    try {
+        return JSON.stringify(result).includes(runId);
+    } catch {
+        return false;
+    }
+}
+
+function toolInputStartsBackgroundTask(input: unknown): boolean {
+    if (!input || typeof input !== 'object') return false;
+    const raw = (input as Record<string, unknown>).command
+        ?? (input as Record<string, unknown>).cmd;
+    if (typeof raw !== 'string') return false;
+    return /\bhappy\s+(?:exec|transfer)\b/.test(raw);
+}
+
+/**
+ * Locates the session message that launched an orchestrator background run (`happy exec` /
+ * `happy transfer`), or the collapsed fold index entry hiding it so callers can hydrate on demand.
+ */
+export function findBackgroundTaskMessageTarget(
+    messages: readonly Message[],
+    folds: Readonly<Record<string, DecryptedSessionFold>> | undefined,
+    runId: string,
+): BackgroundTaskMessageTarget | null {
+    if (!runId) return null;
+
+    for (const message of messages) {
+        if (message.kind !== 'tool-call') continue;
+        if (extractOrchestratorSubmitRunId(message.tool) === runId) {
+            return { kind: 'message', messageId: message.id };
+        }
+    }
+
+    // Fallback for chained shell commands (e.g. `cd /dir && happy exec ...`) that stay plain Bash.
+    // Scan in reverse so if multiple messages mention the runId, the earliest launching call wins
+    // (sessionMessages.messages is newest-first).
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const message = messages[i];
+        if (!message || message.kind !== 'tool-call') continue;
+        if (toolInputStartsBackgroundTask(message.tool.input) && toolResultContainsRunId(message.tool.result, runId)) {
+            return { kind: 'message', messageId: message.id };
+        }
+    }
+
+    if (folds) {
+        for (const fold of Object.values(folds)) {
+            if (fold.loadStatus === 'loaded') continue;
+            if (fold.summary?.delegatedTasks?.some((item) => item.id === runId)) {
+                return { kind: 'fold', foldId: fold.id };
+            }
+        }
+    }
+
+    return null;
 }

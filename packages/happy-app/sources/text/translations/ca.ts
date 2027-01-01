@@ -3572,6 +3572,7 @@ export const ca: TranslationStructure = {
         machines: 'Màquines',
         latestOutput: 'Última sortida',
         remoteMachine: 'Màquina remota',
+        viewDetails: 'Veure detalls',
         gotIt: 'Entesos',
     },
 

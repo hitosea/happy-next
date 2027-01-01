@@ -7,9 +7,13 @@ import { z } from 'zod';
  */
 export const FOLD_INDEX_SCHEMA_VERSION = 1;
 
+export const FoldDelegatedTaskKindSchema = z.enum(['exec', 'transfer', 'subsession', 'orchestrator']);
+export type FoldDelegatedTaskKind = z.infer<typeof FoldDelegatedTaskKindSchema>;
+
 export const FoldDelegatedTaskSchema = z.object({
     id: z.string().min(1),
     title: z.string().nullable(),
+    kind: FoldDelegatedTaskKindSchema.optional(),
 });
 export type FoldDelegatedTask = z.infer<typeof FoldDelegatedTaskSchema>;
 

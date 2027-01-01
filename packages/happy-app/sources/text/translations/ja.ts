@@ -3564,6 +3564,7 @@ export const ja: TranslationStructure = {
         machines: '対象マシン',
         latestOutput: '最新の出力',
         remoteMachine: 'リモートマシン',
+        viewDetails: '詳細を見る',
         gotIt: '閉じる',
     },
 

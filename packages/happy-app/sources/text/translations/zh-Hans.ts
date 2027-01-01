@@ -3562,6 +3562,7 @@ export const zhHans: TranslationStructure = {
         machines: '目标机器',
         latestOutput: '最新输出摘要',
         remoteMachine: '远端机器',
+        viewDetails: '查看详情',
         gotIt: '知道了',
     },
 

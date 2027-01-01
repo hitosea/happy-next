@@ -54,6 +54,7 @@ const PublicShareRow = memo(function PublicShareRow(props: { env: PublicShareRow
             foldSnapshotThinking={fold?.foldSnapshotThinking}
             foldTodoProgress={fold?.foldTodoProgress}
             foldDelegated={fold?.foldDelegated}
+            foldDelegatedKind={fold?.foldDelegatedKind}
             onToggleFold={env.onToggleFold}
             segmentFolded={fold?.segmentFolded}
             segmentSteps={fold?.segmentSteps}
@@ -62,6 +63,7 @@ const PublicShareRow = memo(function PublicShareRow(props: { env: PublicShareRow
             segmentSnapshot={fold?.segmentSnapshot}
             segmentTodoProgress={fold?.segmentTodoProgress}
             segmentDelegated={fold?.segmentDelegated}
+            segmentDelegatedKind={fold?.segmentDelegatedKind}
             segmentRunning={fold?.segmentRunning}
             onToggleSegment={env.onToggleSegment}
         />

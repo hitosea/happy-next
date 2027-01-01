@@ -315,17 +315,11 @@ export const SessionView = React.memo((props: { id: string }) => {
     const hasSession = !!session;
     const isSharedSession = !!session?.accessLevel;
     const canEditHeaderSession = !!session && (!session.accessLevel || session.accessLevel === 'edit') && !isArchivedSession;
-    const isHeaderTurnRunning = Boolean(
-        session && (
-            session.thinking
-            || (session.agentState?.requests && Object.keys(session.agentState.requests).length > 0)
-        )
-    );
     const {
         tasks: backgroundTasks,
         cancelTask: cancelBackgroundTask,
     } = useSessionBackgroundTasks(sessionId);
-    const hasIdleBackgroundTasks = !isHeaderTurnRunning && backgroundTasks.length > 0;
+    const hasBackgroundTasks = backgroundTasks.length > 0;
     const [backgroundTasksOpen, setBackgroundTasksOpen] = React.useState(false);
 
     React.useEffect(() => {
@@ -333,10 +327,10 @@ export const SessionView = React.memo((props: { id: string }) => {
     }, [sessionId]);
 
     React.useEffect(() => {
-        if (!hasIdleBackgroundTasks && backgroundTasksOpen) {
+        if (!hasBackgroundTasks && backgroundTasksOpen) {
             setBackgroundTasksOpen(false);
         }
-    }, [hasIdleBackgroundTasks, backgroundTasksOpen]);
+    }, [hasBackgroundTasks, backgroundTasksOpen]);
 
     const handleToggleBackgroundTasks = React.useCallback(() => {
         hapticsLight();
@@ -417,7 +411,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                 onAvatarPress={headerProps.onAvatarPress}
                 cliUpgrade={headerCliUpgrade}
                 onNewSession={headerNewSession}
-                backgroundTasksLoading={hasIdleBackgroundTasks}
+                backgroundTasksLoading={hasBackgroundTasks}
                 onBackgroundTasksPress={handleToggleBackgroundTasks}
                 subsessionAutoCallback={hasSubsessionLinkControl ? subsessionAutoCallback : null}
                 subsessionAutoCallbackLoading={togglingSubsessionAutoCallback}
@@ -458,7 +452,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                         onAvatarPress={headerProps.onAvatarPress}
                         cliUpgrade={headerCliUpgrade}
                         onNewSession={headerNewSession}
-                        backgroundTasksLoading={hasIdleBackgroundTasks}
+                        backgroundTasksLoading={hasBackgroundTasks}
                         onBackgroundTasksPress={handleToggleBackgroundTasks}
                         subsessionAutoCallback={null}
                         menu={headerMenu}
@@ -470,7 +464,7 @@ export const SessionView = React.memo((props: { id: string }) => {
     }), [
         shouldHideHeader, shouldUseTransparentNativeHeader, isNarrowPhone, useIosSplitHeaderRight, headerProps, leftAlignTitleWidth,
         headerTitleWidth, headerSubtitleColor, headerTintColor, showFallbackBackButton, handleBackPress, hasSession,
-        headerNewSession, hasIdleBackgroundTasks, handleToggleBackgroundTasks, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
+        headerNewSession, hasBackgroundTasks, handleToggleBackgroundTasks, headerCliUpgrade, hasSubsessionLinkControl, subsessionAutoCallback,
         togglingSubsessionAutoCallback, handleSubsessionLinkPress, headerMenu, openHeaderMenu,
     ]);
 
@@ -532,7 +526,8 @@ export const SessionView = React.memo((props: { id: string }) => {
                     <SessionViewLoaded key={sessionId} sessionId={sessionId} session={session} headerInset={headerInset} listUnderHeader={listUnderHeader} onRegisterOpenFind={handleRegisterOpenFind} />
                 ) : null}
                 <BackgroundTasksDropdown
-                    visible={backgroundTasksOpen && hasIdleBackgroundTasks}
+                    sessionId={sessionId}
+                    visible={backgroundTasksOpen && hasBackgroundTasks}
                     topOffset={headerInset + 8}
                     tasks={backgroundTasks}
                     glass={shouldUseTransparentNativeHeader || Platform.OS === 'web'}
@@ -2476,7 +2471,7 @@ const ChatHeaderRight = React.memo((props: {
     /** The CLI version this session can restart on; its icon then takes the avatar's place. */
     cliUpgrade: string | null;
     onNewSession?: () => void;
-    /** When the session is idle with active background tasks, the + icon switches to a loading spinner. */
+    /** When the session has active background tasks, the + icon switches to a loading spinner. */
     backgroundTasksLoading?: boolean;
     onBackgroundTasksPress?: () => void;
     /** For active subsessions: whether turns auto-report back to the parent session (`null` hides the button). */

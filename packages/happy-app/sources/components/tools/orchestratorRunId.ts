@@ -93,3 +93,12 @@ export function extractOrchestratorSubmitRunId(tool: ToolCall): string | null {
 export function extractOrchestratorSubmitTitle(tool: ToolCall): string | null {
     return extractRunTitle(tool);
 }
+
+export function extractOrchestratorSubmitKind(tool: ToolCall): 'exec' | 'transfer' | 'orchestrator' | null {
+    const effective = asVirtualHappyPlatformTool(tool) ?? tool;
+    const normalized = normalizeOrchestratorToolName(effective.name);
+    if (normalized === 'orchestrator_exec') return 'exec';
+    if (normalized === 'orchestrator_transfer') return 'transfer';
+    if (normalized === 'orchestrator_submit') return 'orchestrator';
+    return null;
+}

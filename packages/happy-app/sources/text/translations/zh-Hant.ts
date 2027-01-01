@@ -3561,6 +3561,7 @@ export const zhHant: TranslationStructure = {
         machines: '目標機器',
         latestOutput: '最新輸出摘要',
         remoteMachine: '遠端機器',
+        viewDetails: '查看詳情',
         gotIt: '知道了',
     },
 

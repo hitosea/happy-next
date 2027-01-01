@@ -7,6 +7,7 @@ import { formatDuration, formatFullMessageTime } from '@/utils/messageTime';
 import { showToast } from './Toast';
 import { hapticsLight } from './haptics';
 import { TextShimmer } from './TextShimmer';
+import type { FoldDelegatedTaskKind } from 'happy-wire';
 import { FoldDelegatedMark } from './FoldDelegatedMark';
 import { ToolCall } from '@/sync/typesMessage';
 import { toolIcon } from './tools/toolIcon';
@@ -44,6 +45,8 @@ export type TurnFoldProps = {
      * is no snapshot: what the turn is doing right now outranks it.
      */
     delegated?: string | null;
+    /** Tool kind of the active delegated task, matching its row icon. */
+    delegatedKind?: FoldDelegatedTaskKind;
     /** True while a lazy-loaded fold placeholder is fetching its hidden process rows. */
     loading?: boolean;
     /** Optional short error hint when expanding a lazy fold failed (e.g. offline); tap retries. */
@@ -214,7 +217,7 @@ export const TurnHeader = React.memo((props: {
                 // subject, and the snapshot is what the reader glances at.
                 <Text style={styles.snapshot} numberOfLines={1} ellipsizeMode="middle">{fold.snapshot}</Text>
             ) : foldable && fold.delegated !== undefined ? (
-                <FoldDelegatedMark label={fold.delegated} />
+                <FoldDelegatedMark label={fold.delegated} kind={fold.delegatedKind} />
             ) : null}
         </Pressable>
     );
