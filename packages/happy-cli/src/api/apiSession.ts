@@ -6507,15 +6507,213 @@ export class ApiSessionClient extends EventEmitter {
         };
     }
 
+    private async collectUnarchivedDescendantSubsessions(rootSessionId: string): Promise<Array<{
+        id: string;
+        parentSessionId: string;
+        depth: number;
+        active: boolean;
+        status: string;
+        isInProgress: boolean;
+    }>> {
+        const collected: Array<{
+            id: string;
+            parentSessionId: string;
+            depth: number;
+            active: boolean;
+            status: string;
+            isInProgress: boolean;
+        }> = [];
+        const visited = new Set<string>([rootSessionId]);
+        let frontier: Array<{ id: string; relDepth: number }> = [{ id: rootSessionId, relDepth: 0 }];
+        const maxHops = SUBSESSION_MAX_DEPTH + 1;
+
+        while (frontier.length > 0) {
+            const nextFrontier: Array<{ id: string; relDepth: number }> = [];
+            const batch = await Promise.all(frontier.map(async (node) => {
+                if (node.relDepth >= maxHops) {
+                    return [];
+                }
+                const response = await axios.get(
+                    `${configuration.serverUrl}/v1/subsessions`,
+                    {
+                        params: {
+                            parentSessionId: node.id,
+                            includeArchived: 'true',
+                            limit: 200,
+                        },
+                        headers: { Authorization: `Bearer ${this.token}` },
+                        timeout: 15_000,
+                    },
+                );
+                const rows = Array.isArray(response.data?.data?.subsessions)
+                    ? response.data.data.subsessions as Array<{
+                        id: string;
+                        parentSessionId?: string | null;
+                        active?: boolean;
+                        status?: string | null;
+                    }>
+                    : [];
+                return rows.map((row) => ({ row, parentId: node.id, relDepth: node.relDepth + 1 }));
+            }));
+
+            for (const group of batch) {
+                for (const { row, parentId, relDepth } of group) {
+                    if (!row?.id || visited.has(row.id)) continue;
+                    visited.add(row.id);
+                    const status = typeof row.status === 'string' && row.status.trim()
+                        ? row.status.trim()
+                        : (row.active ? 'running' : 'stopped');
+                    const active = Boolean(row.active);
+                    if (status !== 'archived') {
+                        const isInProgress = active && (status === 'running' || status === 'awaiting_approval');
+                        collected.push({
+                            id: row.id,
+                            parentSessionId: row.parentSessionId || parentId,
+                            depth: relDepth,
+                            active,
+                            status,
+                            isInProgress,
+                        });
+                    }
+                    // Continue BFS even through an archived middle node in case an unarchived descendant exists underneath
+                    if (relDepth < maxHops) {
+                        nextFrontier.push({ id: row.id, relDepth });
+                    }
+                }
+            }
+            frontier = nextFrontier;
+        }
+
+        // Deepest-first so cascade archives leaves before intermediate parents
+        collected.sort((a, b) => b.depth - a.depth);
+        return collected;
+    }
+
+    private async archiveWithSubsessionGuard(
+        targetSessionId: string,
+        opts: {
+            policy?: 'default' | 'cascade' | 'parent-only';
+            commandPrefix: 'happy subsession archive' | 'happy session archive';
+            archiveTarget: () => Promise<{
+                ok: true;
+                sessionId: string;
+                action: 'archive';
+                status: string;
+            }>;
+        },
+    ): Promise<{
+        ok: true;
+        sessionId: string;
+        action: 'archive';
+        status: string;
+        archivedSubsessions?: Array<{ sessionId: string; status: string }>;
+        failedSubsessions?: Array<{ sessionId: string; error: string; code?: string }>;
+    }> {
+        const policy = opts.policy ?? 'default';
+        if (policy === 'parent-only') {
+            return opts.archiveTarget();
+        }
+
+        const descendants = await this.collectUnarchivedDescendantSubsessions(targetSessionId);
+        const activeDescendants = descendants.filter((d) => d.isInProgress);
+        const settledDescendants = descendants.filter((d) => !d.isInProgress);
+
+        // Atomic pre-check BEFORE mutating anything (neither settled descendants nor target):
+        // if any descendant is currently running or awaiting approval, reject and ask caller to confirm.
+        if (policy === 'default' && activeDescendants.length > 0) {
+            const activeSummary = activeDescendants.map((d) => `${d.id} [${d.status}]`).join(', ');
+            const settledSuffix = settledDescendants.length > 0
+                ? ` (and ${settledDescendants.length} settled unarchived)`
+                : '';
+            const err = new Error(
+                `Cannot archive "${targetSessionId}" because ${activeDescendants.length} descendant subsession(s) are still in progress (${activeSummary})${settledSuffix}. `
+                + `No sessions were archived. Re-run with \`${opts.commandPrefix} ${targetSessionId} --cascade\` to stop and archive all descendant subsessions together, `
+                + `or \`${opts.commandPrefix} ${targetSessionId} --parent-only\` to archive only "${targetSessionId}".`,
+            );
+            (err as any).code = 'has_active_subsessions';
+            (err as any).details = {
+                sessionId: targetSessionId,
+                activeSubsessions: activeDescendants.map((d) => ({
+                    sessionId: d.id,
+                    parentSessionId: d.parentSessionId,
+                    status: d.status,
+                })),
+                settledSubsessions: settledDescendants.map((d) => ({
+                    sessionId: d.id,
+                    parentSessionId: d.parentSessionId,
+                    status: d.status,
+                })),
+                suggestedFlags: ['--cascade', '--parent-only'],
+            };
+            throw err;
+        }
+
+        const archivedSubsessions: Array<{ sessionId: string; status: string }> = [];
+        const failedSubsessions: Array<{ sessionId: string; error: string; code?: string }> = [];
+
+        if (descendants.length > 0) {
+            // Archive level-by-level deepest-first so grandchildren settle before children
+            const depths = [...new Set(descendants.map((d) => d.depth))].sort((a, b) => b - a);
+            for (const depth of depths) {
+                const levelNodes = descendants.filter((d) => d.depth === depth);
+                const settled = await Promise.allSettled(
+                    levelNodes.map((node) => this.subsessionControl(node.id, 'archive', { skipDescendantGuard: true })),
+                );
+                settled.forEach((entry, idx) => {
+                    const node = levelNodes[idx];
+                    if (entry.status === 'fulfilled') {
+                        archivedSubsessions.push({
+                            sessionId: entry.value.sessionId,
+                            status: entry.value.status,
+                        });
+                    } else {
+                        const reason = entry.reason;
+                        failedSubsessions.push({
+                            sessionId: node.id,
+                            error: reason instanceof Error ? reason.message : String(reason),
+                            ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                        });
+                    }
+                });
+            }
+        }
+
+        const targetResult = await opts.archiveTarget();
+        return {
+            ...targetResult,
+            ...(archivedSubsessions.length > 0 ? { archivedSubsessions } : {}),
+            ...(failedSubsessions.length > 0 ? { failedSubsessions } : {}),
+        };
+    }
+
     async peerSessionControl(
         targetSessionId: string,
         action: 'stop' | 'archive',
+        opts?: {
+            archivePolicy?: 'default' | 'cascade' | 'parent-only';
+            skipDescendantGuard?: boolean;
+        },
     ): Promise<{
         ok: true;
         sessionId: string;
         action: 'stop' | 'archive';
         status: string;
+        archivedSubsessions?: Array<{ sessionId: string; status: string }>;
+        failedSubsessions?: Array<{ sessionId: string; error: string; code?: string }>;
     }> {
+        if (action === 'archive' && !opts?.skipDescendantGuard) {
+            return this.archiveWithSubsessionGuard(targetSessionId, {
+                policy: opts?.archivePolicy,
+                commandPrefix: 'happy session archive',
+                archiveTarget: () => this.peerSessionControl(targetSessionId, 'archive', { skipDescendantGuard: true }) as Promise<{
+                    ok: true;
+                    sessionId: string;
+                    action: 'archive';
+                    status: string;
+                }>,
+            });
+        }
+
         if (targetSessionId === this.sessionId) {
             if (action === 'stop') {
                 const err = new Error('Cannot stop the current session from within itself.');
@@ -6560,7 +6758,7 @@ export class ApiSessionClient extends EventEmitter {
                 throw err;
             }
             const opened = openPeerPayload<
-                | { ok: true; sessionId: string; action: 'stop' | 'archive'; status: string }
+                | { ok: true; v?: number; purpose?: string; sessionId: string; action: 'stop' | 'archive'; status: string }
                 | { ok: false; code?: string; error?: string }
             >(sealedRes, accountKey, { purpose: 'session-peer-response' });
             if (!opened.ok) {
@@ -6576,7 +6774,8 @@ export class ApiSessionClient extends EventEmitter {
                     { headers: { Authorization: `Bearer ${this.token}` }, timeout: 10_000 },
                 ).catch(() => {});
             }
-            return opened;
+            const { v: _v, purpose: _purpose, ...cleanOpened } = opened;
+            return cleanOpened;
         } catch (error: any) {
             const message = typeof error?.message === 'string' ? error.message : '';
             const isTargetOffline = message.includes('RPC method not available');
@@ -6843,12 +7042,34 @@ export class ApiSessionClient extends EventEmitter {
         );
     }
 
-    async subsessionControl(subsessionId: string, action: 'stop' | 'archive'): Promise<{
+    async subsessionControl(
+        subsessionId: string,
+        action: 'stop' | 'archive',
+        opts?: {
+            archivePolicy?: 'default' | 'cascade' | 'parent-only';
+            skipDescendantGuard?: boolean;
+        },
+    ): Promise<{
         ok: true;
         sessionId: string;
         action: 'stop' | 'archive';
         status: string;
+        archivedSubsessions?: Array<{ sessionId: string; status: string }>;
+        failedSubsessions?: Array<{ sessionId: string; error: string; code?: string }>;
     }> {
+        if (action === 'archive' && !opts?.skipDescendantGuard) {
+            return this.archiveWithSubsessionGuard(subsessionId, {
+                policy: opts?.archivePolicy,
+                commandPrefix: 'happy subsession archive',
+                archiveTarget: () => this.subsessionControl(subsessionId, 'archive', { skipDescendantGuard: true }) as Promise<{
+                    ok: true;
+                    sessionId: string;
+                    action: 'archive';
+                    status: string;
+                }>,
+            });
+        }
+
         const accountKey = await this.loadOrchestratorKey();
         const sealedReq = sealPeerPayload({
             v: 1,
@@ -6867,7 +7088,7 @@ export class ApiSessionClient extends EventEmitter {
                 throw err;
             }
             const opened = openPeerPayload<
-                | { ok: true; sessionId: string; action: 'stop' | 'archive'; status: string }
+                | { ok: true; v?: number; purpose?: string; sessionId: string; action: 'stop' | 'archive'; status: string }
                 | { ok: false; code?: string; error?: string }
             >(sealedRes, accountKey, { purpose: 'session-peer-response' });
             if (!opened.ok) {
@@ -6886,7 +7107,8 @@ export class ApiSessionClient extends EventEmitter {
                     logger.debug(`[SUBSESSION] Failed to persist server archived status after online archive of ${subsessionId}:`, archiveError);
                 });
             }
-            return opened;
+            const { v: _v, purpose: _purpose, ...cleanOpened } = opened;
+            return cleanOpened;
         } catch (error: any) {
             const message = typeof error?.message === 'string' ? error.message : '';
             const isTargetOffline = message.includes('RPC method not available');

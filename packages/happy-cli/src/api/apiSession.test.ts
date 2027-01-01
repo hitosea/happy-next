@@ -1405,6 +1405,7 @@ describe('ApiSessionClient subsessionControl', () => {
             result: { error: 'This method takes encrypted params only' },
         });
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
+        vi.spyOn(axios, 'get').mockResolvedValue({ data: { ok: true, data: { subsessions: [] } } } as any);
 
         const client = createClient();
         await expect(client.subsessionControl('sub-1', 'archive')).rejects.toMatchObject({
@@ -1417,12 +1418,12 @@ describe('ApiSessionClient subsessionControl', () => {
     it('does not treat RPC timeout or transient errors as offline archive', async () => {
         emitWithAck.mockRejectedValue(new Error('operation has timed out'));
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
-        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ok: true, data: { subsessions: [] } } } as any);
 
         const client = createClient();
         await expect(client.subsessionControl('sub-live', 'archive')).rejects.toThrow('operation has timed out');
         expect(post).not.toHaveBeenCalled();
-        expect(get).not.toHaveBeenCalled();
+        expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/metadata'), expect.anything());
     });
 
     it('marks an offline subsession inactive on the server and skips metadata write under dataKey variant', async () => {
@@ -1446,7 +1447,7 @@ describe('ApiSessionClient subsessionControl', () => {
             {},
             expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } }),
         );
-        expect(get).not.toHaveBeenCalled();
+        expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/metadata'), expect.anything());
         expect(emitWithAck.mock.calls.find(([event]) => event === 'update-metadata')).toBeUndefined();
     });
 
@@ -1825,6 +1826,7 @@ describe('ApiSessionClient subsessionControl', () => {
             }, key),
         });
         const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
+        vi.spyOn(axios, 'get').mockResolvedValue({ data: { ok: true, data: { subsessions: [] } } } as any);
 
         const client = createClient('dataKey');
         const res = await client.subsessionControl('sub-online-arch', 'archive');
@@ -3649,5 +3651,124 @@ describe('ApiSessionClient subsession approval callbacks', () => {
 
         expect(reportCount).toBe(2);
         expect(client.getMetadataSnapshot()?.subsession?.status).toBe('completed');
+    });
+
+    it('atomically rejects archiving when active descendants exist (without archiving settled ones), auto-archives settled descendants when none are active, and supports --cascade and --parent-only', async () => {
+        const accountKey = new Uint8Array(32).fill(19);
+        const archivedIds: string[] = [];
+        const { sealPeerPayload } = await import('@/cli/sessionPeer');
+
+        const emitWithAck = vi.fn(async (_event: string, payload: any) => {
+            const targetId = String(payload.method).split(':')[0];
+            archivedIds.push(targetId);
+            return {
+                ok: true,
+                result: sealPeerPayload({
+                    v: 1,
+                    purpose: 'session-peer-response',
+                    ok: true,
+                    sessionId: targetId,
+                    action: 'archive',
+                    status: 'archived',
+                }, accountKey),
+            };
+        });
+
+        mockIo.mockReturnValue({
+            connect: vi.fn(),
+            off: vi.fn(),
+            close: vi.fn(),
+            disconnect: vi.fn(),
+            emit: vi.fn(),
+            on: vi.fn(),
+            connected: true,
+            volatile: { emit: vi.fn() },
+            timeout: vi.fn(() => ({ emitWithAck })),
+        });
+
+        vi.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } } as any);
+
+        const tree: Record<string, Array<{ id: string; parentSessionId: string; active: boolean; status: string }>> = {
+            'child-1': [
+                { id: 'gc-running', parentSessionId: 'child-1', active: true, status: 'running' },
+                { id: 'gc-done', parentSessionId: 'child-1', active: true, status: 'completed' },
+            ],
+            'gc-running': [],
+            'gc-done': [],
+        };
+
+        vi.spyOn(axios, 'get').mockImplementation(async (url: string, config?: any) => {
+            if (url.endsWith('/v1/subsessions')) {
+                const parentId = config?.params?.parentSessionId;
+                return { data: { ok: true, data: { subsessions: tree[parentId] ?? [] } } } as any;
+            }
+            return { data: {} } as any;
+        });
+
+        const client = new ApiSessionClient('fake-token', {
+            id: 'root-1',
+            seq: 0,
+            metadata: { path: '/repo', host: 'apang', machineId: 'm-1' },
+            metadataVersion: 0,
+            agentState: null,
+            agentStateVersion: 0,
+            encryptionKey: accountKey,
+            encryptionVariant: 'legacy',
+        } as any, async () => accountKey);
+
+        // 1. Default policy with 1 running + 1 completed grandchild -> fails atomically, archives NOTHING!
+        await expect(client.subsessionControl('child-1', 'archive')).rejects.toMatchObject({
+            code: 'has_active_subsessions',
+            details: expect.objectContaining({
+                sessionId: 'child-1',
+                activeSubsessions: [{ sessionId: 'gc-running', parentSessionId: 'child-1', status: 'running' }],
+                settledSubsessions: [{ sessionId: 'gc-done', parentSessionId: 'child-1', status: 'completed' }],
+            }),
+        });
+        expect(archivedIds).toEqual([]);
+
+        // 2. --parent-only archives ONLY child-1, leaves both grandchildren untouched
+        const parentOnlyRes = await client.subsessionControl('child-1', 'archive', { archivePolicy: 'parent-only' });
+        expect(parentOnlyRes).toEqual({
+            ok: true,
+            sessionId: 'child-1',
+            action: 'archive',
+            status: 'archived',
+        });
+        expect(archivedIds).toEqual(['child-1']);
+        archivedIds.length = 0;
+
+        // 3. --cascade archives BOTH grandchildren first, then child-1
+        const cascadeRes = await client.subsessionControl('child-1', 'archive', { archivePolicy: 'cascade' });
+        expect(cascadeRes).toMatchObject({
+            ok: true,
+            sessionId: 'child-1',
+            action: 'archive',
+            status: 'archived',
+            archivedSubsessions: [
+                { sessionId: 'gc-running', status: 'archived' },
+                { sessionId: 'gc-done', status: 'archived' },
+            ],
+        });
+        expect(archivedIds).toEqual(['gc-running', 'gc-done', 'child-1']);
+        archivedIds.length = 0;
+
+        // 4. Default policy when ALL descendants are settled (none running/awaiting_approval) -> auto-archives settled descendants + child-1
+        tree['child-1'] = [
+            { id: 'gc-done-1', parentSessionId: 'child-1', active: true, status: 'completed' },
+            { id: 'gc-done-2', parentSessionId: 'child-1', active: false, status: 'stopped' },
+        ];
+        const settledRes = await client.subsessionControl('child-1', 'archive');
+        expect(settledRes).toMatchObject({
+            ok: true,
+            sessionId: 'child-1',
+            action: 'archive',
+            status: 'archived',
+            archivedSubsessions: [
+                { sessionId: 'gc-done-1', status: 'archived' },
+                { sessionId: 'gc-done-2', status: 'archived' },
+            ],
+        });
+        expect(archivedIds).toEqual(['gc-done-1', 'gc-done-2', 'child-1']);
     });
 });

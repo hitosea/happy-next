@@ -831,12 +831,27 @@ export function registerPlatformSessionBridgeActions(
         }
     });
 
+    const resolveArchivePolicyOption = (cascade?: boolean, parentOnly?: boolean): 'default' | 'cascade' | 'parent-only' => {
+        if (cascade && parentOnly) {
+            throw new SessionBridgeActionError(
+                'invalid_arguments',
+                'Cannot combine --cascade and --parent-only.',
+                { statusCode: 400 },
+            );
+        }
+        return cascade ? 'cascade' : parentOnly ? 'parent-only' : 'default';
+    };
+
     const handleSessionControl = (action: 'stop' | 'archive'): SessionBridgeActionHandler => async (rawArgs, { client, signal }) => {
         const args = parseActionArgs({
             sessionId: z.string().min(1).optional(),
             sessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
             self: z.boolean().optional(),
+            cascade: z.boolean().optional(),
+            parentOnly: z.boolean().optional(),
         }, rawArgs);
+        const archivePolicy = action === 'archive' ? resolveArchivePolicyOption(args.cascade, args.parentOnly) : 'default';
+        const archiveControlOpts = action === 'archive' && archivePolicy !== 'default' ? { archivePolicy } : undefined;
         const targetIds = [...new Set([
             ...(args.self ? [client.sessionId] : []),
             ...(args.sessionId ? [args.sessionId] : []),
@@ -871,15 +886,21 @@ export function registerPlatformSessionBridgeActions(
                 }
             }
             if (targetIds.length === 1) {
-                const res = await client.peerSessionControl(targetIds[0], action);
+                const res = archiveControlOpts
+                    ? await client.peerSessionControl(targetIds[0], action, archiveControlOpts)
+                    : await client.peerSessionControl(targetIds[0], action);
                 const { ok: _ok, ...rest } = res;
                 return rest;
             }
             const settled = await Promise.allSettled(
-                targetIds.map((id) => client.peerSessionControl(id, action)),
+                targetIds.map((id) => (
+                    archiveControlOpts
+                        ? client.peerSessionControl(id, action, archiveControlOpts)
+                        : client.peerSessionControl(id, action)
+                )),
             );
             const results: Array<{ sessionId: string; action: 'stop' | 'archive'; status: string }> = [];
-            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string; details?: unknown }> = [];
             settled.forEach((entry, idx) => {
                 const id = targetIds[idx];
                 if (entry.status === 'fulfilled') {
@@ -891,6 +912,7 @@ export function registerPlatformSessionBridgeActions(
                         sessionId: id,
                         error: reason instanceof Error ? reason.message : String(reason),
                         ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                        ...(reason?.details !== undefined ? { details: reason.details } : {}),
                     });
                 }
             });
@@ -1068,7 +1090,11 @@ export function registerPlatformSessionBridgeActions(
             subsessionId: z.string().min(1).optional(),
             subsessionIds: z.array(z.string().min(1)).min(1).max(32).optional(),
             batchId: z.string().min(1).optional(),
+            cascade: z.boolean().optional(),
+            parentOnly: z.boolean().optional(),
         }, rawArgs);
+        const archivePolicy = action === 'archive' ? resolveArchivePolicyOption(args.cascade, args.parentOnly) : 'default';
+        const archiveControlOpts = action === 'archive' && archivePolicy !== 'default' ? { archivePolicy } : undefined;
         const explicitIds = [...new Set([
             ...(args.subsessionId ? [args.subsessionId] : []),
             ...(args.subsessionIds ?? []),
@@ -1098,7 +1124,9 @@ export function registerPlatformSessionBridgeActions(
                 }
             }
             if (!args.batchId && explicitIds.length === 1) {
-                const res = await client.subsessionControl(explicitIds[0], action);
+                const res = archiveControlOpts
+                    ? await client.subsessionControl(explicitIds[0], action, archiveControlOpts)
+                    : await client.subsessionControl(explicitIds[0], action);
                 const { ok: _ok, ...rest } = res;
                 return rest;
             }
@@ -1122,10 +1150,14 @@ export function registerPlatformSessionBridgeActions(
                 };
             }
             const settled = await Promise.allSettled(
-                targetIds.map((id) => client.subsessionControl(id, action)),
+                targetIds.map((id) => (
+                    archiveControlOpts
+                        ? client.subsessionControl(id, action, archiveControlOpts)
+                        : client.subsessionControl(id, action)
+                )),
             );
             const results: Array<{ sessionId: string; action: 'stop' | 'archive'; status: string }> = [];
-            const failed: Array<{ sessionId: string; error: string; code?: string }> = [];
+            const failed: Array<{ sessionId: string; error: string; code?: string; details?: unknown }> = [];
             settled.forEach((entry, idx) => {
                 const id = targetIds[idx];
                 if (entry.status === 'fulfilled') {
@@ -1137,6 +1169,7 @@ export function registerPlatformSessionBridgeActions(
                         sessionId: id,
                         error: reason instanceof Error ? reason.message : String(reason),
                         ...(typeof reason?.code === 'string' ? { code: reason.code } : {}),
+                        ...(reason?.details !== undefined ? { details: reason.details } : {}),
                     });
                 }
             });

@@ -167,14 +167,17 @@ Options:
 
 Abort the currently running turn in one or more sessions (keeps sessions intact).`,
     cancel: `Alias for \`happy session stop\`. Run \`happy session stop --help\` for options.`,
-    archive: `Usage: happy session archive <sessionId...> [--pretty]
-   or: happy session archive --self [--pretty]
+    archive: `Usage: happy session archive <sessionId...> [--cascade | --parent-only] [--pretty]
+   or: happy session archive --self [--cascade | --parent-only] [--pretty]
    or: happy session archive (--input '<json>' | --input - | --input-file <path>)
 
 Stop (if running) and archive one or more sessions (works for both online and offline/hibernated sessions).
+If a target session has descendant subsessions currently running or awaiting approval, archiving fails without mutating anything until you pass --cascade or --parent-only. Otherwise, any already-settled unarchived descendant subsessions are archived along with the target (unless --parent-only is passed).
 Options:
   --session-id <id>            Target session ID (repeatable, or pass positional IDs; alias: --id)
-  --self                       Archive the current session`,
+  --self                       Archive the current session
+  --cascade                    Stop and archive all descendant subsessions together (alias: --with-subsessions)
+  --parent-only                Archive only the target session and leave descendant subsessions untouched (alias: --keep-subsessions)`,
 };
 
 const SUBSESSION_HELP = `Usage: happy subsession <subcommand> [options]
@@ -251,10 +254,14 @@ Options:
 
 Abort the currently running turn in one, several, or a batch of subsessions (keeps sessions intact for inspection or follow-up).`,
     cancel: `Alias for \`happy subsession stop\`.`,
-    archive: `Usage: happy subsession archive <subsessionId...> [--pretty]
-   or: happy subsession archive --batch <batchId> [--pretty]
+    archive: `Usage: happy subsession archive <subsessionId...> [--cascade | --parent-only] [--pretty]
+   or: happy subsession archive --batch <batchId> [--cascade | --parent-only] [--pretty]
 
-Stop (if running) and archive one, several, or a batch of subsessions.`,
+Stop (if running) and archive one, several, or a batch of subsessions.
+If a target subsession has descendant subsessions currently running or awaiting approval, archiving fails without mutating anything until you pass --cascade or --parent-only. Otherwise, any already-settled unarchived descendant subsessions are archived together (unless --parent-only is passed).
+Options:
+  --cascade                    Stop and archive all descendant subsessions together (alias: --with-subsessions)
+  --parent-only                Archive only the target subsession and leave descendants untouched (alias: --keep-subsessions)`,
     approve: `Usage: happy subsession approve <subsessionId...> [--request-id <id>] [--pretty]
    or: happy subsession approve --batch <batchId> [--pretty]
 
@@ -1161,6 +1168,10 @@ export async function handleSessionCommand(argv: readonly string[]): Promise<num
                     ...(jsonInput ?? {}),
                     ...pickDefined({
                         self: getBoolFlag(parsed.flags, 'self'),
+                        ...(subcommand === 'archive' ? {
+                            cascade: getBoolFlag(parsed.flags, 'cascade', 'with-subsessions', 'include-subsessions'),
+                            parentOnly: getBoolFlag(parsed.flags, 'parent-only', 'keep-subsessions'),
+                        } : {}),
                         ...(combinedIds.length === 1
                             ? { sessionId: combinedIds[0] }
                             : combinedIds.length > 1
@@ -1358,6 +1369,10 @@ export async function handleSubsessionCommand(argv: readonly string[]): Promise<
                     ...(jsonInput ?? {}),
                     ...pickDefined({
                         batchId,
+                        ...(subcommand === 'archive' ? {
+                            cascade: getBoolFlag(parsed.flags, 'cascade', 'with-subsessions', 'include-subsessions'),
+                            parentOnly: getBoolFlag(parsed.flags, 'parent-only', 'keep-subsessions'),
+                        } : {}),
                         ...(combinedIds.length === 1 && !batchId
                             ? { subsessionId: combinedIds[0] }
                             : combinedIds.length > 0
