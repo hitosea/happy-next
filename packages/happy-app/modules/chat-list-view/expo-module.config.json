@@ -1,0 +1,13 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": [
+      "ChatScrollAnchorViewModule"
+    ]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.chatlistview.ChatScrollAnchorViewModule"
+    ]
+  }
+}

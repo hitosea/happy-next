@@ -19,10 +19,21 @@ public class KeyboardDockModule: Module {
         view.keyboardOffset = CGFloat(offset ?? 0)
       }
 
+      // Optional explicit scroll view identifier (`ChatScrollAnchorView.dockId`), bypassing area
+      // search while keeping the area-search fallback for v1 lists without an explicit id.
+      Prop("scrollViewId") { (view: KeyboardDockView, scrollViewId: String?) in
+        view.scrollViewId = scrollViewId
+      }
+
       // Called as the composer's field is cleared on a send, before it is laid out at its new height.
       AsyncFunction("prepareSendShrink") { (view: KeyboardDockView) in
         view.prepareSendShrink()
       }
+
+      // Diagnostic snapshot for verifying explicit dock-to-scrollView attachment.
+      AsyncFunction("getDockDiagnostics") { (view: KeyboardDockView) -> [String: Any] in
+        view.getDockDiagnostics()
+      }.runOnQueue(.main)
     }
   }
 }
@@ -34,6 +45,14 @@ public final class KeyboardDockView: ExpoView {
     }
   }
 
+  var scrollViewId: String? {
+    didSet {
+      if oldValue != scrollViewId {
+        attachOrSearch()
+      }
+    }
+  }
+
   /// Holds the React Native children. React Native sizes this view (the dock at rest); the dock
   /// view takes the same size and is lifted over the keyboard by its constraints.
   private let dockView = UIView()
@@ -41,6 +60,8 @@ public final class KeyboardDockView: ExpoView {
 
   private var interaction: UIInteraction?
   private weak var attachedScrollView: UIScrollView?
+  private var attachedMatchMode: String = "none"
+  private var registrationObserver: NSObjectProtocol?
   private var watchdog: Timer?
   private var searchLink: CADisplayLink?
   private var searchStartedAt: CFTimeInterval = 0
@@ -80,6 +101,9 @@ public final class KeyboardDockView: ExpoView {
   deinit {
     stopWatchdog()
     stopSearching()
+    if let observer = registrationObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
     shrinkLink?.invalidate()
   }
 
@@ -113,9 +137,31 @@ public final class KeyboardDockView: ExpoView {
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil {
+      if registrationObserver == nil {
+        registrationObserver = NotificationCenter.default.addObserver(
+          forName: Notification.Name("HappyChatListScrollViewDidRegister"),
+          object: nil,
+          queue: .main
+        ) { [weak self] notification in
+          guard let self else { return }
+          guard let expectedDockId = self.scrollViewId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !expectedDockId.isEmpty else {
+            return
+          }
+          if let registeredDockId = notification.userInfo?["dockId"] as? String,
+             registeredDockId != expectedDockId {
+            return
+          }
+          self.attachOrSearch()
+        }
+      }
       startWatchdog()
       attachOrSearch()
     } else {
+      if let observer = registrationObserver {
+        NotificationCenter.default.removeObserver(observer)
+        registrationObserver = nil
+      }
       stopWatchdog()
       stopSearching()
     }
@@ -361,12 +407,29 @@ public final class KeyboardDockView: ExpoView {
     }
   }
 
+  func getDockDiagnostics() -> [String: Any] {
+    let isAttached = attachedScrollView != nil
+    return [
+      "scrollViewId": scrollViewId ?? "",
+      "attached": isAttached,
+      "matchMode": isAttached ? attachedMatchMode : "none",
+      "attachedIdentifier": attachedScrollView?.accessibilityIdentifier ?? "",
+      "hasInteraction": interaction != nil,
+      "dockFrameY": Double(dockView.convert(dockView.bounds, to: nil).origin.y),
+      "dockFrameHeight": Double(dockView.bounds.height),
+    ]
+  }
+
   private func attach() {
     // The interaction and edge-effect APIs only exist in the iOS 26 SDK (Swift 6.2 / Xcode 26).
     #if compiler(>=6.2)
     guard #available(iOS 26.0, *) else { return }
-    guard window != nil, let scrollView = findScrollView() else { return }
-    if scrollView === attachedScrollView && interaction != nil { return }
+    guard window != nil, let match = findScrollView() else { return }
+    let scrollView = match.scrollView
+    if scrollView === attachedScrollView && interaction != nil {
+      attachedMatchMode = match.mode
+      return
+    }
 
     if let old = interaction {
       dockView.removeInteraction(old)
@@ -381,24 +444,54 @@ public final class KeyboardDockView: ExpoView {
 
     interaction = edgeInteraction
     attachedScrollView = scrollView
+    attachedMatchMode = match.mode
     #endif
   }
 
-  /// The scroll view this dock floats over: the largest one beside it, found by widening the search
-  /// one ancestor at a time. Scroll views inside the dock (a text input) do not count, and the
-  /// search does not descend into scroll views, so a list's rows are never walked. It stops at the
-  /// screen's own view: before this screen's list has mounted, the screen being pushed over (still
-  /// in the window) must not lend it one.
-  private func findScrollView() -> UIScrollView? {
+  /// The scroll view this dock floats over: if `scrollViewId` is set, first looks for an explicit
+  /// native registration identifier (`happy.chatlist.dock.<id>`) within this screen; otherwise
+  /// falls back to the largest scroll view beside the dock (100% compatible with v1 lists).
+  private func findScrollView() -> (scrollView: UIScrollView, mode: String)? {
+    let trimmedId = scrollViewId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let expectedIdentifier = trimmedId.flatMap { $0.isEmpty ? nil : "happy.chatlist.dock.\($0)" }
+
+    if let targetId = expectedIdentifier {
+      var ancestor = superview
+      while let current = ancestor {
+        if let explicit = scrollView(in: current, withIdentifier: targetId) {
+          return (explicit, "explicit")
+        }
+        if current.next is UIViewController {
+          break
+        }
+        ancestor = current.superview
+      }
+    }
+
     var ancestor = superview
     while let current = ancestor {
       if let found = largestScrollView(in: current) {
-        return found
+        return (found, "area_fallback")
       }
       if current.next is UIViewController {
         return nil
       }
       ancestor = current.superview
+    }
+    return nil
+  }
+
+  private func scrollView(in root: UIView, withIdentifier targetId: String) -> UIScrollView? {
+    var stack: [UIView] = [root]
+    while let view = stack.popLast() {
+      if view === self { continue }
+      if let scrollView = view as? UIScrollView {
+        if !(scrollView is UITextView) && scrollView.window != nil && scrollView.accessibilityIdentifier == targetId {
+          return scrollView
+        }
+        continue
+      }
+      stack.append(contentsOf: view.subviews)
     }
     return nil
   }

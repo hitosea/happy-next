@@ -7,8 +7,9 @@ expo-env.d.ts
 
 android/
 ios/
-# Local Expo modules keep their native sources in ios/, which the generated-project rule above would drop.
+# Local Expo modules keep their native sources in ios/ and android/, which the generated-project rules above would drop.
 !modules/*/ios/
+!modules/*/android/
 build-*
 sources/components/FilePreview/generated/
 sources/components/markdown/generated/
