@@ -256,6 +256,14 @@ export default function DevScreen() {
                     icon={<Ionicons name="layers-outline" size={28} color="#007AFF" />}
                     onPress={() => router.push('/dev/legend-chat-header')}
                 />
+                {__DEV__ ? (
+                    <Item
+                        title="ChatList V2 Mock"
+                        subtitle="Route-C native forward list stress & fault harness"
+                        icon={<Ionicons name="rocket-outline" size={28} color="#007AFF" />}
+                        onPress={() => router.push('/dev/chat-v2-mock')}
+                    />
+                ) : null}
                 <Item
                     title="Tool Views"
                     subtitle="Tool call visualization components"
