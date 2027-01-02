@@ -3,3 +3,8 @@ export * from './projection';
 export * from './referenceEngine';
 export * from './naiveOracle';
 export * from './providerFixtures';
+export * from './repository';
+export * from './mockRemoteSource';
+export * from './mockScenarios';
+export * from './versionedDecryptCache';
+export * from './chatListV2StateMachine';
